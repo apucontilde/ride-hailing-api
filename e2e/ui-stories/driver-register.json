@@ -1,0 +1,17 @@
+{
+  "name": "driver-register",
+  "app": "driver",
+  "description": "Driver registration screen. No API: submit empty to exercise client-side validation, then fill without submitting.",
+  "path": "/",
+  "expect": ["Drive With Us"],
+  "steps": [
+    { "type": "tap", "text": "Sign up", "role": "button" },
+    { "type": "waitFor", "text": "Drive With Us" },
+    { "type": "tap", "text": "Sign Up", "role": "button" },
+    { "type": "waitFor", "text": "Email is required" },
+    { "type": "fill", "label": "Email", "value": "{{email}}" },
+    { "type": "fill", "label": "Phone", "value": "{{phone}}" },
+    { "type": "fill", "label": "Password", "value": "{{password}}" },
+    { "type": "wait", "ms": 1000 }
+  ]
+}

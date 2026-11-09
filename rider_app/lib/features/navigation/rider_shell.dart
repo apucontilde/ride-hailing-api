@@ -88,7 +88,7 @@ class RiderShell extends ConsumerWidget {
               leading: AppBackButton(
                 onFallback: () => context.go('/home'),
               ),
-              actions: const [AppSidebarToggleButton()],
+              actions: const [AppSidebarToggleButton(tooltip: 'Menu')],
               title: Text(_sectionTitles[path] ?? ''),
             ),
       body: child,

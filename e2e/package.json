@@ -9,7 +9,9 @@
     "test:ui": "playwright test --ui",
     "report": "playwright show-report",
     "install-edge": "playwright install msedge",
-    "build:apps": "node scripts/build-apps.mjs"
+    "build:apps": "node scripts/build-apps.mjs",
+    "ui:check": "node scripts/ui-check.mjs",
+    "ui:regression": "node scripts/ui-regression.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

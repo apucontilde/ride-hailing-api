@@ -1,0 +1,6 @@
+{
+  "name": "rider-home",
+  "extends": "rider-authenticated",
+  "description": "Rider home map after registering.",
+  "expect": ["Where to?"]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "driver-trip-mock",
+  "app": "driver",
+  "description": "Driver trip screen restored from an accepted ride, with the mocked API.",
+  "path": "/",
+  "expect": ["Trip"]
+}

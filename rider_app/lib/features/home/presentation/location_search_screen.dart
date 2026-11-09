@@ -67,14 +67,26 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
       body: (lat == null || lng == null)
           ? const Center(child: Text('Enable location to search nearby'))
           : placesAsync.when(
-              data: (places) => ListView.separated(
-                itemCount: places.length,
-                separatorBuilder: (_, _) => const Divider(height: 1),
-                itemBuilder: (context, index) {
-                  final place = places[index];
-                  return _buildPlaceTile(place);
-                },
-              ),
+              // An empty query resolves to `[]` immediately, so the settled
+              // `data` branch — not just the transient loading frame — owns the
+              // "Start typing to search" hint. Without this the screen renders a
+              // blank list as soon as the provider answers.
+              data: (places) => places.isEmpty
+                  ? Center(
+                      child: Text(
+                        _query.isEmpty
+                            ? 'Start typing to search'
+                            : 'No places found',
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: places.length,
+                      separatorBuilder: (_, _) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final place = places[index];
+                        return _buildPlaceTile(place);
+                      },
+                    ),
               loading: () => _query.isNotEmpty
                   ? const Center(child: CircularProgressIndicator())
                   : const Center(child: Text('Start typing to search')),

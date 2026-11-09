@@ -1,0 +1,7 @@
+{
+  "name": "driver-login",
+  "app": "driver",
+  "description": "Driver login screen, no auth. Cheapest visual check (no API call).",
+  "path": "/",
+  "expect": ["Driver Log In"]
+}

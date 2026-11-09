@@ -1,0 +1,12 @@
+{
+  "name": "driver-vehicle-mock",
+  "app": "driver",
+  "description": "Driver vehicle & documents screen reached from the sidebar with the mocked API.",
+  "path": "/",
+  "steps": [
+    { "type": "tap", "text": "Menu", "role": "button" },
+    { "type": "tap", "text": "Vehicle", "role": "button" },
+    { "type": "wait", "ms": 2000 }
+  ],
+  "expect": ["Coming soon"]
+}

@@ -66,9 +66,9 @@ class DriverShell extends ConsumerWidget {
         // hamburger, so both apps open the sidebar identically and the driver's
         // non-Home sections always have a back affordance even when `go`-entered.
         leading: isHome
-            ? const AppSidebarToggleButton()
+            ? const AppSidebarToggleButton(tooltip: 'Menu')
             : AppBackButton(onFallback: () => context.go('/home')),
-        actions: isHome ? null : const [AppSidebarToggleButton()],
+        actions: isHome ? null : const [AppSidebarToggleButton(tooltip: 'Menu')],
         title: Text(sectionTitles[location] ?? 'Driver'),
       ),
       drawer: AppSidebar(

@@ -1,0 +1,25 @@
+{
+  "name": "rider-payment-mock",
+  "app": "rider",
+  "description": "Rider payment screen reached from the sidebar with the mocked API.",
+  "path": "/",
+  "steps": [
+    {
+      "type": "tap",
+      "text": "Menu",
+      "role": "button"
+    },
+    {
+      "type": "tap",
+      "text": "Payment",
+      "role": "button"
+    },
+    {
+      "type": "wait",
+      "ms": 2000
+    }
+  ],
+  "expect": [
+    "Payment methods coming soon"
+  ]
+}

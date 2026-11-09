@@ -20,6 +20,9 @@ build/
 .opencode
 .vscode
 .tmp
+.zcode
+# Cygwin/MSYS crash artifacts (Git Bash on Windows drops these at cwd)
+*.stackdump
 # Widget Preview related
 .widget_preview/
 pubspeck.lock

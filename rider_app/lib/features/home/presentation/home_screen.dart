@@ -500,6 +500,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
               left: 16,
               child: SafeArea(
                 child: AppSidebarToggleButton(
+                  tooltip: 'Menu',
                   style: IconButton.styleFrom(
                     backgroundColor: AppColors.surface,
                     elevation: 2,

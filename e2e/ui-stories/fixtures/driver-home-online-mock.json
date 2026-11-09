@@ -1,0 +1,20 @@
+{
+  "GET /api/v1/driver/me": {
+    "user": {
+      "id": "driver-1",
+      "email": "driver@example.com",
+      "phone": "+5065559876",
+      "role": "driver",
+      "status": "active"
+    },
+    "driver": {
+      "user_id": "driver-1",
+      "first_name": "Ana",
+      "last_name": "Rojas",
+      "photo_url": "",
+      "status": "online",
+      "onboarding_status": "approved",
+      "rating_summary": "4.9"
+    }
+  }
+}

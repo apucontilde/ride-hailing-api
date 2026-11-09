@@ -1,0 +1,7 @@
+{
+  "name": "driver-home-mock",
+  "app": "driver",
+  "description": "Driver home screen (offline) with the mocked API.",
+  "path": "/",
+  "expect": ["Offline"]
+}

@@ -1,0 +1,7 @@
+{
+  "name": "rider-home-mock",
+  "app": "rider",
+  "description": "Rider home map with the mocked API. No server, no registration.",
+  "path": "/",
+  "expect": ["Where to?"]
+}

@@ -38,6 +38,7 @@ import {
   waitForFlutter,
   VIEWPORT,
 } from '../helpers';
+import { formatSweep, runUiSweep } from '../ui-regression';
 
 /** The rider's pickup, and the driver's spot ~20 m away. */
 const PICKUP = { latitude: 40.7128, longitude: -74.006 };
@@ -228,5 +229,37 @@ test.describe('US-D5 / US-D6 — rider requests a ride, driver sees the offer', 
     // The driver still believes they are waiting for offers — the silent
     // failure the bug report describes.
     await expectText(driverPage, "You're online");
+  });
+
+  /**
+   * The agentic check, run automatically after the live flow.
+   *
+   * The behavioural assertions above prove the ride moved between two accounts;
+   * they say nothing about whether the screens along the way still *render*.
+   * This sweep reads one digest per screen and fails the run when a screen
+   * reports a console error, a zero-size node or an off-screen node.
+   *
+   * Token cost is the reason it reads digests instead of screenshots: a clean
+   * sweep prints three lines. A screenshot only exists when a story failed, and
+   * the failure message already names the screen — so nobody pays image tokens
+   * to learn that everything was fine.
+   */
+  test.afterAll(async ({}, testInfo) => {
+    // Both apps: the flow above drives the rider's booking and the driver's
+    // offer, so a broken screen on either side belongs to this run.
+    for (const [app, baseUrl] of [
+      ['rider', RIDER_URL],
+      ['driver', DRIVER_URL],
+    ] as const) {
+      const summary = runUiSweep({ app, baseUrl, noShot: true });
+      await testInfo.attach(`ui-regression-${app}.json`, {
+        body: JSON.stringify(summary, null, 2),
+        contentType: 'application/json',
+      });
+      const failed = summary.stories.filter(
+        (s) => !s.ok || s.errors > 0 || s.issues > 0,
+      );
+      expect(failed, formatSweep(summary)).toHaveLength(0);
+    }
   });
 });

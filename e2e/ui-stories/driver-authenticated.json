@@ -1,0 +1,21 @@
+{
+  "name": "driver-authenticated",
+  "app": "driver",
+  "description": "Base story: register a fresh driver and land on the home screen (offline).",
+  "path": "/",
+  "expect": ["Offline"],
+  "steps": [
+    { "type": "tap", "text": "Sign up", "role": "button" },
+    { "type": "waitFor", "text": "Drive With Us" },
+    { "type": "fill", "label": "Email", "value": "{{email}}" },
+    { "type": "fill", "label": "Phone", "value": "{{phone}}" },
+    { "type": "fill", "label": "Password", "value": "{{password}}" },
+    { "type": "tap", "text": "Sign Up", "role": "button" },
+    { "type": "waitFor", "text": "Become a Driver" },
+    { "type": "fill", "label": "First name", "value": "E2E" },
+    { "type": "fill", "label": "Last name", "value": "Driver" },
+    { "type": "tap", "text": "Register as a driver", "role": "button" },
+    { "type": "waitFor", "text": "Offline", "timeout": 30000 },
+    { "type": "wait", "ms": 2000 }
+  ]
+}

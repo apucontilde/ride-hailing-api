@@ -578,12 +578,25 @@
 | `[auth]_web_session_token_contract.md` | auth | — | **contract record, no API change**: the rider-web session bug is fixed Flutter-only. Documents the Bearer refresh contract (15m access / 720h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + the client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) and contract guardrails |
 | `[rides]_cancel_accept_race.md` | rides | — (landed `[rides]` state machine + `[dispatch]` offer path) | Atomic conditional status writes (the `no_driver_available` SQL defect is **fixed by the landed `[dispatch]` hotfix**; the `[rides]` CAS `UpdateRideStatusFrom` must preserve the no-timestamp-column form); identity-scoped cancel with `200` idempotent / `404` / `409` and fresh timestamps; withdraw the parked offer on cancel and re-read before every later `ride.offer`; one WS+HTTP accept funnel with driver matching (closes the force-assign hole), exactly-once assignment, `errors.Is`-based `404`/`409`/`422` mapping, and the canonical `ride.accept_failed` / `ride.offer_closed` frames; race tests + a DB-backed conditional-update test (its `pending → no_driver_available` DB test stays a required gate for the CAS form) |
 | `01_[arrival]_accept_time_evaluation.md` | arrival | open `[rides]_cancel_accept_race.md` (**stage 01**, cannot land before that chain head) | **open** — evaluate arrival once inside the single accept write (`DispatchService.AcceptRide`, renamed `acceptRide` by the rides plan) from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (`NearbyDriverResult.AgeS` selected by the existing `GetDriverLocation`; no `DriverFix`/new read), so a driver who accepts while already inside the 80 m arrive radius no longer depends on the client re-publishing a fix. Covers the WebSocket accept (the primary path) as well as the HTTP fallback; the evaluation must never fail the accept, is **arrive-only** (never fires `ride.nearby` or touches nearby hysteresis). CAS is **adopted verbatim** from the rides plan (`UpdateRideStatusFrom` + `ErrTransitionConflict`, owner: rides plan §1.1–§1.3); this plan adds no repository method/sentinel and only requires the accept-time evaluation + concurrent `PUT /geo/driver/location` ⇒ exactly one transition/event/broadcast test. App-side re-publish stays as defence. **Decision-complete** — D1=A + env knob `GEOFENCE_ACCEPT_FIX_MAX_AGE_S` (default 60 s, unset/empty→60, garbage/non-finite/≤0→skip; independent of `GEOFENCE_ENABLED`), D2=A SQL-side `AgeS`, D3=A keep both WS patches (`accepted` then `driver_arrived`, evaluation after the accepted sends, zero client change), D4=A arrive-only, D5=A CAS adopted from the rides plan, D6=B no `DriverFix`. **Still blocked** only by the open `[rides]_cancel_accept_race.md` chain head; no product decisions remain |
+| `[cache]_immutable_read_caches.md` | cache | landed routing registry + region resolution; landed fare cards/region attributes/demand windows (STATUS.md) | **open (independent, unnumbered)** — in-process caches for the immutable/slowly-changing read sets the request path re-reads per request: the `routing_regions` registry (read once **per pin**, re-sorted each time) and the fare set (`fare_regions`, active `fare_rates`, `fare_demand_windows`, default region). Measured: a 3-class `POST /estimates/price` costs **≈24 DB round-trips**, only one of which (`CountNearbyDrivers`) must be live. **Decision-complete** — D1=A plain `atomic.Pointer` snapshots, **no cache library**; D2=A one snapshot per set keyed exactly as the query; D3=A rate-card entries expire at the row's own `effective_to`/`effective_from` boundary (the money-safety decision); D4=A single-flighted refresh imitating the existing graph cache, no new dependency; D5=A declared max-age backstop + log-once, failures never cached. Gates: effective-date correctness (G1), staleness bound (G2), warm/cold query-count collapse (G3), live-data-stays-live (G4). Non-goals: live fleet/ride/auth state, the PostGIS snap. Portability: plain SQL, survives the SQLite direction |
+| `[cache]_http_cache_semantics.md` | cache | — | **open (independent, unnumbered)** — make HTTP caching explicit (the tree emits **zero** `Cache-Control`/`ETag`/`304` today) and add conditional requests where a 304 pays for itself. **Decision-complete** — D1=A `no-store` by default via one after-response middleware (success paths have **no** choke point; errors have `fail()` at `respond.go:25-32`); D2=A mandatory `no-store` on `/auth/*` + the 429 in `ratelimit.go:46-55`; D3=A opt-in `private, no-cache` + strong `ETag` only on the larger per-user payloads (ride history/detail/receipt, `/rider/me`, `/driver/me`, earnings, ratings); D4=A **no** validators on the polled realtime paths (`/rides/current`, driver location, nearby-drivers, ETA); D5=A expose `ETag`/`Cache-Control` via CORS `ExposeHeaders` (`router.go:142`); D6=A client opt-in is a `rider_app_plans/`/`driver_app_plans/` follow-up and must not widen the any-error-status⇒straight-line asymmetry (`AGENTS.md:169-173`). Non-goals: never `public` on authenticated data (RFC 9111 §3.5), no `Vary: Authorization` as privacy. Gates: 304 correctness (G1/G2), mandatory-directive test (G3), CORS exposure (G4), byte-identical non-conditional (G5), 429 non-replayable (G6) |
+| `[perf]_response_compression_and_pools.md` | perf | — | **open (independent, unnumbered; lowest priority — droppable, not caching)** — gzip the compressible responses (`gin-contrib/gzip` `WithMinLength(2048)`; the polyline is the largest payload and ships uncompressed today), decide HTTP/2 (deferred to TLS, **not** h2c), and document/extend pool sizing (main 25/10 vs one pool of `ROUTING_DATASOURCE_MAX_CONNS`=10 **per city**). **Decision-complete** — D1=A gzip only, no brotli/zstd; D2=A `Vary: Accept-Encoding` asserted, not assumed (the library's behaviour is undocumented); D3=B h2c deferred to a TLS terminator; D4=A measure before moving the pool, and size the **aggregate** against `max_connections`. Records the premise correction that **`gin-contrib/etag` does not exist** |
 
 **Deferred follow-up (no plan file yet) — receipt-level per-leg breakdown:** the completed-ride
 receipt/history would need the per-leg split stored on the ride (a new row/columns → a migration)
 so it can be rendered after the fact. Only the estimate response carries `legs` today (Landed →
 `[fare]`, above); design this as its own additive plan (response + migration) when the product
 asks, preserving the single-summed-price semantics and the estimate `legs` contract.
+
+**Deferred follow-up (no plan file yet) — polling that duplicates the WebSocket.** The socket
+already pushes `ride.updated` (`internal/service/dispatch.go:468-480`) and `driver.location`
+(`internal/handler/geo.go:121-137`), yet the rider app still polls `GET /rides/current` every 5 s
+and driver location every 5 s as a silence fallback (`rider_app/lib/features/home/data/current_ride_provider.dart:73-78`;
+`driver_tracking_provider.dart:57,84,126-130`). Deciding socket-first vs poll (and whether a
+short-TTL `private` response is the safer fix than removing the poll) is mostly a client-side
+change, so the plan belongs to `rider_app_plans/` (owner: `rider-planner`) and is only referenced
+here. Do **not** add server-side caching for these paths — they are excluded from validators by
+`[cache]_http_cache_semantics.md` D4.
 
 ## Decisions already taken — [errors] (do not re-litigate)
 
@@ -702,6 +715,46 @@ asks, preserving the single-summed-price semantics and the estimate `legs` contr
   price a ride, so a down city database degrades to an estimate and never to a pricing outage.
 - **Climb uplift is capped, never open-ended.** The grade uplift is a **capped** percentage of the
   distance leg (Landed → `[fare]` capped grade uplift, above); no uncapped "hill tax" ever ships.
+
+## Decisions already taken — [cache] (do not re-litigate)
+
+- **Redis is not a dependency, and is not wanted.** Settled fact (`AGENTS.md` fact 9): no
+  `go-redis` in `go.mod`, no client, no import; `RedisHost`/`RedisPort` are dead fields, the
+  compose `redis` service is orphaned, and `/health/ready` hardcodes
+  `checks["redis"] = "not_configured"` (`internal/handler/health.go:56`).
+  Everything usually delegated to Redis is already in-process: the WS hub
+  (`internal/websocket/hub.go`), the rate limiter (`internal/middleware/ratelimit.go`), and the
+  routing graph cache (`internal/repository/navigation_repo.go:497-535,576-586`). Adding a
+  networked shared store would buy nothing measurable on a single process and would contradict
+  the embedded-SQLite direction.
+- **The trigger that reopens this is 2+ API replicas.** With more than one process the in-process
+  hub, limiter and every in-process cache become per-pod islands (split-brain limits, sockets on
+  one pod only, divergent caches). Only then is a shared store justified — and even then the
+  first preference is **shared state in the store we already run** (Postgres `LISTEN/NOTIFY`,
+  advisory locks, `UPDATE … RETURNING` counters) or a shared SQLite file, *not* a new service.
+  Do not re-open this decision for a single-process deployment.
+- **Alternatives chosen instead of Redis** (`[cache]_immutable_read_caches.md` D1): plain
+  `atomic.Pointer` / `sync.Map` snapshots for a handful of static rows, following the existing
+  graph-cache + single-flight pattern. Rejected for these sets: `ristretto` / `bigcache` /
+  `freecache` / `go-cache` / `otter` / `golang-lru` (key-count caches whose admission/eviction
+  machinery never fires for N≈3, each with worse failure modes than an atomically-rebuilt map —
+  `ristretto` may silently drop a `Set`, `bigcache` copies values on read, `freecache` rejects
+  entries > 1/1024 of the cache), and any embedded KV (`bbolt` / `badger` / `pebble`) as a
+  second persistence format beside Postgres/SQLite.
+- **The immutability criterion is the gate for any cache.** Only data whose write path is an
+  operator script (`scripts/import-road-network.sh`), `make seed-fares` / `cmd/faretool`, or an
+  equivalent offline step may be cached. **Never** live fleet state (`CountNearbyDrivers` /
+  `FindNearbyDrivers` / `GetDriverLocation` — a stale count moves the surge multiplier and
+  therefore a price), ride rows / the state machine, or auth (JWT is already DB-free,
+  `internal/service/auth.go:166`; caching sessions would fight the fail-closed-on-revocation
+  invariant).
+- **Any cache must declare its staleness budget and its invalidation.** The ceiling already
+  accepted by the domain is the road-graph restart contract (`AGENTS.md` fact 5); a new cached
+  set must be no staler, must log when it is, and must never cache failures the tree deliberately
+  re-attempts (compare `navigation_repo.go:402-404` against the timed negative cache at
+  `internal/repository/datasource.go:185`).
+- **`gin-contrib/etag` does not exist** (GitHub and pkg.go.dev both 404). Any ETag work is
+  in-repo code; do not plan around that module.
 
 ## Invariants
 

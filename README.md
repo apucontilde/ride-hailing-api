@@ -5,7 +5,7 @@ Go + Gin ride-hailing backend with PostGIS spatial queries, pgRouting navigation
 ## Stack
 
 - **Go 1.25 + Gin** — HTTP framework, middleware, routing
-- **PostgreSQL 16 + PostGIS 3.4 + pgRouting** — geospatial storage, nearest-driver queries, road network routing
+- **PostgreSQL 16 + PostGIS 3.5** — geospatial storage, nearest-driver queries, road network routing (pgRouting is optional: the default routing engine is Go-native)
 - **JWT (HS256) + bcrypt** — auth tokens, password hashing
 - **WebSocket (gorilla/websocket)** — real-time driver communication
 - **Flutter 3.44** — rider app (separate project at `rider_app/`)
@@ -45,7 +45,7 @@ go test -v -race -count=1 ./...
 ## Running the server
 
 ```bash
-# Start PostgreSQL + Redis
+# Start PostgreSQL (Docker path)
 docker compose up -d
 
 # Start the API server
@@ -54,6 +54,10 @@ go run ./cmd/server
 # Tests against live DB (skips mock-only tests)
 go test -v -count=1 ./...
 ```
+
+> Docker is one way to get PostgreSQL; on Windows you can run it natively instead
+> — see [Windows, no Docker](#windows-no-docker). **Redis is not needed on either
+> path**: the API has no Redis client, import, or connection anywhere.
 
 ## Guide
 
@@ -64,6 +68,85 @@ make test       # run all tests
 make seed       # seed test data (requires running DB)
 ```
 
+## Windows, no Docker
+
+The API runs directly on Windows against a native PostgreSQL. One script does
+everything; a native PG 16 install already lives at
+`C:\Program Files\PostgreSQL\16`.
+
+```powershell
+pwsh -File scripts/setup-windows.ps1 -Check          # preflight only, changes nothing
+pwsh -File scripts/setup-windows.ps1                 # provision + migrate + seed fares
+pwsh -File scripts/setup-windows.ps1 -SeedTestData   # also load scripts/seed.sql
+pwsh -File scripts/setup-windows.ps1 -KeepRunning    # ...and leave the API up
+```
+
+The port is **auto-detected** from the instance's own `data\postgresql.conf`
+(not assumed to be 5432 — a foreign install moves off 5432 when it is taken);
+override with `-DbPort <n>`. `-StartService` starts the
+`postgresql-x64-<major>` service if it is stopped, and needs an elevated shell.
+
+The script is idempotent and does, in order:
+
+1. **Preflight** — finds `psql.exe`/`pg_isready.exe`, checks the server is
+   answering, and checks PostGIS is installed.
+2. **Adds PostGIS** — it is the *one* hard requirement (migration
+   `006_create_geo.up.sql` runs `CREATE EXTENSION postgis`, and the schema uses
+   `GEOGRAPHY(Point,4326)` + GIST indexes). If it is missing the script prints
+   both install routes and stops: StackBuilder
+   (`C:\Program Files\PostgreSQL\16\bin\stackbuilder.exe` → *Spatial Extensions*
+   → **PostGIS 3.5 Bundle for PG16**), or download
+   `postgis-bundle-pg16-3.5.*x64.zip` from
+   <https://download.osgeo.org/postgis/windows/pg16/> and re-run with
+   `-PostGISZip <path>`.
+3. **Creates role/database** — `ridehail` / `ridehailing` (matching the config
+   defaults) if absent. `ridehail` is created as a **superuser**, matching
+   `docker-compose.yml` (`POSTGRES_USER: ridehail` makes the Postgres image
+   create that role as a superuser): migration `012` unconditionally drops and
+   re-creates the `pgrouting` extension, which is not *trusted*, so a plain
+   owner fails it with `permission denied to create extension "pgrouting"`.
+   PostGIS is also created as the superuser here.
+4. **Applies migrations** by booting the server once (there is no separate
+   migrate CLI; the runner is embedded and runs at boot), waits for
+   `/health/ready`, then stops it. The first boot also seeds places from
+   `data/places.geojson`.
+5. **Seeds the region fare card** with `cmd/faretool` — a region with no active
+   card fails closed with a 5xx by design.
+
+Then start it yourself:
+
+```powershell
+$env:DB_HOST='localhost'; $env:DB_PORT='5433'; $env:DB_USER='ridehail'
+$env:DB_PASSWORD='ridehail_pass'; $env:DB_NAME='ridehailing'; $env:DEBUG_LOGGING='true'
+go run ./cmd/server
+```
+
+(Use the port the script detected — the example assumes 5433, where a PG 16
+install lands when something else already owns 5432.)
+
+There is **no `.env` loader** — the Go config reads `os.Getenv` only, so the
+variables must be set in the shell. Note `DB_HOST` must be a *reachable host*
+(`localhost`): the code default `0.0.0.0` is a listen address, not a client
+target.
+
+### What works, and what degrades without a road network
+
+The script does **not** import the road network: `scripts/import-road-network.sh`
+needs `osm2pgrouting`, which has no Windows build. That degrades gracefully:
+
+| Feature | Without road data |
+| --- | --- |
+| `/health`, auth, places, dispatch, websockets | fully working |
+| `POST /rides/estimate`, final fare | priced (against the straight-line distance) |
+| `GET /navigation/route` | HTTP **200** + `"is_estimate": true` — a straight-line haversine polyline, no road following |
+| `ROUTING_ENGINE=pgrouting` | unavailable (no pgRouting on Windows); the default `native` engine needs no extension |
+
+Migrations `011`/`013` still create the region registry (seeding `cr` and
+`cr-sj` with `cr-sj` as `default_region`), which is what lets estimate pricing
+resolve a region. To get real road-following routes later, restore an existing
+import (`pg_dump`/`pg_restore` from a Docker volume) or run the import under
+WSL; see [Geographic data (OSM) refresh](#geographic-data-osm-refresh).
+
 ## Geographic data (OSM) refresh
 
 Places and the road network come from an OSM extract of Costa Rica
@@ -72,8 +155,9 @@ Use this runbook to refresh either. All inputs default to `data/san-jose.*`
 and fall back to the whole-country `data/costa-rica-latest.osm.pbf`; pass a
 path or `OSM_INPUT=<path>` to choose any other extract.
 
-Prerequisites: `docker compose up -d` (DB + Redis) and `osmium`, `osmconvert`,
-`osm2pgrouting`, `psql` on PATH.
+Prerequisites: a PostgreSQL 16 + PostGIS server — `docker compose up -d`, or the
+native Windows setup in [Windows, no Docker](#windows-no-docker) — plus `osmium`,
+`osmconvert`, `osm2pgrouting`, `psql` on PATH. (Redis is not part of this.)
 
 ### 1. Download data
 

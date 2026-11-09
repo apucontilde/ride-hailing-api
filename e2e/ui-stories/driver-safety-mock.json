@@ -1,0 +1,13 @@
+{
+  "name": "driver-safety-mock",
+  "app": "driver",
+  "description": "Driver safety & support screen reached from Settings with the mocked API.",
+  "path": "/",
+  "steps": [
+    { "type": "tap", "text": "Menu", "role": "button" },
+    { "type": "tap", "text": "Settings", "role": "button" },
+    { "type": "tap", "text": "Safety & support", "role": "button" },
+    { "type": "wait", "ms": 2000 }
+  ],
+  "expect": ["Emergency SOS", "Send SOS"]
+}

@@ -24,8 +24,12 @@ Operating rules for agents working in this repo. Read before changing anything.
   behavior.** Landed plans are condensed in and their files deleted (git history is the archive).
   Number a plan `<NN>_` **only** when its `depends_on` names another *open* plan (stage `NN` of a
   chain); otherwise `[<tag>]_<slug>.md` (independent, including a chain head). Full convention:
-  `.opencode/skills/plan-management/SKILL.md`. Domains are owned by `api-planner` / `rider-planner` /
+  `skills/plan-management/SKILL.md`. Domains are owned by `api-planner` / `rider-planner` /
   `driver-planner`; every landing claim is adversarially verified by `antagonistic-reviewer` first.
+- **Agent roles + skills**: `agents/` holds the four role definitions that own the domains above
+  (`api-planner`, `rider-planner`, `driver-planner`, `antagonistic-reviewer`); `skills/` holds the
+  reference docs they cite (`plan-management`, `rider-map`, `road-routing`). They are **plain repo
+  markdown** — the plan workflow is described by the files themselves, not by any external tool.
 - **Docs**: `RIDER_API_GUIDE.md`, `RIDER_APP_API_PLAN.md`, `DRIVER_APP_PLAN.md`, `USER_STORIES.md`,
   `data-population-plan.md`, `places_search.md`.
 
@@ -39,7 +43,8 @@ Operating rules for agents working in this repo. Read before changing anything.
 | Integration tests (DB-backed) | `make test-integration` |
 | Routing benchmarks (routing pkg only) | `make benchmark` |
 | Lint (Go) | `make lint` (golangci-lint v2; see fact 2) |
-| Docker PostGIS + Redis | `docker compose up -d` |
+| Docker PostGIS (Redis NOT used) | `docker compose up -d` |
+| Windows native PG16 + PostGIS (no Docker) | `pwsh -File scripts/setup-windows.ps1` (see fact 9) |
 | Re-seed places | `make seed` |
 | Seed region pricing (required per region) | `make seed-fares` (override `SEED_FARES_REGION`/`SEED_FARES_TIMEZONE`/`FARE_CURRENCY`) |
 | Import road network | `make import-osm` (or `make import-osm-force`) |
@@ -49,7 +54,9 @@ Operating rules for agents working in this repo. Read before changing anything.
 
 Server config is env-driven (`internal/config/config.go`): `SERVER_PORT` (8080),
 `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME` (`ridehail`/`ridehail_pass`/`ridehailing` @
-localhost:5432), `REDIS_HOST/REDIS_PORT` (localhost:6379), `DEBUG_LOGGING`.
+localhost:5432), `DEBUG_LOGGING`. `REDIS_HOST/REDIS_PORT` exist as config fields but are
+**dead**: nothing constructs a Redis client, so no Redis server is needed (see fact 9).
+There is no `.env` loader — set the variables in the shell.
 Routing/region: `ROUTING_ENGINE` (`native` — the intentional permanent default, see fact 3),
 `ROUTING_SNAP_RADIUS_M` (**50000** m default: a pin farther than that from any road is not covered
 and gets a 200 `is_estimate`; `0` is the documented always-snap opt-in),
@@ -65,7 +72,8 @@ ship point is the Stage-2 N=2000 sweep (median ascent 0.9314, 168/2000 qualifyin
 ceilings, real-graph hot path 1.34×); it is a product decision with the accepted G1 risk that
 flat-invariance is uncertified on this import. Inert with `ROUTING_ENGINE=pgrouting` (warned at
 boot).
-Containers: `ride-hailing-db` (`pgrouting/pgrouting:16-3.5-4.0`), `ride-hailing-redis` (`redis:7-alpine`).
+Containers: `ride-hailing-db` (`pgrouting/pgrouting:16-3.5-4.0`), `ride-hailing-redis` (`redis:7-alpine`
+— orphaned, never contacted; see fact 9).
 
 Pricing (`api_plans [fare]`): `FARE_CURRENCY` (**USD** default) and `FARE_MAX_MULTIPLIER`
 (**3.0** default) cap the unified `conditions_multiplier` (region-local demand × driver supply,
@@ -129,6 +137,22 @@ required per-region deploy step. Money is cents internally, major units on the r
    validation → 422 `VALIDATION_ERROR` with human field names; malformed bodies → 400 `BAD_REQUEST`.
    `message` is public (Flutter renders it verbatim) — never put `err.Error()` there; attach it as the
    cause. See `RIDER_API_GUIDE.md` `## Errors`.
+9. **Redis is not a dependency.** No `go-redis` in `go.mod`, no client, no import, no connection
+   anywhere — `RedisHost`/`RedisPort` (`internal/config/config.go:20-21,300-301`) are set from env and
+   never read, `docker-compose.yml`'s `redis` service is orphaned, and `/health/ready` hardcodes
+   `checks["redis"]="not_configured"` (`internal/handler/health.go:56`). Rate limiting is in-memory
+   (`internal/middleware/ratelimit.go`), websockets are an in-process hub
+   (`internal/websocket/hub.go`), sessions are JWT + a Postgres table, and supply/demand is
+   PostGIS + `fare_demand_windows`. **For a Docker-free local run use
+   `pwsh -File scripts/setup-windows.ps1`** (fact: it provisions the native PG16 at
+   `C:\Program Files\PostgreSQL\16` — PostGIS via StackBuilder is the one manual prerequisite, since
+   `osm2pgrouting` has no Windows build the road import is skipped and routing answers 200
+   `is_estimate`). The app role **must be a SUPERUSER**: migration 012 does an unconditional
+   `DROP EXTENSION IF EXISTS pgrouting CASCADE` then `CREATE EXTENSION pgrouting`, and `pgrouting` is
+   NOT a trusted extension — the OSGeo PostGIS bundle ships it, so a plain owner fails the first boot
+   with `permission denied to create extension "pgrouting"` (42501). That matches docker-compose.yml's
+   `POSTGRES_USER: ridehail`, which the Postgres image likewise creates as a superuser.
+   `DB_HOST` must be `localhost`, not the config default `0.0.0.0`.
 
 ## Routing endpoint contract
 

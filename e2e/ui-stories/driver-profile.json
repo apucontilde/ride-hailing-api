@@ -1,0 +1,11 @@
+{
+  "name": "driver-profile",
+  "extends": "driver-authenticated",
+  "description": "Driver profile screen reached from the sidebar.",
+  "steps": [
+    { "type": "tap", "text": "Menu", "role": "button" },
+    { "type": "tap", "text": "Profile", "role": "button" },
+    { "type": "wait", "ms": 2000 }
+  ],
+  "expect": ["Edit profile"]
+}

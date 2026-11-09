@@ -1,0 +1,17 @@
+{
+  "name": "rider-register",
+  "app": "rider",
+  "description": "Rider registration screen. No API: submit empty to exercise client-side validation, then fill without submitting.",
+  "path": "/",
+  "expect": ["Sign Up"],
+  "steps": [
+    { "type": "tap", "text": "Don't have an account? Sign up", "role": "button" },
+    { "type": "waitFor", "text": "Sign Up" },
+    { "type": "tap", "text": "Sign Up", "role": "button" },
+    { "type": "waitFor", "text": "Email is required" },
+    { "type": "fill", "label": "Email", "value": "{{email}}" },
+    { "type": "fill", "label": "Phone", "value": "{{phone}}" },
+    { "type": "fill", "label": "Password", "value": "{{password}}" },
+    { "type": "wait", "ms": 1000 }
+  ]
+}

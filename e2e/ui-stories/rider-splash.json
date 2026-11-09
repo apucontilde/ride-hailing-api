@@ -1,0 +1,7 @@
+{
+  "name": "rider-splash",
+  "app": "rider",
+  "description": "Rider splash screen. No API.",
+  "path": "/",
+  "expect": ["Ride Hailing"]
+}

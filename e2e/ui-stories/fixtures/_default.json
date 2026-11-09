@@ -1,0 +1,111 @@
+{
+  "GET /api/v1/rider/me": {
+    "user": {
+      "id": "user-1",
+      "email": "rider@example.com",
+      "phone": "+5065551234",
+      "role": "rider",
+      "status": "active"
+    },
+    "rider": {
+      "user_id": "user-1",
+      "first_name": "Ana",
+      "last_name": "Rojas",
+      "photo_url": "",
+      "status": "idle"
+    }
+  },
+  "GET /api/v1/rides/current": {
+    "ride": null,
+    "stops": []
+  },
+  "GET /api/v1/geo/nearby-drivers": {
+    "drivers": []
+  },
+  "GET /api/v1/rider/ratings": {
+    "ratings": [],
+    "total": 0,
+    "page": 1,
+    "per_page": 50,
+    "total_pages": 0
+  },
+  "GET /api/v1/rider/me/status": {
+    "status": "idle"
+  },
+  "GET /api/v1/driver/me": {
+    "user": {
+      "id": "driver-1",
+      "email": "driver@example.com",
+      "phone": "+5065559876",
+      "role": "driver",
+      "status": "active"
+    },
+    "driver": {
+      "user_id": "driver-1",
+      "first_name": "Ana",
+      "last_name": "Rojas",
+      "photo_url": "",
+      "status": "offline",
+      "onboarding_status": "approved",
+      "rating_summary": "4.9"
+    }
+  },
+  "GET /api/v1/driver/me/status": {
+    "driver": {
+      "user_id": "driver-1",
+      "first_name": "Ana",
+      "last_name": "Rojas",
+      "photo_url": "",
+      "status": "offline",
+      "onboarding_status": "approved",
+      "rating_summary": "4.9"
+    }
+  },
+  "GET /api/v1/driver/me/earnings": {
+    "earnings": {
+      "available_cents": 12000,
+      "pending_cents": 0,
+      "withdrawn_cents": 0,
+      "lifetime_cents": 12000,
+      "currency": "USD",
+      "month_total_cents": 12000,
+      "month_trips": 4,
+      "completed_trips": 4,
+      "months": []
+    }
+  },
+  "GET /api/v1/driver/rides/current": {
+    "ride": null
+  },
+  "GET /api/v1/driver/rides/history": {
+    "rides": [
+      {
+        "id": "ride-1",
+        "rider_id": "user-1",
+        "status": "completed",
+        "pickup_lat": 9.9281,
+        "pickup_lng": -84.0907,
+        "pickup_address": "Main St",
+        "dropoff_lat": 9.94,
+        "dropoff_lng": -84.1,
+        "dropoff_address": "Airport Rd",
+        "vehicle_type": "sedan",
+        "total_fare": 1200.0,
+        "fare_currency": "USD",
+        "requested_at": "2026-03-01T10:00:00Z",
+        "completed_at": "2026-03-01T10:30:00Z"
+      }
+    ],
+    "total": 1,
+    "page": 1,
+    "per_page": 20,
+    "total_pages": 1
+  },
+  "GET /api/v1/driver/ratings": {
+    "ratings": [],
+    "total": 0,
+    "page": 1,
+    "per_page": 50,
+    "total_pages": 0
+  }
+}
