@@ -14,9 +14,8 @@ import '../utils/validators.dart';
 ///
 /// * **An empty phone is valid.** `Validators.validatePhone` returns
 ///   `'Phone number is required'` for empty input, so wiring it straight up would
-///   make the phone mandatory and the driver's first/last-only save — its *only*
-///   save path, since it never seeds the phone — could never be sent. The
-///   empty-is-valid wrapper both apps hand-roll is kept.
+///   make the phone mandatory for the rider even though its seed can be blank.
+///   The empty-is-valid wrapper both apps hand-roll is kept.
 /// * **A blank phone arrives as `null`**, not `''`, which is what both apps'
 ///   `_save()` used to compute with `text.isEmpty ? null : text`.
 /// * **Field labels are exactly `'First name'`, `'Last name'`, `'Phone'`** — the
@@ -34,6 +33,7 @@ class AppProfileForm extends StatefulWidget {
     this.firstName,
     this.lastName,
     this.phone,
+    this.showPhone = true,
     this.isSaving = false,
     this.errorText,
   });
@@ -58,6 +58,14 @@ class AppProfileForm extends StatefulWidget {
   /// `initState` seeds first/last only, so its phone field starts empty and a
   /// first/last-only save must not start writing a phone the app never wrote.
   final String? phone;
+
+  /// Whether the phone field is part of the form.
+  ///
+  /// The rider keeps it (the default): `PUT /rider/me` persists a phone. The
+  /// driver sets this to `false` because its endpoint does not — the handler
+  /// binds only `first_name`/`last_name`/`photo_url`, so an editable field
+  /// would take input and silently discard it on save.
+  final bool showPhone;
 
   /// Caller-owned busy flag — both apps pass their notifier's `saving`, so the
   /// button disables and spins for a save the *provider* is tracking.
@@ -127,7 +135,9 @@ class _AppProfileFormState extends State<AppProfileForm> {
       await widget.onSave(
         firstName: _firstNameController.text.trim(),
         lastName: _lastNameController.text.trim(),
-        phone: phone.isEmpty ? null : phone,
+        // A hidden phone field is never typed into, so this is `null` for the
+        // driver — which is what its save path already sent.
+        phone: !widget.showPhone || phone.isEmpty ? null : phone,
       );
     } finally {
       if (mounted) setState(() => _submitting = false);
@@ -165,20 +175,23 @@ class _AppProfileFormState extends State<AppProfileForm> {
                 validator: Validators.validateName,
               ),
               const SizedBox(height: AppSpacing.md),
-              TextFormField(
-                controller: _phoneController,
-                keyboardType: TextInputType.phone,
-                decoration: const InputDecoration(
-                  labelText: 'Phone',
-                  hintText: 'Optional',
-                  border: OutlineInputBorder(),
+              if (widget.showPhone) ...[
+                TextFormField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone',
+                    hintText: 'Optional',
+                    border: OutlineInputBorder(),
+                  ),
+                  // Empty is valid: see the class doc.
+                  validator: (value) {
+                    if (value == null || value.trim().isEmpty) return null;
+                    return Validators.validatePhone(value);
+                  },
                 ),
-                // Empty is valid: see the class doc.
-                validator: (value) {
-                  if (value == null || value.trim().isEmpty) return null;
-                  return Validators.validatePhone(value);
-                },
-              ),
+                const SizedBox(height: AppSpacing.md),
+              ],
               if (error != null) ...[
                 const SizedBox(height: AppSpacing.md),
                 Text(

@@ -119,6 +119,6 @@ go test -count=1 ./...                       # unit + service-level, no DB
 make lint                                    # golangci-lint v2, 0 issues
 go test -race ./tests/                       # race safety
 make test-integration                        # DB-backed
-export PATH=~/fvm/default/bin:$PATH
-melos run analyze && melos run test          # all Dart packages
+# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
+make flutter-analyze && make flutter-test    # all Dart packages
 ```

@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:ride_hailing_shared/ride_hailing_shared.dart';
+import 'package:driver_app/core/location/location_service.dart';
 import 'package:driver_app/core/network/websocket_service.dart';
 import 'package:driver_app/core/network/ws_event.dart';
 import 'package:driver_app/core/ride/ride_state_notifier.dart';
@@ -47,6 +49,7 @@ void main() {
     WidgetTester tester, {
     bool isDismissible = false,
     bool enableDrag = false,
+    GeoPoint? position,
   }) {
     return pumpModalSheet(
       tester,
@@ -54,6 +57,10 @@ void main() {
         rideStateProvider.overrideWith((ref) => notifier),
         ridesRepositoryProvider.overrideWith((ref) => mockRepo),
         driverWebSocketServiceProvider.overrideWithValue(mockWs),
+        // The deadhead-leg row reads the driver's live fix. Left unset it is the
+        // `—` placeholder, which is what the estimate failure case pins.
+        if (position != null)
+          lastPositionProvider.overrideWith((ref) => position),
       ],
       builder: (context) => const OfferSheet(),
       isDismissible: isDismissible,
@@ -139,8 +146,25 @@ void main() {
     await pumpSheet(tester);
     await tester.pump();
 
-    // Both estimate rows fall back to the placeholder; no fabricated values.
-    expect(find.text('—'), findsNWidgets(2));
+    // All three derived rows fall back to the placeholder: the two estimate
+    // rows (no route) and the deadhead leg (no GPS fix in this harness). No
+    // fabricated values.
+    expect(find.text('—'), findsNWidgets(3));
+
+    await drainModalTimers(tester);
+  });
+
+  testWidgets('shows the deadhead leg from the live fix to the pickup',
+      (tester) async {
+    await seedOffer(tester, 'r1');
+    stubRide();
+    // ~1.11 km due north of the pickup (9.93, -84.08), i.e. the driver has not
+    // arrived yet: the leg is what the offer has to disclose.
+    await pumpSheet(tester, position: const GeoPoint(9.94, -84.08));
+    await tester.pump();
+
+    expect(find.text('To pickup'), findsOneWidget);
+    expect(find.text('1.1 km · about 3 min'), findsOneWidget);
 
     await drainModalTimers(tester);
   });
@@ -193,14 +217,14 @@ void main() {
     await tester.pump();
 
     expect(find.text('Accept'), findsOneWidget);
-    expect(find.text('Pass'), findsOneWidget);
+    expect(find.text('Decline'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 31));
 
     expect(find.text('Offer expired'), findsOneWidget);
     expect(find.byKey(const Key('offer-dismiss-button')), findsOneWidget);
     expect(find.text('Accept'), findsNothing);
-    expect(find.text('Pass'), findsNothing);
+    expect(find.text('Decline'), findsNothing);
 
     await tester.tap(find.byKey(const Key('offer-dismiss-button')));
     await tester.pump();
@@ -300,6 +324,51 @@ void main() {
     await drainModalTimers(tester);
   });
 
+  testWidgets('the offer and its acceptance are felt, not only seen',
+      (tester) async {
+    // A driver looking at the road reads this screen out of the corner of an
+    // eye; the arrival and the accept both carry haptics. Captured off the
+    // platform channel because `HapticFeedback` is fire-and-forget.
+    final calls = <MethodCall>[];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async {
+        calls.add(call);
+        return null;
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+
+    await seedOffer(tester, 'r1');
+    stubRide();
+    when(() => mockWs.isConnected).thenReturn(true);
+    await pumpSheet(tester);
+    await tester.pump();
+
+    expect(
+      calls.where((call) => call.method == 'HapticFeedback.vibrate'),
+      isNotEmpty,
+      reason: 'the arrival must be felt',
+    );
+
+    final before = calls.length;
+    await tester.tap(find.text('Accept'));
+    await tester.pump();
+
+    expect(
+      calls
+          .skip(before)
+          .where((call) => call.method == 'HapticFeedback.vibrate'),
+      isNotEmpty,
+      reason: 'the acceptance must be felt too',
+    );
+
+    await drainModalTimers(tester);
+  });
+
   testWidgets('accept with a dead websocket falls back to HTTP',
       (tester) async {
     await seedOffer(tester, 'r1');
@@ -339,19 +408,79 @@ void main() {
     await drainModalTimers(tester);
   });
 
-  testWidgets('Pass sends WS decline and closes the sheet', (tester) async {
+  testWidgets('Decline sends WS decline and closes the sheet', (tester) async {
     await seedOffer(tester, 'r1');
     stubRide();
+    when(() => mockWs.isConnected).thenReturn(true);
     await pumpSheet(tester);
     await tester.pump();
 
-    await tester.tap(find.text('Pass'));
+    await tester.tap(find.text('Decline'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
     verify(() => mockWs.declineOffer('r1')).called(1);
+    verifyNever(() => mockRepo.declineRideHttp(any()));
     expect(notifier.state.offeredRideId, isNull);
     expect(find.byType(OfferSheet), findsNothing);
+
+    await drainModalTimers(tester);
+  });
+
+  testWidgets('Decline with a dead websocket falls back to HTTP',
+      (tester) async {
+    await seedOffer(tester, 'r1');
+    stubRide();
+    when(() => mockWs.isConnected).thenReturn(false);
+    when(() => mockRepo.declineRideHttp('r1')).thenAnswer((_) async {});
+    await pumpSheet(tester);
+    await tester.pump();
+
+    await tester.tap(find.text('Decline'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // Decline used to be WS-only, so over a dead socket the tap did nothing and
+    // the parked offer blocked the next one for the rest of its 30 s window.
+    verify(() => mockRepo.declineRideHttp('r1')).called(1);
+    expect(notifier.state.offeredRideId, isNull);
+    expect(find.byType(OfferSheet), findsNothing);
+
+    await drainModalTimers(tester);
+  });
+
+  testWidgets('a failed detail fetch disables Accept and offers a retry',
+      (tester) async {
+    await seedOffer(tester, 'r1');
+    when(() => mockRepo.fetchRide('r1')).thenThrow(Exception('offline'));
+    await pumpSheet(tester);
+    await tester.pump();
+
+    expect(find.text("Couldn't load ride details"), findsOneWidget);
+    // A driver must not accept an offer whose fare and addresses never loaded.
+    final accept = tester.widget<AppButton>(
+      find.byKey(const Key('offer-accept-button')),
+    );
+    expect(accept.onPressed, isNull);
+
+    when(() => mockRepo.fetchRide('r1')).thenAnswer(
+      (_) async => Ride(
+        id: 'r1',
+        riderId: 'u1',
+        status: 'pending',
+        pickupAddress: 'Central Park',
+        dropoffAddress: 'Airport',
+      ),
+    );
+    await tester.tap(find.byKey(const Key('offer-retry-button')));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Central Park'), findsOneWidget);
+    final retried = tester.widget<AppButton>(
+      find.byKey(const Key('offer-accept-button')),
+    );
+    expect(retried.onPressed, isNotNull);
 
     await drainModalTimers(tester);
   });

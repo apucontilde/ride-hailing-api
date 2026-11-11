@@ -137,7 +137,12 @@ class RideDetailNotifier extends StateNotifier<RideDetailState> {
       ));
       return null;
     } catch (e) {
-      _write(state.copyWith(loading: false, error: e.toString()));
+      // This error is rendered inside the rating sheet, so a raw exception would
+      // read as "the rating failed" when the ride fetch is what failed.
+      _write(state.copyWith(
+        loading: false,
+        error: apiErrorMessage(e, 'Failed to load ride'),
+      ));
       return null;
     }
   }

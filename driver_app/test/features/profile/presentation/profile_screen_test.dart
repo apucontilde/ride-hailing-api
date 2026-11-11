@@ -32,7 +32,9 @@ void main() {
     photoUrl: '',
     status: 'online',
     onboardingStatus: 'verified',
-    ratingSummary: '4.8',
+    // The label reads the parsed pair, not the raw JSONB string.
+    ratingSummary: '{"average":4.8,"count":0}',
+    ratingAverage: 4.8,
   );
 
   setUp(() {
@@ -126,20 +128,20 @@ void main() {
   });
 
   group('ProfileScreen form', () {
-    testWidgets('prefills first and last name and leaves the phone empty', (
+    testWidgets('prefills first and last name and has no phone field', (
       tester,
     ) async {
       await pumpProfile(tester);
 
       expect(field(tester, 'First name').controller?.text, 'Ava');
       expect(field(tester, 'Last name').controller?.text, 'Lopez');
-      // The driver's distinguishing seed: the rider pre-fills the phone from
-      // `authProvider`, the driver has never done so, and starting to would make
-      // a first/last-only save write a phone this app never wrote.
-      expect(field(tester, 'Phone').controller?.text, '');
+      // `PUT /driver/me` binds only first_name/last_name/photo_url, so the field
+      // is not rendered at all: an editable phone here would take input and
+      // silently drop it on save.
+      expect(find.widgetWithText(TextFormField, 'Phone'), findsNothing);
     });
 
-    testWidgets('saves a sparse body and keeps the phone field empty', (
+    testWidgets('saves a sparse body of exactly the fields it was given', (
       tester,
     ) async {
       when(
@@ -180,12 +182,12 @@ void main() {
       expect(captured.single, isNot(contains('phone')));
 
       expect(find.text('Profile saved'), findsOneWidget);
-      expect(field(tester, 'Phone').controller?.text, '');
       expect(field(tester, 'Last name').controller?.text, 'Updated');
     });
 
-    testWidgets('an empty phone never blocks the save', (tester) async {
-      // A mandatory phone would make this the driver's only save path unreachable.
+    testWidgets('a first/last-only save is the whole path and always submits', (
+      tester,
+    ) async {
       when(
         () => mockDio.put(ApiEndpoints.driverMe, data: any(named: 'data')),
       ).thenAnswer(
@@ -206,24 +208,9 @@ void main() {
       await tester.tap(find.byKey(const Key('profile-save-button')));
       await tester.pumpAndSettle();
 
+      // Nothing but the two name fields can block the save.
       expect(find.text('Phone number is required'), findsNothing);
       expect(find.text('Profile saved'), findsOneWidget);
-    });
-
-    testWidgets('validates a malformed phone and never calls the API', (
-      tester,
-    ) async {
-      await pumpProfile(tester);
-
-      await tester.enterText(
-        find.widgetWithText(TextFormField, 'Phone'),
-        'not-a-phone',
-      );
-      await tester.tap(find.byKey(const Key('profile-save-button')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Enter a valid phone number'), findsOneWidget);
-      verifyNever(() => mockDio.put(any(), data: any(named: 'data')));
     });
 
     testWidgets('shows the mapped error under the profile-error key', (

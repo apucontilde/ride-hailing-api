@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +10,7 @@ import '../../../core/map/driver_map_tile.dart';
 import '../../../core/ride/ride_state_notifier.dart';
 import '../../rides/data/rated_rides_provider.dart';
 import '../../rides/presentation/rate_sheet.dart';
+import '../navigation_launcher.dart';
 import '../providers/trip_notifier.dart';
 
 /// Trip journey screen (US-D7/D8/D9, US-11): one stage-driven primary button
@@ -99,6 +101,37 @@ class _TripScreenState extends ConsumerState<TripScreen> {
     if (mounted) context.go('/home');
   }
 
+  /// Hands the current leg to an external maps app for turn-by-turn guidance.
+  ///
+  /// Honest about failure: the app has no in-app guidance to fall back on, so a
+  /// launch that does not happen says so instead of silently doing nothing.
+  Future<void> _openNavigation() async {
+    final trip = ref.read(tripNotifierProvider);
+    final ride = trip.currentRide;
+    if (ride == null) return;
+    final target =
+        ref.read(tripNotifierProvider.notifier).nextWaypoint(trip.stage, ride);
+    if (target == null) return;
+    final uri = navigationUri(
+      target.lat,
+      target.lng,
+      isAndroid: navigatesViaAndroidIntent,
+    );
+    try {
+      final launched = await ref.read(navigationLauncherProvider)(uri);
+      if (launched || !mounted) return;
+      _showMessage('No maps app available on this device.');
+    } catch (_) {
+      if (mounted) _showMessage('Could not open a maps app on this device.');
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
+  }
+
   Future<void> _confirmCancel() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -122,6 +155,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       ),
     );
     if (confirmed != true) return;
+    HapticFeedback.mediumImpact();
     await ref.read(tripNotifierProvider.notifier).cancelTrip();
   }
 
@@ -145,6 +179,7 @@ class _TripScreenState extends ConsumerState<TripScreen> {
       ),
     );
     if (confirmed != true) return;
+    HapticFeedback.heavyImpact();
     await ref.read(tripNotifierProvider.notifier).advance();
   }
 
@@ -217,13 +252,39 @@ class _TripScreenState extends ConsumerState<TripScreen> {
           // A terminal trip must not offer a way to bypass `_finishTrip`, so the
           // back arrow is suppressed exactly while `PopScope` blocks the pop.
           leading: trip.isTerminal ? null : const AppBackButton(),
+          // Safety is one tap away for the whole journey: mid-trip is exactly
+          // when a driver needs it, and `/safety` used to be reachable only from
+          // Settings — four taps and a section change away.
+          actions: [
+            IconButton(
+              key: const Key('trip-safety-button'),
+              tooltip: 'Safety',
+              icon: const Icon(Icons.health_and_safety_outlined),
+              onPressed: () => context.push('/safety'),
+            ),
+          ],
         ),
         body: Column(
           children: [
             Expanded(
               flex: 3,
               child: ride == null
-                  ? const Center(child: Text('No active trip'))
+                  // A trip screen without a ride is a dead end; the only way out
+                  // used to be the back arrow, and the fare/rating surface below
+                  // has nothing to show either.
+                  ? AppEmptyState(
+                      icon: Icons.local_taxi,
+                      message: 'No active trip',
+                      description:
+                          'Ride offers appear on the home screen while you are '
+                          'online.',
+                      topSpacing: AppSpacing.xl,
+                      action: AppButton(
+                        key: const Key('trip-no-ride-home'),
+                        label: 'Back to home',
+                        onPressed: _finishTrip,
+                      ),
+                    )
                   : _MapView(
                       controller: _mapController,
                       next: next,
@@ -245,11 +306,19 @@ class _TripScreenState extends ConsumerState<TripScreen> {
                   cancelledBy: trip.cancelledBy,
                   routeError: trip.routeError,
                   canCancel: trip.canCancel,
-                  onAdvance: () =>
-                      ref.read(tripNotifierProvider.notifier).advance(),
+                  onAdvance: () {
+                    HapticFeedback.mediumImpact();
+                    ref.read(tripNotifierProvider.notifier).advance();
+                  },
                   onCancel: _confirmCancel,
                   onComplete: _confirmComplete,
                   onFinish: _finishTrip,
+                  // Guidance is what a driver needs while moving; after arrival
+                  // at the pickup there is nothing left to navigate to.
+                  onNavigate: (stage == TripStage.enrouteToPickup ||
+                          stage == TripStage.driving)
+                      ? _openNavigation
+                      : null,
                   onRate: canRate
                       ? () => showRateSheet(context, ref, rideId: ride.id)
                       : null,
@@ -356,41 +425,65 @@ class _MapView extends ConsumerWidget {
     ];
     final initialCenter = driverPoint ?? const LatLng(9.9281, -84.0907);
     if (focus.length >= 2) {
-      // The destination is part of the key so a destination-only `ride.updated`
-      // re-fits the camera even if the route request failed and `fetchedAt`
-      // never changed.
-      onFit(
-        focus,
-        '${next?.lat},${next?.lng}:${route?.fetchedAt.millisecondsSinceEpoch}',
-      );
+      // Fitted once per leg — keyed to the waypoint, not to the route's
+      // `fetchedAt`. The route refetches as the driver moves (the notifier's
+      // 200 m cache), so folding `fetchedAt` into the key yanked the camera
+      // back every couple of hundred metres: the map could never be read ahead,
+      // and panning was pointless. A destination change still moves `next`, so
+      // a rerouted `ride.updated` still re-fits.
+      onFit(focus, '${next?.lat},${next?.lng}');
     }
 
     final tileConfig = ref.watch(driverMapTileConfigProvider);
     final tile = ref.watch(mapTileLayerProvider(tileConfig));
-    return FlutterMap(
-      mapController: controller,
-      options: MapOptions(
-        initialCenter: initialCenter,
-        initialZoom: 13,
-      ),
+    return Stack(
+      // Tight constraints, so the map fills the slot it always did instead of
+      // shrink-wrapping under a loose Stack.
+      fit: StackFit.expand,
       children: [
-        ?tile,
-        PolylineLayer(polylines: polylines),
-        MarkerLayer(
-          markers: [
-            if (nextPoint != null)
-              Marker(
-                point: nextPoint,
-                child: Icon(_nextIcon, color: _nextColor),
-              ),
-            if (driverPoint != null)
-              Marker(
-                point: driverPoint,
-                child: const Icon(Icons.navigation, color: AppColors.info),
-              ),
+        FlutterMap(
+          mapController: controller,
+          options: MapOptions(
+            initialCenter: initialCenter,
+            initialZoom: 13,
+          ),
+          children: [
+            ?tile,
+            PolylineLayer(polylines: polylines),
+            MarkerLayer(
+              markers: [
+                if (nextPoint != null)
+                  Marker(
+                    point: nextPoint,
+                    child: Icon(_nextIcon, color: _nextColor),
+                  ),
+                if (driverPoint != null)
+                  Marker(
+                    point: driverPoint,
+                    child: const Icon(Icons.navigation, color: AppColors.info),
+                  ),
+              ],
+            ),
+            MapTileAttribution(config: tileConfig),
           ],
         ),
-        MapTileAttribution(config: tileConfig),
+        // The map no longer re-centres itself on every position update, so the
+        // way back to the driver has to be a control. Same pattern as the rider
+        // home's my-location button.
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: FloatingActionButton.small(
+            key: const Key('trip-recenter-button'),
+            heroTag: null,
+            tooltip: 'Centre on me',
+            backgroundColor: AppColors.surface,
+            onPressed: driverPoint == null
+                ? null
+                : () => controller.move(driverPoint, 16),
+            child: const Icon(Icons.my_location, color: AppColors.info),
+          ),
+        ),
       ],
     );
   }
@@ -419,6 +512,10 @@ class _StageControls extends StatelessWidget {
   /// no ride to rate (or it has already been rated this session).
   final VoidCallback? onRate;
 
+  /// Hands the current leg to an external maps app, or `null` on the stages
+  /// where there is no leg left to drive to.
+  final VoidCallback? onNavigate;
+
   const _StageControls({
     required this.stage,
     required this.ride,
@@ -433,6 +530,7 @@ class _StageControls extends StatelessWidget {
     required this.onComplete,
     required this.onFinish,
     required this.onRate,
+    required this.onNavigate,
   });
 
   @override
@@ -611,7 +709,7 @@ class _StageControls extends StatelessWidget {
             ),
           TripStage.driving => AppButton(
               key: const Key('trip-primary-button'),
-              label: 'Complete Trip',
+              label: 'Complete trip',
               onPressed: onComplete,
             ),
           // `pending` has no driver-side transition, and there is nothing to
@@ -627,6 +725,18 @@ class _StageControls extends StatelessWidget {
           TripStage.post || TripStage.cancelled =>
             const SizedBox.shrink(),
         },
+        // Turn-by-turn is the one thing this screen cannot do, so the leg is
+        // handed to the platform's maps app rather than left to the polyline.
+        if (onNavigate != null) ...[
+          const SizedBox(height: 8),
+          AppButton(
+            key: const Key('trip-navigate-button'),
+            label: 'Navigate',
+            variant: AppButtonVariant.secondary,
+            icon: Icons.navigation_outlined,
+            onPressed: onNavigate,
+          ),
+        ],
         const SizedBox(height: 8),
         if (canCancel)
           AppButton(
@@ -635,11 +745,15 @@ class _StageControls extends StatelessWidget {
             variant: AppButtonVariant.secondary,
             onPressed: onCancel,
           )
-        else if (ride != null)
+        // Only `driving` reaches this branch with a ride: the backend's
+        // transition map allows nothing out of `in_progress` but `completed`
+        // (`internal/service/ride.go` `validTransitions`), so neither party can
+        // cancel a started trip. The old copy claimed the rider still could.
+        else if (ride != null && stage == TripStage.driving)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
             child: Text(
-              'Rider can cancel from here',
+              'Cancelling is not possible after the trip has started.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.bodySmall,
             ),

@@ -115,6 +115,11 @@ class RideEstimate {
         return 'Sedan';
       case 'suv':
         return 'SUV';
+      // The API's fare classes are `sedan|suv|luxury`
+      // (`internal/database/migrations/019_region_fares.up.sql`); `premium` is
+      // kept for older fixtures only.
+      case 'luxury':
+        return 'Luxury';
       case 'premium':
         return 'Premium';
       default:
@@ -128,6 +133,8 @@ class RideEstimate {
         return 4;
       case 'suv':
         return 6;
+      case 'luxury':
+        return 4;
       case 'premium':
         return 4;
       default:

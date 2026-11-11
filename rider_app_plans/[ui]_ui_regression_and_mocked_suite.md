@@ -16,29 +16,75 @@ no API, and (b) an **automatic agentic check** layered onto the existing live
 regression. Together they cover the UI without paying for a live API on every
 visual check.
 
-Status of that: **(a) is written but untracked** — `e2e/scripts/ui-check.mjs` and
-`e2e/ui-stories/` exist in the working tree and are not committed. **(b) is not
-written at all.** See "Verified tooling state" and "Honest gaps" below.
+Status of that (2026-11-09): **(a) is written and COMMITTED** — `e2e/scripts/ui-check.mjs`,
+`e2e/ui-stories/` (33 stories) and the specs are tracked, so Implementation step 1 is
+**done**. **(b) landed as `e2e/scripts/ui-regression.mjs` + `e2e/specs/ui-regression.spec.ts`**
+(the live sweep with `--fail-on-change` baselines under `.tmp/ui/baselines/`). See "What
+exists today" and "Honest gaps" below; the rider half now needs a refresh driven by the
+2026-11-09 Home island wave (see that section).
 
 This single plan owns both earlier requests — "mocked suite" and "agentic check"
 — so there is one owner, one verification command, and no duplicate coverage.
 
-## What exists today (2026-11-08)
+## What exists today (2026-11-09)
 
 | Piece | State | Note |
 | --- | --- | --- |
-| `e2e/specs/ride-offer.spec.ts` | live, tracked | Integration story only; not a UI regression suite |
-| `e2e/scripts/ui-check.mjs` | **untracked** | 569-line story runner: real Flutter web (Edge) → text digest + one screenshot. See "Verified tooling state" below. |
-| `e2e/ui-stories/*.json` | **untracked** | **25 stories** (17 rider, 8 driver) on disk; rider set listed below |
-| `e2e/ui-stories/fixtures/` | **untracked** | `_default.json` + 4 per-story rider fixtures |
+| `e2e/specs/ride-offer.spec.ts` | live, tracked | Integration story + the agentic `test.afterAll` hook |
+| `e2e/specs/ui-regression.spec.ts` + `e2e/ui-regression.ts` | tracked | The live sweep as a Playwright test (one per app) |
+| `e2e/scripts/ui-check.mjs` | **tracked** | The story runner: real Flutter web (Edge) → text digest + one screenshot |
+| `e2e/scripts/ui-regression.mjs` | **tracked** | The sweep: each LIVE story → one line; `--fail-on-change` / `--update-baseline` against `.tmp/ui/baselines/<story>.json` |
+| `e2e/ui-stories/*.json` | **tracked** | **33 stories** (17 rider, 16 driver) |
+| `e2e/ui-stories/fixtures/` | **tracked** | `_default.json` + 6 per-story fixtures |
 | `rider_app/test/` | green | Per-screen widget tests (auth, home, active ride, profile, history) — no API |
 
-`git status --porcelain e2e/` returns exactly `?? e2e/scripts/ui-check.mjs` and
-`?? e2e/ui-stories/` — the whole harness is untracked, so **committing it is a
-step** (Implementation step 1), not a given.
+`git status --porcelain e2e/` is clean: the harness is committed, so the earlier
+"commit the harness" step is closed. Baselines are local-only digests under
+`.tmp/ui/baselines/` (not tracked; a fresh clone starts with `changed` on every screen
+until `--update-baseline` is run once).
 
 The missing layer is the **authenticated** screens in a real browser without the
 API. `ui-check` registers against a live API by default; `--mock` removes that.
+
+## 2026-11-09 — rider Home island + live price drawer (the refresh this plan owns)
+
+The rider fare wave (`[fare]_live_estimates_and_itinerary_islands.md`, landed 2026-11-09;
+STATUS.md → Landed `[fare]`/`[home]`) restructured Home:
+
+- pickup / ordered stops / destination moved out of the booking sheet into a **top-of-map island**
+  (`home-island`; destination ✕ = `destination-clear-button`); `StopList` + `Add stop` unchanged;
+- the drawer is now the **live price list** (`estimate-card-<vehicleType>`,
+  `Confirm <displayName>` = `confirm-ride-button`), auto-fetching on every itinerary change, with an
+  **empty stub** (handle + nearby-drivers chip) before a destination exists;
+- the `Request Trip` button and the modal `RideEstimateSheet` are **deleted**.
+
+Consequences for this harness (rider-side only; the driver stories are untouched) — **all executed
+2026-11-09**:
+
+1. **`rider-home` live baseline refreshed.** `node e2e/scripts/ui-regression.mjs --app rider
+   --stories rider-home --base-url http://127.0.0.1:8092 --api-base http://127.0.0.1:8080
+   --update-baseline` → `ok: true`, 0 errors, 0 issues, baseline written; the digest is now the island
+   layout (`Pickup location\nCurrent location`, `Where to?`, handle `Collapsed`) with no
+   `Request Trip`. A repeat **full** rider sweep (`--fail-on-change`) is `ok: true` with
+   `changed: false` on all three live stories (home/history/profile).
+2. **The nine mocked rider stories were re-run with `--fail-on-issues`: all green**, 0 errors and 0
+   issues each (home, history, profile, settings, safety, payment, location-search, driver-matching,
+   active-ride). The island broke neither the sidebar-navigated screens nor the search entry point.
+3. **The new booking surface is covered** by `rider-home-mock`, which now drives
+   `Where to?` → search → `Mock Plaza` → the live price list. New per-story fixture
+   `e2e/ui-stories/fixtures/rider-home-mock.json` (`GET /api/v1/places/autocomplete`,
+   `POST /api/v1/estimates/price` with all three classes, `GET /api/v1/navigation/route`), every key
+   per `RIDER_API_GUIDE.md`. The digest proves: island rows + `Add stop` + `Clear destination`, the
+   road-routed `1.8 km  •  ~2 min` row, `Choose a ride`, `Sedan` selected with its receipt breakdown,
+   `SUV`/`Luxury` with their totals, and `Confirm Sedan`.
+4. **The live integration spec drove the deleted buttons.** `e2e/specs/ride-offer.spec.ts`
+   (`requestRide`) tapped `Request Trip` → `Choose a ride` → `Confirm Ride`; none of those exist now.
+   Fixed to pick the destination → wait for `Confirm Sedan` → tap it. **Not run here:** that spec
+   drives both apps and needs `npm run build:apps` + the e2eserver, and the driver app is concurrently
+   under another workstream's edits — the live `npm test` run is the pending gate.
+
+Everything else (auth, history, profile, payment, settings, safety, driver-matching, active-ride) is
+layout-independent of this change and was proven by the re-run above.
 
 ## Verified tooling state (2026-11-08, read from disk)
 
@@ -107,7 +153,7 @@ resolve entirely from `_default.json` (`/rider/me`, `/rides/current`,
 
 | Layer | Needs API | Proves | Typical cost |
 | --- | --- | --- | --- |
-| Widget tests (`melos run test`) | no | widget tree, layout, interaction | ~1k tokens/run |
+| Widget tests (`make flutter-test`) | no | widget tree, layout, interaction | ~1k tokens/run |
 | Mocked UI suite (`ui-check --mock`) | **no** | real browser render, theme, overflow, hit targets | ~1.5k tokens/story (1 image) |
 | Live UI regression (`ui-check` vs API) | yes | real browser + real API wiring | ~2k tokens/story |
 | Live e2e (`cd e2e && npm test`) | yes | integration behaviour end-to-end | ~2k tokens/story |
@@ -235,7 +281,7 @@ UI after each live run without opening a browser twice:
    no image tokens when nothing moved; only a moved screen reads an image (the new
    shot is saved as `<baseline>.new.png`, never overwriting the baseline).
 5. **Skip the browser for auth screens.** `rider_app/test/` already covers
-   login/register/forgot-password widget trees; use `melos run test` (~1k tokens,
+   login/register/forgot-password widget trees; use `make flutter-test` (~1k tokens,
    no API) instead of a browser story.
 6. **One story per invocation while iterating.** A failed run still costs one
    digest; batching nine stories makes a single failure cost nine.
@@ -289,7 +335,11 @@ What is **not** claimed, because it was not observed:
 - **~~`--fail-on-change` baselines were never created~~ — resolved 2026-03-02.**
   `.tmp/ui/baselines/` now holds 6 digests (created with `--update-baseline`),
   including `rider-home`, `rider-history`, `rider-profile`.
-- **The harness is untracked**, so none of it is a landed artifact until committed.
+- **~~The harness is untracked~~ — resolved 2026-11-09.** The whole harness
+  (`ui-check.mjs`, `ui-regression.mjs`, `ui-regression.ts`, both specs, the 33 stories and the
+  fixtures) is committed; `git status --porcelain e2e/` is clean.
+- **The new Home booking surface has no browser coverage yet** — the island, the live price cards and
+  `Confirm <tier>` are only covered by widget tests. See the 2026-11-09 section above.
 - **Mocked stories are a visual contract only.** Fixtures encode what we *think*
   the API returns; the live sweep and the e2e suite remain the integration proof.
 
@@ -310,10 +360,13 @@ created** so `--fail-on-change` is a live gate.
 
 Still open:
 
-1. **Commit the harness** — `e2e/scripts/ui-check.mjs`, `ui-regression.mjs`,
-   `ui-regression.ts`, `ui-stories/` and the two specs are untracked in git;
-   nothing here is landed until they are committed.
-2. **Rider register/forgot-password stories in the mock set** — they cannot be
+1. ~~**Commit the harness**~~ — **done (2026-11-09).** `ui-check.mjs`, `ui-regression.mjs`,
+   `ui-regression.ts`, both specs, `ui-stories/` and the fixtures are tracked; the e2e tree is clean.
+2. **Refresh the rider Home stories + baseline for the island layout** (2026-11-09 section above):
+   re-run the nine mocked rider stories with `--fail-on-issues`; extend `rider-home-mock` with the
+   destination → live prices → `Confirm <tier>` flow (fixtures shaped per `RIDER_API_GUIDE.md`); then
+   refresh `.tmp/ui/baselines/rider-home.json` via the sweep's `--update-baseline`.
+3. **Rider register/forgot-password stories in the mock set** — they cannot be
    mocked (`--mock` seeds auth); keep them in the live set.
 
 ## Acceptance
@@ -324,20 +377,29 @@ Still open:
 - [ ] `--baseline` prints `unchanged` on a repeat run.
 - [ ] The live e2e suite runs the agentic check and attaches the digest.
 - [ ] Token cost per story: digest ≤ 1k, screenshot ≤ 1.5k.
-- [ ] `melos run analyze` and `melos run test` stay green.
+- [ ] `make flutter-analyze` and `make flutter-test` stay green.
 - [ ] No invented fixture keys — each fixture matches `RIDER_API_GUIDE.md`.
-- [ ] The harness is committed (currently untracked).
+- [x] The harness is committed (2026-11-09 — `git status --porcelain e2e/` is clean).
+- [x] The nine rider mocked stories pass with the island layout (all green, 0 errors / 0 issues), and
+      `rider-home-mock` exercises the new booking surface (destination → live prices → `Confirm Sedan`);
+      `.tmp/ui/baselines/rider-home.json` refreshed and the repeat live sweep reports `changed: false`.
+- [ ] The live `ride-offer.spec.ts` run (`cd e2e && npm run build:apps && npm test`) — the spec now
+      drives the new confirm flow, but the run needs both apps built and the driver app is concurrently
+      under another workstream's edits.
 
 ## Files
 
-- `e2e/scripts/ui-check.mjs` — `--mock` (seed + routes + WS/tile stubs). Untracked.
-- `e2e/ui-stories/fixtures/*.json` — mock fixtures. Untracked.
-- `e2e/ui-stories/rider-*-mock.json` — mocked stories. Untracked.
+- `e2e/scripts/ui-check.mjs` — the runner: `--mock` (seed + routes + WS/tile stubs), `--build`, `--baseline`.
+- `e2e/scripts/ui-regression.mjs` — the live sweep (`--fail-on-change`, `--update-baseline`).
+- `e2e/ui-stories/fixtures/*.json` — mock fixtures (7; every shape per `RIDER_API_GUIDE.md`).
+- `e2e/ui-stories/rider-*-mock.json` — the nine mocked rider stories.
+- `e2e/specs/ui-regression.spec.ts` + `e2e/ui-regression.ts` — the agentic check in the live suite.
+- `e2e/package.json` — `ui:check` / `ui:regression` scripts.
 - `rider_app/lib/features/home/presentation/location_search_screen.dart` — empty-state fix.
-- `rider_app/lib/features/home/presentation/home_screen.dart` — sidebar `tooltip`.
+- `rider_app/lib/features/home/presentation/home_screen.dart` — sidebar `tooltip`; the 2026-11-09
+  island/drawer surface (`home-island`, `destination-clear-button`, `estimate-card-<type>`,
+  `confirm-ride-button`).
 - `rider_app/lib/features/navigation/rider_shell.dart` — sidebar `tooltip`.
-- `e2e/specs/ride-offer.spec.ts` — agentic check hook (planned).
-- `e2e/package.json` — `ui:check` script (planned).
 - `rider_app_plans/STATUS.md` — Landed / Known bugs / Open plans.
 
 ## Verification

@@ -19,6 +19,12 @@ class SecurityScreen extends ConsumerWidget {
           ),
           FilledButton(
             key: const Key('sos-confirm'),
+            // A destructive confirmation, tinted like the SOS button behind it
+            // (`AppButtonVariant.danger`) instead of the scheme's primary.
+            style: FilledButton.styleFrom(
+              backgroundColor: AppColors.danger,
+              foregroundColor: AppColors.onPrimary,
+            ),
             onPressed: () => Navigator.of(dialogContext).pop(true),
             child: const Text('Send alert'),
           ),
@@ -34,7 +40,15 @@ class SecurityScreen extends ConsumerWidget {
     final state = ref.watch(securityProvider);
     // Body-only: `RiderShell` owns the `Scaffold` + `AppBar` + drawer.
     return ListView(
-      padding: const EdgeInsets.all(AppSpacing.lg),
+      // `AppSpacing.xl` matches the profile/settings lists, so the rider's
+      // section screens share one rhythm; explicit padding also means the
+      // bottom inset has to be added back by hand.
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.xl,
+        AppSpacing.xl,
+        AppSpacing.xl + MediaQuery.viewPaddingOf(context).bottom,
+      ),
       children: [
         if (state.success)
           _banner(

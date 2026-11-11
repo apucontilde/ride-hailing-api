@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -18,6 +19,7 @@ import 'package:driver_app/core/network/ws_event.dart';
 import 'package:driver_app/core/ride/ride_state_notifier.dart';
 import 'package:driver_app/features/home/providers/availability_notifier.dart';
 import 'package:driver_app/features/rides/presentation/rate_sheet.dart';
+import 'package:driver_app/features/trip/navigation_launcher.dart';
 import 'package:driver_app/features/trip/providers/trip_notifier.dart';
 import 'package:driver_app/features/trip/presentation/trip_screen.dart';
 import 'package:driver_app/features/rides/data/rated_rides_provider.dart';
@@ -56,6 +58,10 @@ void main() {
   late RideStateNotifier rideState;
   late FakeLocationService fakeLocation;
   late ProviderContainer container;
+
+  /// The standard wiring, kept as a list so a case can add one override (the
+  /// navigation launcher) without duplicating or reordering the rest.
+  late List<Override> baseOverrides;
 
   Response jsonResponse(Map<String, dynamic> data) => Response(
         requestOptions: RequestOptions(path: '/stub'),
@@ -110,22 +116,21 @@ void main() {
         .thenAnswer((_) => const Stream<WsEvent>.empty());
     rideState = RideStateNotifier(mockWs, apiClient: MockApiClient());
 
-    container = ProviderContainer(
-      overrides: [
-        apiClientProvider.overrideWithValue(mockApiClient),
-        rideStateProvider.overrideWith((ref) => rideState),
-        // No tiles: the map must not touch the network under flutter_test.
-        mapTileLayerProvider.overrideWith((ref, config) => null),
-        lastPositionProvider
-            .overrideWith((ref) => const GeoPoint(pickupLat, pickupLng)),
-        locationServiceProvider.overrideWith(
-          (ref) => fakeLocation = FakeLocationService(
-            apiClient: mockApiClient,
-            availabilityNotifier: ref.read(availabilityProvider.notifier),
-          ),
+    baseOverrides = [
+      apiClientProvider.overrideWithValue(mockApiClient),
+      rideStateProvider.overrideWith((ref) => rideState),
+      // No tiles: the map must not touch the network under flutter_test.
+      mapTileLayerProvider.overrideWith((ref, config) => null),
+      lastPositionProvider
+          .overrideWith((ref) => const GeoPoint(pickupLat, pickupLng)),
+      locationServiceProvider.overrideWith(
+        (ref) => fakeLocation = FakeLocationService(
+          apiClient: mockApiClient,
+          availabilityNotifier: ref.read(availabilityProvider.notifier),
         ),
-      ],
-    );
+      ),
+    ];
+    container = ProviderContainer(overrides: baseOverrides);
     addTearDown(container.dispose);
 
     // Force the lazy override to construct the fake even in cases that never
@@ -239,6 +244,10 @@ void main() {
           path: '/home',
           builder: (_, _) => const Scaffold(body: Text('home screen')),
         ),
+        GoRoute(
+          path: '/safety',
+          builder: (_, _) => const Scaffold(body: Text('safety screen')),
+        ),
         GoRoute(path: '/trip', builder: (_, _) => const TripScreen()),
       ],
     );
@@ -321,6 +330,18 @@ void main() {
       expect(find.byKey(const Key('trip-primary-button')), findsNothing);
     });
 
+    testWidgets('offers a way back home instead of a dead end', (tester) async {
+      await pumpTrip(tester);
+
+      // Deep-linked or left behind by a cleared ride, this screen had no exit
+      // once the back arrow was gone; the empty state now carries one.
+      expect(find.byKey(const Key('trip-no-ride-home')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('trip-no-ride-home')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('home screen'), findsOneWidget);
+    });
+
     testWidgets('shows the shared back arrow while the trip is not terminal', (
       tester,
     ) async {
@@ -329,6 +350,126 @@ void main() {
       // Non-terminal: the driver can back out, so the shared glyph renders.
       expect(find.byType(AppBackButton), findsOneWidget);
       expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    });
+  });
+
+  group('safety', () {
+    testWidgets('the AppBar opens Safety from inside the trip', (tester) async {
+      broadcast(status: 'in_progress');
+      await pumpTrip(tester);
+      await tester.pump();
+
+      // Mid-trip is when a driver needs it, and it used to be reachable only
+      // from Settings.
+      await tester.tap(find.byKey(const Key('trip-safety-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('safety screen'), findsOneWidget);
+    });
+  });
+
+  group('external navigation handoff', () {
+    late List<Uri> launched;
+    late bool launchResult;
+
+    setUp(() {
+      launched = [];
+      launchResult = true;
+    });
+
+    Future<void> pumpTripWithLauncher(WidgetTester tester) async {
+      final router = GoRouter(
+        initialLocation: '/trip',
+        routes: [
+          GoRoute(
+            path: '/home',
+            builder: (_, _) => const Scaffold(body: Text('home screen')),
+          ),
+          GoRoute(path: '/trip', builder: (_, _) => const TripScreen()),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('Navigate hands the pickup to the platform maps app',
+        (tester) async {
+      // The app has no turn-by-turn of its own; the handoff is the substitute,
+      // so the URI and the platform branch are the contract.
+      final withLauncher = ProviderContainer(
+        overrides: [
+          ...baseOverrides,
+          navigationLauncherProvider.overrideWithValue((uri) async {
+            launched.add(uri);
+            return launchResult;
+          }),
+        ],
+      );
+      addTearDown(withLauncher.dispose);
+      container = withLauncher;
+
+      // Reset inside the body, not in a tear-down: the widget-test binding
+      // asserts that no foundation debug variable is still set the moment the
+      // body returns, which is before tear-downs run.
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      try {
+        broadcast(status: 'accepted');
+        await pumpTripWithLauncher(tester);
+        await tester.pump();
+
+        await tester.tap(find.byKey(const Key('trip-navigate-button')));
+        await tester.pumpAndSettle();
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
+
+      expect(launched, hasLength(1));
+      final uri = launched.single.toString();
+      expect(uri, startsWith('google.navigation:q='));
+      final pickup = '${pickupLat.toStringAsFixed(6)},'
+          '${pickupLng.toStringAsFixed(6)}';
+      expect(uri, contains(pickup));
+    });
+
+    testWidgets('a launch that does not happen says so', (tester) async {
+      launchResult = false;
+      final withLauncher = ProviderContainer(
+        overrides: [
+          ...baseOverrides,
+          navigationLauncherProvider.overrideWithValue((uri) async {
+            launched.add(uri);
+            return launchResult;
+          }),
+        ],
+      );
+      addTearDown(withLauncher.dispose);
+      container = withLauncher;
+
+      broadcast(status: 'accepted');
+      await pumpTripWithLauncher(tester);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('trip-navigate-button')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('No maps app available on this device.'), findsOneWidget);
+    });
+
+    testWidgets('the map offers a recentre control once the camera stops '
+        'following', (tester) async {
+      broadcast(status: 'accepted');
+      await pumpTrip(tester);
+      await tester.pump();
+
+      // The map no longer re-fits on every position update (that used to yank
+      // the camera every ~200 m), so the way back to the driver is a button.
+      expect(find.byKey(const Key('trip-recenter-button')), findsOneWidget);
     });
   });
 
@@ -379,7 +520,7 @@ void main() {
       await pumpTrip(tester);
 
       expect(find.text('Driving to the dropoff'), findsOneWidget);
-      expect(find.text('Complete Trip'), findsOneWidget);
+      expect(find.text('Complete trip'), findsOneWidget);
     });
 
     testWidgets(
@@ -422,10 +563,15 @@ void main() {
       ).captured;
       expect((captured.first as Map)['status'], 'in_progress');
       expect(find.text('Driving to the dropoff'), findsOneWidget);
-      expect(find.text('Complete Trip'), findsOneWidget);
-      // In progress the driver can no longer cancel.
+      expect(find.text('Complete trip'), findsOneWidget);
+      // In progress the driver can no longer cancel — and neither can the
+      // rider: the backend's transition map allows only `completed` out of
+      // `in_progress`, so the copy says so instead of pointing at the rider.
       expect(find.byKey(const Key('trip-cancel-button')), findsNothing);
-      expect(find.text('Rider can cancel from here'), findsOneWidget);
+      expect(
+        find.text('Cancelling is not possible after the trip has started.'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('driving asks for confirmation before completing',

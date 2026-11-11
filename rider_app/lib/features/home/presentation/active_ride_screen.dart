@@ -186,7 +186,13 @@ class _ActiveRideScreenState extends ConsumerState<ActiveRideScreen>
               onPressed: () => Navigator.of(dialogContext).pop(false),
               child: const Text('Keep Ride'),
             ),
-            TextButton(
+            // The destructive choice, tinted destructively: the same action is
+            // `AppButtonVariant.danger` on the sheet behind this dialog.
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.danger,
+                foregroundColor: AppColors.onPrimary,
+              ),
               onPressed: () => Navigator.of(dialogContext).pop(true),
               child: const Text('Yes, Cancel'),
             ),
@@ -850,7 +856,16 @@ class _ActiveRideScreenState extends ConsumerState<ActiveRideScreen>
       left: 0,
       right: 0,
       child: AppBottomSheet(
-        padding: const EdgeInsets.all(20),
+        // Snapped from the off-token 20 to `AppSpacing.xl`, the padding the
+        // shared rating sheet uses, and the sheet is anchored to the physical
+        // bottom edge so it carries the home-indicator inset itself: without it
+        // the Cancel Ride button sat on the gesture bar.
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.xl,
+          AppSpacing.xl,
+          AppSpacing.xl,
+          AppSpacing.xl + MediaQuery.viewPaddingOf(context).bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

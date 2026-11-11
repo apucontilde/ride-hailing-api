@@ -655,13 +655,13 @@ Keep `posts the cancel endpoint and lands on cancelled` (`:320-340`); add:
 ## 9. Verification
 
 ```bash
-export PATH=~/fvm/default/bin:$HOME/.pub-cache/bin:$PATH
-melos run analyze
-melos run test
+# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
+make flutter-analyze
+make flutter-test
 ```
 
-- Flutter runs are **serialized across agents** in this tree; do not run `flutter`/`dart` directly.
-- The full `melos run test` counts drift after post-audit commits — **re-count from the tree and
+- Flutter runs are **serialized across agents** in this tree — go through the make targets (Melos runs with `concurrency: 1`).
+- The full `make flutter-test` counts drift after post-audit commits — **re-count from the tree and
   the actual run**, never from `driver_app_plans/STATUS.md`'s historical totals.
 - Android/iOS modal dismissal, WebSocket timing and the on-device accept/cancel race are
   **UNVERIFIABLE** in this WSL tree; close those on a device.

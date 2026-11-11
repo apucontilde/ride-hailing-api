@@ -46,38 +46,54 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
   @override
   Widget build(BuildContext context) {
     final lat = widget.lat, lng = widget.lng;
-    final placesAsync = (lat == null || lng == null)
+    final hasBias = lat != null && lng != null;
+    final args = PlaceSearchArgs(query: _query, lat: lat ?? 0, lng: lng ?? 0);
+    final placesAsync = !hasBias
         ? const AsyncValue<List<Place>>.data(<Place>[])
-        : ref.watch(placeSearchProvider(
-            PlaceSearchArgs(query: _query, lat: lat, lng: lng)));
+        : ref.watch(placeSearchProvider(args));
 
     return Scaffold(
       appBar: AppBar(
         leading: const AppBackButton(),
+        // Inherits the AppBar's own title style (18/w600 from the theme), which
+        // is the right scale for a search field; the field used to render at
+        // Material's 22/w400 app-bar default.
         title: TextField(
           controller: _searchController,
           autofocus: true,
+          textInputAction: TextInputAction.search,
           decoration: InputDecoration(
             hintText: widget.hint,
+            isDense: true,
+            // A bordered box inside an AppBar would fight the bar itself; the
+            // hint/cursor colours still come from the theme.
             border: InputBorder.none,
           ),
           onChanged: _onQueryChanged,
         ),
       ),
-      body: (lat == null || lng == null)
-          ? const Center(child: Text('Enable location to search nearby'))
+      body: !hasBias
+          ? const AppEmptyState(
+              icon: Icons.location_off_outlined,
+              message: 'Enable location to search nearby',
+              description: 'Turn on location access to find places around you.',
+              topSpacing: AppSpacing.xl,
+            )
           : placesAsync.when(
               // An empty query resolves to `[]` immediately, so the settled
               // `data` branch — not just the transient loading frame — owns the
               // "Start typing to search" hint. Without this the screen renders a
               // blank list as soon as the provider answers.
               data: (places) => places.isEmpty
-                  ? Center(
-                      child: Text(
-                        _query.isEmpty
-                            ? 'Start typing to search'
-                            : 'No places found',
-                      ),
+                  ? AppEmptyState(
+                      icon: _query.isEmpty ? Icons.search : Icons.search_off,
+                      message: _query.isEmpty
+                          ? 'Start typing to search'
+                          : 'No places found',
+                      description: _query.isEmpty
+                          ? 'Search by name or address.'
+                          : 'Try a different name or address.',
+                      topSpacing: AppSpacing.xl,
                     )
                   : ListView.separated(
                       itemCount: places.length,
@@ -89,8 +105,22 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
                     ),
               loading: () => _query.isNotEmpty
                   ? const Center(child: CircularProgressIndicator())
-                  : const Center(child: Text('Start typing to search')),
-              error: (e, _) => Center(child: Text('Error: $e')),
+                  : const AppEmptyState(
+                      icon: Icons.search,
+                      message: 'Start typing to search',
+                      description: 'Search by name or address.',
+                      topSpacing: AppSpacing.xl,
+                    ),
+              // A raw `Text('Error: $e')` used to print the transport exception
+              // (URL and all) to the rider, with no way to try again.
+              error: (e, _) => AppErrorState(
+                message: apiErrorMessage(
+                  e,
+                  'Could not search places. Please try again.',
+                ),
+                topSpacing: AppSpacing.xl,
+                onRetry: () => ref.invalidate(placeSearchProvider(args)),
+              ),
             ),
     );
   }
@@ -98,7 +128,9 @@ class _LocationSearchScreenState extends ConsumerState<LocationSearchScreen> {
   Widget _buildPlaceTile(Place place) {
     return ListTile(
       leading: const Icon(Icons.location_on_outlined, color: AppColors.muted),
-      title: Text(place.name),
+      // A long place name must not overflow the row at a large text scale; the
+      // subtitle already clipped while the title did not.
+      title: Text(place.name, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(place.address, maxLines: 1, overflow: TextOverflow.ellipsis),
       onTap: () => context.pop(place),
     );

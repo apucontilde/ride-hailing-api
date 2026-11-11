@@ -154,7 +154,7 @@ non-zero exit, so a failed sweep is evidence rather than just an exit code.
 
 | Layer | Needs API | Proves | Typical cost |
 | --- | --- | --- | --- |
-| Widget tests (`melos run test`) | no | widget tree, layout, interaction | ~1k tokens/run |
+| Widget tests (`make flutter-test`) | no | widget tree, layout, interaction | ~1k tokens/run |
 | Mocked UI suite (`ui-check --mock`) | **no** | real browser render, theme, overflow, hit targets | ~1.5k tokens/story (1 image) |
 | Live UI regression (`ui-regression.mjs` / `ui-regression.spec.ts`) | yes | real browser + real API wiring, all screens in one bounded read | ~9 lines for 3 stories |
 | Live e2e (`cd e2e && npm test`) | yes | integration behaviour end-to-end | ~2k tokens/story |
@@ -342,7 +342,7 @@ done is the driver hook on the **ride-offer flow**:
    image tokens when nothing moved; the sweep's `--fail-on-change` /
    `--update-baseline` use `.tmp/ui/baselines/<story>.json` digests.
 5. **Skip the browser for auth screens.** `driver_app/test/` already covers
-   login/register/forgot-password widget trees; use `melos run test` (~1k
+   login/register/forgot-password widget trees; use `make flutter-test` (~1k
    tokens, no API) instead of a browser story. This also matches the `--mock`
    limitation that auth stories are live-only.
 6. **One story per invocation while iterating.** A failed run still costs one
@@ -461,7 +461,7 @@ Still open:
       is still rider-only.
 - [x] Token reuse: one registration per app per run, seeded into every story.
 - [ ] Token cost per story: digest ≤ 1k, screenshot ≤ 1.5k.
-- [ ] `melos run analyze` and `melos run test` stay green.
+- [ ] `make flutter-analyze` and `make flutter-test` stay green.
 - [ ] No invented fixture keys — each fixture matches the real API shape.
 - [ ] The harness is committed (currently untracked).
 

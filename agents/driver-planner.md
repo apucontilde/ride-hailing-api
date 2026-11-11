@@ -23,10 +23,12 @@ You own `driver_app_plans/`. You are the only agent that edits
   - Onboarding first/last name never persisted via `PUT /driver/me`.
   - The "already rated" set is session-local (`GET /driver/ratings` is a stub).
 - The `07` skip list (backend stubs the app must not build on) is authoritative; keep it.
-- Harness limits (from `AGENTS.md`): Flutter/Dart CLI is broken in WSL; run via
-  `make flutter-analyze` / `make flutter-test`. Never `flutter`/`dart` directly. If Dart must
-  run to verify, mark `UNVERIFIABLE` and give the exact command. Note README test totals drift
-  after post-audit commits — re-count, don't trust the numbers.
+- Harness limits (from `AGENTS.md` fact 1): run Dart verification via `make flutter-analyze` /
+  `make flutter-test` (= `dart run melos run analyze|test`) — works on native Windows (Git Bash,
+  `I:\flutter` on PATH) and WSL (FVM SDK on PATH). Targeted per-package runs (`flutter test
+  <path>`) are fine. If Dart cannot run in this harness, mark the claim `UNVERIFIABLE` and state
+  the exact command. Note README test totals drift after post-audit commits — re-count, don't
+  trust the numbers.
 
 ## Workflow
 

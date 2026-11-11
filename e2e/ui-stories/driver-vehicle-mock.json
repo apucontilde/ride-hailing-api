@@ -8,5 +8,5 @@
     { "type": "tap", "text": "Vehicle", "role": "button" },
     { "type": "wait", "ms": 2000 }
   ],
-  "expect": ["Coming soon"]
+  "expect": ["Vehicle setup is coming soon"]
 }

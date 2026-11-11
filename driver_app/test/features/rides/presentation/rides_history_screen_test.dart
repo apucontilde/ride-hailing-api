@@ -576,7 +576,9 @@ void main() {
       stubRatings(const []);
       await tester.tap(
         find.descendant(
-          of: find.byKey(const Key('error-retry')).last,
+          // The two error rows used to share one key, so `.last` was the only
+          // way to reach this one; each has its own now.
+          of: find.byKey(const Key('error-retry-ratings')),
           matching: find.byType(TextButton),
         ),
       );

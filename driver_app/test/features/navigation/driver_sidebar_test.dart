@@ -67,7 +67,10 @@ void main() {
     photoUrl: '',
     status: 'online',
     onboardingStatus: 'verified',
-    ratingSummary: '4.9',
+    // The parsed pair is what the label reads; a fixture that only set the raw
+    // JSONB string would now render 'New driver'.
+    ratingSummary: '{"average":4.9,"count":0}',
+    ratingAverage: 4.9,
   );
 
   setUp(() {

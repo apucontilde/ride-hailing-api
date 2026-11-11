@@ -9,8 +9,13 @@ import '../../../core/api/api_client.dart';
 import '../../../core/api/api_exceptions.dart';
 import '../../../core/auth/auth_provider.dart';
 
+/// One entry per distinct pickup centre.
+///
+/// `autoDispose`: the chip is the only consumer and it is rebuilt with a new
+/// centre as the rider edits the itinerary, so a kept entry both aged (a stale
+/// count for an old centre) and grew the cache without bound.
 final nearbyDriversProvider =
-    FutureProvider.family<List<NearbyDriver>, LatLng>((ref, center) async {
+    FutureProvider.autoDispose.family<List<NearbyDriver>, LatLng>((ref, center) async {
   final apiClient = ref.read(apiClientProvider);
   final response = await apiClient.dio.get(
     ApiEndpoints.nearbyDrivers,
@@ -323,7 +328,12 @@ class RideCreationNotifier extends StateNotifier<RideCreationState> {
     } on ApiException catch (e) {
       state = state.copyWith(isLoading: false, error: e.message);
     } catch (e) {
-      state = state.copyWith(isLoading: false, error: e.toString());
+      // Never `e.toString()`: the booking snackbar renders this verbatim, and a
+      // raw transport exception is neither readable nor a support message.
+      state = state.copyWith(
+        isLoading: false,
+        error: apiErrorMessage(e, 'Could not request your ride. Please try again.'),
+      );
     }
   }
 

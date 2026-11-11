@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/auth/auth_provider.dart';
 import '../../../core/api/endpoints.dart';
 import '../../../core/api/api_client.dart';
+import '../../../core/api/api_exceptions.dart';
 import '../../driver/model/driver_profile.dart';
 
 /// Mirrors the server `status` (`online`/`offline`) and exposes a switch
@@ -100,11 +101,17 @@ class AvailabilityNotifier extends StateNotifier<AvailabilityState> {
       );
       onOnlineChanged?.call(state.online);
     } catch (e) {
-      // Revert to previous state on failure.
+      // Revert to previous state on failure. The message comes from the public
+      // error contract (`apiErrorMessage`), never `e.toString()`: a raw
+      // DioException would put the request URL and transport internals on the
+      // driver's screen.
       state = state.copyWith(
         online: state.online,
         inFlight: false,
-        error: e is Exception ? e.toString() : 'Failed to update status',
+        error: apiErrorMessage(
+          e,
+          'Could not change your availability. Please try again.',
+        ),
       );
       // Re-assert the (unchanged) flag so the heartbeat follows the server
       // truth after a failed flip.

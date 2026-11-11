@@ -10,8 +10,8 @@ status: open
 > backgrounded or the screen locked). Its prerequisite has landed: the foreground permission work
 > (`ACCESS_FINE_LOCATION`/`COARSE` + `uses-feature`) is now in the driver main manifest
 > (`driver_app_plans/STATUS.md` → Landed `[location]`). Owner: `driver-planner`. Verify:
-> `melos run analyze` + `melos run test` (Linux FVM SDK — see STATUS.md Verification); the Android
-> behavior is **UNVERIFIABLE in this WSL tree** and must be closed on an Android host (see
+> `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1); the Android
+> behavior is **UNVERIFIABLE in this harness** and must be closed on an Android host (see
 > Verification).
 >
 > **OWNERSHIP:** this plan owns the coupled `ACCESS_BACKGROUND_LOCATION` permission and the
@@ -193,15 +193,15 @@ Add to `driver_app/android/app/src/main/AndroidManifest.xml`:
 
 ## Verification
 
-**On-host (this WSL harness — run and report):**
+**On-host (this harness — run and report; native Windows: Git Bash, WSL: FVM SDK on PATH):**
 ```bash
-export PATH=~/fvm/default/bin:$HOME/.pub-cache/bin:$PATH   # Linux FVM SDK + Melos 8
-melos run analyze     # driver/shared/rider clean
-melos run test        # driver 408, shared 205 (+1 skipped), rider 452 — all passed
+# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
+make flutter-analyze     # driver/shared/rider clean
+make flutter-test        # re-count from the run — totals drift after every landing
 ```
-Manifest correctness is verifiable by inspection only (no emulator/Gradle in WSL).
+Manifest correctness is verifiable by inspection only (no emulator/Gradle here).
 
-**UNVERIFIABLE in this WSL tree — the exact on-host closing commands (run on an Android host).**
+**UNVERIFIABLE in this harness — the exact on-host closing commands (run on an Android host).**
 These are the commands the human runs to finish verification; nothing here is claimed as verified
 until they pass:
 

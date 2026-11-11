@@ -1,9 +1,18 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ride_hailing_shared/ride_hailing_shared.dart';
 import '../../../config.dart';
 import '../../../core/auth/auth_provider.dart';
+
+/// Whether the raw server URL is listed under Diagnostics.
+///
+/// Debug builds only: a rider has no use for `http://localhost:8080` and it
+/// reads as a broken app rather than a development build. Injectable so a suite
+/// can exercise both branches (mirrors the driver app's provider of the same
+/// name and shape).
+final diagnosticsRowEnabledProvider = Provider<bool>((ref) => kDebugMode);
 
 /// App info + sign-out, body-only for the `RiderShell`.
 ///
@@ -30,7 +39,14 @@ class SettingsScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     const gap = SizedBox(height: AppSpacing.md);
     return ListView(
-      padding: const EdgeInsets.all(AppSpacing.xl),
+      // Explicit padding disables the automatic bottom inset, so the last card
+      // sat under the home indicator; add it back.
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.xl,
+        AppSpacing.xl,
+        AppSpacing.xl + MediaQuery.viewPaddingOf(context).bottom,
+      ),
       children: [
         AppSettingsSection(
           rows: [
@@ -42,16 +58,22 @@ class SettingsScreen extends ConsumerWidget {
           ],
         ),
         gap,
-        AppSettingsSection(
-          rows: [
-            AppSettingsRow(
-              leading: Icons.dns_outlined,
-              title: 'Server',
-              subtitle: ApiConfig.baseUrl,
-            ),
-          ],
-        ),
-        gap,
+        // Debug builds only, matching the driver: a rider has no use for
+        // `http://localhost:8080` and it reads as a broken app rather than a
+        // development build.
+        if (ref.watch(diagnosticsRowEnabledProvider)) ...[
+          AppSettingsSection(
+            title: 'Diagnostics',
+            rows: [
+              AppSettingsRow(
+                leading: Icons.dns_outlined,
+                title: 'Server',
+                subtitle: ApiConfig.baseUrl,
+              ),
+            ],
+          ),
+          gap,
+        ],
         AppSettingsSection(
           rows: [
             AppSettingsRow(

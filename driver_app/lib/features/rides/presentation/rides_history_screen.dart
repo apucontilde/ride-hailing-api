@@ -90,7 +90,7 @@ class _RidesHistoryScreenState extends ConsumerState<RidesHistoryScreen> {
             vertical: AppSpacing.sm,
           ),
           child: AppErrorRow(
-            key: const Key('error-retry'),
+            key: const Key('error-retry-history'),
             message: history.error!,
             onRetry: () => ref.read(historyProvider.notifier).refresh(),
           ),
@@ -105,7 +105,7 @@ class _RidesHistoryScreenState extends ConsumerState<RidesHistoryScreen> {
             vertical: AppSpacing.sm,
           ),
           child: AppErrorRow(
-            key: const Key('error-retry'),
+            key: const Key('error-retry-ratings'),
             message: ratedRidesErrorMessage,
             onRetry: () => ref.read(ratedRidesProvider.notifier).refresh(),
           ),
@@ -360,14 +360,21 @@ class _RideTile extends ConsumerWidget {
           // Only a completed ride can be rated, and only once — as far as the
           // server's list says.
           if (completed && status.canPrompt)
-            // Shrink-wrapped: a default Material button is 48px tall, which
-            // together with the fare overflows the ListTile's trailing slot.
+            // Shrink-wrapped: a default Material button is 48 px tall, which
+            // together with the fare overflows the ListTile's trailing slot
+            // (known bug: the 8 px trailing-column overflow). Padding plus a
+            // 32 px minimum is the honest middle — the bare-text button this
+            // replaces had no padding at all. The real fix is a ride-detail
+            // sheet that carries the action at full size.
             TextButton(
               key: Key('rate-button-${ride.id}'),
               onPressed: () => showRateSheet(context, ref, rideId: ride.id),
               style: TextButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                minimumSize: const Size(0, 32),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 visualDensity: VisualDensity.compact,
               ),

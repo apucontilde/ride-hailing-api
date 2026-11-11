@@ -1,81 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:ride_hailing_shared/ride_hailing_shared.dart';
+
 import '../model/ride_estimate.dart';
 
-class RideEstimateSheet extends StatefulWidget {
-  final List<RideEstimate> estimates;
-  final double pickupLat;
-  final double pickupLng;
-  final double dropoffLat;
-  final double dropoffLng;
-
-  const RideEstimateSheet({
+/// One price tier in the Home drawer.
+///
+/// Presentation only: the caller owns the selection ([selected]/[onTap]) and
+/// supplies the widget key (`ValueKey('estimate-card-<vehicleType>')`), so this
+/// card never touches Riverpod or the API. The full breakdown expands on the
+/// selected card alone — the totals are what the rider compares across tiers.
+class RideEstimateOptionCard extends StatelessWidget {
+  const RideEstimateOptionCard({
     super.key,
-    required this.estimates,
-    required this.pickupLat,
-    required this.pickupLng,
-    required this.dropoffLat,
-    required this.dropoffLng,
+    required this.estimate,
+    required this.selected,
+    required this.onTap,
   });
 
-  @override
-  State<RideEstimateSheet> createState() => _RideEstimateSheetState();
-}
-
-class _RideEstimateSheetState extends State<RideEstimateSheet> {
-  String? _selectedType;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.estimates.isNotEmpty) {
-      _selectedType = widget.estimates.first.vehicleType;
-    }
-  }
+  final RideEstimate estimate;
+  final bool selected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.lg,
-            AppSpacing.lg,
-            AppSpacing.sm,
-          ),
-          child: AppSectionHeader(
-            title: 'Choose a ride',
-            trailing: TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: const Text('Cancel'),
-            ),
-          ),
-        ),
-        ...widget.estimates.map(_buildOption),
-        Padding(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          child: AppButton(
-            label: 'Confirm Ride',
-            onPressed: _selectedType != null
-                ? () => Navigator.of(context).pop(_selectedType)
-                : null,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildOption(RideEstimate estimate) {
-    final selected = _selectedType == estimate.vehicleType;
     return InkWell(
-      onTap: () => setState(() => _selectedType = estimate.vehicleType),
+      onTap: onTap,
       child: Container(
-        margin: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.xs,
-        ),
+        margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
         padding: const EdgeInsets.all(AppSpacing.md),
         decoration: BoxDecoration(
           color: selected
@@ -162,10 +113,8 @@ class _RideEstimateSheetState extends State<RideEstimateSheet> {
           const Divider(height: 20),
           Text(
             'Trip legs',
-            style: AppTextStyles.caption.copyWith(
-              fontWeight: FontWeight.w600,
-              color: AppColors.mutedStrong,
-            ),
+            // A token style, not `caption` with a hand-added weight.
+            style: AppTextStyles.label.copyWith(color: AppColors.mutedStrong),
           ),
           for (var i = 0; i < estimate.legs.length; i++)
             _fareRow('Leg ${i + 1}', _formatLeg(estimate.legs[i])),
@@ -187,8 +136,11 @@ class _RideEstimateSheetState extends State<RideEstimateSheet> {
 
   Widget _fareRow(String label, String value,
       {String? note, bool emphasise = false}) {
+    // Both branches are token styles: the emphasis used to be `fare` shrunk to
+    // 15 (the breakdown's Total disagreed with the trip screen's 16) and the
+    // note was `caption` shrunk to 11.
     final style = emphasise
-        ? AppTextStyles.fare.copyWith(fontSize: 15)
+        ? AppTextStyles.fare
         : AppTextStyles.label.copyWith(
             fontWeight: FontWeight.w400,
             color: AppColors.mutedStrong,
@@ -207,7 +159,6 @@ class _RideEstimateSheetState extends State<RideEstimateSheet> {
                   Text(
                     note,
                     style: AppTextStyles.caption.copyWith(
-                      fontSize: 11,
                       color: AppColors.muted,
                     ),
                   ),

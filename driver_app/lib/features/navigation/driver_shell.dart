@@ -5,6 +5,7 @@ import 'package:ride_hailing_shared/ride_hailing_shared.dart';
 
 import '../../core/auth/auth_provider.dart';
 import '../profile/providers/profile_notifier.dart';
+import '../rides/presentation/offer_listener.dart';
 import 'driver_nav_items.dart';
 
 /// Chrome shared by the driver's five top-level sections (bug #10).
@@ -60,51 +61,58 @@ class DriverShell extends ConsumerWidget {
     // with the hamburger moved to `actions` so the drawer stays one tap away.
     final isHome = location == '/home';
 
-    return Scaffold(
-      appBar: AppBar(
-        // The same button widgets the rider uses, instead of Flutter's implicit
-        // hamburger, so both apps open the sidebar identically and the driver's
-        // non-Home sections always have a back affordance even when `go`-entered.
-        leading: isHome
-            ? const AppSidebarToggleButton(tooltip: 'Menu')
-            : AppBackButton(onFallback: () => context.go('/home')),
-        actions: isHome ? null : const [AppSidebarToggleButton(tooltip: 'Menu')],
-        title: Text(sectionTitles[location] ?? 'Driver'),
-      ),
-      drawer: AppSidebar(
-        items: buildDriverNavItems(),
-        // Highlights the active section, matching the rider shell. `location`
-        // is the shell's matched section path; without this the drawer opened
-        // from any section with no row marked current.
-        selectedRoute: location,
-        account: AppSidebarAccount(
-          displayName: name,
-          statusLabel: driver?.status,
-          statusColor: driver?.isOnline == true ? AppColors.success : AppColors.muted,
-          photoUrl: driver?.photoUrl,
-          ratingLabel: ratingLabel,
+    // Offers and the `/trip` entry live here, not on Home: a `ShellRoute` builds
+    // only the matched section, so a listener parked on Home would go deaf
+    // whenever the driver opened Profile, History, Settings or Vehicle.
+    return OfferListener(
+      child: Scaffold(
+        appBar: AppBar(
+          // The same button widgets the rider uses, instead of Flutter's implicit
+          // hamburger, so both apps open the sidebar identically and the driver's
+          // non-Home sections always have a back affordance even when `go`-entered.
+          leading: isHome
+              ? const AppSidebarToggleButton(tooltip: 'Menu')
+              : AppBackButton(onFallback: () => context.go('/home')),
+          actions:
+              isHome ? null : const [AppSidebarToggleButton(tooltip: 'Menu')],
+          title: Text(sectionTitles[location] ?? 'Driver'),
         ),
-        // The header was inert before — no details affordance, no wrapping tap
-        // target — so this is new behaviour, and it pops before navigating.
-        onAccountPressed: () {
-          closeSidebar(context);
-          context.go('/profile');
-        },
-        onItemSelected: (item) {
-          closeSidebar(context);
-          // `go`, not `push`: the five destinations are top-level siblings, so
-          // selecting one replaces the current section instead of stacking it.
-          // It also keeps the shell's `location` (and thus the title) fresh:
-          // an imperative `push` leaves the shell match's location stale.
-          context.go(item.route);
-        },
-        footer: AppSidebarFooter(
-          message: 'You will need to log in again to accept ride requests.',
-          onSignOut: () => ref.read(authProvider.notifier).logout(),
-          onSignOutCompleted: () => context.go('/login'),
+        drawer: AppSidebar(
+          items: buildDriverNavItems(),
+          // Highlights the active section, matching the rider shell. `location`
+          // is the shell's matched section path; without this the drawer opened
+          // from any section with no row marked current.
+          selectedRoute: location,
+          account: AppSidebarAccount(
+            displayName: name,
+            statusLabel: driver?.status,
+            statusColor:
+                driver?.isOnline == true ? AppColors.success : AppColors.muted,
+            photoUrl: driver?.photoUrl,
+            ratingLabel: ratingLabel,
+          ),
+          // The header was inert before — no details affordance, no wrapping tap
+          // target — so this is new behaviour, and it pops before navigating.
+          onAccountPressed: () {
+            closeSidebar(context);
+            context.go('/profile');
+          },
+          onItemSelected: (item) {
+            closeSidebar(context);
+            // `go`, not `push`: the five destinations are top-level siblings, so
+            // selecting one replaces the current section instead of stacking it.
+            // It also keeps the shell's `location` (and thus the title) fresh:
+            // an imperative `push` leaves the shell match's location stale.
+            context.go(item.route);
+          },
+          footer: AppSidebarFooter(
+            message: 'You will need to log in again to accept ride requests.',
+            onSignOut: () => ref.read(authProvider.notifier).logout(),
+            onSignOutCompleted: () => context.go('/login'),
+          ),
         ),
+        body: child,
       ),
-      body: child,
     );
   }
 }

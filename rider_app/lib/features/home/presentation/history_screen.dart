@@ -60,18 +60,41 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     if (state.rides.isEmpty) {
       return const AppEmptyState(icon: Icons.history, message: 'No rides yet');
     }
+    // With rows already on screen a refresh or a load-more failure used to be
+    // invisible (the error branch above is guarded on an empty list), so the
+    // rider saw a silently stale list. One banner row carries it instead.
+    final showInlineError = state.error != null;
+    final leadingRows = showInlineError ? 1 : 0;
     return ListView.builder(
       controller: _scrollController,
       physics: const AlwaysScrollableScrollPhysics(),
-      itemCount: state.rides.length + (state.isLoadingMore ? 1 : 0),
+      itemCount: state.rides.length +
+          leadingRows +
+          (state.isLoadingMore ? 1 : 0),
       itemBuilder: (context, index) {
-        if (index == state.rides.length) {
+        if (showInlineError && index == 0) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.md,
+              AppSpacing.md,
+              AppSpacing.md,
+              0,
+            ),
+            child: AppErrorRow(
+              key: const Key('history-inline-error'),
+              message: state.error!,
+              onRetry: () => ref.read(historyProvider.notifier).firstPage(),
+            ),
+          );
+        }
+        final rideIndex = index - leadingRows;
+        if (rideIndex == state.rides.length) {
           return const Padding(
             padding: EdgeInsets.all(AppSpacing.lg),
             child: Center(child: CircularProgressIndicator()),
           );
         }
-        return _RideHistoryTile(ride: state.rides[index]);
+        return _RideHistoryTile(ride: state.rides[rideIndex]);
       },
     );
   }
@@ -95,6 +118,8 @@ class _RideHistoryTile extends StatelessWidget {
               Expanded(
                 child: Text(
                   '${ride.pickupAddress} \u2192 ${ride.dropoffAddress}',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: AppTextStyles.body.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -102,7 +127,9 @@ class _RideHistoryTile extends StatelessWidget {
               ),
               const SizedBox(width: AppSpacing.sm),
               Text(
-                ride.status,
+                _statusLabel(ride.status),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: AppTextStyles.caption.copyWith(
                   color: AppColors.mutedStrong,
                 ),
@@ -112,19 +139,24 @@ class _RideHistoryTile extends StatelessWidget {
           const SizedBox(height: AppSpacing.sm),
           Row(
             children: [
-              Text(
-                ride.vehicleType,
-                style: AppTextStyles.label.copyWith(
-                  color: AppColors.mutedStrong,
-                  fontWeight: FontWeight.w400,
+              Flexible(
+                child: Text(
+                  ride.vehicleType,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.label.copyWith(
+                    color: AppColors.mutedStrong,
+                    fontWeight: FontWeight.w400,
+                  ),
                 ),
               ),
               const Spacer(),
+              // The API's own currency, never a hard-coded `$`: the fare is
+              // priced in the ride's region (`formatMoney` prints a bare amount
+              // when the API says nothing rather than inventing a symbol).
               Text(
-                '\$${ride.totalFare.toStringAsFixed(2)}',
-                style: AppTextStyles.body.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+                formatMoney(ride.totalFare, currency: ride.fareCurrency),
+                style: AppTextStyles.fare,
               ),
             ],
           ),
@@ -139,6 +171,19 @@ class _RideHistoryTile extends StatelessWidget {
       ),
     );
   }
+
+  /// The wire status is lowercase machine copy (`completed`, `cancelled`);
+  /// a history row should read like a sentence.
+  static String _statusLabel(String status) => switch (status) {
+        'completed' => 'Completed',
+        'cancelled' => 'Cancelled',
+        'in_progress' => 'In progress',
+        'driver_arrived' => 'Driver arrived',
+        'accepted' => 'Accepted',
+        'pending' => 'Searching',
+        'no_driver_available' => 'No driver found',
+        _ => status,
+      };
 
   String _timestamps(RideSummary ride) {
     final requested = _formatTimestamp(ride.requestedAt);

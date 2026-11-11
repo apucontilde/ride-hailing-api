@@ -61,9 +61,16 @@ class StopList extends StatelessWidget {
                 key: ObjectKey(stop),
                 dense: true,
                 contentPadding: EdgeInsets.zero,
+                // The drag handle is the only way to reorder a stop, and a bare
+                // 24 dp icon is a small target for a thumb: the listener wraps a
+                // 48 dp box, so the grab area matches the row's height.
                 leading: ReorderableDragStartListener(
                   index: index,
-                  child: const Icon(Icons.drag_handle),
+                  child: const SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Icon(Icons.drag_handle),
+                  ),
                 ),
                 title: Text(
                   label,

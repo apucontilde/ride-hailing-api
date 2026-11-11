@@ -49,5 +49,5 @@ SEVERITY IF WRONG: high | medium | low
 ```
 
 Never soften a verdict to be agreeable. If you cannot verify because the harness cannot run the
-code (Dart CLI is broken here), say `UNVERIFIABLE` and state exactly what command a human must
-run — do not call it landed.
+code (no usable Dart/Go toolchain in this shell — `AGENTS.md` fact 1), say `UNVERIFIABLE` and
+state exactly what command a human must run — do not call it landed.

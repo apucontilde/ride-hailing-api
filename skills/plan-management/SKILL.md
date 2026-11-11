@@ -27,8 +27,8 @@ claim is verified by `antagonistic-reviewer` before it is recorded.
 | Directory | Owner agent | Verification |
 | --- | --- | --- |
 | `api_plans/` | `api-planner` | `make test` + `gofmt -w <files> && go vet ./...` |
-| `rider_app_plans/` | `rider-planner` | `make flutter-analyze` + `make flutter-test` |
-| `driver_app_plans/` | `driver-planner` | `make flutter-analyze` + `make flutter-test` |
+| `rider_app_plans/` | `rider-planner` | `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1) |
+| `driver_app_plans/` | `driver-planner` | `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1) |
 
 ## Numbers and tags
 

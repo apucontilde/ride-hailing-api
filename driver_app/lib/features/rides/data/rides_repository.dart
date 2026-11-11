@@ -139,6 +139,24 @@ class RidesRepository {
     }
   }
 
+  /// HTTP fallback decline when the WS is dead.
+  ///
+  /// Decline used to be WS-only, so a driver whose socket had dropped tapped
+  /// "Decline" and nothing happened: the offer stayed parked server-side and
+  /// blocked the next one for the rest of its 30 s window. 404 means there is
+  /// no offer parked for this driver any more — already the desired end state,
+  /// so it is not an error here.
+  Future<void> declineRideHttp(String id) async {
+    try {
+      await apiClient.dio.post(
+        ApiEndpoints.driverRideDecline(id),
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return;
+      rethrow;
+    }
+  }
+
   /// Full ride detail plus the sibling `stops` itinerary for one ride.
   ///
   /// `fetchRide` stays ride-only for the offer sheet; this is the trip layer's

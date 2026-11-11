@@ -35,12 +35,22 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
   ProfileNotifier(this._ref)
       : super(ProfileState(driver: _ref.read(driverProfileProvider)));
 
-  /// Convenience label for `rating_summary` (a plain string on the backend,
-  /// e.g. `4.8`).
+  /// Convenience label for the driver's rating.
+  ///
+  /// Reads the parsed [DriverProfile.ratingAverage]/[DriverProfile.ratingCount]
+  /// rather than the raw field: `rating_summary` arrives as JSONB text
+  /// (`{"average": 4.8, "count": 12}`), and the previous `'★ $raw'` printed that
+  /// whole object into the profile header and the sidebar. No ratings, or an
+  /// average of zero, is `New driver` — never `★ 0.0`.
   String get ratingSummaryLabel {
-    final raw = state.driver?.ratingSummary ?? '';
-    if (raw.isEmpty) return 'New driver';
-    return '★ $raw';
+    final driver = state.driver;
+    final average = driver?.ratingAverage;
+    if (average == null || average <= 0) return 'New driver';
+    final count = driver?.ratingCount;
+    if (count == null) return '★ ${average.toStringAsFixed(1)}';
+    if (count <= 0) return 'New driver';
+    final trips = count == 1 ? '1 trip' : '$count trips';
+    return '★ ${average.toStringAsFixed(1)} · $trips';
   }
 
   /// Re-syncs with the profile cached by the authenticated session.
@@ -53,10 +63,14 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
 
   /// Sends only the fields that were provided. Returns `false` (keeping the
   /// old profile) on failure and surfaces the message via [ProfileState.error].
+  ///
+  /// No `phone`: `PUT /driver/me` binds only `first_name`/`last_name`/
+  /// `photo_url` (`internal/handler/driver.go` `updateDriverRequest`), so a
+  /// posted `phone` is dropped server-side — sending it would look like a save
+  /// that silently did nothing.
   Future<bool> updateProfile({
     String? firstName,
     String? lastName,
-    String? phone,
   }) async {
     state = state.copyWith(saving: true, error: null);
     try {
@@ -65,7 +79,6 @@ class ProfileNotifier extends StateNotifier<ProfileState> {
           'first_name': firstName.trim(),
         if (lastName != null && lastName.trim().isNotEmpty)
           'last_name': lastName.trim(),
-        if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
       };
       final response = await _ref
           .read(apiClientProvider)

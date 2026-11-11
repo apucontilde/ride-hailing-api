@@ -65,6 +65,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     }
   }
 
+  /// Re-reads `GET /rider/me` and re-syncs the cache this screen renders from.
+  ///
+  /// The escape hatch for a profile that never landed: `ProfileNotifier` only
+  /// mirrors the session cache, so a failed bootstrap read left the screen
+  /// spinning forever with nothing to press.
+  Future<void> _reloadProfile() async {
+    await ref.read(authProvider.notifier).refreshProfile();
+    if (!mounted) return;
+    ref.read(profileNotifierProvider.notifier).refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(profileNotifierProvider);
@@ -73,10 +84,38 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
 
     // Body-only: `RiderShell` owns the `Scaffold` + `AppBar` + drawer.
     if (profile == null) {
-      return const Center(child: CircularProgressIndicator());
+      // A `null` cache is either the one-frame window before the session's
+      // `/rider/me` lands or a read that failed at bootstrap. The bare spinner
+      // could not tell those apart and, in the failure case, turned forever:
+      // this keeps the spinner but always offers a way out.
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              'Still loading your profile…',
+              style: AppTextStyles.body.copyWith(color: AppColors.muted),
+            ),
+            TextButton(
+              key: const Key('profile-retry'),
+              onPressed: _reloadProfile,
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
+      );
     }
     return ListView(
-      padding: const EdgeInsets.all(AppSpacing.xl),
+      // Explicit padding on a scroll view disables the automatic bottom inset,
+      // so the card list ran under the home indicator; add it back.
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.xl,
+        AppSpacing.xl,
+        AppSpacing.xl,
+        AppSpacing.xl + MediaQuery.viewPaddingOf(context).bottom,
+      ),
       children: [
         AppProfileHeader(
           // The name the rider set, falling back to their email. Never an

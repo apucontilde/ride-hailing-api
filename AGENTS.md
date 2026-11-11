@@ -50,7 +50,7 @@ Operating rules for agents working in this repo. Read before changing anything.
 | Import road network | `make import-osm` (or `make import-osm-force`) |
 | Backfill elevation (after `import-osm`) | `make import-elevation` |
 | Download/extract SJ OSM | `make download-osm` |
-| Flutter bootstrap / analyze / test | `melos bootstrap` / `melos run analyze` / `melos run test` (see fact 1) |
+| Flutter bootstrap / analyze / test | `make flutter-bootstrap` / `make flutter-analyze` / `make flutter-test` (= `dart run melos …`; both platforms — see fact 1) |
 
 Server config is env-driven (`internal/config/config.go`): `SERVER_PORT` (8080),
 `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME` (`ridehail`/`ridehail_pass`/`ridehailing` @
@@ -85,17 +85,29 @@ required per-region deploy step. Money is cents internally, major units on the r
 
 ## Environment facts agents MUST know
 
-1. **Flutter/Dart CLI must be the Linux FVM SDK** at `~/fvm/default` (Flutter 3.47.3 / Dart 3.13.3)
-   **plus native Melos 8** at `~/.pub-cache/bin/melos`; run `export PATH=~/fvm/default/bin:$PATH` then
-   `melos bootstrap` / `melos run analyze` / `melos run test` (covers all three packages). The
-   Windows-mounted SDK (`/mnt/i/flutter`, `I:\flutter`) has CRLF shell scripts (`$'\r': command not
-   found`) — never use it. `make flutter-*` is **broken** from this tree (shells out to Windows
-   `melos.bat` via `cmd.exe`, which cannot `cd` the UNC path). The Windows SDK is only for a GUI target
-   (`flutter run -d windows` / `-d chrome`), which needs the UNC path mapped first:
-   `cmd.exe /c "pushd \\wsl.localhost\Ubuntu-22.04\home\ricardo\repos\ride-hailing-api && <cmd>"`.
-   Keep `pubspec.lock` at repo root only.
-2. **`golangci-lint` IS available** — v2.14.0 at `~/go/bin/golangci-lint`, so `make lint` works.
-   `.golangci.yml` is **schema version 2** (`linters.default: none` + `linters.enable`,
+1. **Flutter/Dart toolchain is per-platform; Melos 8 never needs installing.**
+   - **Native Windows** (run make from Git Bash — recipes are POSIX sh, `SHELL` is pinned to
+     `sh.exe`): `I:\flutter` (Flutter 3.47.7 / Dart 3.13.5) is the SDK and is on PATH —
+     `flutter`/`dart` work directly. New-machine prerequisite: `scoop install make`
+     (`winget install ezwinports.make` also works).
+   - **WSL**: `export PATH=~/fvm/default/bin:$PATH` (Flutter 3.47.3 / Dart 3.13.3). Never use
+     the Windows SDK from WSL — `/mnt/i/flutter` has CRLF shell scripts (`$'\r': command not
+     found`).
+   - **Melos**: `dart run melos <cmd>` from the repo root on both platforms — melos ^8.7.0 is a
+     root `dev_dependency` (resolves 8.9.0), so no activation is needed and the version is pinned
+     to the tree; `make flutter-bootstrap|analyze|test` wrap exactly that. Global activations
+     exist (`%LOCALAPPDATA%\Pub\Cache\bin\melos.bat` on Windows — dir not on PATH — and
+     `~/.pub-cache/bin/melos` in WSL) but lag the pin (8.7.0) — prefer `dart run melos`.
+   - **Windows GUI targets** (`flutter run -d windows` / `-d chrome`) run natively from Windows.
+     From WSL they need the UNC path mapped first:
+     `cmd.exe /c "pushd \\wsl.localhost\Ubuntu-22.04\home\ricardo\repos\ride-hailing-api && <cmd>"`.
+   - Keep `pubspec.lock` at repo root only.
+2. **`golangci-lint` IS available** — v2.14.0 at `~/go/bin/golangci-lint` (WSL), so `make lint`
+   works there; native Windows has **v1.64.8** (`%USERPROFILE%\go\bin\golangci-lint.exe`) which
+   cannot read the v2 config — upgrade first with
+   `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0` (Go 1.25 is
+   installed; replaces the v1 binary in place). `.golangci.yml` is **schema version 2**
+   (`linters.default: none` + `linters.enable`,
    `govet.enable: [shadow]`, `gofmt` under `formatters`); validate edits with
    `golangci-lint config verify`. Keep the tree lint-clean. `make lint` caps output at
    `max-same-issues: 3` / `max-issues-per-linter: 50` — add `--max-same-issues 0
@@ -192,8 +204,8 @@ Same-DB regions (`datasource` NULL) behave as stage 05.
   Shared owns the pure core plus the `[nav]` sidebar/settings/profile UI; `shared/test/` has widget
   suites and `shared/pubspec.yaml` sets `uses-material-design: true`. Shared classes are parametrized
   (`ApiClient(baseUrl:)`, `WebSocketService(baseUrl:, wsPath:)`, `AppAuthController` takes endpoints +
-  subclass hooks); each app wires its own `ApiConfig`. `melos run analyze` / `melos run test` must stay
-  green.
+  subclass hooks); each app wires its own `ApiConfig`. `make flutter-analyze` / `make flutter-test`
+  must stay green.
 - Commits: short conventional messages (`feat:`/`fix:`/`docs:`). When behavior changes, update the
   domain's `STATUS.md` (condense the landed plan, record any new known bug) via the
   `plan-management` skill and the domain planner agent.

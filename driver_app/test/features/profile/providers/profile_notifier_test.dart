@@ -86,16 +86,63 @@ void main() {
         .thenAnswer((_) async => driverResponse(seeded));
     final notifier = container.read(profileNotifierProvider.notifier);
 
+    // There is no `phone` argument to pass any more: `PUT /driver/me` binds only
+    // first_name/last_name/photo_url, so the notifier cannot offer to send one.
     await notifier.updateProfile(
       firstName: '  Ava  ',
       lastName: '   ',
-      phone: ' 555-0100 ',
     );
 
     final captured = verify(
       () => mockDio.put(ApiEndpoints.driverMe, data: captureAny(named: 'data')),
     ).captured;
-    expect(captured.single, {'first_name': 'Ava', 'phone': '555-0100'});
+    expect(captured.single, {'first_name': 'Ava'});
+  });
+
+  group('ratingSummaryLabel', () {
+    test('renders the parsed average and count, never the raw JSONB text',
+        () async {
+      container = buildContainer();
+      const parsed = DriverProfile(
+        userId: 'd1',
+        firstName: 'Ava',
+        lastName: 'Lopez',
+        status: 'online',
+        ratingSummary: '{"average":4.8,"count":12}',
+        ratingAverage: 4.8,
+        ratingCount: 12,
+      );
+      when(() => mockDio.put(ApiEndpoints.driverMe, data: any(named: 'data')))
+          .thenAnswer((_) async => driverResponse(parsed));
+
+      final notifier = container.read(profileNotifierProvider.notifier);
+      await notifier.updateProfile(firstName: 'Ava');
+
+      expect(notifier.ratingSummaryLabel, '★ 4.8 · 12 trips');
+    });
+
+    test('the DB default (average 0, count 0) reads as a new driver', () {
+      // The column default is `{"average": 0.0, "count": 0}`, not NULL — the
+      // label has to treat a zero average as "no ratings yet", never `★ 0.0`.
+      final unrated = DriverProfile.fromJson({
+        'user_id': 'd1',
+        'first_name': 'Ava',
+        'last_name': 'Lopez',
+        'rating_summary': '{"average":0.0,"count":0}',
+      });
+      final c = ProviderContainer(
+        overrides: [
+          apiClientProvider.overrideWithValue(mockApiClient),
+          driverProfileProvider.overrideWith((ref) => unrated),
+        ],
+      );
+      addTearDown(c.dispose);
+
+      expect(
+        c.read(profileNotifierProvider.notifier).ratingSummaryLabel,
+        'New driver',
+      );
+    });
   });
 
   test('the response replaces the cached profile', () async {

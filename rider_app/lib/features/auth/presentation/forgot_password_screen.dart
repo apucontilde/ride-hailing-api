@@ -69,75 +69,90 @@ class _ForgotPasswordScreenState extends ConsumerState<ForgotPasswordScreen> {
         leading: AppBackButton(onPressed: () => context.go('/login')),
         title: const Text('Forgot Password'),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: _submitted
-            ? Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  const Icon(Icons.check_circle_outline,
-                      size: 64, color: AppColors.success),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Check your email',
-                    style: Theme.of(context).textTheme.headlineSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'If an account exists with that email, '
-                    'we\'ve sent password reset instructions.',
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 24),
-                  ElevatedButton(
-                    onPressed: () => context.go('/login'),
-                    child: const Text('Back to Log In'),
-                  ),
-                ],
-              )
-            : Form(
-                key: _formKey,
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Enter your email address and we\'ll send you '
-                      'instructions to reset your password.',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 24),
-                    AppTextField(
-                      controller: _emailController,
-                      label: 'Email',
-                      hint: 'Enter your email',
-                      keyboardType: TextInputType.emailAddress,
-                      prefixIcon: const Icon(Icons.email_outlined),
-                      validator: Validators.validateEmail,
-                    ),
-                    if (_error != null) ...[
-                      const SizedBox(height: 12),
+      // Scrollable + centred so the keyboard cannot overflow either branch.
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: _submitted
+                ? Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Icon(
+                        Icons.check_circle_outline,
+                        size: 64,
+                        color: AppColors.success,
+                      ),
+                      const SizedBox(height: AppSpacing.lg),
                       Text(
-                        _error!,
-                        style: AppTextStyles.body.copyWith(
-                          color: Theme.of(context).colorScheme.error,
-                        ),
+                        'Check your email',
+                        textAlign: TextAlign.center,
+                        // Every other screen heading is the 18/w600 title token;
+                        // this one was the 24/w400 Material role.
+                        style: AppTextStyles.title,
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      const Text(
+                        'If an account exists with that email, '
+                        'we\'ve sent password reset instructions.',
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: AppSpacing.xl),
+                      // The only way out of this state was a raw
+                      // `ElevatedButton`; every other primary action is the
+                      // shared button.
+                      AppButton(
+                        label: 'Back to Log In',
+                        onPressed: () => context.go('/login'),
                       ),
                     ],
-                    const SizedBox(height: 24),
-                    AppButton(
-                      label: 'Send Reset Link',
-                      onPressed: _submit,
-                      isLoading: _isLoading,
+                  )
+                : Form(
+                    key: _formKey,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Text(
+                          'Enter your email address and we\'ll send you '
+                          'instructions to reset your password.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: AppSpacing.xl),
+                        AppTextField(
+                          controller: _emailController,
+                          label: 'Email',
+                          hint: 'Enter your email',
+                          keyboardType: TextInputType.emailAddress,
+                          prefixIcon: const Icon(Icons.email_outlined),
+                          validator: Validators.validateEmail,
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: AppSpacing.md),
+                          Text(
+                            _error!,
+                            style: AppTextStyles.body.copyWith(
+                              color: AppColors.danger,
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: AppSpacing.xl),
+                        AppButton(
+                          label: 'Send Reset Link',
+                          onPressed: _submit,
+                          isLoading: _isLoading,
+                        ),
+                        const SizedBox(height: AppSpacing.lg),
+                        TextButton(
+                          onPressed: () => context.go('/login'),
+                          child: const Text('Back to Log In'),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 16),
-                    TextButton(
-                      onPressed: () => context.go('/login'),
-                      child: const Text('Back to Log In'),
-                    ),
-                  ],
-                ),
-              ),
+                  ),
+          ),
+        ),
       ),
     );
   }

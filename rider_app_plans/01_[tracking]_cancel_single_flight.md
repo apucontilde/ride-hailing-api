@@ -254,14 +254,13 @@ change.
 ## Verification
 
 ```bash
-export PATH=~/fvm/default/bin:$HOME/.pub-cache/bin:$PATH   # Linux FVM SDK + native Melos 8
-melos run analyze
-melos run test
+# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
+make flutter-analyze
+make flutter-test
 ```
 
-- `make flutter-analyze` / `make flutter-test` are **broken from this WSL tree** (they shell out to
-  the Windows `melos.bat` via `cmd.exe`, which cannot `cd` the UNC path) — use native Melos as
-  above.
+- `make flutter-analyze` / `make flutter-test` work on both platforms (`AGENTS.md` fact 1) — the
+  commands above are equivalent; on Windows run make from Git Bash.
 - Flutter runs must be **serialized across agents** (one `melos`/`flutter test` at a time); do not
   run concurrent Flutter suites.
 - **UNVERIFIABLE here:** Android on-device behavior (rapid taps on a real touch stack, dialog
@@ -270,7 +269,7 @@ melos run test
   the mocked suites against the contract; re-run against the live API after the API plan lands.
 - To close: run the targeted suites first
   (`cd rider_app && flutter test test/features/home/presentation/active_ride_screen_test.dart test/features/home/data/home_provider_test.dart test/features/home/presentation/driver_matching_screen_test.dart`),
-  then the full `melos run test` (rider counts include the new cases).
+  then the full `make flutter-test` (rider counts include the new cases).
 
 ## Decisions (recommendations — product owner confirms)
 
@@ -313,4 +312,4 @@ melos run test
       second guard added.
 - [ ] No `shared/` file changed; no file moved.
 - [ ] Existing success/negative/back-arrow/WS cancel tests and the provider state tests still pass.
-- [ ] `melos run analyze` clean and `melos run test` green (Linux FVM SDK, serialized).
+- [ ] `make flutter-analyze` clean and `make flutter-test` green (serialized).

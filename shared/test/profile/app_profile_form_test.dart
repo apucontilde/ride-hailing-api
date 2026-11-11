@@ -56,6 +56,40 @@ void main() {
 
       expect(find.text('Optional'), findsOneWidget);
     });
+
+    testWidgets('showPhone false drops the field and still saves the names',
+        (tester) async {
+      // The driver hides it: `PUT /driver/me` binds only
+      // first_name/last_name/photo_url, so an editable phone would take input
+      // and silently discard it.
+      String? capturedPhone;
+      var saved = false;
+      await tester.pumpWidget(
+        wrap(
+          AppProfileForm(
+            showPhone: false,
+            onSave: ({
+              required String firstName,
+              required String lastName,
+              String? phone,
+            }) async {
+              capturedPhone = phone;
+              saved = true;
+            },
+          ),
+        ),
+      );
+
+      expect(find.widgetWithText(TextFormField, 'Phone'), findsNothing);
+      expect(find.text('Optional'), findsNothing);
+
+      await typeValidName(tester);
+      await tester.tap(saveButton());
+      await tester.pumpAndSettle();
+
+      expect(saved, isTrue);
+      expect(capturedPhone, isNull);
+    });
   });
 
   group('AppProfileForm seeds', () {

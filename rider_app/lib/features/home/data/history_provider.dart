@@ -96,7 +96,9 @@ class HistoryNotifier extends StateNotifier<HistoryState> {
         isLoading: false,
         isLoadingMore: false,
         hasMore: append ? state.hasMore : false,
-        error: e.toString(),
+        // Never `e.toString()`: a raw transport exception would render its URL
+        // and type in the error banner.
+        error: apiErrorMessage(e, 'Could not load your rides. Please try again.'),
       );
     }
   }

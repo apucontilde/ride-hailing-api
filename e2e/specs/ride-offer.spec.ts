@@ -102,9 +102,11 @@ async function signUpRider(page: Page, who: { email: string; phone: string }): P
 /**
  * Pick a destination from the seeded places, then request the trip.
  *
- * The home map exposes three buttons — "Current location", "Where to?" and
- * "Request Trip" — and the estimate sheet only appears after "Request Trip",
- * not on selecting the destination.
+ * Since the 2026-11-09 island wave the home map exposes the itinerary island
+ * ("Pickup location" / "Where to?") and the drawer is the live price list:
+ * selecting the destination prices the trip immediately and the confirm button
+ * names the selected tier. The old "Request Trip" → modal "Confirm Ride" pair no
+ * longer exists.
  */
 async function requestRide(page: Page): Promise<void> {
   await tap(page, button(page, 'Where to?'));
@@ -118,9 +120,10 @@ async function requestRide(page: Page): Promise<void> {
   await expectText(page, 'E2E Destination Plaza');
   await tap(page, text(page, 'E2E Destination Plaza'));
 
-  await tap(page, button(page, 'Request Trip'));
-  await expectText(page, 'Choose a ride', 30_000);
-  await tap(page, button(page, 'Confirm Ride'));
+  // The estimate auto-fetches on the pick; the default selection is the first
+  // (cheapest) class, so the confirm button reads "Confirm Sedan".
+  await expectText(page, 'Confirm Sedan', 30_000);
+  await tap(page, button(page, 'Confirm Sedan'));
 }
 
 test.describe('US-D5 / US-D6 — rider requests a ride, driver sees the offer', () => {

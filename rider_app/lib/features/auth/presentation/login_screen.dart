@@ -117,86 +117,110 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Log In')),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: AutofillGroup(
-          child: Form(
-            key: _formKey,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                AppTextField(
-                  controller: _emailController,
-                  label: 'Email',
-                  hint: 'Enter your email',
-                  keyboardType: TextInputType.emailAddress,
-                  autofillHints: const [
-                    AutofillHints.email,
-                    AutofillHints.username,
-                  ],
-                  prefixIcon: const Icon(Icons.email_outlined),
-                  validator: Validators.validateEmail,
-                  textInputAction: enterSubmits ? TextInputAction.next : null,
-                ),
-                const SizedBox(height: 16),
-                AppTextField(
-                  controller: _passwordController,
-                  label: 'Password',
-                  hint: 'Enter your password',
-                  obscureText: _obscurePassword,
-                  autofillHints: const [AutofillHints.password],
-                  prefixIcon: const Icon(Icons.lock_outlined),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _obscurePassword
-                          ? Icons.visibility_off
-                          : Icons.visibility,
-                    ),
-                    onPressed: () =>
-                        setState(() => _obscurePassword = !_obscurePassword),
-                  ),
-                  validator: (value) =>
-                      Validators.validateRequired(value, 'Password'),
-                  textInputAction: enterSubmits ? TextInputAction.done : null,
-                  onFieldSubmitted: enterSubmits ? (_) => _submit() : null,
-                ),
-                const SizedBox(height: 8),
-                Row(
+      // Scrollable + centred: the form used to be a bare centred `Column`, so
+      // the keyboard (or a 320 dp-tall screen) turned it into render overflow
+      // stripes. `Center` keeps the short-screen look; the scroll view takes
+      // over exactly when the viewport shrinks.
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: AutofillGroup(
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Checkbox(
-                      value: _rememberMe,
-                      onChanged: (value) =>
-                          setState(() => _rememberMe = value ?? false),
+                    AppTextField(
+                      controller: _emailController,
+                      label: 'Email',
+                      hint: 'Enter your email',
+                      keyboardType: TextInputType.emailAddress,
+                      autofillHints: const [
+                        AutofillHints.email,
+                        AutofillHints.username,
+                      ],
+                      prefixIcon: const Icon(Icons.email_outlined),
+                      validator: Validators.validateEmail,
+                      textInputAction:
+                          enterSubmits ? TextInputAction.next : null,
                     ),
-                    const Text('Remember me'),
+                    const SizedBox(height: AppSpacing.lg),
+                    AppTextField(
+                      controller: _passwordController,
+                      label: 'Password',
+                      hint: 'Enter your password',
+                      obscureText: _obscurePassword,
+                      autofillHints: const [AutofillHints.password],
+                      prefixIcon: const Icon(Icons.lock_outlined),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                          _obscurePassword
+                              ? Icons.visibility_off
+                              : Icons.visibility,
+                        ),
+                        onPressed: () => setState(
+                          () => _obscurePassword = !_obscurePassword,
+                        ),
+                      ),
+                      validator: (value) =>
+                          Validators.validateRequired(value, 'Password'),
+                      textInputAction:
+                          enterSubmits ? TextInputAction.done : null,
+                      onFieldSubmitted:
+                          enterSubmits ? (_) => _submit() : null,
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+                    Row(
+                      children: [
+                        Checkbox(
+                          value: _rememberMe,
+                          onChanged: (value) =>
+                              setState(() => _rememberMe = value ?? false),
+                        ),
+                        // The label is part of the control it names.
+                        Expanded(
+                          child: InkWell(
+                            onTap: () =>
+                                setState(() => _rememberMe = !_rememberMe),
+                            child: const Padding(
+                              padding: EdgeInsets.symmetric(
+                                vertical: AppSpacing.md,
+                              ),
+                              child: Text('Remember me'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (authState.error != null) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        authState.error!,
+                        style: AppTextStyles.body.copyWith(
+                          color: AppColors.danger,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: AppSpacing.xl),
+                    AppButton(
+                      label: 'Log In',
+                      onPressed: _submit,
+                      isLoading: authState.isLoading,
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    TextButton(
+                      onPressed: () => context.go('/forgot-password'),
+                      child: const Text('Forgot password?'),
+                    ),
+                    TextButton(
+                      onPressed: () => context.go('/register'),
+                      child: const Text("Don't have an account? Sign up"),
+                    ),
                   ],
                 ),
-                if (authState.error != null) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    authState.error!,
-                    style: AppTextStyles.body.copyWith(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: 24),
-                AppButton(
-                  label: 'Log In',
-                  onPressed: _submit,
-                  isLoading: authState.isLoading,
-                ),
-                const SizedBox(height: 16),
-                TextButton(
-                  onPressed: () => context.go('/forgot-password'),
-                  child: const Text('Forgot password?'),
-                ),
-                TextButton(
-                  onPressed: () => context.go('/register'),
-                  child: const Text("Don't have an account? Sign up"),
-                ),
-              ],
+              ),
             ),
           ),
         ),

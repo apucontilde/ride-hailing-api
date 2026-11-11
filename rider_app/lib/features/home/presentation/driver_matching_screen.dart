@@ -108,6 +108,9 @@ class _DriverMatchingScreenState extends ConsumerState<DriverMatchingScreen>
     final pollState = ref.watch(currentRideProvider);
     final showNoDrivers = rideState.status == RideStatus.noDriverAvailable ||
         pollState.noDriverAvailable;
+    // The poll's attempt cap (~5 min) is the only exit from a ride that stays
+    // `pending`; without a branch for it the screen spun forever.
+    final showTimeout = !showNoDrivers && pollState.pollingExhausted;
 
     ref.listen<RideState>(rideStatusProvider, (previous, next) {
       if (_navigating) return;
@@ -143,14 +146,59 @@ class _DriverMatchingScreenState extends ConsumerState<DriverMatchingScreen>
       appBar: AppBar(
         title: const Text('Finding Driver'),
         leading: AppBackButton(
-          onPressed: showNoDrivers ? _goHome : _cancelRequest,
+          onPressed: showNoDrivers || showTimeout ? _goHome : _cancelRequest,
         ),
       ),
       body: Center(
         child: showNoDrivers
             ? _buildNoDriversView()
-            : _buildSearchingView(pollState),
+            : showTimeout
+                ? _buildTimeoutView()
+                : _buildSearchingView(pollState),
       ),
+    );
+  }
+
+  /// The poll gave up (~5 min). Resuming is a fresh poll, not a new ride: the
+  /// request is still `pending` server-side, so "Try again" simply re-arms it.
+  void _retryMatching() {
+    _currentRideNotifier.startPolling();
+  }
+
+  Widget _buildTimeoutView() {
+    return Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        const Icon(Icons.hourglass_empty, size: 80, color: AppColors.mutedFaint),
+        const SizedBox(height: AppSpacing.xl),
+        Text('Still no driver', style: AppTextStyles.title),
+        const SizedBox(height: AppSpacing.sm),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+          child: Text(
+            'We have been looking for a while without finding a driver. '
+            'You can keep waiting, or go back and try a different time.',
+            textAlign: TextAlign.center,
+            style: AppTextStyles.body.copyWith(color: AppColors.muted),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xl),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
+          child: AppButton(
+            key: const Key('matching-retry-button'),
+            label: 'Keep searching',
+            expand: true,
+            onPressed: _retryMatching,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        AppButton(
+          label: 'Back to Home',
+          variant: AppButtonVariant.text,
+          onPressed: _goHome,
+        ),
+      ],
     );
   }
 
@@ -178,7 +226,9 @@ class _DriverMatchingScreenState extends ConsumerState<DriverMatchingScreen>
         const SizedBox(height: 24),
         AppButton(
           label: 'Cancel request',
-          variant: AppButtonVariant.text,
+          // Was `text` (a 40 dp target) on the screen's only exit; the outlined
+          // variant is the app's medium-emphasis action and is 48 dp.
+          variant: AppButtonVariant.secondary,
           onPressed: _cancelInFlight ? null : _cancelRequest,
         ),
       ],

@@ -8,7 +8,7 @@ status: deferred
 
 > **DEFERRED** — the gate has landed: Landed `[map]` (`rider_app_plans/STATUS.md`) ships the shared
 > `MapTileConfig` factory + `mapTileLayerProvider` seam. Owner: `rider-planner`. Verify:
-> `melos run analyze` + `melos run test`. Start only on the product trigger below.
+> `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1). Start only on the product trigger below.
 >
 > **CROSS-DOMAIN, authored once in the rider domain.** `driver_app_plans/[map]_android_tile_access.md`
 > consumes this plan; `driver-planner` should reference this file rather than re-author it. Canonical
@@ -91,9 +91,9 @@ only *where the config comes from* changes.
 ## Verification
 
 ```bash
-export PATH=~/fvm/default/bin:$HOME/.pub-cache/bin:$PATH   # Linux FVM SDK + Melos 8
-melos run analyze
-melos run test
+# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
+make flutter-analyze
+make flutter-test
 ```
 
 - Add tests for: fallback config used when the fetch fails; remote config applied when valid; malformed

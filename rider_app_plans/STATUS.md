@@ -1,7 +1,7 @@
 # rider_app — Status
 
 > Flutter rider app (`rider_app/` + the shared `shared/` package). Owner: `rider-planner`.
-> Verify: `melos run analyze` + `melos run test` (Linux FVM SDK — see Verification).
+> Verify: `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1; see Verification).
 
 ## Landed
 
@@ -204,6 +204,30 @@
   min↔opening-size toggle with **no** `GestureDetector` `:663-689`. `[map]` honesty / single
   booking path / `StopList` `NeverScrollableScrollPhysics` invariants intact. Tests
   `test/features/home/presentation/home_screen_test.dart` (+5, `:1183-1308`).
+- Itinerary island (top of the map) — the pickup / ordered stops / destination rows moved out of the
+  booking sheet into one top overlay group (`SafeArea` → `Column`: the single
+  `AppSidebarToggleButton` + the island card, `KeyedSubtree('home-island')`), rows in visit order
+  with `StopList` reused unchanged (`add-stop-button`, reorder and remove intact) and a new
+  destination ✕ (`destination-clear-button`) that clears destination + stops —
+  `features/home/presentation/home_screen.dart:745-769,876-971,509-520`. The card is capped by the
+  VISIBLE map, not the screen: `_islandVisible` requires `_mapHeight >= max(0.35·A, chrome + 132)`
+  and `_islandMaxHeight = max(0, min(0.45·A, _mapHeight - chrome - 12))` (chrome = top inset + 64),
+  so a visible island's bottom is always ≥12 px above the drawer at every panel size (the original
+  `max(120, …)` floor produced an 8 px overlap at A=400 — falsified by the adversarial pass, fixed)
+  `:197-232`; `_fitItinerary` pads by the measured island height with top+bottom clamped inside the
+  visible map `:253-289`; the island fades + `IgnorePointer`s when the map cannot host it, and the
+  lifted my-location FAB yields to it (`_fabVisible`, plus the `_islandDirty` stale-height frame) so
+  no island control is ever occluded `:240-260`. Tests
+  `test/features/home/presentation/home_screen_test.dart` (island rows/✕, 12 px clearance across
+  sampled panel sizes, FAB yield + return).
+- Empty-stub drawer + content-following panel — `_sheetMax = 0` is the "not measured" sentinel: the
+  first frame is handle-only, so a remembered-large `homePanelSizeProvider` can never open a large
+  EMPTY drawer (it remains the handle-toggle target only), then the panel grows to
+  `min(contentFit, 0.55)` on every content growth while `_panelFollowsContent` is armed (the async
+  nearby-drivers chip and the first quote are included — deliberately not a one-shot), disarmed by a
+  manual resize or the once-per-pick auto-expand `:84-135,588-663,868-877`. Tests
+  `test/features/home/presentation/home_screen_test.dart` (first-frame handle-only, empty-stub clamp,
+  manual-resize suppression, once-per-pick).
 
 ### [routing]
 - Routing data in the API — landed/superseded by the `api_plans/` series (A* engine
@@ -218,25 +242,51 @@
   `features/home/model/ride_estimate.dart:32-41,68-87,110`; the selected option renders
   `formattedTotal` plus base/distance/time/conditions/total lines, with a `climb +x%` note on the
   distance leg only when the uplift is non-zero and **no fuel line** —
-  `features/home/presentation/ride_estimate_sheet.dart:115-171` (climb `:140-142`); currency
+  `features/home/presentation/ride_estimate_options.dart:90-172` (climb `:95-101`); currency
   comes from the API and an absent code renders the bare amount (`ride_estimate.dart:110`); tests
   `test/features/home/model/ride_estimate_test.dart`,
-  `test/features/home/presentation/ride_estimate_sheet_test.dart`,
+  `test/features/home/presentation/ride_estimate_options_test.dart`,
   `test/features/home/data/home_provider_test.dart:374-492`.
 - Waypoint-aware pre-booking estimate (closes bug #13, rider half; API landed — `api_plans/STATUS.md` → Landed `[fare]`) —
   `priceEstimatesProvider` POSTs `/estimates/price` with an ordered `stops` body mirroring
   `createRide` (empty list omitted, so the no-stop body is unchanged); new `EstimateStop` /
   `PriceEstimateArgs` value types keep the family key stable across rebuilds —
-  `features/home/data/home_provider.dart:29,51,97-118`. Home threads `_stops` into the request
-  `features/home/presentation/home_screen.dart:584-593`; the obsolete `_buildStopsFareNote` and its
-  `stops-fare-note` call site are removed (`home_screen_test.dart:455` asserts `findsNothing`).
+  `features/home/data/home_provider.dart:29,51,97-118`. Home threads `_stops` into the request via
+  `_estimateArgs` `features/home/presentation/home_screen.dart:296-320,606-615`; the obsolete
+  `_buildStopsFareNote` and its `stops-fare-note` call site are removed (a `findsNothing` case in
+  `test/features/home/presentation/home_screen_test.dart` asserts it).
 - Honest waypoint estimate UI — `RideEstimate` parses the additive `is_estimate` + `legs`
   (`RideEstimateLeg`, `hasMultipleLegs`) `features/home/model/ride_estimate.dart:7,46,50,81-91`;
-  the sheet renders an `Estimated fare — not fully road-routed` caption `:106-111` and an
-  informational per-leg distance/duration breakdown `:154-180` (per-leg fares are never summed;
-  `total` stays authoritative). Tests: `home_provider_test.dart:374-492` (`onPost` + POST-body
-  assertion, incl. the ordered-stops case), `home_screen_test.dart:382-478` (ordered stops threaded;
-  no `stops-fare-note`), `ride_estimate_test.dart:82-119` (`is_estimate`/`legs` parse + defaults).
+  the option card renders an `Estimated fare — not fully road-routed` caption
+  `features/home/presentation/ride_estimate_options.dart:67-73` and an informational per-leg
+  distance/duration breakdown `:112-127` (per-leg fares are never summed; `total` stays
+  authoritative). Tests: `home_provider_test.dart:374-492` (`onPost` + POST-body assertion, incl.
+  the ordered-stops case), `ride_estimate_options_test.dart` (caption + road-routed negative
+  control), `ride_estimate_test.dart` (`is_estimate`/`legs` parse + defaults, `luxury` mapping).
+- **Live price estimates on Home (no modal)** — `_estimateArgs()` mirrors `_routePlan()` and the
+  drawer watches `priceEstimatesProvider(args)` with value-equal args, so a pickup + destination
+  prices the trip with **no button tap**, and every itinerary change (destination pick, stop
+  add/remove/reorder, pickup change/clear) refetches exactly one `POST /estimates/price`
+  (`_refreshEstimates` → `ref.invalidate`) —
+  `features/home/presentation/home_screen.dart:296-320,606-615`; the previous quote stays on screen
+  while the next loads (`ref.listen` → memoized `_lastEstimates` + `_cardsFor` fallback + inline
+  progress cue) and `_selectedVehicleType` survives a refetch, defaulting to the first (cheapest)
+  class. `RideEstimateSheet`, `_showRideEstimates` and the `Request Trip` button are deleted (the
+  sheet's dead lat/lng params with them).
+- **Inline price tiers + one confirm button** — `RideEstimateOptionCard`
+  (`features/home/presentation/ride_estimate_options.dart:12-173`) extracted presentation-only from
+  the deleted modal: the selected card expands the receipt breakdown, the `is_estimate` caption is
+  per card, and **no per-type ETA** is rendered (the API never sends `eta_seconds`); the drawer
+  renders `Confirm <displayName>` (`confirm-ride-button`) which books the selected `vehicle_type`
+  through the unchanged `_createRide` (pickup memory + `/driver-matching` intact), disabled with no
+  destination/origin/quote, while loading without a memoized quote, on error, and in flight —
+  `features/home/presentation/home_screen.dart:949-1001,1233-1272,1297-1330`. A fail-closed 500
+  renders `AppErrorRow(apiErrorMessage(err, 'Could not fetch prices'))` + Retry (bug #33 fixed; no
+  raw exception text is user-visible).
+- **Car classes presented as pricing tiers (bug #32 fixed)** — `luxury` now renders `Luxury` / 4
+  passengers `features/home/model/ride_estimate.dart:112-143`. Recorded limitation: dispatch matches
+  drivers by proximity and never reads `vehicle_type` (`internal/service/dispatch.go:107-112`), so a
+  class changes the PRICE only; type-matched dispatch is a separate backend + driver-app effort.
 
 ### [auth]
 - Real rider profile / account — `rider_app/lib/core/auth/auth_provider.dart:20,38-99`
@@ -511,14 +561,27 @@ unless they cross a package, in which case they are repo-relative
 | 29 | **Status chip lied after arrival:** `_getStatusText` had cases only for `driverApproaching`/`onTrip`/`completed` and `default: return 'Matching'`, so `driverArrived` (mapped correctly from backend `driver_arrived` at `ride_status_provider.dart:164-165`) and `matching`/`cancelled`/`noDriverAvailable`/`idle` all rendered the generic `Matching`. — **FIXED** by `[ontrip]_status_labels.md`: the switch is exhaustive with no `default` (each enum value has an explicit label) | post-fix `features/home/presentation/active_ride_screen.dart:1076-1096`; pre-fix `:786-797`; mapping `features/home/data/ride_status_provider.dart:158-177` | medium | [ontrip] |
 | 30 | **ETA throttle bookkeeping leaked across rides (residual of `[ontrip]_driver_arrival_eta.md`):** `DriverEtaNotifier` is a global non-`autoDispose` provider and `stop()` only cancelled the tick — it never reset `_referenceFix`/`_lastRequestAt`, so the D4 "immediate on the first fix after entering `driverApproaching`" guarantee held only for the **session's first ride**. On a later ride the first compute was floored by the previous ride's `_lastRequestAt` (up to 5 s late) and the ≥150 m early trigger compared against a stale fix from the earlier ride. The R1 client compute and the request floor themselves are correct; only the per-ride reset was missing. — **FIXED** by `[ontrip]_eta_state_reset.md`: `_resetThrottle()` clears the reference at every boundary and bumps a ride/session `_generation` that gates any stale in-flight response | post-fix `features/home/data/driver_eta_provider.dart:93-98,116-122,149-169,186-201,219,233,239,243`; pre-fix `:82-88,131-134,243-246`; screen `stop()` on dispose `features/home/presentation/active_ride_screen.dart:140`; regression tests `test/features/home/data/driver_eta_provider_test.dart:281-419` | medium | [ontrip] |
 | 31 | **Test gap (tracked, not a code defect):** the web-reload bootstrap fix was covered only at the unit level (`resolveRedirect` / `SessionBootstrap.run`) plus cold-start and post-login integration; there was **no** full-widget test that mounted `RiderApp`/the router at a reloaded shell location with a stored session to assert it lands on `HomeScreen`. The real browser reload is UNVERIFIABLE in this WSL harness. — **FIXED** by `[test]_rider_coverage_gaps.md` (T1/T2): a full-widget test mounts the real `RiderApp` booted at `/home` and asserts the reload window shows the splash spinner (never `LoginScreen`) and settles on `HomeScreen`; observed RED→GREEN against the `!bootstrapComplete` gate. **Honest scope limit:** the `routerInitialLocationProvider` seam does not discriminate on its own (booting at `/splash` vs `/home` converges because `resolveRedirect` funnels pre-bootstrap entries to `/splash`); T1's real teeth are the gate, and a real browser reload remains UNVERIFIABLE here | post-fix `test/features/auth/presentation/app_reload_test.dart:107,120-145`; seam `core/router/app_router.dart:25-28,33`; unit `test/core/router/app_router_test.dart:50-164`; bootstrap `test/app_bootstrap_test.dart:77-108` | low | [test] |
+| 32 | **Estimate UI labeled the top fare class wrong:** `RideEstimate.displayName`/`capacity` switched on `'premium'`, but the API's fare classes are `sedan|suv|luxury`, so a `luxury` estimate rendered the raw string `luxury` with the default capacity `4` — **FIXED** by `[fare]_live_estimates_and_itinerary_islands.md`: both switches now map `luxury` → `Luxury` / 4 passengers, and the `premium` cases are kept for older fixtures | post-fix `rider_app/lib/features/home/model/ride_estimate.dart:112-143`; API enum `internal/handler/platform.go:403`; `internal/database/migrations/019_region_fares.up.sql:45` | low | [fare] |
+| 33 | **Estimate-failure feedback leaked the raw exception:** the rider saw `'Error fetching estimates: $e'` instead of the API `message` — **FIXED** by the same plan: the drawer renders `AppErrorRow(apiErrorMessage(err, 'Could not fetch prices'))` + Retry, and no raw exception text remains on the path | post-fix `rider_app/lib/features/home/presentation/home_screen.dart:1056-1066`; helper `shared/lib/src/api/api_exceptions.dart:24-40` | low | [fare] |
+| 34 | **Flaky (shared-owned, outside the rider change set):** `shared/test/network/websocket_service_test.dart` → `onConnected fires after every connect` fails intermittently with a real-`dart:io`-socket race (`Connection closed before full header was received`), in whole-suite **and** isolated runs; it passes on re-run. Observed 2026-11-09 by the implementation, test and review agents and the orchestrator's `melos run test`. Not caused by the rider fare wave (`shared/` untouched by it), and distinct from the resolved #26 (that was the heartbeat timer seam) | `shared/test/network/websocket_service_test.dart` (reconnect case); audit `tests/AUDIT_REPORT.md` §5.3 | low | shared |
 
-*Rows #25–#26 track `tests/AUDIT_REPORT.md` §5.2–§5.3. Both are **resolved**: #25 by Landed `[map]`; #26 by the shared additive timer seam (2026-10-11). #26 is shared-owned (no shared `STATUS.md`).*
+| 35 | **Marker/ETA/poll failures are written but never rendered (rider thinks the driver froze):** `DriverTrackingState.error` (HTTP location fallback failed), `DriverEtaState.error` (ETA compute failed) and `CurrentRideState.error` all exist and are set, but no widget watches them — only the notifiers. A driver whose position pushes stop (socket dead, HTTP fallback failing) is indistinguishable from a driver who stopped moving. **NOT FIXED** (needs a connection/staleness indicator on the live trip screen; recorded by the `[ui]` audit) | `rider_app/lib/features/home/data/driver_tracking_provider.dart:137-142`; `driver_eta_provider.dart:232-239`; `current_ride_provider.dart:124-131`; consumers `active_ride_screen.dart:75,77` (notifier-only) | medium | [ontrip] |
+| 36 | **No rider-side keep-alive and no connection state:** `WebSocketService` ships an opt-in heartbeat the **driver** enables (25 s) but the rider's provider passes none, so a NAT-idle socket stays "open" until a write fails, and `isConnected`/`onConnected` are never read by any rider widget — a missed `ride.updated` (completion/cancel during an outage) leaves the sheet on the old status until the screen remounts. **NOT FIXED** (recorded by the `[ui]` audit; the driver proved the seam) | `rider_app/lib/core/network/websocket_service.dart:9-11` (no `heartbeatInterval`); `shared/lib/src/network/websocket_service.dart:83` (default zero); driver contrast `driver_app/lib/core/network/websocket_service.dart:17` | medium | [ws] |
+| 37 | **`ActiveRideScreen` watches the whole ride state at the root of a map build:** `ref.watch(rideStatusProvider)` sits above `FlutterMap` + `MarkerLayer` + the driver sheet, so every `driver.location` fix and every ETA write rebuilds the entire screen (the file already uses `select` for its listeners). Perf/battery smell on a moving map, no visual defect. **NOT FIXED** (a rebuild-scoping refactor deserves its own pass) | `rider_app/lib/features/home/presentation/active_ride_screen.dart:589` (watch) vs `:598,605,616,629` (selects) | low | [ontrip] |
+| 38 | **A past ride's receipt/detail is unreachable:** `GET /rides/:id` and `/rides/:id/receipt` are real and already used in the live flow, but history rows have no `onTap`, so a rider cannot revisit a fare breakdown, and the live receipt entry point is gated on a driver fix having ever arrived (`driverPosition != null`). **NOT FIXED** (needs a ride-detail sheet; recorded by the `[ui]` audit) | `rider_app/lib/features/home/presentation/history_screen.dart:80-101` (no `onTap`); `active_ride_screen.dart:905-913` (receipt button gated); API `internal/router/router.go:274-275` | low | [history] |
+| 39 | **Unused real backend capability (rider side):** `POST /feedback` (real persistence), `DELETE /rider/me` (real), `POST /auth/reset-password` (real — the app only requests the mail) and `POST /auth/verify-email|verify-phone` (real) have no rider surface at all; `PUT /rider/me/status` is real but the profile renders status read-only. Fake/stub siblings (`tip`, `payment methods`, `favorites`, `preferences`, `places/details`, `isochrone`) are covered by the skip list. **NOT FIXED** (product work, not polish; recorded by the `[ui]` audit) | `rider_app/lib/core/api/endpoints.dart:20,26,27`; `internal/router/router.go:207,208-209,218,312` | low | [ui] |
+
+*Rows #35–#39 were recorded by the `[ui]_rider_ux_pass.md` audit (2026-11-10). That pass fixed a
+different, sibling set: raw `e.toString()` in five rider error paths, the endless profile/matching
+spinners, the invisible history refresh failure, the hard-coded `$` in history fares, and the
+location-search `Error: $e` — see the plan.*
 
 ## Open plans
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `[ui]_ui_regression_and_mocked_suite.md` | ui | `[]` | **OPEN — mocked layer green.** 9/9 rider mock stories pass with `--fail-on-issues`; live sweep 3/3 green after **token reuse landed** (one registration per app per run, seeded into every story). **6 baselines created** so `--fail-on-change` is live. Remaining: commit the harness. Learned: merged AppBar titles needed an own-text digest fix (see plan). |
+| `[ui]_rider_ux_pass.md` | ui | `[]` | **IMPLEMENTED — VERIFIED on the Windows SDK (2026-11-10); awaits the adversarial pass.** Spacing/button/state pass: scrollable auth forms + token margins, home-indicator insets on the two bottom sheets and three lists, one AppBar title style and one secondary-button height/radius (shared theme — driver 434 green), 48 dp drag handle and dialog danger tints, `AppErrorState` + retry where a raw exception used to render, two endless spinners turned into explained states (profile, driver matching), the invisible history refresh failure surfaced, hard-coded `$` replaced by the API's `fare_currency`, and `autoDispose` on the nearby-drivers family. Frozen Home seams verified intact. Recorded #35–#39 as unfixed (marker/ETA/poll errors never rendered, no rider keep-alive, root-level ride-state watch, no history→receipt path, unused real endpoints). |
 | `[map]_self_hosted_tile_host.md` | map | `[]` — **deferred; gate met by Landed `[map]`** | **DEFERRED.** Stand up a self-hosted tile server and replace the OSM public host (values-only change to the shared `MapTileConfig`); removes third-party policy risk; infra + migration decisions recorded. Authored once in the rider domain; driver consumes. |
 | `[map]_runtime_remote_tile_config.md` | map | `[]` — **deferred; gate met by Landed `[map]`** | **DEFERRED.** Fetch tile URL/key/attribution at runtime instead of compile-time `String.fromEnvironment`; shared factory unchanged; **compile-time default + last-good-cache fallback** so a config outage never blanks the map. The remote-config endpoint owner/shape is **UNSPECIFIED** (an open question to resolve only when scheduled, **not** an `api_plans` prerequisite). Authored once in the rider domain; driver consumes. |
 | `[release]_app_id_and_store_readiness.md` | release | `[]` | **DEFERRED.** Finalize the real reverse-DNS `applicationId` for **BOTH** apps; update Android/iOS build files; align `MapTileConfig.userAgentPackageName` (must match the chosen id) in the same commit; signing/build config; store metadata/data-safety. Canonical file — the driver domain references it, does not duplicate. Until it lands `userAgentPackageName` tracks the stock `com.example.rider_app`/`com.example.driver_app`. |
@@ -617,9 +680,9 @@ The 2026-10-15 bug-fix wave — `[ontrip]_eta_state_reset.md` (bug #30) and
 ## Verification
 
 ```bash
-export PATH=~/fvm/default/bin:$HOME/.pub-cache/bin:$PATH   # Linux FVM SDK + Melos 8
-melos run analyze
-melos run test
+# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
+make flutter-analyze
+make flutter-test
 ```
 
 Landing — `[ontrip]_eta_state_reset.md` (bug #30) + `[test]_rider_coverage_gaps.md`
@@ -638,9 +701,9 @@ in → navigate to `#/home` → hard reload → assert Home, not login). Danglin
 all three survivors (`[map]_self_hosted_tile_host.md`, `[map]_runtime_remote_tile_config.md`,
 `[release]_app_id_and_store_readiness.md`) have `depends_on: []` — no dangling reference.
 
-(`make flutter-analyze`/`make flutter-test` are broken from this WSL tree — they shell out to the
-Windows `melos.bat` through `cmd.exe`, which cannot `cd` into the UNC path. Native Melos 8 is at
-`~/.pub-cache/bin/melos`.)
+(`make flutter-analyze`/`make flutter-test` work on both platforms now — they run `dart run melos`
+from the workspace root, so no global melos and no WSL→Windows interop is involved; on Windows run
+make from Git Bash. See `AGENTS.md` fact 1.)
 
 Last wave (`[map]_route_failure_honesty.md`, 2026-10-05): rider 298 tests green, `melos run analyze`
 clean (Linux FVM SDK + native Melos 8). Earlier wave (LC-3 + LC-4 + `[ontrip]`, 2026-10-03): rider
@@ -869,3 +932,30 @@ Bug-fix plan authoring + landing (2026-10-15): the two reviewed rider bug-fix pl
 `api_plans/[push]_production_provider.md` (`[push]`, `status: deferred`) is the one canonical push
 plan; its §Scope item 3 owns the real-FCM/APNs token source, referencing the rider registration half
 (`Landed [push]` above) by path rather than duplicating it.
+
+Fare wave landing (2026-11-09): `[fare]_live_estimates_and_itinerary_islands.md` (tag `fare`,
+unnumbered — `depends_on: []`, every prerequisite landed) was authored and landed the same day; the
+file is deleted and its capability lines are in Landed `[fare]`/`[home]` above. **Verification:**
+`melos run analyze` clean in all three packages; `flutter test` green for `rider_app` (**476**, incl.
+the 50-case Home suite) and `driver_app` (**434**). Adversarial passes: round 1 returned **PARTIAL**
+and falsified two guarantees with counter-examples (an 8 px island/drawer overlap at A=400 caused by
+the `max(120, …)` cap floor, and a first-frame flash that opened the empty stub at the remembered
+0.8); both were fixed structurally. Round 2 confirmed those fixes but refuted the FAB rule for the
+stale-height frame and flagged two doc overclaims; the `_islandDirty` yield frame, the comment and the
+test title were fixed. Round 3 returned **CONFIRMED-LANDED** for the remaining items. A real defect
+found and fixed inside the wave (not a plan item): the lifted my-location FAB occluded the island's
+right-edge controls (measured at 800×600, the FAB rect covered the destination ✕'s center, so the tap
+recentered the map instead of clearing) — the FAB now yields while the island reaches its band.
+**Environment caveat (not a pinned-SDK gate):** WSL cannot boot on this machine
+(`Wsl/Service/CreateInstance/CreateVm/HCS/HCS_E_HYPERV_NOT_INSTALLED`), so the gates ran on the Windows
+SDK (Flutter 3.47.7 / Dart 3.13.5) via `dart run melos run analyze|test` from the repo root, not the
+pinned Linux FVM 3.47.3 / native Melos 8. Re-run the pinned command when WSL is available; the rider
+counts are expected to be identical. **Known red (not this change set):** the shared WebSocket
+reconnect flake is recorded as bug #34. The committed `e2e/ui-stories/` harness (the `rider-home` /
+`rider-home-mock` stories and their baseline digests) was **not** regenerated: it needs a web build +
+Playwright run, and the harness is concurrently under another workstream's edits — the `[ui]` plan owns
+updating the home story's assertions/baseline for the island layout (drift found: that plan's
+Open-plans row still says "Remaining: commit the harness" while `e2e/ui-stories/` is tracked).
+**Concurrent workstream:** `shared/lib/src/profile/app_profile_form.dart` (+ its test), `driver_app/`
+and the plans/agents docs carry another workstream's edits; this change set touches eight rider files
+only (six tracked modifications/deletions + the two new files) and no `shared/` file.

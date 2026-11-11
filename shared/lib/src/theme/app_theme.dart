@@ -103,9 +103,17 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: colorScheme,
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         centerTitle: true,
         elevation: 0,
+        // Both apps build `AppBar(title: Text(...))` with no style, which
+        // resolves to Material's 22/w400 `titleLarge` — an outlier next to the
+        // 18/w600 `AppTextStyles.title` every section heading in both apps
+        // uses. Pinning it here fixes every screen at once instead of
+        // restyling each `AppBar` by hand.
+        titleTextStyle: AppTextStyles.title.copyWith(
+          color: colorScheme.onSurface,
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         border: OutlineInputBorder(
@@ -119,6 +127,20 @@ class AppTheme {
       elevatedButtonTheme: ElevatedButtonThemeData(
         style: ElevatedButton.styleFrom(
           minimumSize: const Size(double.infinity, 48),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadii.md),
+          ),
+        ),
+      ),
+      // The secondary variant has to match the primary's height and corner.
+      // Material 3's outlined default is 40 dp tall with a large stadium radius,
+      // so a stacked `secondary` under a `primary`/`danger` rendered two
+      // different heights and two different corner radii — visible in the
+      // rider's active-ride sheet and on the driver's trip screen. The width
+      // stays contextual (`expand:` on `AppButton` is what forces full width).
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          minimumSize: const Size(0, 48),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(AppRadii.md),
           ),

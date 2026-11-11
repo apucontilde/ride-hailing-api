@@ -49,68 +49,73 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         leading: AppBackButton(onPressed: () => context.go('/login')),
         title: const Text('Sign Up'),
       ),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AppTextField(
-                controller: _emailController,
-                label: 'Email',
-                hint: 'Enter your email',
-                keyboardType: TextInputType.emailAddress,
-                prefixIcon: const Icon(Icons.email_outlined),
-                validator: Validators.validateEmail,
-              ),
-              const SizedBox(height: 16),
-              AppTextField(
-                controller: _phoneController,
-                label: 'Phone',
-                hint: 'Enter your phone number',
-                keyboardType: TextInputType.phone,
-                prefixIcon: const Icon(Icons.phone_outlined),
-                validator: Validators.validatePhone,
-              ),
-              const SizedBox(height: 16),
-              AppTextField(
-                controller: _passwordController,
-                label: 'Password',
-                hint: 'Enter your password',
-                obscureText: _obscurePassword,
-                prefixIcon: const Icon(Icons.lock_outlined),
-                suffixIcon: IconButton(
-                  icon: Icon(_obscurePassword
-                      ? Icons.visibility_off
-                      : Icons.visibility),
-                  onPressed: () =>
-                      setState(() => _obscurePassword = !_obscurePassword),
-                ),
-                validator: Validators.validatePassword,
-              ),
-              if (authState.error != null) ...[
-                const SizedBox(height: 12),
-                Text(
-                  authState.error!,
-                  style: AppTextStyles.body.copyWith(
-                    color: Theme.of(context).colorScheme.error,
+      // Scrollable + centred so the keyboard cannot overflow the form.
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(AppSpacing.xl),
+            child: Form(
+              key: _formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AppTextField(
+                    controller: _emailController,
+                    label: 'Email',
+                    hint: 'Enter your email',
+                    keyboardType: TextInputType.emailAddress,
+                    prefixIcon: const Icon(Icons.email_outlined),
+                    validator: Validators.validateEmail,
                   ),
-                ),
-              ],
-              const SizedBox(height: 24),
-              AppButton(
-                label: 'Sign Up',
-                onPressed: _submit,
-                isLoading: authState.isLoading,
+                  const SizedBox(height: AppSpacing.lg),
+                  AppTextField(
+                    controller: _phoneController,
+                    label: 'Phone',
+                    hint: 'Enter your phone number',
+                    keyboardType: TextInputType.phone,
+                    prefixIcon: const Icon(Icons.phone_outlined),
+                    validator: Validators.validatePhone,
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  AppTextField(
+                    controller: _passwordController,
+                    label: 'Password',
+                    hint: 'Enter your password',
+                    obscureText: _obscurePassword,
+                    prefixIcon: const Icon(Icons.lock_outlined),
+                    suffixIcon: IconButton(
+                      icon: Icon(_obscurePassword
+                          ? Icons.visibility_off
+                          : Icons.visibility),
+                      onPressed: () =>
+                          setState(() => _obscurePassword = !_obscurePassword),
+                    ),
+                    validator: Validators.validatePassword,
+                  ),
+                  if (authState.error != null) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    Text(
+                      authState.error!,
+                      style: AppTextStyles.body.copyWith(
+                        color: AppColors.danger,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.xl),
+                  AppButton(
+                    label: 'Sign Up',
+                    onPressed: _submit,
+                    isLoading: authState.isLoading,
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  TextButton(
+                    onPressed: () => context.go('/login'),
+                    child: const Text('Already have an account? Log in'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 16),
-              TextButton(
-                onPressed: () => context.go('/login'),
-                child: const Text('Already have an account? Log in'),
-              ),
-            ],
+            ),
           ),
         ),
       ),

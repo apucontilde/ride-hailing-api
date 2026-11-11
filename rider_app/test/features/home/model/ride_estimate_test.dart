@@ -119,4 +119,40 @@ void main() {
       expect(estimate.hasMultipleLegs, isFalse);
     });
   });
+
+  group('displayName and capacity', () {
+    test("maps the API's luxury class to Luxury with 4 passengers (bug #32)", () {
+      // The fare classes are `sedan|suv|luxury`
+      // (internal/database/migrations/019_region_fares.up.sql); `luxury` used to
+      // fall through to the raw string with the default capacity.
+      final estimate = RideEstimate.fromJson({'vehicle_type': 'luxury'});
+
+      expect(estimate.displayName, 'Luxury');
+      expect(estimate.capacity, 4);
+    });
+
+    test('keeps the legacy premium class for older fixtures', () {
+      final estimate = RideEstimate.fromJson({'vehicle_type': 'premium'});
+
+      expect(estimate.displayName, 'Premium');
+      expect(estimate.capacity, 4);
+    });
+
+    test('keeps sedan and suv labels and capacities', () {
+      final sedan = RideEstimate.fromJson({'vehicle_type': 'sedan'});
+      expect(sedan.displayName, 'Sedan');
+      expect(sedan.capacity, 4);
+
+      final suv = RideEstimate.fromJson({'vehicle_type': 'suv'});
+      expect(suv.displayName, 'SUV');
+      expect(suv.capacity, 6);
+    });
+
+    test('renders an unknown class as the raw API string', () {
+      final estimate = RideEstimate.fromJson({'vehicle_type': 'tuk-tuk'});
+
+      expect(estimate.displayName, 'tuk-tuk');
+      expect(estimate.capacity, 4);
+    });
+  });
 }

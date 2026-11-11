@@ -1,19 +1,21 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ride_hailing_shared/ride_hailing_shared.dart';
 import '../data/rides_repository.dart';
+import '../../../core/location/location_service.dart';
 import '../../../core/network/websocket_service.dart';
 import '../../../core/ride/ride_state_notifier.dart';
 
 /// Offer dialog driven by [rideStateProvider.offeredRideId].
-/// Fetches ride detail, shows a countdown matching the server's 30 s window,
-/// and accepts over the WS (HTTP fallback when the socket is dead) or passes
-/// over the WS only.
+/// Fetches ride detail, shows a countdown matching the server's 30 s window, and
+/// answers over the WS (HTTP fallback when the socket is dead) — both accept and
+/// decline, since a WS-only answer over a dead socket parked the offer.
 ///
 /// Dismissal is explicit-only (`driver_app_plans/[offer]_no_accidental_dismiss.md`):
 /// the scrim, a drag-down and the system back gesture are all blocked, so the
-/// only exits are Accept, Pass, or the explicit Dismiss once the countdown has
+/// only exits are Accept, Decline, or the explicit Dismiss once the countdown has
 /// expired.
 class OfferSheet extends ConsumerStatefulWidget {
   const OfferSheet({super.key});
@@ -25,6 +27,10 @@ class OfferSheet extends ConsumerStatefulWidget {
 class _OfferSheetState extends ConsumerState<OfferSheet> {
   static const Duration _initialWindow = Duration(seconds: 30);
   static const Duration _loadTimeout = Duration(seconds: 5);
+
+  /// The countdown turns amber, then red, as the window runs out.
+  static const int _warningSeconds = 10;
+  static const int _criticalSeconds = 5;
 
   Ride? _ride;
   bool _loading = true;
@@ -42,6 +48,9 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
   @override
   void initState() {
     super.initState();
+    // An offer is a 30 s interrupt for a driver who may be driving: it has to be
+    // felt, not only seen.
+    HapticFeedback.heavyImpact();
     _presentedRideId = ref.read(rideStateProvider).offeredRideId;
     final expiresAt = ref.read(rideStateProvider).offerExpiresAt;
     final remaining = expiresAt == null
@@ -126,9 +135,18 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
     });
   }
 
+  void _reload() {
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
+    _loadRide();
+  }
+
   Future<void> _accept() async {
     final rideId = ref.read(rideStateProvider).offeredRideId;
-    if (rideId == null || _expired) return;
+    if (rideId == null || _expired || _ride == null) return;
+    HapticFeedback.mediumImpact();
     final rideState = ref.read(rideStateProvider.notifier);
     final websocket = ref.read(driverWebSocketServiceProvider);
 
@@ -157,7 +175,16 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
   void _decline() {
     final rideId = ref.read(rideStateProvider).offeredRideId;
     if (rideId == null || _expired) return;
+    HapticFeedback.lightImpact();
+    final websocket = ref.read(driverWebSocketServiceProvider);
     ref.read(rideStateProvider.notifier).declineOffer();
+    // Mirrors the accept path's fallback: a WS-only decline over a dead socket
+    // parked the offer for the rest of its window, blocking the next one.
+    // Fire-and-forget — the local state (and the sheet) already moved on, and
+    // the server expires the offer on its own if this never lands.
+    if (!websocket.isConnected) {
+      ref.read(ridesRepositoryProvider).declineRideHttp(rideId).ignore();
+    }
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -203,6 +230,40 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
     return estimate.isEstimate ? 'Estimated $base' : base;
   }
 
+  /// How far the driver has to drive *to* the rider, from the live GPS fix.
+  ///
+  /// The two rows above describe the trip (pickup → dropoff); a driver deciding
+  /// on an offer also weighs the deadhead leg. Same haversine + fixed 8.33 m/s
+  /// the rest of the app uses, and `—` rather than a guess before the first fix.
+  String _pickupLegLabel() {
+    final ride = _ride;
+    final position = ref.watch(lastPositionProvider);
+    if (ride == null || position == null) return '—';
+    final lat = ride.pickupLat;
+    final lng = ride.pickupLng;
+    if (lat == null || lng == null) return '—';
+    final meters = LocationHelper.calculateDistance(
+      position.lat,
+      position.lng,
+      lat,
+      lng,
+    );
+    final minutes = (LocationHelper.estimateEtaSeconds(meters) / 60).ceil();
+    return '${LocationHelper.formatDistance(meters)} · about $minutes min';
+  }
+
+  /// Depleting fraction of the 30 s window, for the countdown bar.
+  double get _progress =>
+      (_secondsLeft / _initialWindow.inSeconds).clamp(0.0, 1.0).toDouble();
+
+  /// The countdown colour: amber with 10 s left, red at 5, so the urgency is
+  /// legible at arm's length — the driver is looking at this from a mount.
+  Color _countdownColor(ColorScheme scheme) {
+    if (_secondsLeft <= _criticalSeconds) return AppColors.danger;
+    if (_secondsLeft <= _warningSeconds) return AppColors.warning;
+    return scheme.primary;
+  }
+
   @override
   Widget build(BuildContext context) {
     // An offer ending is not an accidental dismissal. A different live offer
@@ -232,7 +293,14 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
       // Dismiss is unaffected (PopScope only guards the system pop).
       canPop: false,
       child: AppBottomSheet(
-        padding: const EdgeInsets.all(24),
+        // The bottom inset is added to the design padding so the actions clear
+        // the gesture bar / home indicator on edge-to-edge devices.
+        padding: EdgeInsets.fromLTRB(
+          AppSpacing.xl,
+          AppSpacing.xl,
+          AppSpacing.xl,
+          AppSpacing.xl + MediaQuery.viewPaddingOf(context).bottom,
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -248,17 +316,26 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
                 padding: EdgeInsets.symmetric(vertical: 24),
                 child: CircularProgressIndicator(),
               )
-            else if (_loadError != null)
+            else if (_loadError != null) ...[
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 child: Text(
                   _loadError!,
                   style: AppTextStyles.body.copyWith(color: AppColors.danger),
                 ),
-              )
-            else if (_ride != null) ...[
+              ),
+              // No acceptance without detail: the fare and the addresses are the
+              // entire basis for the decision, and the accept button below stays
+              // disabled until they are on screen.
+              TextButton(
+                key: const Key('offer-retry-button'),
+                onPressed: _reload,
+                child: const Text('Retry'),
+              ),
+            ] else if (_ride != null) ...[
               _row('Pickup', _ride!.pickupAddress ?? '...'),
               _row('Dropoff', _ride!.dropoffAddress ?? '...'),
+              _row('To pickup', _pickupLegLabel()),
               _row('Distance', _distanceLabel()),
               _row('Est. time', _durationLabel()),
               _row(
@@ -275,17 +352,35 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
             Row(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                const Icon(Icons.timer, size: 18),
+                Icon(
+                  Icons.timer,
+                  size: 18,
+                  color: _expired ? AppColors.danger : null,
+                ),
                 const SizedBox(width: 6),
                 Text(
                   '${_secondsLeft}s',
                   style: AppTextStyles.title.copyWith(
                     fontSize: 24,
-                    fontWeight: FontWeight.bold,
-                    color: _expired ? AppColors.danger : null,
+                    fontWeight: FontWeight.w600,
+                    color: _countdownColor(Theme.of(context).colorScheme),
                   ),
                 ),
               ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            // The bar reads the urgency at a glance; the number above states it
+            // exactly, and both use the same colour escalation.
+            ClipRRect(
+              borderRadius: BorderRadius.circular(AppRadii.handle),
+              child: LinearProgressIndicator(
+                value: _progress,
+                minHeight: 6,
+                backgroundColor: AppColors.outline,
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  _countdownColor(Theme.of(context).colorScheme),
+                ),
+              ),
             ),
             const SizedBox(height: 16),
             if (_expired) ...[
@@ -293,7 +388,7 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
                 'Offer expired',
                 style: AppTextStyles.body.copyWith(
                   color: AppColors.danger,
-                  fontWeight: FontWeight.bold,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
               const SizedBox(height: 12),
@@ -307,14 +402,18 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
                 children: [
                   Expanded(
                     child: AppButton(
+                      key: const Key('offer-accept-button'),
                       label: 'Accept',
-                      onPressed: _accept,
+                      // Disabled while the ride detail is missing or failed to
+                      // load: accepting blind is worse than passing.
+                      onPressed: _ride == null ? null : _accept,
                     ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
                     child: AppButton(
-                      label: 'Pass',
+                      key: const Key('offer-decline-button'),
+                      label: 'Decline',
                       variant: AppButtonVariant.secondary,
                       onPressed: _decline,
                     ),
@@ -331,7 +430,10 @@ class _OfferSheetState extends ConsumerState<OfferSheet> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: AppTextStyles.body.copyWith(fontWeight: FontWeight.bold)),
+        Text(
+          label,
+          style: AppTextStyles.body.copyWith(fontWeight: FontWeight.w600),
+        ),
         Expanded(
           child: Text(
             value,

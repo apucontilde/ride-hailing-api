@@ -96,25 +96,27 @@ void main() {
       // `GET/PUT /driver/me/vehicle` and `GET/POST /driver/me/documents` ship
       // (the authoritative skip list in driver_app_plans/STATUS.md). Flipping
       // this const is a backend-driven step that must also revisit the
-      // "Coming soon" expectations below.
+      // "Vehicle setup is coming soon" expectations below.
       expect(ApiConfig.vehicleFeatureEnabled, isFalse);
     });
   });
 
   group('flag off (the shipped default)', () {
-    testWidgets('renders the Coming soon disclosure and reads nothing', (
+    testWidgets('renders the coming-soon preview and reads nothing', (
       tester,
     ) async {
       await pumpVehicle(tester, enabled: false);
 
-      expect(find.text('Coming soon'), findsOneWidget);
+      expect(find.text('Vehicle setup is coming soon'), findsOneWidget);
       expect(
-        find.textContaining(
-          'Vehicle & documents verification is handled by the admin team.',
-        ),
+        find.textContaining('Verification is handled by the admin team'),
         findsOneWidget,
       );
-      expect(find.byIcon(Icons.construction), findsOneWidget);
+      // The section is not a dead end: it previews what will be asked for, so a
+      // driver knows whether anything is required from them.
+      expect(find.text('What you will be asked for'), findsOneWidget);
+      expect(find.text('Driver licence'), findsOneWidget);
+      expect(find.byIcon(Icons.directions_car_outlined), findsOneWidget);
       // The gated branch is not a dead end behind a spinner, and it never
       // touches the stub endpoint.
       expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -159,7 +161,7 @@ void main() {
       await pumpVehicle(tester, enabled: true, settle: false);
 
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.text('Coming soon'), findsNothing);
+      expect(find.text('Vehicle setup is coming soon'), findsNothing);
 
       gate.complete();
       await tester.pumpAndSettle();

@@ -310,8 +310,8 @@ gofmt -w <files> && go vet ./...
 #   - after step 8: SELECT count(*) FROM routing_regions WHERE region_id='cr-sj' = 0.
 ```
 
-**WSL harness limits:** on-device/Android checks are **UNVERIFIABLE** here; Flutter is irrelevant to
-this API plan. Do **not** reference `make flutter-*` (broken — AGENTS.md fact 1).
+**Harness limits:** on-device/Android checks are **UNVERIFIABLE** here; Flutter is irrelevant to
+this API plan.
 
 ---
 

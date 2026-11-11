@@ -1,5 +1,12 @@
 .PHONY: all build run test test-integration benchmark bench-integration lint clean docker-up docker-down migrate-up migrate-down seed seed-fares import-osm import-elevation download-osm download-osm-san-jose export-places openapi flutter-bootstrap flutter-analyze flutter-test
 
+# Recipes are POSIX sh (export/rm/./scripts/*.sh). On Windows, GNU make defaults
+# to cmd.exe unless a POSIX shell is found; Git puts only ...\Git\cmd on the
+# system PATH, so pin Git Bash's sh.exe and run make FROM Git Bash.
+ifeq ($(OS),Windows_NT)
+SHELL := sh.exe
+endif
+
 APP_NAME=ride-hailing-api
 BUILD_DIR=./build
 
@@ -107,16 +114,16 @@ export-places:
 openapi:
 	./scripts/update-openapi.sh
 
-# Flutter workspace (Melos). Flutter/Dart CLIs are broken natively in WSL
-# (CRLF shell scripts), so these run through the Windows interop. Requires
-# the melos.bat global activation path below.
-MELOS ?= C:\Users\Ricardo\AppData\Local\Pub\Cache\bin\melos.bat
+# `dart run melos` resolves the melos pinned in the root pubspec dev_dependency —
+# no global install, same command on native Windows (I:\flutter on PATH) and
+# WSL (FVM SDK on PATH). Override MELOS=melos to use a globally activated melos.
+MELOS ?= dart run melos
 
 flutter-bootstrap:
-	export FLUTTER_ROOT='I:\flutter'; cmd.exe /c "$(MELOS) bootstrap" | tr -d '\r'
+	$(MELOS) bootstrap
 
 flutter-analyze:
-	export FLUTTER_ROOT='I:\flutter'; cmd.exe /c "$(MELOS) run analyze" | tr -d '\r'
+	$(MELOS) run analyze
 
 flutter-test:
-	export FLUTTER_ROOT='I:\flutter'; cmd.exe /c "$(MELOS) run test" | tr -d '\r'
+	$(MELOS) run test

@@ -74,7 +74,9 @@ class ChangeDestinationNotifier extends StateNotifier<ChangeDestinationState> {
       _write(ChangeDestinationState(error: e.message));
       return false;
     } catch (e) {
-      _write(ChangeDestinationState(error: e.toString()));
+      _write(ChangeDestinationState(
+        error: apiErrorMessage(e, 'Failed to change destination'),
+      ));
       return false;
     }
   }

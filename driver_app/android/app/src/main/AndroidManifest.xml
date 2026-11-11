@@ -61,5 +61,17 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!-- The trip screen's "Navigate" button (`url_launcher`): the
+             `google.navigation:` intent on Android, the https Maps URL
+             everywhere else. Android 11+ package visibility needs the schemes
+             declared for the target activity to resolve. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="google.navigation"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
     </queries>
 </manifest>

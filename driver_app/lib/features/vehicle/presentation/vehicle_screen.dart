@@ -53,28 +53,62 @@ class _ComingSoon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
-      child: Padding(
-        padding: EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              Icons.construction,
-              size: 64,
-              color: AppColors.mutedFaint,
-            ),
-            SizedBox(height: 16),
-            Text('Coming soon', style: AppTextStyles.title),
-            SizedBox(height: 8),
-            Text(
-              'Vehicle & documents verification is handled by the admin team. '
-              'This section unlocks once the backend is ready.',
-              textAlign: TextAlign.center,
-            ),
-          ],
+    return ListView(
+      padding: const EdgeInsets.all(32),
+      children: [
+        const Icon(
+          Icons.directions_car_outlined,
+          size: 64,
+          color: AppColors.mutedFaint,
         ),
-      ),
+        const SizedBox(height: AppSpacing.lg),
+        const Text(
+          'Vehicle setup is coming soon',
+          textAlign: TextAlign.center,
+          style: AppTextStyles.title,
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        const Text(
+          'Verification is handled by the admin team for now. Nothing to do '
+          'here yet — you can keep taking trips.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: AppSpacing.xl),
+        // A dead end with one line of copy is worse than a short preview of
+        // what the section will ask for: it tells the driver whether anything
+        // will be needed from them.
+        AppCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'What you will be asked for',
+                style: Theme.of(context).textTheme.titleSmall,
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              for (final item in const [
+                'Driver licence',
+                'Vehicle registration',
+                'Vehicle photos (front, rear, plate)',
+              ])
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.check_circle_outline,
+                        size: 18,
+                        color: AppColors.muted,
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(child: Text(item)),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

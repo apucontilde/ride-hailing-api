@@ -54,9 +54,9 @@ void main() {
       // sidebar and the profile card are fed from this one list, so this is the
       // shared half of the "both surfaces link to /vehicle" assertion;
       // `driver_sidebar_test.dart` and `profile_screen_test.dart` each prove it
-      // for their own surface. The row's screen still renders "Coming soon"
-      // while `ApiConfig.vehicleFeatureEnabled` is false — the nav entry must
-      // not build a saving UI on the `GET/PUT /driver/me/vehicle` stub.
+      // for their own surface. The row's screen still renders the coming-soon
+      // preview while `ApiConfig.vehicleFeatureEnabled` is false — the nav entry
+      // must not build a saving UI on the `GET/PUT /driver/me/vehicle` stub.
       expect(
         buildDriverNavItems().map((i) => i.route),
         contains('/vehicle'),

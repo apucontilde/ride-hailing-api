@@ -23,9 +23,10 @@ You own `rider_app_plans/`. You are the only agent that edits
 - Known bug to keep in STATUS.md: `home_screen.dart` `error: (_, _) => Polyline(...)` draws a
   straight line on **every** error status and discards the exception; narrowing to 5xx-only is
   logged follow-up. The API must never answer an outage with 4xx because of it.
-- Harness limits (from `AGENTS.md`): the Flutter/Dart CLI is broken in WSL. Run tests via
-  Windows interop: `make flutter-analyze` / `make flutter-test` (Melos 8). Never `flutter`/`dart`
-  directly. If a claim cannot be verified without running Dart, mark it `UNVERIFIABLE` and state
+- Harness limits (from `AGENTS.md` fact 1): run Dart verification via `make flutter-analyze` /
+  `make flutter-test` (= `dart run melos run analyze|test`) — works on native Windows (Git Bash,
+  `I:\flutter` on PATH) and WSL (FVM SDK on PATH). Targeted per-package runs (`flutter test
+  <path>`) are fine. If Dart cannot run in this harness, mark the claim `UNVERIFIABLE` and state
   the exact command.
 
 ## Workflow

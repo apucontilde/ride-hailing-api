@@ -15,6 +15,14 @@ class CurrentRideState {
   final bool noDriverAvailable;
   final bool stillSearching;
   final bool needsRestore;
+
+  /// The poll gave up after [CurrentRideNotifier.maxAttempts] without the ride
+  /// ever leaving `pending`.
+  ///
+  /// Without this the matching screen kept an 80 dp spinner turning forever with
+  /// no explanation: `stopPolling()` from the attempt cap was indistinguishable
+  /// from "still searching".
+  final bool pollingExhausted;
   final String? error;
 
   const CurrentRideState({
@@ -24,6 +32,7 @@ class CurrentRideState {
     this.noDriverAvailable = false,
     this.stillSearching = false,
     this.needsRestore = false,
+    this.pollingExhausted = false,
     this.error,
   });
 
@@ -34,6 +43,7 @@ class CurrentRideState {
     bool? noDriverAvailable,
     bool? stillSearching,
     bool? needsRestore,
+    bool? pollingExhausted,
     String? error,
   }) {
     return CurrentRideState(
@@ -43,6 +53,7 @@ class CurrentRideState {
       noDriverAvailable: noDriverAvailable ?? this.noDriverAvailable,
       stillSearching: stillSearching ?? this.stillSearching,
       needsRestore: needsRestore ?? this.needsRestore,
+      pollingExhausted: pollingExhausted ?? this.pollingExhausted,
       error: error ?? this.error,
     );
   }
@@ -108,6 +119,9 @@ class CurrentRideNotifier extends StateNotifier<CurrentRideState> {
   Future<void> pollNow() async {
     if (_attempts >= maxAttempts) {
       stopPolling();
+      // Say so, rather than leaving the matching screen spinning: the cap is
+      // the only exit from a ride that never leaves `pending`.
+      state = state.copyWith(loading: false, pollingExhausted: true);
       return;
     }
     _attempts++;

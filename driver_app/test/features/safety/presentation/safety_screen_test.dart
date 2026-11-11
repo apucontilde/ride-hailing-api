@@ -35,11 +35,46 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  /// Taps SOS and confirms: the alert is not undoable, so it asks first.
+  Future<void> tapSosAndConfirm(WidgetTester tester) async {
+    await tester.tap(find.byKey(const Key('sos-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('sos-confirm')));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('renders the shared back arrow', (tester) async {
     await pumpSafety(tester);
 
     expect(find.byType(AppBackButton), findsOneWidget);
     expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+  });
+
+  testWidgets('SOS asks before sending, and cancelling sends nothing',
+      (tester) async {
+    await pumpSafety(tester);
+
+    await tester.tap(find.byKey(const Key('sos-button')));
+    await tester.pumpAndSettle();
+
+    // The dialog names what the button does — including what it does *not* do.
+    expect(find.byKey(const Key('sos-confirm-dialog')), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('sos-confirm-dialog')),
+        matching: find.textContaining('does not contact emergency services'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('sos-cancel')));
+    await tester.pumpAndSettle();
+
+    verifyNever(() => repo.sendSos(
+          lat: any(named: 'lat'),
+          lng: any(named: 'lng'),
+        ));
+    expect(find.byKey(const Key('sos-confirm-dialog')), findsNothing);
   });
 
   testWidgets('SOS sends the last known position and acks', (tester) async {
@@ -49,8 +84,7 @@ void main() {
         )).thenAnswer((_) async {});
 
     await pumpSafety(tester);
-    await tester.tap(find.byKey(const Key('sos-button')));
-    await tester.pumpAndSettle();
+    await tapSosAndConfirm(tester);
 
     verify(() => repo.sendSos(lat: 9.9333, lng: -84.0833)).called(1);
     expect(
@@ -62,8 +96,7 @@ void main() {
   testWidgets('SOS without a known position does not call the API',
       (tester) async {
     await pumpSafety(tester, position: null);
-    await tester.tap(find.byKey(const Key('sos-button')));
-    await tester.pumpAndSettle();
+    await tapSosAndConfirm(tester);
 
     verifyNever(() => repo.sendSos(
           lat: any(named: 'lat'),
@@ -82,8 +115,7 @@ void main() {
         )).thenThrow(Exception('offline'));
 
     await pumpSafety(tester);
-    await tester.tap(find.byKey(const Key('sos-button')));
-    await tester.pumpAndSettle();
+    await tapSosAndConfirm(tester);
 
     expect(
       find.text('Could not send SOS. Please call emergency services.'),

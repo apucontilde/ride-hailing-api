@@ -15,6 +15,8 @@ Map<String, dynamic> ride(String id) {
     'dropoff_address': 'Dropoff $id',
     'vehicle_type': 'sedan',
     'total_fare': 12.5,
+    // The fare's currency comes from the API; the tile used to hard-code `$`.
+    'fare_currency': 'USD',
     'requested_at': '2026-01-02T12:00:00Z',
     'completed_at': '2026-01-02T12:30:00Z',
   };
@@ -68,8 +70,10 @@ void main() {
 
     expect(find.text('Pickup r1 \u2192 Dropoff r1'), findsOneWidget);
     expect(find.text('Pickup r2 \u2192 Dropoff r2'), findsOneWidget);
-    expect(find.text('\$12.50'), findsNWidgets(2));
+    // `formatMoney` with the API's own currency, not a hard-coded `$`.
+    expect(find.text('USD12.50'), findsNWidgets(2));
     expect(find.text('sedan'), findsNWidgets(2));
+    expect(find.text('Completed'), findsNWidgets(2));
     expect(find.textContaining('2026-01-02'), findsNWidgets(2));
   });
 

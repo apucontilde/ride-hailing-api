@@ -8,8 +8,9 @@ status: deferred
 
 > **DEFERRED** — do not start until the product is preparing an actual store release. Owner:
 > `rider-planner` (canonical author); the driver domain **references this file** and does not duplicate
-> it. Verify: `melos run analyze` + `melos run test`; the Android/iOS build and store steps are
-> **UNVERIFIABLE in this WSL tree** and must be closed on the respective host (see Verification).
+> it. Verify: `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1);
+> the Android/iOS build and store steps are **UNVERIFIABLE in this harness** and must be closed on
+> the respective host (see Verification).
 >
 > **Why deferred:** finalizing app identities, signing, and store metadata is release-preparation work
 > gated on a product release decision — not a fix for a broken landed capability. It is independent
@@ -111,9 +112,9 @@ tracks whatever the current stock id is.
 ## Verification
 
 ```bash
-export PATH=~/fvm/default/bin:$HOME/.pub-cache/bin:$PATH   # Linux FVM SDK + Melos 8
-melos run analyze
-melos run test
+# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
+make flutter-analyze
+make flutter-test
 ```
 
 - Dart suites stay green (this plan mostly touches platform build files + config values).

@@ -48,5 +48,6 @@ and plan files in that directory. Before doing anything, read
   `api_plans/` docs and (with explicit approval) the `AGENTS.md` pointer text.
 - Keep `STATUS.md` tight: Landed entries are one capability line each, not plan prose.
 - Run `make test` and `gofmt -w <touched-files> && go vet ./...` when a claim depends on code
-  behaviour you cannot read conclusively. `make lint` works too (`golangci-lint` v2 IS installed at
-  `~/go/bin/golangci-lint` — see AGENTS.md fact 2); `make test` and `make lint` must stay green.
+  behaviour you cannot read conclusively. `make lint` too — golangci-lint v2 is at
+  `~/go/bin/golangci-lint` in WSL; native Windows has v1.64.8 and needs the v2 upgrade first
+  (see AGENTS.md fact 2). `make test` and `make lint` must stay green.
