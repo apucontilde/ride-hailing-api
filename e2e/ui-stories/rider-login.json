@@ -1,7 +1,0 @@
-{
-  "name": "rider-login",
-  "app": "rider",
-  "description": "Rider login screen, no auth. Cheapest visual check (no API call).",
-  "path": "/",
-  "expect": ["Log In"]
-}

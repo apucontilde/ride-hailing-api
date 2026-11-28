@@ -1,0 +1,120 @@
+appId: com.ridehailing.poc.rider
+env:
+  API_BASE: "http://127.0.0.1:8099"
+  LAT: "40.7128"
+  LNG: "-74.006"
+  DROP_LAT: "40.758"
+  DROP_LNG: "-73.9855"
+---
+# Contract has no registration screen: seed both accounts on the real server.
+- runScript:
+    file: api.js
+    env:
+      ACTION: create-user
+      ROLE: rider
+- runScript:
+    file: api.js
+    env:
+      ACTION: create-user
+      ROLE: driver
+- runScript:
+    file: api.js
+    env:
+      ACTION: driver-online
+      LAT: "40.713"
+      LNG: "-74.006"
+
+- launchApp:
+    clearState: true
+    permissions:
+      location: allow
+- setLocation:
+    latitude: 40.7128
+    longitude: -74.006
+- extendedWaitUntil:
+    visible:
+      id: rider-login
+    timeout: 30000
+- tapOn:
+    id: rider-login-email
+- inputText: ${output.riderEmail}
+- tapOn:
+    id: rider-login-password
+- inputText: ${output.riderPassword}
+- tapOn:
+    id: rider-login-submit
+- extendedWaitUntil:
+    visible:
+      id: rider-home
+    timeout: 30000
+- assertVisible:
+    id: rider-home-map
+- assertVisible:
+    text: "MapLibre|OpenStreetMap"
+- assertNotVisible: "300"
+
+# Pick a seeded e2eserver place without relying on a generated place ID.
+- tapOn:
+    id: rider-place-search
+- tapOn:
+    id: rider-place-query
+- inputText: "E2E"
+- extendedWaitUntil:
+    visible:
+      id: "rider-place-result-.*"
+    timeout: 20000
+- tapOn:
+    id: "rider-place-result-.*"
+- extendedWaitUntil:
+    visible:
+      id: rider-quote
+    timeout: 30000
+- tapOn:
+    id: "rider-tier-.*"
+- tapOn:
+    id: rider-request
+
+- extendedWaitUntil:
+    visible:
+      id: rider-matching
+    timeout: 45000
+- assertVisible:
+    id: rider-matching-status
+- assertNotVisible: "300"
+# The driver side is a real API companion; accept is covered in driver-core.
+- runScript:
+    file: api.js
+    env:
+      ACTION: accept-current
+- extendedWaitUntil:
+    visible:
+      id: rider-trip
+    timeout: 45000
+- extendedWaitUntil:
+    visible:
+      id: rider-driver-marker
+    timeout: 45000
+- assertVisible:
+    id: rider-trip-status
+- assertNotVisible: "300"
+
+# Server-owned arrival + status writes, then the receipt the rider actually sees.
+- runScript:
+    file: api.js
+    env:
+      ACTION: advance-current
+- extendedWaitUntil:
+    visible:
+      id: rider-receipt
+    timeout: 45000
+- assertVisible:
+    id: rider-receipt-total
+    text: ".*[0-9]+\\.[0-9]{2}.*"
+- assertVisible:
+    id: rider-receipt-rate
+- tapOn:
+    id: rider-receipt-rate
+- tapOn:
+    id: rider-receipt-done
+- assertVisible:
+    id: rider-home

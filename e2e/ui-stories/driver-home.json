@@ -1,6 +1,0 @@
-{
-  "name": "driver-home",
-  "extends": "driver-authenticated",
-  "description": "Driver home screen after registering (offline).",
-  "expect": ["Offline"]
-}

@@ -18,6 +18,7 @@
     "test:visual": "node scripts/verify.mjs --step=test:visual",
     "build:apps": "node scripts/build-apps.mjs",
     "test": "npm --prefix e2e test",
+    "test:android": "npm --prefix e2e run test:android",
     "verify": "node scripts/verify.mjs",
     "verify:partial": "node scripts/verify.mjs --allow-skip",
     "storybook": "storybook dev -p 6006 --no-open",

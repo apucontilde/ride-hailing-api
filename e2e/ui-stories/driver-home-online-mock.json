@@ -1,7 +1,0 @@
-{
-  "name": "driver-home-online-mock",
-  "app": "driver",
-  "description": "Driver home screen while online and waiting for offers, with the mocked API.",
-  "path": "/",
-  "expect": ["Online", "You're online"]
-}

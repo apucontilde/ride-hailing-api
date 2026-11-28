@@ -117,7 +117,7 @@ const STEPS = [
   },
   {
     name: 'test',
-    description: 'Playwright core loop on web (existing e2e harness)',
+    description: 'Playwright core loops on Expo web (both roles)',
     candidates: [() => ['npm', '--prefix', 'e2e', 'test']],
   },
 ];

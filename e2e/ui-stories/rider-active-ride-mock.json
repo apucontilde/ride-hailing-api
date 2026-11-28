@@ -1,7 +1,0 @@
-{
-  "name": "rider-active-ride-mock",
-  "app": "rider",
-  "description": "Rider active-ride screen restored from an accepted current ride.",
-  "path": "/",
-  "expect": ["Cancel Ride"]
-}

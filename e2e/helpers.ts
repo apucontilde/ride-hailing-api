@@ -1,230 +1,597 @@
 /**
- * Shared helpers for the Flutter-web end-to-end suite.
+ * Small helpers for the Expo-web thin-loop specs.
  *
- * ## Why any of this is needed
+ * Every locator is a committed `testID` from design/specs/e2e-contract.md,
+ * rendered by react-native-web as `[data-testid="..."]`. Do not replace these
+ * with text matching: the contract is the source of truth shared with the app
+ * agents, and it is what the Maestro flows use on Android.
  *
- * Flutter web renders into a single `<canvas>`. There is no per-widget DOM, so
- * `page.getByText('Accept')` finds nothing. Flutter's answer is its
- * *semantics tree*: activating the hidden `flt-semantics-placeholder` builds a
- * parallel DOM of real, focusable, aria-labelled nodes mirroring the widget
- * tree. Both apps' `web/index.html` auto-click it when loaded with `?e2e=1`.
+ * The only non-contract locator is `expectNoRoutePolyline`: the contract names
+ * the map host, banner and Retry, but not the drawn geometry element. The helper
+ * asserts the map host contains no SVG/[-polyline] geometry at all, which is
+ * exactly the error-state rule ("no client straight line, no polyline").
  *
- * ## What the tree actually looks like (measured, not assumed)
- *
- * Verified against Flutter 3.44.2 with `scripts/dump-semantics-html.mjs`:
- *
- *   - Text fields become a real `<input aria-label="Email">` / `<input
- *     type="password" aria-label="Password">`. These DO use aria-label.
- *   - Buttons become `<flt-semantics role="button" flt-tappable tabindex="0">`
- *     with the visible text as **inner text**, NOT aria-label.
- *   - Plain labels become `<flt-semantics><span>Remember me</span></...>`.
- *   - The Switch becomes `role="checkbox"` with `aria-checked`.
- *
- * So buttons/labels are matched by text and text fields by aria-label. Getting
- * this backwards is why a first attempt at these helpers saw "5 semantics
- * nodes, all with empty labels".
+ * Honesty states are injected from packages/test-kit fixtures. cmd/e2eserver's
+ * MockNavigationRepo always answers a fixed, non-estimated route and has no
+ * switch for a 5xx or the `is_estimate` flag, so a deterministic test needs the
+ * committed fixture shapes. Every other request is passed through to the real
+ * server (real auth, places, dispatch and WebSocket).
  */
 
 import {
   expect,
   type APIRequestContext,
+  type BrowserContext,
   type Locator,
   type Page,
 } from '@playwright/test';
+import { formatCents, formatMoney } from '@ride-hailing/api-client';
+import {
+  estimatedRoutePriceResponse,
+  estimateOutageError,
+  priceResponse,
+  roadRoute,
+  routeOutageError,
+  straightLineRoute,
+  unknownEtaResponse,
+  etaResponse,
+} from '@ride-hailing/test-kit';
 
-/** Overridden by env in CI; defaults match cmd/e2eserver's -addr. */
 export const API_BASE_URL = process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8099';
 export const DRIVER_URL = process.env.E2E_DRIVER_URL ?? 'http://127.0.0.1:8091';
 export const RIDER_URL = process.env.E2E_RIDER_URL ?? 'http://127.0.0.1:8092';
 
-/**
- * Viewport for both apps.
- *
- * Not the 1280x720 of the `Desktop Edge` device preset: the rider home screen
- * lays its "Request Trip" button out at y≈734, i.e. *below* a 720-tall
- * viewport, so a click at the node's centre landed on nothing and the estimate
- * sheet never opened. 1000px of height keeps the whole request flow on screen.
- */
 export const VIEWPORT = { width: 1280, height: 1000 };
+export const PASSWORD = 'SecurePass1';
 
-/**
- * Wait until Flutter has booted and its semantics tree is live.
- *
- * Two signals, both required: the `flutter-view` host exists, and at least one
- * semantics node is present. Checking only the first would let a spec proceed
- * against an empty tree and fail later with a confusing "element not found".
- */
-export async function waitForFlutter(page: Page): Promise<void> {
-  await page.waitForSelector('flutter-view', { state: 'attached', timeout: 60_000 });
-  await page.waitForSelector('flt-semantics', { state: 'attached', timeout: 60_000 });
+export interface LatLng {
+  latitude: number;
+  longitude: number;
 }
 
-/** Grant geolocation, pin the position, and load an app with semantics on. */
-export async function openApp(
-  page: Page,
-  baseUrl: string,
-  position: { latitude: number; longitude: number },
+export interface Credentials {
+  email: string;
+  phone: string;
+  password: string;
+  role: 'rider' | 'driver';
+}
+
+export const HONESTY_LABELS = {
+  estimate: 'Estimated · not fully road-routed',
+  etaUnavailable: 'ETA unavailable',
+  retry: 'Retry',
+} as const;
+
+// ---------------------------------------------------------------------------
+// Selector helpers (all from the committed contract)
+// ---------------------------------------------------------------------------
+
+/** Exact `[data-testid="..."]` locator. */
+export function tid(page: Page, id: string): Locator {
+  return page.locator(`[data-testid="${id}"]`);
+}
+
+/** Prefix form for contract families with a generated suffix (tiers, places). */
+export function tidPrefix(page: Page, prefix: string): Locator {
+  return page.locator(`[data-testid^="${prefix}"]`);
+}
+
+// ---------------------------------------------------------------------------
+// Real-server account helpers (the contract has no registration selectors)
+// ---------------------------------------------------------------------------
+
+const RUN_MS = Date.now();
+let accountSeq = 0;
+
+/** Fresh, all-numeric credentials: e2eserver is in-memory but may be reused. */
+export function uniqueCredentials(role: 'rider' | 'driver'): Credentials {
+  accountSeq += 1;
+  const digits = String(RUN_MS * 100 + accountSeq).slice(-10);
+  return {
+    email: `e2e.${role}.${RUN_MS}.${accountSeq}@test.com`,
+    phone: `+1${digits}`,
+    password: PASSWORD,
+    role,
+  };
+}
+
+export async function apiLogin(
+  request: APIRequestContext,
+  creds: Pick<Credentials, 'email' | 'password'>,
+): Promise<{ token: string; userId: string; role: string }> {
+  const res = await request.post(`${API_BASE_URL}/api/v1/auth/login`, {
+    data: { email: creds.email, password: creds.password },
+  });
+  if (!res.ok()) {
+    throw new Error(`login failed for ${creds.email}: ${res.status()} ${await res.text()}`);
+  }
+  const body = (await res.json()) as {
+    access_token: string;
+    user: { id: string; role: string };
+  };
+  return { token: body.access_token, userId: body.user.id, role: body.user.role };
+}
+
+/**
+ * Register through the API and log in through the UI afterwards. The Expo
+ * contract exposes login testIDs only, so account creation is deliberately a
+ * testSetup concern, not a screen assertion.
+ */
+export async function createAccount(
+  request: APIRequestContext,
+  creds: Credentials,
+): Promise<Credentials> {
+  const registered = await request.post(`${API_BASE_URL}/api/v1/auth/register`, {
+    data: { email: creds.email, phone: creds.phone, password: creds.password },
+  });
+  if (!registered.ok()) {
+    throw new Error(`register failed for ${creds.email}: ${registered.status()} ${await registered.text()}`);
+  }
+
+  if (creds.role === 'driver') {
+    const first = await apiLogin(request, creds);
+    const promoted = await request.post(`${API_BASE_URL}/api/v1/driver/register`, {
+      headers: { Authorization: `Bearer ${first.token}` },
+      data: {},
+    });
+    if (!promoted.ok()) {
+      throw new Error(`driver promotion failed: ${promoted.status()} ${await promoted.text()}`);
+    }
+    // The promotion changes the role in the DB but not in the already-issued
+    // JWT, so re-login or /driver/me answers 403.
+    await apiLogin(request, creds);
+  }
+  return creds;
+}
+
+// ---------------------------------------------------------------------------
+// Browser setup
+// ---------------------------------------------------------------------------
+
+/** Grant geolocation for the app's origin and pin a deterministic fix. */
+export async function grantAndPinLocation(
+  context: BrowserContext,
+  origin: string,
+  position: LatLng,
 ): Promise<void> {
-  await page.context().grantPermissions(['geolocation'], { origin: baseUrl });
-  await page.context().setGeolocation(position);
-  await page.goto(`${baseUrl}/?e2e=1`);
-  await waitForFlutter(page);
+  await context.grantPermissions(['geolocation'], { origin });
+  await context.setGeolocation(position);
 }
 
-/**
- * A tappable node whose visible text contains `label`.
- *
- * Matches the semantics node itself, not a descendant, because Flutter often
- * emits a wrapper `<flt-semantics>` around the labelled one.
- */
-export function button(page: Page, label: string | RegExp): Locator {
-  return page
-    .locator('flt-semantics[role="button"]')
-    .filter({ hasText: label })
-    .first();
+export async function openApp(page: Page, url: string, position: LatLng): Promise<void> {
+  await grantAndPinLocation(page.context(), url, position);
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
 }
 
-/**
- * The driver's online/offline Switch.
- *
- * role="switch", not role="checkbox" — the latter is the login screen's
- * "Remember me" checkbox, which is also in the tree on first load.
- */
-export function switchToggle(page: Page): Locator {
-  return page.locator('flt-semantics[role="switch"]').first();
+/** Move the pinned fix to force a new geolocator emission (throttled apps). */
+export async function nudgeLocation(context: BrowserContext, position: LatLng): Promise<void> {
+  await context.setGeolocation(position);
 }
 
-/**
- * Any visible text node containing `label`.
- *
- * Restricted to *leaf* semantics nodes. Flutter emits one node per semantic
- * node and every ancestor aggregates its descendants' text, so a plain
- * `flt-semantics` + hasText match resolves to the root of the tree — which
- * makes an "is this on screen?" assertion pass for anything, and makes
- * `tap()` click the top-left corner (0,0) because that node is full-bleed.
- * `:not(:has(flt-semantics))` keeps only the nodes that actually own the text.
- */
-export function text(page: Page, label: string | RegExp): Locator {
-  return page
-    .locator('flt-semantics:not(:has(flt-semantics))')
-    .filter({ hasText: label })
-    .first();
+/** Log in using only the committed testIDs and wait for the role's home root. */
+export async function login(
+  page: Page,
+  role: 'rider' | 'driver',
+  creds: Credentials,
+  afterTestId = role === 'rider' ? 'rider-home' : 'driver-online',
+): Promise<void> {
+  await expect(tid(page, `${role}-login`)).toBeVisible({ timeout: 60_000 });
+  await tid(page, `${role}-login-email`).fill(creds.email);
+  await tid(page, `${role}-login-password`).fill(creds.password);
+  await tid(page, `${role}-login-submit`).click();
+  await expect(tid(page, afterTestId)).toBeVisible({ timeout: 60_000 });
 }
 
-/**
- * A Flutter text field, matched by the *start* of its aria-label.
- *
- * Flutter's accessible name for a TextFormField varies with focus state: it is
- * just the label ("Email") when the field has content, and label + hint
- * ("Email Enter your email") when empty. An exact match therefore works on one
- * screen and not the next, so match the prefix.
- */
-export function field(page: Page, label: string): Locator {
-  return page
-    .locator(`input[aria-label^="${label}"], textarea[aria-label^="${label}"]`)
-    .first();
-}
+// ---------------------------------------------------------------------------
+// Ride setup / server synchronisation (not UI assertions)
+// ---------------------------------------------------------------------------
 
-/**
- * Click a semantics node the way a user would.
- *
- * A plain mouse click at the node's centre, rather than `locator.click()`:
- * Flutter listens for pointer events on the canvas and positions its hit
- * testing from the semantics node's box, so a real mouse event is both the
- * most faithful and the least brittle option.
- */
-export async function tap(page: Page, target: Locator, timeout = 20_000): Promise<void> {
-  await expect(target).toBeVisible({ timeout });
-  const box = await target.boundingBox();
-  if (!box) {
-    throw new Error('semantics node has no bounding box (not laid out)');
+/** Open place search, type a query and pick a result (or the first one). */
+export async function selectPlace(
+  page: Page,
+  options: { query?: string; placeId?: string; alreadyOpen?: boolean } = {},
+): Promise<void> {
+  if (!options.alreadyOpen) {
+    await expect(tid(page, 'rider-place-search')).toBeVisible();
+    await tid(page, 'rider-place-search').click();
   }
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  const query = tid(page, 'rider-place-query');
+  await expect(query).toBeVisible();
+  await query.fill(options.query ?? 'E2E');
+
+  const result = options.placeId
+    ? tid(page, `rider-place-result-${options.placeId}`)
+    : tidPrefix(page, 'rider-place-result-').first();
+  await expect(result).toBeVisible({ timeout: 30_000 });
+  await result.click();
+}
+
+/** Home → place search → quote → confirm. The stable tier selector is a family. */
+export async function requestRideThroughUi(
+  page: Page,
+  options: { tierId?: string; query?: string } = {},
+): Promise<void> {
+  await expect(tid(page, 'rider-home')).toBeVisible();
+  await selectPlace(page, { query: options.query });
+  await expect(tid(page, 'rider-quote')).toBeVisible({ timeout: 30_000 });
+
+  const tier = options.tierId
+    ? tid(page, `rider-tier-${options.tierId}`)
+    : tidPrefix(page, 'rider-tier-').first();
+  await expect(tier).toBeVisible();
+  await tier.click();
+  await tid(page, 'rider-request').click();
 }
 
 /**
- * Focus a Flutter text field and type into it.
- *
- * Verified and retried: Flutter web keeps a small pool of real `<input>`
- * elements and re-points the `aria-label` at whichever field has focus, so a
- * `fill` can land on an input that is about to be recycled and silently lose
- * the value. Asserting the value actually stuck turns that into a retry rather
- * than a mysterious "Email is required" validation error three steps later.
+ * Create the counterpart's ride through the real API. Used when a spec is
+ * driving ONE app's UI and the other role only needs to supply a real ride.
  */
-export async function fill(page: Page, label: string, value: string): Promise<void> {
-  let last = '';
-  for (let attempt = 1; attempt <= 3; attempt += 1) {
-    const input = field(page, label);
-    await expect(input).toBeVisible({ timeout: 20_000 });
-    await input.click();
-    await input.fill(value);
-    last = await input.inputValue();
-    if (last === value) return;
-    await page.waitForTimeout(250);
-  }
-  throw new Error(
-    `could not fill "${label}" with "${value}" after 3 attempts (last value: "${last}")`,
-  );
+export async function requestRideViaApi(
+  request: APIRequestContext,
+  creds: Credentials,
+  ride: {
+    pickup: { lat: number; lng: number };
+    dropoff: { lat: number; lng: number };
+  } = {
+    pickup: { lat: 40.7128, lng: -74.006 },
+    dropoff: { lat: 40.758, lng: -73.9855 },
+  },
+): Promise<string> {
+  const { token } = await apiLogin(request, creds);
+  const auth = { Authorization: `Bearer ${token}` };
+  await request.put(`${API_BASE_URL}/api/v1/geo/rider/location`, {
+    headers: auth,
+    data: { lat: ride.pickup.lat, lng: ride.pickup.lng },
+  });
+  const res = await request.post(`${API_BASE_URL}/api/v1/rides`, {
+    headers: auth,
+    data: {
+      pickup_lat: ride.pickup.lat,
+      pickup_lng: ride.pickup.lng,
+      dropoff_lat: ride.dropoff.lat,
+      dropoff_lng: ride.dropoff.lng,
+      pickup_address: 'E2E Pickup',
+      dropoff_address: 'E2E Destination Plaza',
+      vehicle_type: 'sedan',
+    },
+  });
+  if (!res.ok()) throw new Error(`ride create failed: ${res.status()} ${await res.text()}`);
+  const body = (await res.json()) as { ride: { id: string } };
+  return body.ride.id;
 }
 
-/** Assert a label is present. */
-export async function expectText(page: Page, label: string, timeout = 20_000): Promise<void> {
-  await expect(text(page, label)).toBeVisible({ timeout });
+/** Accept a real dispatched offer with the driver's token (UI is covered in driver-core). */
+export async function acceptRideAsDriver(
+  request: APIRequestContext,
+  creds: Credentials,
+  rideId: string,
+): Promise<void> {
+  const { token } = await apiLogin(request, creds);
+  const res = await request.post(`${API_BASE_URL}/api/v1/driver/rides/${rideId}/accept`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok()) throw new Error(`accept failed: ${res.status()} ${await res.text()}`);
 }
 
 /**
- * Block until the server has a `driver_positions` row for this driver.
- *
- * Dispatch only finds a driver whose last position is younger than 30 s
- * (`internal/repository/geo_repo.go:73`), and the app creates that row solely by
- * pushing a fix — which it does when the geolocator stream emits, throttled to
- * >=5 s. So "the driver went online" is not the same as "the server knows where
- * they are", and guessing a sleep interval races the 30 s window.
- *
- * Probed over the API rather than through the UI on purpose: the thing being
- * waited for is a server-side side effect of the app, so the assertion reads the
- * server's own state. Uses the driver's own token, obtained by logging in with
- * the same credentials the UI registered.
+ * Advance the server-owned trip stages for a companion driver. Arrival is NOT
+ * clicked: a fix at the pickup triggers the geofence, then the two explicit
+ * status writes are in_progress → completed.
+ */
+export async function completeRideAsDriver(
+  request: APIRequestContext,
+  creds: Credentials,
+  pickup: LatLng = { latitude: 40.7128, longitude: -74.006 },
+): Promise<void> {
+  const { token } = await apiLogin(request, creds);
+  const auth = { Authorization: `Bearer ${token}` };
+  const current = await request.get(`${API_BASE_URL}/api/v1/driver/rides/current`, { headers: auth });
+  if (!current.ok()) throw new Error(`driver current ride failed: ${current.status()}`);
+  const { ride } = (await current.json()) as { ride: { id: string } | null };
+  if (!ride) throw new Error('driver has no current ride to complete');
+
+  // The geofence transition is owned by the server's location hot path.
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    await request.put(`${API_BASE_URL}/api/v1/geo/driver/location`, {
+      headers: auth,
+      data: { lat: pickup.latitude, lng: pickup.longitude, heading: 0, speed: 0 },
+    });
+    const check = await request.get(`${API_BASE_URL}/api/v1/driver/rides/current`, { headers: auth });
+    if (check.ok()) {
+      const body = (await check.json()) as { ride: { status: string } | null };
+      if (body.ride?.status === 'driver_arrived') break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+  }
+  await waitForRideStatus(request, creds, ['driver_arrived']);
+
+  for (const status of ['in_progress', 'completed']) {
+    const res = await request.put(`${API_BASE_URL}/api/v1/driver/rides/${ride.id}/status`, {
+      headers: auth,
+      data: { status },
+    });
+    if (!res.ok()) throw new Error(`${status} failed: ${res.status()} ${await res.text()}`);
+    await waitForRideStatus(request, creds, [status]);
+  }
+}
+
+/** Put a companion driver online at a known spot before a rider requests. */
+export async function goOnlineAsDriver(
+  request: APIRequestContext,
+  creds: Credentials,
+  position: LatLng,
+): Promise<void> {
+  const { token } = await apiLogin(request, creds);
+  const auth = { Authorization: `Bearer ${token}` };
+  const status = await request.put(`${API_BASE_URL}/api/v1/driver/me/status`, {
+    headers: auth,
+    data: { status: 'online' },
+  });
+  if (!status.ok()) throw new Error(`driver online failed: ${status.status()} ${await status.text()}`);
+  await request.put(`${API_BASE_URL}/api/v1/geo/driver/location`, {
+    headers: auth,
+    data: { lat: position.latitude, lng: position.longitude, heading: 0, speed: 0 },
+  });
+}
+
+/** Poll the driver profile until the online toggle has reached the server. */
+export async function waitForDriverOnline(
+  request: APIRequestContext,
+  creds: Credentials,
+  timeout = 30_000,
+): Promise<void> {
+  const { token } = await apiLogin(request, creds);
+  const deadline = Date.now() + timeout;
+  let lastStatus = '';
+  while (Date.now() < deadline) {
+    const res = await request.get(`${API_BASE_URL}/api/v1/driver/me`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok()) {
+      const { driver } = (await res.json()) as { driver: { status: string } };
+      if (driver.status === 'online') return;
+      lastStatus = driver.status;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`driver ${creds.email} never went online (last status ${lastStatus})`);
+}
+
+/**
+ * Dispatch only finds a driver with a fresh driver_positions row. Polling the
+ * server's own read endpoint beats sleeping a guessed interval.
  */
 export async function waitForDriverLocation(
   request: APIRequestContext,
-  who: { email: string; phone: string },
-  password: string,
+  creds: Credentials,
   timeout = 30_000,
 ): Promise<void> {
-  const login = await request.post(`${API_BASE_URL}/api/v1/auth/login`, {
-    data: { email: who.email, password },
-  });
-  if (!login.ok()) {
-    throw new Error(`probe login failed: ${login.status()} ${await login.text()}`);
-  }
-  const { access_token: token } = (await login.json()) as { access_token: string };
+  const { token, userId } = await apiLogin(request, creds);
   const auth = { Authorization: `Bearer ${token}` };
-
-  const me = await request.get(`${API_BASE_URL}/api/v1/driver/me`, { headers: auth });
-  if (!me.ok()) throw new Error(`driver/me failed: ${me.status()}`);
-  const { driver } = (await me.json()) as { driver: { user_id: string } };
-
   const deadline = Date.now() + timeout;
-  let lastStatus: number | undefined;
+  let lastStatus = 0;
   while (Date.now() < deadline) {
-    // 404 until the first push lands — that *is* the readiness signal.
-    const res = await request.get(`${API_BASE_URL}/api/v1/drivers/${driver.user_id}/location`, {
-      headers: auth,
-    });
+    const res = await request.get(`${API_BASE_URL}/api/v1/drivers/${userId}/location`, { headers: auth });
     lastStatus = res.status();
     if (res.ok()) return;
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(
-    `no location push reached the server for ${who.email} within ${timeout}ms ` +
-      `(last GET /drivers/:id/location status ${lastStatus})`,
+    `no location push for ${creds.email} within ${timeout}ms (last GET /drivers/:id/location ${lastStatus})`,
   );
 }
 
-/** Assert a label is absent (used for "the offer sheet never appeared"). */
-export async function expectNoText(page: Page, label: string, timeout = 5_000): Promise<void> {
+/** Synchronise on a ride status without asserting it through the network. */
+export async function waitForRideStatus(
+  request: APIRequestContext,
+  creds: Credentials,
+  statuses: string[],
+  timeout = 45_000,
+): Promise<{ id: string; status: string }> {
+  const { token } = await apiLogin(request, creds);
+  const path = creds.role === 'driver' ? '/api/v1/driver/rides/current' : '/api/v1/rides/current';
+  const deadline = Date.now() + timeout;
+  let last = 'none';
+  while (Date.now() < deadline) {
+    const res = await request.get(`${API_BASE_URL}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (res.ok()) {
+      const body = (await res.json()) as { ride: { id: string; status: string } | null };
+      if (body.ride) {
+        last = body.ride.status;
+        if (statuses.includes(last)) return { id: body.ride.id, status: last };
+      }
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw new Error(`ride never reached ${statuses.join('|')} (last ${last})`);
+}
+
+/** Fetch the authoritative receipt after completion (money comes from the API). */
+export async function fetchReceipt(
+  request: APIRequestContext,
+  creds: Credentials,
+): Promise<{ total: number; currency: string }> {
+  const { token } = await apiLogin(request, creds);
+  const auth = { Authorization: `Bearer ${token}` };
+  const history = await request.get(`${API_BASE_URL}/api/v1/rides/history`, { headers: auth });
+  if (!history.ok()) throw new Error(`rides/history failed: ${history.status()}`);
+  const { rides } = (await history.json()) as { rides: Array<{ id: string; status: string }> };
+  const ride = rides.find((r) => r.status === 'completed') ?? rides[0];
+  if (!ride) throw new Error('no completed ride in history');
+
+  const res = await request.get(`${API_BASE_URL}/api/v1/rides/${ride.id}/receipt`, { headers: auth });
+  if (!res.ok()) throw new Error(`receipt failed: ${res.status()}`);
+  const body = (await res.json()) as {
+    receipt: { total: number; currency: string };
+  };
+  return { total: body.receipt.total, currency: body.receipt.currency };
+}
+
+/** Fetch the driver's earnings ledger (integer cents, unlike ride money). */
+export async function fetchEarnings(
+  request: APIRequestContext,
+  creds: Credentials,
+): Promise<{ availableCents: number; currency: string }> {
+  const { token } = await apiLogin(request, creds);
+  const res = await request.get(`${API_BASE_URL}/api/v1/driver/me/earnings`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok()) throw new Error(`earnings failed: ${res.status()}`);
+  const body = (await res.json()) as {
+    earnings: { available_cents: number; currency: string };
+  };
+  return { availableCents: body.earnings.available_cents, currency: body.earnings.currency };
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic honesty fixtures (test-kit, scoped to one Page)
+// ---------------------------------------------------------------------------
+
+export type FixtureScenario = 'ready' | 'estimate' | 'outage' | 'unknown-eta';
+
+/**
+ * Override ONLY the route/price/ETA endpoints. Auth, places, rides, dispatch
+ * and /ws still hit cmd/e2eserver, so a spec cannot pass on a mocked loop.
+ */
+export async function installFixtureScenario(page: Page, scenario: FixtureScenario): Promise<void> {
+  const routeBody = scenario === 'outage' ? routeOutageError
+    : scenario === 'estimate' ? straightLineRoute : roadRoute;
+  const priceBody = scenario === 'outage' ? estimateOutageError
+    : scenario === 'estimate' ? estimatedRoutePriceResponse : priceResponse;
+  const etaBody = scenario === 'unknown-eta' ? unknownEtaResponse : etaResponse;
+
+  await page.route('**/api/v1/**', async (route) => {
+    const { pathname } = new URL(route.request().url());
+    let status = 200;
+    let body: unknown;
+    if (pathname.endsWith('/navigation/route')) {
+      body = routeBody;
+      status = scenario === 'outage' ? 500 : 200;
+    } else if (pathname.endsWith('/estimates/price')) {
+      body = priceBody;
+      status = scenario === 'outage' ? 500 : 200;
+    } else if (pathname.endsWith('/estimates/eta') || pathname.endsWith('/geo/eta')) {
+      body = etaBody;
+    } else {
+      await route.continue();
+      return;
+    }
+    await route.fulfill({
+      status,
+      contentType: 'application/json',
+      body: JSON.stringify(body),
+    });
+  });
+
+  // The offer's ETA rides on the WebSocket `ride.offer` payload, not on the
+  // REST ETA endpoint. Intercept the real socket and rewrite only that one
+  // additive field; dispatch, auth and every other event stay live.
+  if (scenario === 'unknown-eta') {
+    // Regex, not a glob: the app may append `?token=…` to /ws.
+    await page.routeWebSocket(/\/ws(?:[?#]|$)/, (ws) => {
+      const server = ws.connectToServer();
+      server.onMessage((message) => {
+        const raw = typeof message === 'string' ? message : message.toString();
+        try {
+          const payload = JSON.parse(raw) as Record<string, unknown>;
+          if (payload.type === 'ride.offer' || payload.type === 'ride.updated') {
+            payload.eta_seconds = unknownEtaResponse.eta_seconds;
+          }
+          ws.send(JSON.stringify(payload));
+        } catch {
+          ws.send(raw);
+        }
+      });
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Honesty + money assertions
+// ---------------------------------------------------------------------------
+
+/** The MapLibre demo style must always show its attribution (web + native). */
+export async function expectMapAttribution(page: Page): Promise<void> {
+  await expect(page.getByText(/MapLibre|OpenStreetMap/i).first()).toBeVisible({ timeout: 30_000 });
+}
+
+/** `is_estimate: true` is a SUCCESS state: API geometry under an explicit banner. */
+export async function expectEstimateBanner(page: Page, role: 'rider' | 'driver'): Promise<void> {
+  const banner = tid(page, `${role}-route-banner`);
+  await expect(banner).toBeVisible({ timeout: 30_000 });
+  await expect(banner).toContainText(HONESTY_LABELS.estimate);
+  await expect(tid(page, `${role}-route-retry`)).toHaveCount(0);
+}
+
+/**
+ * Error state: API message + Retry, and no geometry whatsoever. There is no
+ * polyline testID in the contract, so the check is structural and deliberately
+ * strict: no SVG polyline and no `*-polyline` testID inside the map host.
+ */
+export async function expectRouteError(page: Page, role: 'rider' | 'driver'): Promise<void> {
+  const retry = tid(page, `${role}-route-retry`);
+  await expect(retry).toBeVisible({ timeout: 30_000 });
+  await expect(retry).toContainText(HONESTY_LABELS.retry);
+  await expect(tid(page, `${role}-route-banner`)).toHaveCount(0);
+  await expectNoRoutePolyline(page, role);
+}
+
+export async function expectNoRoutePolyline(page: Page, role: 'rider' | 'driver'): Promise<void> {
+  const map = tid(page, role === 'rider' ? 'rider-home-map' : 'driver-map');
+  await expect(map).toBeVisible();
   await expect(
-    page.locator('flt-semantics:not(:has(flt-semantics))').filter({ hasText: label }),
-  ).toHaveCount(0, { timeout });
+    map.locator('[data-testid$="-polyline"], svg polyline, svg path[data-route]'),
+  ).toHaveCount(0);
+}
+
+/** `eta_seconds === 300` must never be rendered as a number or a countdown. */
+export async function expectEtaUnavailable(page: Page, role: 'rider' | 'driver'): Promise<void> {
+  const eta = tid(page, `${role}-eta-unavailable`);
+  await expect(eta).toBeVisible({ timeout: 30_000 });
+  await expect(eta).toContainText(HONESTY_LABELS.etaUnavailable);
+  await expect(eta).not.toContainText(/\b300\b/);
+}
+
+function normalize(text: string): string {
+  return text.replace(/[\u00a0\u202f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Currency comes from the API; never hardcode `$` or round to whole units.
+ * Uses the same shared formatter as the apps (@poc/api-client in the contract).
+ */
+export function formatApiMoney(currency: string, majorUnits: number): string {
+  return normalize(formatMoney(majorUnits, currency, 'en-US'));
+}
+
+/** Earnings are integer cents; rides/receipts are major units. */
+export function formatApiCents(currency: string, cents: number): string {
+  return normalize(formatCents(cents, currency, 'en-US'));
+}
+
+/**
+ * Assert the visible money string equals the API amount rendered with the API
+ * currency. Pass `cents` for the driver earnings ledger, `majorUnits` elsewhere.
+ */
+export async function expectMoney(
+  locator: Locator,
+  expected: { currency: string; majorUnits?: number; cents?: number },
+): Promise<void> {
+  await expect(locator).toBeVisible();
+  let formatted: string;
+  if (expected.cents !== undefined) {
+    formatted = formatApiCents(expected.currency, expected.cents);
+  } else if (expected.majorUnits !== undefined) {
+    formatted = formatApiMoney(expected.currency, expected.majorUnits);
+  } else {
+    throw new Error('expectMoney needs majorUnits or cents');
+  }
+
+  const actual = normalize(await locator.innerText());
+  expect(actual, `money: expected ${formatted} in ${JSON.stringify(actual)}`).toContain(formatted);
+  expect(actual, `money must keep fractional units: ${JSON.stringify(actual)}`).toMatch(/\d[.,]\d{2}\b/);
 }

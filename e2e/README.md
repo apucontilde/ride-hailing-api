@@ -1,138 +1,118 @@
-# e2e — browser suite for the Flutter web apps
+# e2e — Expo thin-loop suites
 
-End-to-end tests that drive the **real** `rider_app` and `driver_app` web UIs in
-Edge against the **real** API, asserting user-visible behaviour.
+This directory owns the end-to-end harness for the **Expo POC** rider and driver apps.
+It replaces the old Flutter-web semantics harness: there is no canvas, no
+`flt-semantics`, no UI-story JSON and no screenshot-story checker here.
 
-This exists because of a specific bug: *a rider requested a ride and the driver
-never received the offer.* Neither the Go test suite nor the Flutter widget
-tests could catch it, for two independent reasons:
+Both suites drive the same product loop:
 
-1. **The Go harness fabricated the driver.** `MockGeoRepo.FindNearbyDrivers`
-   invented a `"simulated-driver"` whenever no real driver was online
-   (`tests/testutil/mock_repos.go`), so dispatch always succeeded and
-   "the driver got no offer" could never fail. Fixed by
-   `FabricateNearbyDriver` + `NewStrictMockGeoRepo`.
-2. **The widget tests stub the WebSocket.** They feed `ride.offer` straight
-   into `RideStateNotifier`, so they prove the *reaction* to an offer but never
-   that the offer is actually produced, delivered and rendered.
+- **Web (Playwright, Edge):** login → quote/request → matching → active trip →
+  receipt/earnings/rate.
+- **Android (Maestro emulator):** the same stages through the same committed
+  `testID`s.
 
-Only a real browser against a real server closes that gap.
-
-## What it found
-
-The suite is not hypothetical. Its first red run located the actual defect, and
-a later one found a second:
-
-1. **The offer was delivered and thrown away.**
-   `AvailabilityNotifier.toggle()` updated only its own state and never wrote the
-   resulting profile back into the shared `driverProfileProvider`; the home
-   screen then gated the offer sheet on that stale cache's `isOnline`. So the
-   driver was visibly online, the backend **did** send the offer (the server
-   logged `all drivers declined` 30 s later), and the client dropped it on
-   arrival. The gate now reads the offer itself, and the `_offerShown` latch is
-   keyed to the ride id so a withdrawn offer cannot block the next one. See
-   `driver_app_plans/STATUS.md` `[offer]`.
-2. **Going online published no position.** `LocationService` discards fixes
-   while offline and geolocator only re-emits on movement, so a driver who
-   toggled online while stationary had **no** `driver_positions` row and
-   dispatch could not find them for as long as they stood still — online,
-   waiting, never offered a ride, nothing on screen to explain it. This one
-   presented as a 1-in-3 flake, because the spec used to sleep a guessed
-   interval and hope a fix had landed. `waitForDriverLocation` now polls
-   `GET /drivers/:id/location` until the row exists. See
-   `driver_app_plans/STATUS.md` `[online]`.
-
-The suite also runs about twice as fast as it did with the sleep, because the
-push now happens the instant the driver goes online instead of whenever
-geolocator next felt like emitting.
-
-## The hard problems, and how they are solved
-
-**Flutter web paints into a `<canvas>`.** There is no DOM to query, and neither
-app declares a `Semantics` label, so `page.getByText('Accept')` matches
-nothing. Flutter ships a hidden `flt-semantics-placeholder` that, once
-activated, builds a full semantics tree of real, focusable, aria-labelled DOM
-nodes. Both `web/index.html` files auto-click it when the page is loaded with
-`?e2e=1`, gated by a query flag so normal browsing is untouched.
-
-**Geolocation is a prerequisite, not a detail.** Dispatch only finds a driver
-who has a `driver_positions` row updated within the last 30 s
-(`internal/repository/geo_repo.go:71-78`), and the app only pushes a fix when
-the geolocator stream emits. Playwright grants the permission and pins the
-position via CDP, so this is deterministic rather than dependent on a real GPS.
-
-## Flutter-web semantics: the four things that will bite you
-
-Measured against Flutter 3.44.2, not assumed — `scripts/dump-semantics-html.mjs`
-prints the real markup if any of this drifts.
-
-- **Every ancestor aggregates its descendants' text.** A plain
-  `flt-semantics` + `hasText` match therefore resolves to the *root* of the
-  tree: an "is this on screen?" assertion passes for anything, and `tap()`
-  clicks the top-left corner because that node is full-bleed. All text locators
-  are restricted to `flt-semantics:not(:has(flt-semantics))` — the nodes that
-  actually own the text.
-- **Buttons carry their label as inner text, not `aria-label`.** Filter on
-  `role="button"`. Watch out for an `AppBar` title that reads the same as the
-  submit button (the register screen has a heading *and* a button both reading
-  "Sign Up") and comes first in DOM order.
-- **Field accessible names are prefix-matched.** An empty field is
-  `"Email Enter your email"` and a filled one just `"Email",` so
-  `input[aria-label^="Email"]` is the reliable selector, not `="Email"`.
-- **The viewport has to fit the app.** The rider home screen lays "Request
-  Trip" out at y≈734, below a 720-tall viewport, so a click at the node's centre
-  hit nothing. `VIEWPORT` in `helpers.ts` is 1280×1000 for this reason.
+The source of truth for every selector is
+[`design/specs/e2e-contract.md`](../design/specs/e2e-contract.md). `helpers.ts` turns those
+IDs into `[data-testid="…"]` locators; the Maestro flows use the same literal IDs via
+`id:`. Do not locate screens by visual text unless the contract explicitly names a
+visible label (map attribution, `ETA unavailable`, the estimate caption and Retry).
 
 ## Layout
 
 | Path | What it is |
 | --- | --- |
-| `helpers.ts` | Semantics-tree locators, `tap`/`fill`, boot waits |
-| `specs/ride-offer.spec.ts` | The rider-requests / driver-offers story |
-| `playwright.config.ts` | Boots the API + both static servers |
-| `scripts/probe-rider.mjs` | Walks a flow and dumps the tree at each step |
-| `scripts/dump-semantics-html.mjs` | Prints the raw semantics markup |
-| `../cmd/e2eserver` | The API under test (strict in-memory repos) |
+| `playwright.config.ts` | Serves `apps/driver/dist` on `:8091`, `apps/rider/dist` on `:8092`, and boots `go run ./cmd/e2eserver -addr :8099` |
+| `helpers.ts` | Contract-based selectors, account setup, geolocation pinning, honesty and money assertions |
+| `specs/rider-core.spec.ts` | Rider loop + estimate/error honesty states |
+| `specs/driver-core.spec.ts` | Driver loop + unknown-ETA honesty state |
+| `maestro/` | Android flows, shared API setup script and [run instructions](maestro/README.md) |
 
-## Running
+Rider and driver are intentionally served from **different origins**. Sharing an origin
+would let one role's session token overwrite the other's and turn a cross-role bug into
+a false pass.
+
+## Web prerequisites
+
+- Microsoft Edge installed (`channel: 'msedge'`); no bundled Chromium is used.
+- Go toolchain: the config builds and starts `cmd/e2eserver` itself. Nothing needs to be
+  running first, and no database is required (the API uses strict in-memory repos).
+- Expo web exports at `apps/rider/dist` and `apps/driver/dist`, produced by the root
+  build script **before** Playwright runs. This config only serves them; it never builds.
+- Dependencies from `e2e/package-lock.json` already installed. Do not add a package for
+  a selector or a flow; report the need instead.
+
+## Web commands
+
+From the repo root:
 
 ```bash
-# 1. Build both web apps against the e2e API (once, or after app changes)
-cd e2e && npm install && npm run build:apps
-
-# 2. Run
-cd e2e && npm test
+npm run build:apps    # npx expo export --platform web for both apps
+npm test              # -> npm --prefix e2e test
 ```
 
-`npm run build:apps` shells out to `flutter build web` for both apps with
-`--dart-define=API_BASE_URL=http://127.0.0.1:8099`; re-run it after any Dart
-change or the suite tests the previous build. `playwright.config.ts` then starts
-all three servers itself — nothing needs to be running first. Traces,
-screenshots and video are kept **on failure only**; check `e2e/test-results/`
-after a red run, and `node scripts/probe-rider.mjs` when the page snapshot is
-the wrong page or not enough.
+From `e2e/`:
 
-## Adding a story
+```bash
+npx playwright test --list                       # enumerate specs; starts no servers
+npx playwright test specs/rider-core.spec.ts     # one spec
+npx playwright test --headed                     # watch Edge
+npm test
+```
 
-1. Pick the user story (`USER_STORIES.md`, Part B driver/rider sections).
-2. Drive it through the semantics tree using `button` / `field` / `text` /
-   `switchToggle` from `helpers.ts`. Prefer those over raw selectors so the
-   locators stay tolerant of Flutter re-parenting the tree.
-3. Assert on what a *user* sees (a sheet, a fare, a status line) — not on
-   network calls. The point of this suite is to catch integration breakage
-   that unit tests structurally cannot.
-4. Keep `workers: 1` in mind: `cmd/e2eserver` holds in-memory state, so specs
-   share one server and create real users on it. Because `reuseExistingServer`
-   also survives *across* runs, identities must be unique per run (see `uniq`),
-   or `POST /auth/register` returns 409.
-5. Do not use the 720-tall `Desktop Edge` preset; pass `VIEWPORT`.
+Trace, screenshot and video are retained **on failure only**, in `e2e/test-results/`.
+`workers: 1` is deliberate: `cmd/e2eserver` holds in-memory state.
 
-## Known constraints
+The suite is TypeScript-clean; there is no separate npm script for it (run this from
+the repo root, since the path is relative to the root):
 
-- **In-memory storage.** `cmd/e2eserver` uses the test mocks, so a restart
-  wipes users. It boots the identical `router.SetupWithRepos` wiring as
-  production, so only the storage layer is substituted.
-- **Single worker, no parallelism,** for the reason above.
-- **Not a Postgres test.** `tests/dispatch_offer_test.go` covers the same
-  dispatch rules without a browser and is the faster inner loop; this suite is
-  for the parts only a real UI can prove.
+```bash
+npx tsc --noEmit -p e2e/tsconfig.json
+```
+
+## Android commands
+
+See [`maestro/README.md`](maestro/README.md) for the exact Windows-host commands
+(`npx expo run:android` per app, then `maestro test`). No EAS is involved. The root
+wrapper is:
+
+```bash
+npm run test:android
+```
+
+## Real server vs fixtures
+
+The core loops use real auth, places, rides, dispatch and WebSocket events from
+`cmd/e2eserver`. A UI spec never passes by mocking the whole API.
+
+Two honesty states are otherwise unreachable because the server's navigation mock has
+no 5xx switch and its offer builder has no `eta_seconds = 300` switch. For those two
+cases only, `installFixtureScenario()` uses the committed shapes from
+`packages/test-kit`:
+
+- `estimate`: API geometry with `is_estimate: true` → explicit banner, no Retry.
+- `outage`: API error message + Retry and **no polyline at all**.
+- `unknown-eta`: rewrites `eta_seconds` on the live `/ws` offer → `ETA unavailable`,
+  never `300`.
+
+Every other request is passed through to the real server. The reason is documented at
+the top of each spec so a future reader does not mistake the fixture for a fake success.
+
+## Adding a selector
+
+1. Add the stable `testID` and its meaning to `design/specs/e2e-contract.md` **first**.
+2. Use `tid(page, 'the-id')` in a Playwright spec and `id: the-id` in a Maestro flow.
+   Generated families use `tidPrefix(page, 'rider-tier-')` / regex IDs such as
+   `rider-place-result-.*`.
+3. If the element is a new honesty or money state, add an assertion in `helpers.ts` so
+   both roles share the same rule.
+4. Do not add a Flutter semantics helper, a UI-story JSON, or an app-local shim. This
+   directory must not reference any of them.
+
+## Honesty invariants checked here
+
+- `is_estimate: true` is a **success** state: API geometry under an explicit banner.
+- Any error/5xx shows the API message and Retry, and draws **no** geometry.
+- `eta_seconds === 300` renders `ETA unavailable`, never a number or countdown.
+- Money comes from the API's currency and units (major units for rides/receipts,
+  integer cents for driver earnings); no hardcoded `$` and no whole-dollar rounding.
+- The MapLibre demo style keeps visible attribution.

@@ -2,16 +2,14 @@
   "name": "ride-hailing-e2e",
   "version": "1.0.0",
   "private": true,
-  "description": "Browser end-to-end suite for the rider and driver Flutter web apps",
+  "description": "Expo-web and Maestro thin-loop suites for the rider and driver apps",
   "scripts": {
     "test": "playwright test",
     "test:headed": "playwright test --headed",
     "test:ui": "playwright test --ui",
+    "test:android": "maestro test maestro/rider-core.yaml maestro/driver-core.yaml",
     "report": "playwright show-report",
-    "install-edge": "playwright install msedge",
-    "build:apps": "node scripts/build-apps.mjs",
-    "ui:check": "node scripts/ui-check.mjs",
-    "ui:regression": "node scripts/ui-regression.mjs"
+    "install-edge": "playwright install msedge"
   },
   "devDependencies": {
     "@playwright/test": "^1.63.0",

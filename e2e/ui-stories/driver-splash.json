@@ -1,7 +1,0 @@
-{
-  "name": "driver-splash",
-  "app": "driver",
-  "description": "Driver splash screen. No API.",
-  "path": "/",
-  "expect": ["Driver App"]
-}
