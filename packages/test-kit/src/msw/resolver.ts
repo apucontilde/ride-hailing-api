@@ -1,0 +1,317 @@
+// Scenario logic shared by MSW handlers and Playwright route interception.
+// Keeping it framework-free means a Playwright flow and a unit test exercise
+// exactly the same deterministic responses.
+import type { ModelRide } from '@ride-hailing/api-client';
+import {
+  ACCESS_TOKEN,
+  COORDS,
+  RIDE_ID,
+  TIME,
+  acceptedRide,
+  deviceResponse,
+  driverLocation,
+  driverResponse,
+  driverRiderInfoResponse,
+  earningsSummary,
+  errorEnvelope,
+  estimateOutageError,
+  estimatedRoutePriceResponse,
+  etaResponse,
+  geocodeResponse,
+  heatmapResponse,
+  loginResponse,
+  nearbyDrivers,
+  noDriverRide,
+  pendingRide,
+  placesResponse,
+  priceResponse,
+  promotionsResponse,
+  queueResponse,
+  receiptResponse,
+  registerResponse,
+  riderProfileResponse,
+  riderResponse,
+  rideListResponse,
+  rideWithStops,
+  roadRoute,
+  routeOutageError,
+  stubMessage,
+  stubResponse,
+  straightLineRoute,
+  stops,
+  tokenPair,
+  unknownEtaResponse,
+  unauthorizedError,
+  validationError,
+  withdrawalResponse,
+} from '../fixtures/index.js';
+import { API_ORIGIN } from '../fixtures/index.js';
+
+export type ScenarioName =
+  | 'happy'
+  | 'estimate-route'
+  | 'unknown-eta'
+  | 'outage'
+  | 'validation'
+  | 'no-driver'
+  | 'offer-expired'
+  | 'unauthorized';
+
+export const SCENARIOS: readonly ScenarioName[] = [
+  'happy', 'estimate-route', 'unknown-eta', 'outage', 'validation', 'no-driver', 'offer-expired', 'unauthorized',
+];
+
+export interface MockOptions {
+  scenario?: ScenarioName;
+  /** Token accepted by the mock when a protected endpoint is called. */
+  token?: string;
+  /** Return 500 for every route not implemented below (default: true). */
+  strict?: boolean;
+  latencyMs?: number;
+}
+
+export interface MockState {
+  ride: ModelRide | null;
+  driverLocation: { lat: number; lng: number };
+  driverOnline: boolean;
+  requestCount: number;
+}
+
+export interface MockRequest {
+  method: string;
+  url: string;
+  headers: Record<string, string> | Headers;
+  body?: unknown;
+}
+
+export interface MockResponse {
+  status: number;
+  body: unknown;
+  headers?: Record<string, string>;
+}
+
+export function createMockState(_scenario: ScenarioName = 'happy'): MockState {
+  return {
+    ride: null,
+    driverLocation: { lat: COORDS.pickup.lat, lng: COORDS.pickup.lng },
+    driverOnline: false,
+    requestCount: 0,
+  };
+}
+
+function headerValue(headers: MockRequest['headers'], name: string): string | undefined {
+  if (typeof Headers !== 'undefined' && headers instanceof Headers) return headers.get(name) ?? undefined;
+  const entry = Object.entries(headers as Record<string, string>).find(([key]) => key.toLowerCase() === name.toLowerCase());
+  return entry?.[1];
+}
+
+function matchRoute(method: string, path: string, pattern: string): Record<string, string> | null {
+  const [expectedMethod, expectedPath] = pattern.split(' ');
+  if (expectedMethod !== method || !expectedPath) return null;
+  const expected = expectedPath.split('/').filter(Boolean);
+  const actual = path.split('/').filter(Boolean);
+  if (expected.length !== actual.length) return null;
+  const params: Record<string, string> = {};
+  for (let index = 0; index < expected.length; index += 1) {
+    const piece = expected[index] ?? '';
+    const segment = actual[index] ?? '';
+    if (piece.startsWith(':')) params[piece.slice(1)] = decodeURIComponent(segment);
+    else if (piece !== segment) return null;
+  }
+  return params;
+}
+
+function bodyObject(body: unknown): Record<string, unknown> {
+  return body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+}
+
+function haversineMeters(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
+  const toRad = (degrees: number) => degrees * Math.PI / 180;
+  const dLat = toRad(b.lat - a.lat);
+  const dLng = toRad(b.lng - a.lng);
+  const lat1 = toRad(a.lat);
+  const lat2 = toRad(b.lat);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 6_371_000 * 2 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+const PUBLIC = new Set([
+  'GET /health',
+  'GET /health/ready',
+  'GET /api/v1/version',
+  'POST /api/v1/auth/register',
+  'POST /api/v1/auth/login',
+  'POST /api/v1/auth/refresh',
+  'POST /api/v1/auth/forgot-password',
+  'POST /api/v1/auth/reset-password',
+  'POST /api/v1/auth/social',
+]);
+
+const ok = (body: unknown, status = 200): MockResponse => ({ status, body });
+
+function advance(state: MockState, status: string, extra: Partial<ModelRide> = {}): void {
+  state.ride = {
+    ...(state.ride ?? pendingRide),
+    status,
+    updated_at: TIME.completedAt,
+    ...extra,
+  };
+}
+
+export function resolveApiRequest(request: MockRequest, state: MockState, options: MockOptions = {}): MockResponse {
+  const scenario = options.scenario ?? 'happy';
+  const url = new URL(request.url, API_ORIGIN);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const method = request.method.toUpperCase();
+  const match = (pattern: string) => matchRoute(method, path, pattern);
+  state.requestCount += 1;
+
+  const authorized = headerValue(request.headers, 'authorization') === `Bearer ${options.token ?? ACCESS_TOKEN}`;
+  if (scenario === 'unauthorized' && !PUBLIC.has(`${method} ${path}`) && !authorized) {
+    return ok(unauthorizedError, 401);
+  }
+
+  const body = bodyObject(request.body);
+
+  // Public + platform -------------------------------------------------------
+  if (match('GET /health')) return ok({ status: 'ok' });
+  if (match('GET /health/ready')) return ok({ status: 'ready', checks: { database: 'ok', redis: 'not_configured' } });
+  if (match('GET /api/v1/version')) return ok({ version: 'poc-fixture', commit: 'fixture' });
+
+  // Auth --------------------------------------------------------------------
+  if (match('POST /api/v1/auth/register')) return ok(registerResponse, 201);
+  if (match('POST /api/v1/auth/login')) return ok(loginResponse);
+  if (match('POST /api/v1/auth/refresh')) return ok(tokenPair);
+  if (match('POST /api/v1/auth/logout')) return ok(stubMessage);
+  if (match('POST /api/v1/auth/forgot-password')) return ok(stubMessage);
+  if (match('POST /api/v1/auth/reset-password')) return ok(stubMessage);
+
+  // Rider core loop ---------------------------------------------------------
+  if (match('GET /api/v1/rider/me')) return ok(riderProfileResponse);
+  if (match('PUT /api/v1/rider/me') || match('PUT /api/v1/rider/me/status')) return ok(riderResponse);
+  if (match('DELETE /api/v1/rider/me')) return ok(stubMessage);
+  if (match('GET /api/v1/rider/ratings')) return ok({ ratings: [], total: 0, page: 1, per_page: 20, total_pages: 1 });
+
+  if (match('POST /api/v1/rides')) {
+    if (scenario === 'validation') return ok(validationError, 422);
+    state.ride = scenario === 'no-driver' ? noDriverRide : pendingRide;
+    return ok(rideWithStops(state.ride), 201);
+  }
+  if (match('GET /api/v1/rides/current')) return ok({ ride: state.ride, stops: state.ride ? stops : [] });
+  if (match('GET /api/v1/rides/history')) return ok(rideListResponse);
+  if (match('GET /api/v1/rides/:id/receipt')) return ok(receiptResponse);
+  if (match('PUT /api/v1/rides/:id/destination')) {
+    if (!state.ride) return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    advance(state, state.ride.status ?? 'pending', {
+      dropoff_lat: typeof body.lat === 'number' ? body.lat : state.ride.dropoff_lat,
+      dropoff_lng: typeof body.lng === 'number' ? body.lng : state.ride.dropoff_lng,
+      dropoff_address: typeof body.address === 'string' ? body.address : state.ride.dropoff_address,
+    });
+    return ok(rideWithStops(state.ride));
+  }
+  if (match('POST /api/v1/rides/:id/cancel')) {
+    if (!state.ride) return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    advance(state, 'cancelled');
+    return ok({ ride: state.ride });
+  }
+  if (match('POST /api/v1/rides/:id/rate')) return ok(stubMessage);
+  if (match('GET /api/v1/rides/:id')) {
+    const params = match('GET /api/v1/rides/:id');
+    if (!state.ride || (params?.id && params.id !== RIDE_ID && params.id !== state.ride.id)) {
+      return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    }
+    return ok(rideWithStops(state.ride));
+  }
+
+  // Driver core loop --------------------------------------------------------
+  if (match('POST /api/v1/driver/register')) return ok(driverResponse, 201);
+  if (match('GET /api/v1/driver/me')) return ok(driverResponse);
+  if (match('PUT /api/v1/driver/me') || match('PUT /api/v1/driver/me/status')) return ok(driverResponse);
+  if (match('GET /api/v1/driver/me/earnings')) return ok(earningsSummary);
+  if (match('POST /api/v1/driver/earnings/withdraw')) {
+    if (scenario === 'validation') return ok(errorEnvelope('VALIDATION_ERROR', 'amount_cents is below the minimum'), 422);
+    return ok(withdrawalResponse);
+  }
+  if (match('GET /api/v1/driver/rides/current')) return ok({ ride: state.ride });
+  if (match('GET /api/v1/driver/rides/history')) return ok(rideListResponse);
+  if (match('POST /api/v1/driver/rides/:id/accept')) {
+    if (!state.ride) return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    advance(state, 'accepted', { driver_id: acceptedRide.driver_id, accepted_at: TIME.acceptedAt });
+    return ok({ ride: state.ride });
+  }
+  if (match('POST /api/v1/driver/rides/:id/decline') || match('POST /api/v1/driver/rides/:id/cancel')) {
+    return ok(stubMessage);
+  }
+  if (match('PUT /api/v1/driver/rides/:id/status')) {
+    if (!state.ride) return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    advance(state, typeof body.status === 'string' ? body.status : state.ride.status ?? 'accepted');
+    return ok({ ride: state.ride });
+  }
+  if (match('POST /api/v1/driver/rides/:id/rate')) return ok(stubMessage);
+  if (match('GET /api/v1/drivers/:id/location')) return ok(driverLocation);
+
+  // Geo + routing -----------------------------------------------------------
+  if (match('PUT /api/v1/geo/driver/location') || match('PUT /api/v1/geo/driver/location/batch')) {
+    state.driverOnline = true;
+    const fixes = Array.isArray(body.locations) ? body.locations : [body];
+    for (const fix of fixes) {
+      const item = bodyObject(fix);
+      if (typeof item.lat === 'number' && typeof item.lng === 'number') {
+        state.driverLocation = { lat: item.lat, lng: item.lng };
+      }
+    }
+    // The server owns accepted -> driver_arrived via the arrival geofence.
+    if (state.ride?.status === 'accepted'
+      && haversineMeters(state.driverLocation, COORDS.pickup) <= 80) {
+      advance(state, 'driver_arrived', { driver_arrived_at: TIME.arrivedAt });
+    }
+    return ok({ status: 'ok' });
+  }
+  if (match('PUT /api/v1/geo/rider/location')) return ok({ status: 'ok' });
+  if (match('GET /api/v1/geo/nearby-drivers')) return ok(nearbyDrivers);
+  if (match('GET /api/v1/navigation/route')) {
+    if (scenario === 'outage') return ok(routeOutageError, 500);
+    return ok(scenario === 'estimate-route' ? straightLineRoute : roadRoute);
+  }
+  if (match('GET /api/v1/estimates/eta') || match('GET /api/v1/geo/eta')) {
+    return ok(scenario === 'unknown-eta' ? unknownEtaResponse : etaResponse);
+  }
+  if (match('POST /api/v1/estimates/price')) {
+    if (scenario === 'outage') return ok(estimateOutageError, 500);
+    if (scenario === 'validation') return ok(validationError, 422);
+    return ok(scenario === 'estimate-route' ? estimatedRoutePriceResponse : priceResponse);
+  }
+  if (match('GET /api/v1/places/autocomplete')) return ok(placesResponse);
+
+  // Skip list: deterministic stubs, never real-looking functionality ---------
+  if (match('GET /api/v1/rider/payment-methods') || match('POST /api/v1/rider/payment-methods')
+    || match('DELETE /api/v1/rider/payment-methods/:id')) return ok(stubResponse);
+  if (match('POST /api/v1/rides/:id/tip')) return ok(stubResponse);
+  if (match('GET /api/v1/promotions')) return ok(promotionsResponse);
+  if (match('POST /api/v1/promotions/apply')) return ok(stubMessage);
+  if (match('GET /api/v1/places/geocode')) return ok(geocodeResponse);
+  if (match('GET /api/v1/places/details')) return ok(placesResponse);
+  if (match('GET /api/v1/geo/isochrone')) return ok(stubResponse);
+  if (match('GET /api/v1/heatmap')) return ok(heatmapResponse);
+  if (match('POST /api/v1/auth/social') || match('POST /api/v1/auth/verify-email')
+    || match('POST /api/v1/auth/verify-phone')) return ok(stubMessage);
+  if (match('POST /api/v1/devices') || match('POST /api/v1/device-tokens')) return ok(deviceResponse);
+  if (match('DELETE /api/v1/devices/:token') || match('DELETE /api/v1/device-tokens/:token')) return ok(stubMessage);
+  if (match('GET /api/v1/driver/rides/queue')) return ok(queueResponse);
+  if (match('GET /api/v1/driver/rides/:id/rider')) return ok(driverRiderInfoResponse);
+
+  if (match('POST /api/v1/sos')) return ok(stubMessage);
+  if (match('POST /api/v1/feedback')) return ok({
+    message: 'feedback submitted',
+    feedback: { id: 'feedback-fixture-1', type: 'app_issue', message: 'fixture', created_at: TIME.createdAt },
+  });
+  if (match('GET /ws')) return ok(stubMessage);
+
+  if (options.strict === false) return { status: 204, body: undefined };
+  return ok(errorEnvelope('INTERNAL', `unmocked request: ${method} ${path}`), 500);
+}
+
+// Cumulative request counts make assertions about "no extra polls" possible.
+export function requestCount(state: MockState): number {
+  return state.requestCount;
+}

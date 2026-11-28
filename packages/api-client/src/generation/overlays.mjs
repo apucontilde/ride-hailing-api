@@ -1,0 +1,151 @@
+// Tooling-only patches applied IN MEMORY by scripts/generate.mjs.
+//
+// Nothing here changes docs/swagger.json, cmd/openapi, a Go handler, or the
+// wire contract. It only fills response shapes that the source spec declares
+// as an untyped object even though RIDER_API_GUIDE.md documents them exactly.
+// Every other untyped response stays `unknown` on purpose: inventing a shape
+// here would be a contract change and needs its own api_plans plan.
+
+export const definitions = {
+  'client.Earnings': {
+    type: 'object',
+    description: 'Ledger-derived earnings. MONEY IS INTEGER CENTS here (1250 = 12.50), unlike ride/estimate/receipt amounts which are major units.',
+    properties: {
+      available_cents: { type: 'integer' },
+      pending_cents: { type: 'integer' },
+      withdrawn_cents: { type: 'integer' },
+      lifetime_cents: { type: 'integer' },
+      currency: { type: 'string' },
+      month_total_cents: { type: 'integer' },
+      month_trips: { type: 'integer' },
+      completed_trips: { type: 'integer' },
+      months: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            month: { type: 'string' },
+            total_cents: { type: 'integer' },
+            trips: { type: 'integer' },
+          },
+          required: ['month', 'total_cents', 'trips'],
+        },
+      },
+    },
+    required: [
+      'available_cents',
+      'pending_cents',
+      'withdrawn_cents',
+      'lifetime_cents',
+      'currency',
+      'month_total_cents',
+      'month_trips',
+      'completed_trips',
+      'months',
+    ],
+  },
+  'client.EarningsSummary': {
+    type: 'object',
+    properties: { earnings: { $ref: '#/definitions/client.Earnings' } },
+    required: ['earnings'],
+  },
+  'client.WithdrawalResponse': {
+    type: 'object',
+    properties: {
+      withdrawal: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          kind: { type: 'string' },
+          amount_cents: { type: 'integer' },
+          status: { type: 'string' },
+          currency: { type: 'string' },
+          created_at: { type: 'string' },
+        },
+        required: ['id', 'kind', 'amount_cents', 'status', 'currency', 'created_at'],
+      },
+      earnings: { $ref: '#/definitions/client.Earnings' },
+    },
+    required: ['withdrawal', 'earnings'],
+  },
+};
+
+function patchProperties(definition, patches) {
+  if (!definition) return definition;
+  const properties = { ...(definition.properties ?? {}) };
+  for (const [name, patch] of Object.entries(patches)) {
+    properties[name] = { ...(properties[name] ?? {}), ...patch };
+  }
+  return { ...definition, properties };
+}
+
+// Swagger 2.0 has no `nullable` keyword, but the guide documents SQL NULLs on
+// these fields. Marking them x-nullable in memory keeps the generated schemas
+// honest without changing the wire contract or the Go structs.
+export const definitionPatches = {
+  'handler.RideWithStopsResponse': (definition) => patchProperties(definition, { ride: { 'x-nullable': true } }),
+  'model.Ride': (definition) => patchProperties(definition, {
+    fare_region_id: { 'x-nullable': true },
+    grade_uplift_pct: { 'x-nullable': true },
+    grade_ascent_m: { 'x-nullable': true },
+    actual_distance_m: { 'x-nullable': true },
+    actual_duration_s: { 'x-nullable': true },
+  }),
+};
+
+// Keyed by the RAW operationId in docs/swagger.json (before method-name
+// sanitization). Patches merge into the operation object.
+export const operations = {
+  'getDriver-me-earnings': {
+    responses: {
+      '200': {
+        description: "Ledger summary in integer cents (RIDER_API_GUIDE.md 'Driver Earnings')",
+        schema: { $ref: '#/definitions/client.EarningsSummary' },
+      },
+    },
+  },
+  'postDriver-earnings-withdraw': {
+    responses: {
+      '200': {
+        description: 'Recorded ledger debit (negative amount_cents) plus updated summary',
+        schema: { $ref: '#/definitions/client.WithdrawalResponse' },
+      },
+    },
+  },
+};
+
+// Recorded in src/generated/manifest.json so the gap stays visible in review.
+export const KNOWN_SPEC_GAPS = [
+  {
+    id: 'swagger-2',
+    detail: 'docs/swagger.json is Swagger 2.0, not OpenAPI 3.x. The generator reads Swagger 2 directly; no server change was needed.',
+  },
+  {
+    id: 'synthesized-operations',
+    detail: 'cmd/openapi fills routes swag could not annotate with "200 OK" and no response schema (e.g. driver accept/cancel, location writes, feedback). Those client methods deliberately resolve to unknown; see RIDER_API_GUIDE.md before consuming their bodies in UI.',
+  },
+  {
+    id: 'error-responses',
+    detail: 'Not every operation declares an error response. The generator injects a default response using handler.ErrorResponse in memory only, so ApiError always parses {"error":{"code","message"}}.',
+  },
+  {
+    id: 'money-units',
+    detail: 'The spec has no unit annotation. Ride/estimate/receipt amounts are major currency units; driver earnings and withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol.',
+  },
+  {
+    id: 'websocket-messages',
+    detail: 'GET /ws has no message schemas. src/ws.ts types ride.offer/ride.updated/driver.location/pong from RIDER_API_GUIDE.md, not from generated code.',
+  },
+  {
+    id: 'untyped-objects',
+    detail: 'Some definitions declare {} properties (RideListResponse.rides, GeocodeResponse.place, PlacesResponse.places, QueueResponse.queue). Generated Zod schemas preserve them as z.unknown().',
+  },
+  {
+    id: 'nullable-fields',
+    detail: 'Swagger 2.0 cannot express SQL NULL. x-nullable is injected in memory for the documented null ride / fare-audit fields so generated schemas accept them.',
+  },
+  {
+    id: 'operation-ids',
+    detail: 'Raw operationIds contain "-" and "ByID"; generated method names are sanitized to camelCase. OPERATIONS keeps both the sanitized key and the raw specOperationId.',
+  },
+];

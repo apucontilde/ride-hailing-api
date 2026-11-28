@@ -1,0 +1,36 @@
+{
+  "name": "ride-hailing-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "npm workspace root for the Expo POC (apps/* + packages/*). The Go API is unchanged; docs/swagger.json is the sole client-generation input.",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "tokens:build": "node scripts/verify.mjs --step=tokens:build",
+    "design:check": "node scripts/verify.mjs --step=design:check",
+    "design:parity": "node scripts/verify.mjs --step=design:parity",
+    "api:generate": "node packages/api-client/scripts/generate.mjs",
+    "api:check": "node packages/api-client/scripts/check-generated.mjs",
+    "lint": "eslint . --max-warnings=0",
+    "test:unit": "vitest run --exclude '**/e2e/**' --exclude '**/node_modules/**' --exclude '**/dist/**'",
+    "test:visual": "node scripts/verify.mjs --step=test:visual",
+    "build:apps": "node scripts/build-apps.mjs",
+    "test": "npm --prefix e2e test",
+    "verify": "node scripts/verify.mjs",
+    "verify:partial": "node scripts/verify.mjs --allow-skip"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.18.0",
+    "@types/node": "^22.10.5",
+    "eslint": "^9.18.0",
+    "globals": "^15.14.0",
+    "typescript": "^5.7.3",
+    "typescript-eslint": "^8.20.0",
+    "vitest": "^2.1.8"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

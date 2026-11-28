@@ -1,0 +1,25 @@
+{
+  "color": {
+    "bg": "{palette.neutral.1}",
+    "surface": "{palette.neutral.0}",
+    "fg": "{palette.neutral.5}",
+    "muted": "{palette.neutral.4}",
+    "action": "{palette.green.0}",
+    "actionInk": "{palette.neutral.0}",
+    "line": "{palette.neutral.3}",
+    "mapBg": "{palette.neutral.2}",
+    "mapGrid": "{palette.neutral.3}",
+    "route": "{palette.green.0}"
+  },
+  "size": {
+    "touchMin": "48px"
+  },
+  "font": {
+    "size": {
+      "base": "16px"
+    }
+  },
+  "app": {
+    "mode": "light"
+  }
+}

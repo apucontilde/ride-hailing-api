@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json.schemastore.org/tsconfig",
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "useDefineForClassFields": true,
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+    "baseUrl": ".",
+    "paths": {
+      "@ride-hailing/api-client": ["./packages/api-client/src/index.ts"],
+      "@ride-hailing/api-client/*": ["./packages/api-client/src/*"],
+      "@ride-hailing/test-kit": ["./packages/test-kit/src/index.ts"],
+      "@ride-hailing/test-kit/*": ["./packages/test-kit/src/*"]
+    }
+  },
+  "exclude": ["**/node_modules/**", "**/dist/**", "e2e/**"]
+}

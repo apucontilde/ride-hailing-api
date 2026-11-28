@@ -1,0 +1,33 @@
+{
+  "name": "@poc/tokens",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Shared design primitives and rider/driver semantic token sets for the Expo POC (design language C · Neutral Utility).",
+  "scripts": {
+    "build": "style-dictionary build --config style-dictionary.config.mjs",
+    "check:contrast": "node scripts/check-contrast.mjs",
+    "check:parity": "node scripts/check-parity.mjs",
+    "check": "npm run check:parity && npm run check:contrast"
+  },
+  "devDependencies": {
+    "style-dictionary": "^5.8.0"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./dist/rider/tokens.ts",
+    "./rider": "./dist/rider/tokens.ts",
+    "./driver": "./dist/driver/tokens.ts",
+    "./rider.css": "./dist/rider/tokens.css",
+    "./driver.css": "./dist/driver/tokens.css"
+  },
+  "files": [
+    "src",
+    "dist",
+    "style-dictionary.config.mjs",
+    "scripts",
+    "README.md"
+  ]
+}

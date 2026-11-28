@@ -1,0 +1,146 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { SetupServer } from 'msw/node';
+import { createMockServer } from '../src/msw/server.js';
+import type { MockOptions, MockState } from '../src/msw/resolver.js';
+
+const open: SetupServer[] = [];
+
+async function withMocks<T>(options: MockOptions, run: (state: MockState) => Promise<T>): Promise<T> {
+  const { server, state } = createMockServer(options);
+  server.listen({ onUnhandledRequest: 'error' });
+  open.push(server);
+  return run(state);
+}
+
+afterEach(() => {
+  while (open.length > 0) open.pop()?.close();
+});
+
+const call = (path: string, init?: RequestInit) => fetch(`http://localhost:8080${path}`, init);
+
+describe('MSW core loop', () => {
+  it('logs in with deterministic tokens', async () => {
+    await withMocks({}, async () => {
+      const response = await call('/api/v1/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'fixture@example.test', password: 'Fixture1' }),
+      });
+      expect(response.status).toBe(200);
+      const body = await response.json() as { access_token: string };
+      expect(body.access_token).toBe('fixture-access-token');
+    });
+  });
+
+  it('drives pending -> accepted -> server-owned driver_arrived', async () => {
+    await withMocks({}, async (state) => {
+      const created = await call('/api/v1/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pickup_lat: -23.5505, pickup_lng: -46.6333,
+          dropoff_lat: -23.561, dropoff_lng: -46.656,
+        }),
+      });
+      expect(created.status).toBe(201);
+      const createdBody = await created.json() as { ride: { status: string }; stops: Array<{ kind: string }> };
+      expect(createdBody.ride.status).toBe('pending');
+      expect(createdBody.stops.at(-1)?.kind).toBe('destination');
+
+      const accepted = await call('/api/v1/driver/rides/ride-fixture-1/accept', { method: 'POST' });
+      expect(accepted.status).toBe(200);
+
+      // The driver does not press "arrived": the location write advances it.
+      const location = await call('/api/v1/geo/driver/location', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ lat: -23.5506, lng: -46.6334 }),
+      });
+      expect(location.status).toBe(200);
+      expect(state.ride?.status).toBe('driver_arrived');
+    });
+  });
+
+  it('keeps is_estimate as a 200 flag and outages as 5xx envelopes', async () => {
+    await withMocks({ scenario: 'estimate-route' }, async () => {
+      const response = await call('/api/v1/navigation/route?from_lat=1&from_lng=2&to_lat=3&to_lng=4');
+      expect(response.status).toBe(200);
+      const body = await response.json() as { is_estimate: boolean; polyline: unknown[] };
+      expect(body.is_estimate).toBe(true);
+      expect(body.polyline).toHaveLength(2);
+    });
+    await withMocks({ scenario: 'outage' }, async () => {
+      const response = await call('/api/v1/navigation/route?from_lat=1&from_lng=2&to_lat=3&to_lng=4');
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: { code: 'INTERNAL', message: 'failed to calculate route' } });
+    });
+  });
+
+  it('returns reconcilable estimate legs with a returned currency', async () => {
+    await withMocks({}, async () => {
+      const response = await call('/api/v1/estimates/price', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pickup_lat: 1, pickup_lng: 2, dropoff_lat: 3, dropoff_lng: 4 }),
+      });
+      const body = await response.json() as {
+        estimates: Array<{ total: number; base_fare: number; distance_fare: number; time_fare: number; currency: string; legs: Array<{ distance_fare: number; time_fare: number }> }>;
+      };
+      const estimate = body.estimates[0];
+      expect(estimate).toBeDefined();
+      if (!estimate) return;
+      expect(estimate.currency).toBe('USD');
+      expect(estimate.legs).toHaveLength(2);
+      const distance = estimate.legs.reduce((sum, leg) => sum + leg.distance_fare, 0);
+      const time = estimate.legs.reduce((sum, leg) => sum + leg.time_fare, 0);
+      expect(distance).toBeCloseTo(estimate.distance_fare);
+      expect(time).toBeCloseTo(estimate.time_fare);
+      expect(estimate.total).toBeCloseTo(estimate.base_fare + distance + time);
+    });
+  });
+
+  it('serves earnings in integer cents and stubs the skip list', async () => {
+    await withMocks({}, async () => {
+      const earnings = await (await call('/api/v1/driver/me/earnings')).json() as {
+        earnings: { available_cents: number; currency: string };
+      };
+      expect(earnings.earnings.available_cents).toBe(4500);
+      expect(earnings.earnings.currency).toBe('USD');
+
+      for (const [method, path] of [
+        ['GET', '/api/v1/rider/payment-methods'],
+        ['POST', '/api/v1/rider/payment-methods'],
+        ['DELETE', '/api/v1/rider/payment-methods/pm-1'],
+        ['POST', '/api/v1/rides/ride-fixture-1/tip'],
+        ['GET', '/api/v1/promotions'],
+        ['GET', '/api/v1/places/geocode?lat=1&lng=2'],
+        ['GET', '/api/v1/geo/isochrone'],
+        ['GET', '/api/v1/heatmap'],
+        ['POST', '/api/v1/auth/social'],
+        ['POST', '/api/v1/devices'],
+        ['GET', '/api/v1/driver/rides/queue'],
+        ['GET', '/api/v1/driver/rides/ride-fixture-1/rider'],
+      ]) {
+        const response = await call(path, { method });
+        expect(response.status).toBe(200);
+        await response.json();
+      }
+    });
+  });
+
+  it('classifies auth failures as 4xx and unmocked routes as 5xx', async () => {
+    await withMocks({ scenario: 'unauthorized' }, async () => {
+      const protectedResponse = await call('/api/v1/rides/current');
+      expect(protectedResponse.status).toBe(401);
+      expect(await protectedResponse.json()).toEqual({ error: { code: 'UNAUTHORIZED', message: 'authentication required' } });
+      const publicResponse = await call('/api/v1/auth/login', { method: 'POST', body: '{}' });
+      expect(publicResponse.status).toBe(200);
+    });
+    await withMocks({}, async () => {
+      const response = await call('/api/v1/not-a-route');
+      expect(response.status).toBe(500);
+      const body = await response.json() as { error: { code: string } };
+      expect(body.error.code).toBe('INTERNAL');
+    });
+  });
+});

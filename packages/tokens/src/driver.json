@@ -1,0 +1,25 @@
+{
+  "color": {
+    "bg": "{palette.dark.0}",
+    "surface": "{palette.dark.1}",
+    "fg": "{palette.dark.4}",
+    "muted": "{palette.dark.3}",
+    "action": "{palette.green.1}",
+    "actionInk": "{palette.green.2}",
+    "line": "{palette.dark.2}",
+    "mapBg": "{palette.map.darkBg}",
+    "mapGrid": "{palette.dark.2}",
+    "route": "{palette.green.1}"
+  },
+  "size": {
+    "touchMin": "56px"
+  },
+  "font": {
+    "size": {
+      "base": "18px"
+    }
+  },
+  "app": {
+    "mode": "dark"
+  }
+}

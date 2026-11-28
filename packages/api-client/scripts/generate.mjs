@@ -1,0 +1,493 @@
+#!/usr/bin/env node
+// Zero-dependency generator: docs/swagger.json -> src/generated/{schemas,types,operations}.ts
+//
+// The checked-in output is regenerated with `npm run api:generate`. It is
+// verified byte-for-byte by `npm run api:check`. Do not hand-edit generated
+// files. Spec gaps and the tooling-only overlays are listed in the manifest and
+// in src/generation/overlays.mjs; no Go handler or wire contract is changed.
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+import {
+  definitions as overlayDefinitions,
+  definitionPatches,
+  operations as overlayOperations,
+  KNOWN_SPEC_GAPS,
+} from '../src/generation/overlays.mjs';
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(HERE, '..', '..', '..');
+const SPEC_PATH = join(ROOT, 'docs', 'swagger.json');
+const OVERLAY_PATH = join(HERE, '..', 'src', 'generation', 'overlays.mjs');
+const OUT_DIR = join(HERE, '..', 'src', 'generated');
+const METHODS = new Set(['get', 'post', 'put', 'delete', 'patch']);
+
+const sha256 = (text) => createHash('sha256').update(text).digest('hex');
+const str = (value) => JSON.stringify(String(value));
+
+function pascal(name) {
+  const parts = String(name).split(/[^A-Za-z0-9]+/).filter(Boolean);
+  return parts.map((part) => part[0].toUpperCase() + part.slice(1)).join('');
+}
+
+function methodName(rawId) {
+  // Raw ids look like "postAuth-login", "getDriver-rides-ByID-status" or
+  // "deleteDevices-ByID": the HTTP verb is glued to the first resource word,
+  // so peel it off before pascalizing the remaining segments.
+  const raw = String(rawId);
+  const verb = ['get', 'post', 'put', 'delete', 'patch'].find((candidate) => raw.toLowerCase().startsWith(candidate));
+  const rest = verb ? raw.slice(verb.length) : raw;
+  const parts = rest.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const special = { ByID: 'ById', ID: 'Id', SOS: 'Sos', ETA: 'Eta' };
+  const body = parts.map((part) => {
+    if (special[part]) return special[part];
+    const canonical = part.toLowerCase();
+    return canonical[0].toUpperCase() + canonical.slice(1);
+  }).join('');
+  return (verb ?? 'call') + body || 'operation';
+}
+
+function refName(ref) {
+  return pascal(String(ref).split('/').pop());
+}
+
+function collectRefs(node, found) {
+  if (!node || typeof node !== 'object') return;
+  if (Array.isArray(node)) {
+    for (const item of node) collectRefs(item, found);
+    return;
+  }
+  if (typeof node.$ref === 'string') found.add(refName(node.$ref));
+  for (const value of Object.values(node)) collectRefs(value, found);
+}
+
+function cyclicDefinitions(definitions) {
+  const deps = new Map();
+  for (const [name, schema] of Object.entries(definitions)) {
+    const found = new Set();
+    collectRefs(schema, found);
+    deps.set(name, [...found].filter((dep) => Object.hasOwn(definitions, dep)));
+  }
+  const state = new Map();
+  const cyclic = new Set();
+  const walk = (name) => {
+    if (state.get(name) === 'done') return;
+    state.set(name, 'visiting');
+    for (const dep of deps.get(name) ?? []) {
+      if (state.get(dep) === 'visiting') cyclic.add(dep);
+      else if (!state.has(dep)) walk(dep);
+    }
+    state.set(name, 'done');
+  };
+  for (const name of Object.keys(definitions)) walk(name);
+  return cyclic;
+}
+
+function definitionOrder(definitions) {
+  const deps = new Map();
+  for (const [name, schema] of Object.entries(definitions)) {
+    const found = new Set();
+    collectRefs(schema, found);
+    deps.set(name, [...found].filter((dep) => Object.hasOwn(definitions, dep)));
+  }
+  const ordered = [];
+  const state = new Map();
+  const visit = (name) => {
+    if (state.has(name)) return;
+    state.set(name, true);
+    for (const dep of deps.get(name) ?? []) visit(dep);
+    ordered.push(name);
+  };
+  for (const name of Object.keys(definitions)) visit(name);
+  return ordered;
+}
+
+function descriptionComment(text) {
+  if (typeof text !== 'string' || text.trim() === '') return '';
+  const lines = text.replaceAll('*/', '* /').split('\n').map((line) => line.trim());
+  return `/**\n${lines.map((line) => ` * ${line}`).join('\n')}\n */\n`;
+}
+
+function schemaExpr(schema, ctx) {
+  const expr = schemaExprInner(schema, ctx);
+  return schema && typeof schema === 'object' && (schema['x-nullable'] === true || schema.nullable === true)
+    ? `${expr}.nullable()`
+    : expr;
+}
+
+function schemaExprInner(schema, ctx) {
+  if (!schema || typeof schema !== 'object') return 'z.unknown()';
+
+  if (Array.isArray(schema.allOf) && schema.allOf.length > 0) {
+    const parts = schema.allOf.map((part) => schemaExpr(part, ctx));
+    return parts.slice(1).reduce((acc, part) => `z.intersection(${acc}, ${part})`, parts[0]);
+  }
+
+  if (typeof schema.$ref === 'string') {
+    const name = refName(schema.$ref);
+    const target = `${ctx.refPrefix ?? ''}${name}Schema`;
+    return ctx.cyclic.has(name) ? `z.lazy(() => ${target})` : target;
+  }
+
+  if (Array.isArray(schema.enum) && schema.enum.length > 0) {
+    return `z.enum([${schema.enum.map(str).join(', ')}])`;
+  }
+
+  if (schema.type === 'array') {
+    return `z.array(${schemaExpr(schema.items ?? {}, ctx)})`;
+  }
+
+  if (schema.type === 'object' || schema.properties || schema.additionalProperties) {
+    const properties = schema.properties ?? {};
+    const required = new Set(schema.required ?? []);
+    const entries = Object.entries(properties).map(([key, value]) => {
+      const base = schemaExpr(value, ctx);
+      return `  ${str(key)}: ${required.has(key) ? base : `${base}.optional()`},`;
+    });
+    const additional = schema.additionalProperties;
+    // catchall(z.unknown()) preserves additive wire fields (is_estimate, legs,
+    // fare_currency, future fields) instead of silently stripping them.
+    const rest = additional && typeof additional === 'object' ? schemaExpr(additional, ctx) : 'z.unknown()';
+    if (entries.length === 0) return `z.record(z.string(), ${rest})`;
+    return `z.object({\n${entries.join('\n')}\n}).catchall(${rest})`;
+  }
+
+  switch (schema.type) {
+    case 'string': {
+      let expr = 'z.string()';
+      if (typeof schema.minLength === 'number') expr += `.min(${schema.minLength})`;
+      if (schema.format === 'date-time' || schema.format === 'date') {
+        // Go emits RFC3339 strings; keep them opaque rather than guessing a parser.
+        return expr;
+      }
+      return expr;
+    }
+    case 'integer':
+      return 'z.number().int()';
+    case 'number':
+      return 'z.number()';
+    case 'boolean':
+      return 'z.boolean()';
+    case 'null':
+      return 'z.null()';
+    default:
+      return 'z.unknown()';
+  }
+}
+
+function tsType(param) {
+  const type = param.type ?? param.schema?.type ?? 'string';
+  if (type === 'number' || type === 'integer') return 'number';
+  if (type === 'boolean') return 'boolean';
+  if (type === 'array') return 'Array<unknown>';
+  if (type === 'object') return 'Record<string, unknown>';
+  return 'string';
+}
+
+function bodyType(param) {
+  const schema = param?.schema;
+  if (schema?.$ref) return refName(schema.$ref);
+  if (schema?.type === 'object' && schema.properties) return 'Record<string, unknown>';
+  return 'unknown';
+}
+
+function applyOverlays(spec) {
+  const definitions = { ...(spec.definitions ?? {}), ...overlayDefinitions };
+  for (const [name, patch] of Object.entries(definitionPatches)) {
+    if (!definitions[name]) throw new Error(`definition patch targets unknown definition: ${name}`);
+    definitions[name] = patch(definitions[name]);
+  }
+  let patched = 0;
+  for (const [operationId, patch] of Object.entries(overlayOperations)) {
+    let found = false;
+    for (const item of Object.values(spec.paths ?? {})) {
+      for (const operation of Object.values(item)) {
+        if (!operation || typeof operation !== 'object' || operation.operationId !== operationId) continue;
+        Object.assign(operation, structuredClone(patch));
+        found = true;
+        patched += 1;
+      }
+    }
+    if (!found) throw new Error(`overlay targets unknown operationId: ${operationId}`);
+  }
+
+  let errorDefaults = 0;
+  for (const item of Object.values(spec.paths ?? {})) {
+    for (const operation of Object.values(item)) {
+      if (!operation || typeof operation !== 'object') continue;
+      const responses = operation.responses ?? (operation.responses = {});
+      const hasError = Object.keys(responses).some((code) => /^[45]\d\d$/.test(code));
+      if (!hasError) {
+        responses.default = {
+          description: 'Error envelope (injected by client generation, not a server change)',
+          schema: { $ref: '#/definitions/handler.ErrorResponse' },
+        };
+        errorDefaults += 1;
+      }
+    }
+  }
+  return { spec: { ...spec, definitions }, patched, errorDefaults };
+}
+
+function operationsFrom(spec) {
+  const list = [];
+  for (const [path, item] of Object.entries(spec.paths ?? {})) {
+    for (const [method, raw] of Object.entries(item)) {
+      if (!METHODS.has(method) || !raw || typeof raw !== 'object') continue;
+      const rawId = raw.operationId ?? `${method}${pascal(path)}`;
+      const name = methodName(rawId);
+      list.push({ path, method: method.toUpperCase(), rawId, name, operation: raw });
+    }
+  }
+  list.sort((a, b) => a.name.localeCompare(b.name));
+  const seen = new Map();
+  for (const op of list) {
+    if (seen.has(op.name)) {
+      throw new Error(`duplicate generated method name ${op.name}: ${seen.get(op.name)} and ${op.rawId}`);
+    }
+    seen.set(op.name, op.rawId);
+  }
+  return list;
+}
+
+function successOf(operation) {
+  const codes = Object.entries(operation.responses ?? {})
+    .filter(([code]) => /^2\d\d$/.test(code))
+    .map(([code, response]) => ({ code: Number(code), response }))
+    .sort((a, b) => a.code - b.code);
+  const withSchema = codes.find((entry) => entry.response?.schema);
+  return {
+    statuses: codes.map((entry) => entry.code),
+    schema: withSchema?.response.schema ?? null,
+  };
+}
+
+function requestParts(operation) {
+  const params = Array.isArray(operation.parameters) ? operation.parameters : [];
+  const body = params.find((param) => param.in === 'body');
+  const pathParams = params.filter((param) => param.in === 'path');
+  const queryParams = paramFilter(params, 'query');
+  const headerParams = paramFilter(params, 'header');
+  return { body, pathParams, queryParams, headerParams };
+}
+
+function paramFilter(params, where) {
+  return params.filter((param) => param.in === where && typeof param.name === 'string');
+}
+
+function argsType(parts) {
+  const fields = [];
+  for (const param of parts.pathParams) fields.push(`    ${str(param.name)}: ${tsType(param)},`);
+  for (const param of parts.queryParams) {
+    fields.push(`    ${str(param.name)}${param.required ? '' : '?'}: ${tsType(param)},`);
+  }
+  if (parts.body) fields.push(`    body: ${bodyType(parts.body)},`);
+  if (parts.headerParams.length > 0) fields.push('    headers?: Record<string, string>,');
+  if (fields.length === 0) return null;
+  return `{\n${fields.join('\n')}\n  }`;
+}
+
+function renderSchemas(definitions, ctx, specHash) {
+  const lines = [
+    '// GENERATED FILE — DO NOT EDIT.',
+    `// Source: docs/swagger.json (sha256 ${specHash.slice(0, 16)}…).`,
+    '// Regenerate with: npm run api:generate. Verified by: npm run api:check.',
+    '',
+    "import { z } from 'zod';",
+    '',
+  ];
+  for (const rawName of definitionOrder(definitions)) {
+    const name = pascal(rawName);
+    const schema = definitions[rawName];
+    lines.push(descriptionComment(schema.description ?? ''));
+    lines.push(`export const ${name}Schema = ${schemaExpr(schema, ctx)};`);
+    lines.push('');
+  }
+  lines.push('// Stable alias used by the transport error parser.');
+  lines.push('export const errorResponseSchema = HandlerErrorResponseSchema;');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function renderTypes(definitions, ctx) {
+  const lines = [
+    '// GENERATED FILE — DO NOT EDIT.',
+    '// Regenerate with: npm run api:generate. Verified by: npm run api:check.',
+    '',
+    "import type { z } from 'zod';",
+    "import * as schemas from './schemas.js';",
+    '',
+  ];
+  for (const rawName of definitionOrder(definitions)) {
+    const name = pascal(rawName);
+    lines.push(`export type ${name} = z.infer<typeof schemas.${name}Schema>;`);
+  }
+  lines.push('');
+  lines.push('// Convenience aliases for the domain names used by the thin loop.');
+  const aliases = [
+    ['Ride', 'ModelRide'],
+    ['RideStop', 'ModelRideStop'],
+    ['Estimate', 'HandlerEstimate'],
+    ['EstimateLeg', 'HandlerEstimateLeg'],
+    ['ErrorEnvelope', 'HandlerErrorResponse'],
+    ['ErrorDetail', 'HandlerErrorDetail'],
+    ['NavigationRoute', 'HandlerNavigationRouteResponse'],
+    ['Eta', 'HandlerEstimatesETAResponse'],
+    ['Receipt', 'HandlerRideReceiptResponse'],
+    ['RideWithStops', 'HandlerRideWithStopsResponse'],
+    ['Earnings', 'ClientEarnings'],
+    ['EarningsSummary', 'ClientEarningsSummary'],
+    ['WithdrawalResponse', 'ClientWithdrawalResponse'],
+  ];
+  for (const [alias, target] of aliases) {
+    if (Object.hasOwn(definitions, target)) lines.push(`export type ${alias} = ${target};`);
+  }
+  lines.push('');
+  return lines.join('\n');
+}
+
+function renderOperations(spec, ops, ctx) {
+  const opCtx = { ...ctx, refPrefix: 'schemas.' };
+  const lines = [
+    '// GENERATED FILE — DO NOT EDIT.',
+    '// Regenerate with: npm run api:generate. Verified by: npm run api:check.',
+    '',
+    "import { z } from 'zod';",
+    "import { ApiClientBase, defineOperation } from '../client.js';",
+    "import type { ApiClientConfig, CallArgs, OperationDescriptor } from '../client.js';",
+    "import * as schemas from './schemas.js';",
+    '',
+    '/** Exact registered paths, keyed by generated method name. Intended for MSW handlers. */',
+    'export const API_PATHS = {',
+  ];
+  for (const op of ops) lines.push(`  ${op.name}: ${str(op.path)},`);
+  lines.push('} as const;');
+  lines.push('');
+  lines.push('export const OPERATIONS = {');
+  for (const op of ops) {
+    const success = successOf(op.operation);
+    const parts = requestParts(op.operation);
+    const response = success.schema ? schemaExpr(success.schema, opCtx) : 'z.unknown()';
+    const request = parts.body?.schema ? schemaExpr(parts.body.schema, opCtx) : null;
+    const errorCodes = Object.keys(op.operation.responses ?? {})
+      .filter((code) => /^[45]\d\d$/.test(code))
+      .map(Number);
+    const auth = Array.isArray(op.operation.security) && op.operation.security.length > 0;
+    lines.push(`  /** ${op.method} ${op.path} — spec operationId: ${op.rawId} */`);
+    lines.push(`  ${op.name}: defineOperation({`);
+    lines.push(`    id: ${str(op.name)},`);
+    lines.push(`    specOperationId: ${str(op.rawId)},`);
+    lines.push(`    method: ${str(op.method)},`);
+    lines.push(`    path: ${str(op.path)},`);
+    lines.push(`    successStatuses: [${success.statuses.join(', ')}],`);
+    lines.push(`    errorStatuses: [${errorCodes.join(', ')}],`);
+    lines.push(`    auth: ${auth},`);
+    if (request) lines.push(`    requestBodySchema: ${request},`);
+    lines.push(`    response: ${response},`);
+    lines.push('  }),');
+  }
+  lines.push('} as const;');
+  lines.push('');
+  lines.push('export type OperationId = keyof typeof OPERATIONS;');
+  lines.push('');
+  lines.push('export class ApiClient {');
+  lines.push('  private readonly base: ApiClientBase;');
+  lines.push('');
+  lines.push('  constructor(config: ApiClientConfig) {');
+  lines.push('    this.base = new ApiClientBase(config);');
+  lines.push('  }');
+  lines.push('');
+  for (const op of ops) {
+    const parts = requestParts(op.operation);
+    const success = successOf(op.operation);
+    const responseType = success.schema ? refOrInlineType(success.schema, ctx) : 'unknown';
+    const typeAlias = argsType(parts);
+    const callArgs = [
+      parts.body ? 'body: args.body' : null,
+      parts.pathParams.length ? `path: { ${parts.pathParams.map((p) => `${str(p.name)}: String(args${propAccess(p.name)})`).join(', ')} }` : null,
+      parts.queryParams.length ? `query: { ${parts.queryParams.map((p) => `${str(p.name)}: args${propAccess(p.name)}`).join(', ')} }` : null,
+      parts.headerParams.length ? 'headers: args.headers' : null,
+    ].filter(Boolean);
+    lines.push(`  /** ${op.method} ${op.path} */`);
+    if (typeAlias) {
+      lines.push(`  ${op.name}(args: ${typeAlias}, init?: RequestInit): Promise<${responseType}> {`);
+    } else {
+      lines.push(`  ${op.name}(init?: RequestInit): Promise<${responseType}> {`);
+    }
+    lines.push(`    return this.call(OPERATIONS.${op.name}, { ${callArgs.join(', ')} }, init);`);
+    lines.push('  }');
+    lines.push('');
+  }
+  lines.push('  private call<T>(operation: OperationDescriptor<T>, args: CallArgs, init?: RequestInit): Promise<T> {');
+  lines.push('    return this.base.call(operation, args, init);');
+  lines.push('  }');
+  lines.push('}');
+  lines.push('');
+  lines.push('export function createApiClient(config: ApiClientConfig): ApiClient {');
+  lines.push('  return new ApiClient(config);');
+  lines.push('}');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function propAccess(name) {
+  return /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(name) ? `.${name}` : `[${str(name)}]`;
+}
+
+function refOrInlineType(schema, ctx) {
+  if (schema?.$ref) return refName(schema.$ref);
+  // Inline success schemas are rare in this spec. `unknown` is the honest type
+  // until the server declares a named definition (no invented contract).
+  void ctx;
+  return 'unknown';
+}
+
+export function generate(specText = readFileSync(SPEC_PATH, 'utf8')) {
+  const specHash = sha256(specText);
+  const overlayHash = sha256(readFileSync(OVERLAY_PATH, 'utf8'));
+  const parsed = JSON.parse(specText);
+  if (parsed.swagger !== '2.0') throw new Error(`expected Swagger 2.0 spec, got ${parsed.swagger ?? parsed.openapi ?? 'unknown'}`);
+  const { spec, patched, errorDefaults } = applyOverlays(parsed);
+  const definitions = spec.definitions ?? {};
+  const ctx = { cyclic: cyclicDefinitions(definitions) };
+  const ops = operationsFrom(spec);
+
+  const files = {
+    'schemas.ts': renderSchemas(definitions, ctx, specHash),
+    'types.ts': renderTypes(definitions, ctx),
+    'operations.ts': renderOperations(spec, ops, ctx),
+    'manifest.json': `${JSON.stringify({
+      generator: 'packages/api-client/scripts/generate.mjs',
+      source: 'docs/swagger.json',
+      sourceSha256: specHash,
+      overlaysSha256: overlayHash,
+      specVersion: '2.0',
+      definitionCount: Object.keys(definitions).length,
+      operationCount: ops.length,
+      overlayPatches: patched,
+      injectedErrorDefaults: errorDefaults,
+      cyclicDefinitionRefs: [...ctx.cyclic],
+      knownGaps: KNOWN_SPEC_GAPS,
+      generatedFiles: ['schemas.ts', 'types.ts', 'operations.ts'],
+    }, null, 2)}\n`,
+  };
+
+  const byName = new Map(Object.entries(definitions).map(([raw, schema]) => [pascal(raw), schema]));
+  if (byName.size !== Object.keys(definitions).length) throw new Error('definition name collision after pascalization');
+  return files;
+}
+
+function main() {
+  const files = generate();
+  mkdirSync(OUT_DIR, { recursive: true });
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(join(OUT_DIR, name), content, 'utf8');
+    console.log(`generated packages/api-client/src/generated/${name}`);
+  }
+  const manifest = JSON.parse(files['manifest.json']);
+  console.log(`openapi: ${manifest.operationCount} operations, ${manifest.definitionCount} definitions, ${manifest.overlayPatches} overlays, ${manifest.injectedErrorDefaults} error defaults`);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

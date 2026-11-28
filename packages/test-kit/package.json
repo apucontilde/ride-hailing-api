@@ -1,0 +1,32 @@
+{
+  "name": "@ride-hailing/test-kit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Deterministic MSW handlers, fixtures and Playwright helpers for the thin-loop API contract (skip-list endpoints included).",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./playwright": "./src/playwright.ts",
+    "./msw": "./src/msw/handlers.ts",
+    "./msw/server": "./src/msw/server.ts",
+    "./msw/browser": "./src/msw/browser.ts",
+    "./ws": "./src/ws/timeline.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ride-hailing/api-client": "*",
+    "msw": "^2.7.0"
+  },
+  "peerDependencies": {
+    "@playwright/test": "^1.63.0"
+  },
+  "peerDependenciesMeta": {
+    "@playwright/test": {
+      "optional": true
+    }
+  }
+}

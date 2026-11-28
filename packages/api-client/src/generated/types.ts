@@ -1,0 +1,75 @@
+// GENERATED FILE — DO NOT EDIT.
+// Regenerate with: npm run api:generate. Verified by: npm run api:check.
+
+import type { z } from 'zod';
+import * as schemas from './schemas.js';
+
+export type HandlerDeviceResponse = z.infer<typeof schemas.HandlerDeviceResponseSchema>;
+export type HandlerDriverLocationResponse = z.infer<typeof schemas.HandlerDriverLocationResponseSchema>;
+export type HandlerDriverResponse = z.infer<typeof schemas.HandlerDriverResponseSchema>;
+export type HandlerDriverRiderInfoResponse = z.infer<typeof schemas.HandlerDriverRiderInfoResponseSchema>;
+export type HandlerErrorDetail = z.infer<typeof schemas.HandlerErrorDetailSchema>;
+export type HandlerErrorResponse = z.infer<typeof schemas.HandlerErrorResponseSchema>;
+export type HandlerEstimate = z.infer<typeof schemas.HandlerEstimateSchema>;
+export type HandlerEstimateLeg = z.infer<typeof schemas.HandlerEstimateLegSchema>;
+export type HandlerEstimatesETAResponse = z.infer<typeof schemas.HandlerEstimatesETAResponseSchema>;
+export type HandlerEstimatesPriceResponse = z.infer<typeof schemas.HandlerEstimatesPriceResponseSchema>;
+export type HandlerFeedbackResponse = z.infer<typeof schemas.HandlerFeedbackResponseSchema>;
+export type HandlerGeocodeResponse = z.infer<typeof schemas.HandlerGeocodeResponseSchema>;
+export type HandlerHealthResponse = z.infer<typeof schemas.HandlerHealthResponseSchema>;
+export type HandlerHeatmapResponse = z.infer<typeof schemas.HandlerHeatmapResponseSchema>;
+export type HandlerLoginResponse = z.infer<typeof schemas.HandlerLoginResponseSchema>;
+export type HandlerMessageResponse = z.infer<typeof schemas.HandlerMessageResponseSchema>;
+export type HandlerNavigationRouteResponse = z.infer<typeof schemas.HandlerNavigationRouteResponseSchema>;
+export type HandlerNearbyDriversResponse = z.infer<typeof schemas.HandlerNearbyDriversResponseSchema>;
+export type HandlerPlacesResponse = z.infer<typeof schemas.HandlerPlacesResponseSchema>;
+export type HandlerPolylinePoint = z.infer<typeof schemas.HandlerPolylinePointSchema>;
+export type HandlerPromotionsResponse = z.infer<typeof schemas.HandlerPromotionsResponseSchema>;
+export type HandlerQueueResponse = z.infer<typeof schemas.HandlerQueueResponseSchema>;
+export type HandlerRatingItem = z.infer<typeof schemas.HandlerRatingItemSchema>;
+export type HandlerRatingListResponse = z.infer<typeof schemas.HandlerRatingListResponseSchema>;
+export type HandlerReadinessResponse = z.infer<typeof schemas.HandlerReadinessResponseSchema>;
+export type HandlerRegisterResponse = z.infer<typeof schemas.HandlerRegisterResponseSchema>;
+export type HandlerRideListResponse = z.infer<typeof schemas.HandlerRideListResponseSchema>;
+export type HandlerRideReceiptResponse = z.infer<typeof schemas.HandlerRideReceiptResponseSchema>;
+export type HandlerRideResponse = z.infer<typeof schemas.HandlerRideResponseSchema>;
+export type HandlerRideWithStopsResponse = z.infer<typeof schemas.HandlerRideWithStopsResponseSchema>;
+export type HandlerRiderProfileResponse = z.infer<typeof schemas.HandlerRiderProfileResponseSchema>;
+export type HandlerRiderResponse = z.infer<typeof schemas.HandlerRiderResponseSchema>;
+export type HandlerSOSResponse = z.infer<typeof schemas.HandlerSOSResponseSchema>;
+export type HandlerStubResponse = z.infer<typeof schemas.HandlerStubResponseSchema>;
+export type HandlerTokenPair = z.infer<typeof schemas.HandlerTokenPairSchema>;
+export type HandlerUserSummary = z.infer<typeof schemas.HandlerUserSummarySchema>;
+export type HandlerVersionResponse = z.infer<typeof schemas.HandlerVersionResponseSchema>;
+export type HandlerChangeDestinationRequest = z.infer<typeof schemas.HandlerChangeDestinationRequestSchema>;
+export type HandlerDeviceRegisterRequest = z.infer<typeof schemas.HandlerDeviceRegisterRequestSchema>;
+export type HandlerEstimatePriceRequest = z.infer<typeof schemas.HandlerEstimatePriceRequestSchema>;
+export type HandlerFeedbackRequest = z.infer<typeof schemas.HandlerFeedbackRequestSchema>;
+export type HandlerForgotPasswordRequest = z.infer<typeof schemas.HandlerForgotPasswordRequestSchema>;
+export type HandlerLocationUpdate = z.infer<typeof schemas.HandlerLocationUpdateSchema>;
+export type HandlerLoginRequest = z.infer<typeof schemas.HandlerLoginRequestSchema>;
+export type HandlerLogoutRequest = z.infer<typeof schemas.HandlerLogoutRequestSchema>;
+export type HandlerRateRideRequest = z.infer<typeof schemas.HandlerRateRideRequestSchema>;
+export type HandlerRefreshRequest = z.infer<typeof schemas.HandlerRefreshRequestSchema>;
+export type HandlerRegisterRequest = z.infer<typeof schemas.HandlerRegisterRequestSchema>;
+export type HandlerResetPasswordRequest = z.infer<typeof schemas.HandlerResetPasswordRequestSchema>;
+export type HandlerRideRequest = z.infer<typeof schemas.HandlerRideRequestSchema>;
+export type HandlerSocialLoginRequest = z.infer<typeof schemas.HandlerSocialLoginRequestSchema>;
+export type HandlerSosRequest = z.infer<typeof schemas.HandlerSosRequestSchema>;
+export type HandlerStopRequest = z.infer<typeof schemas.HandlerStopRequestSchema>;
+export type HandlerUpdateDriverRequest = z.infer<typeof schemas.HandlerUpdateDriverRequestSchema>;
+export type HandlerUpdateRideStatusRequest = z.infer<typeof schemas.HandlerUpdateRideStatusRequestSchema>;
+export type HandlerUpdateRiderRequest = z.infer<typeof schemas.HandlerUpdateRiderRequestSchema>;
+export type HandlerUpdateStatusRequest = z.infer<typeof schemas.HandlerUpdateStatusRequestSchema>;
+export type HandlerVerifyCodeRequest = z.infer<typeof schemas.HandlerVerifyCodeRequestSchema>;
+export type ModelDeviceToken = z.infer<typeof schemas.ModelDeviceTokenSchema>;
+export type ModelDriver = z.infer<typeof schemas.ModelDriverSchema>;
+export type ModelFeedback = z.infer<typeof schemas.ModelFeedbackSchema>;
+export type ModelRide = z.infer<typeof schemas.ModelRideSchema>;
+export type ModelRideStop = z.infer<typeof schemas.ModelRideStopSchema>;
+export type ModelRider = z.infer<typeof schemas.ModelRiderSchema>;
+export type ClientEarnings = z.infer<typeof schemas.ClientEarningsSchema>;
+export type ClientEarningsSummary = z.infer<typeof schemas.ClientEarningsSummarySchema>;
+export type ClientWithdrawalResponse = z.infer<typeof schemas.ClientWithdrawalResponseSchema>;
+
+// Convenience aliases for the domain names used by the thin loop.

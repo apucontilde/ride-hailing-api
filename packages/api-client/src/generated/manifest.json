@@ -1,0 +1,51 @@
+{
+  "generator": "packages/api-client/scripts/generate.mjs",
+  "source": "docs/swagger.json",
+  "sourceSha256": "5a4475fcd15a96d0ce6e3c5d0a013326e46cd291ad50dd4d8a3b77b614899841",
+  "overlaysSha256": "fd3573b52588bbb8596b80c7663df1688617df115c5eb30e948f14aa153920c8",
+  "specVersion": "2.0",
+  "definitionCount": 67,
+  "operationCount": 78,
+  "overlayPatches": 2,
+  "injectedErrorDefaults": 33,
+  "cyclicDefinitionRefs": [],
+  "knownGaps": [
+    {
+      "id": "swagger-2",
+      "detail": "docs/swagger.json is Swagger 2.0, not OpenAPI 3.x. The generator reads Swagger 2 directly; no server change was needed."
+    },
+    {
+      "id": "synthesized-operations",
+      "detail": "cmd/openapi fills routes swag could not annotate with \"200 OK\" and no response schema (e.g. driver accept/cancel, location writes, feedback). Those client methods deliberately resolve to unknown; see RIDER_API_GUIDE.md before consuming their bodies in UI."
+    },
+    {
+      "id": "error-responses",
+      "detail": "Not every operation declares an error response. The generator injects a default response using handler.ErrorResponse in memory only, so ApiError always parses {\"error\":{\"code\",\"message\"}}."
+    },
+    {
+      "id": "money-units",
+      "detail": "The spec has no unit annotation. Ride/estimate/receipt amounts are major currency units; driver earnings and withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol."
+    },
+    {
+      "id": "websocket-messages",
+      "detail": "GET /ws has no message schemas. src/ws.ts types ride.offer/ride.updated/driver.location/pong from RIDER_API_GUIDE.md, not from generated code."
+    },
+    {
+      "id": "untyped-objects",
+      "detail": "Some definitions declare {} properties (RideListResponse.rides, GeocodeResponse.place, PlacesResponse.places, QueueResponse.queue). Generated Zod schemas preserve them as z.unknown()."
+    },
+    {
+      "id": "nullable-fields",
+      "detail": "Swagger 2.0 cannot express SQL NULL. x-nullable is injected in memory for the documented null ride / fare-audit fields so generated schemas accept them."
+    },
+    {
+      "id": "operation-ids",
+      "detail": "Raw operationIds contain \"-\" and \"ByID\"; generated method names are sanitized to camelCase. OPERATIONS keeps both the sanitized key and the raw specOperationId."
+    }
+  ],
+  "generatedFiles": [
+    "schemas.ts",
+    "types.ts",
+    "operations.ts"
+  ]
+}
