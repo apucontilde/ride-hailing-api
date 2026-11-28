@@ -1,30 +1,448 @@
+import { useCallback, useEffect, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { Text, View, type TextStyle } from 'react-native';
+import { View } from 'react-native';
+import type {
+  HandlerRideReceiptResponse,
+  ModelRide,
+} from '@ride-hailing/api-client';
 import { TokenProvider, useTheme } from '@poc/ui';
+import LoginScreen from './src/features/auth/LoginScreen';
+import HomeScreen from './src/features/home/HomeScreen';
+import { useLiveQuote } from './src/features/home/useLiveQuote';
+import type { MapPoint } from './src/features/map/types';
+import { routeStateFromApi } from './src/features/map/route';
+import MatchingScreen from './src/features/ride/MatchingScreen';
+import ReceiptScreen from './src/features/ride/ReceiptScreen';
+import TripScreen from './src/features/ride/TripScreen';
+import { tierIdFor } from './src/features/ride/format';
+import { normalizePlaces, type PlaceResult } from './src/features/ride/places';
+import {
+  driverPointFromRideMessage,
+  etaFromRideMessage,
+  isRiderLocationLive,
+  pointsFromStops,
+  stageForStatus,
+  stageFromRide,
+  type RiderStage,
+} from './src/features/ride/state';
+import { useLocationPing } from './src/features/ride/useLocationPing';
+import PlaceSearchScreen from './src/features/search/PlaceSearchScreen';
+import { apiFailureMessage, riderApi, type ApiPoint } from './src/services/api';
+import { newIdempotencyKey } from './src/services/idempotency';
+import { session } from './src/services/session';
+import { rideSocket } from './src/services/socket';
 
-function RiderShell() {
+const DEFAULT_PICKUP: ApiPoint = { lat: 40.7128, lng: -74.006, label: 'Pickup' };
+const DEFAULT_DROPOFF: ApiPoint = { lat: 40.758, lng: -73.9855, label: 'Destination' };
+const NOT_A_RIDER = 'This account is not a rider.';
+
+type SearchMode = 'dropoff' | 'destination';
+
+function RiderApp() {
   const theme = useTheme();
+  const [stage, setStage] = useState<RiderStage>('login');
+  const [booting, setBooting] = useState(true);
+  const [loginError, setLoginError] = useState<string | undefined>(undefined);
+  const [loginBusy, setLoginBusy] = useState(false);
+
+  const [pickup, setPickup] = useState<ApiPoint>(DEFAULT_PICKUP);
+  const [dropoff, setDropoff] = useState<ApiPoint>(DEFAULT_DROPOFF);
+  const [selectedTier, setSelectedTier] = useState<string | undefined>(undefined);
+  const [requestError, setRequestError] = useState<string | undefined>(undefined);
+  const [requestBusy, setRequestBusy] = useState(false);
+  const [tripRouteError, setRouteErrorForTrip] = useState<string | undefined>(undefined);
+
+  const [ride, setRide] = useState<ModelRide | null>(null);
+  const [stops, setStops] = useState<readonly MapPoint[]>([]);
+  const [rideStatus, setRideStatus] = useState<string | undefined>(undefined);
+  const [rideEta, setRideEta] = useState<number | undefined>(undefined);
+  const [driver, setDriver] = useState<MapPoint | undefined>(undefined);
+  const [receipt, setReceipt] = useState<HandlerRideReceiptResponse | undefined>(undefined);
+  const [receiptError, setReceiptError] = useState<string | undefined>(undefined);
+  const [rated, setRated] = useState(false);
+
+  const [searchMode, setSearchMode] = useState<SearchMode>('dropoff');
+  const [placeQuery, setPlaceQuery] = useState('');
+  const [placeResults, setPlaceResults] = useState<readonly PlaceResult[]>([]);
+  const [placeError, setPlaceError] = useState<string | undefined>(undefined);
+  const [placeLoading, setPlaceLoading] = useState(false);
+  const [placeVersion, setPlaceVersion] = useState(0);
+  const [pendingDestination, setPendingDestination] = useState<PlaceResult | undefined>(undefined);
+
+  const quote = useLiveQuote(pickup, dropoff, stage === 'home' && !booting);
+  const etaSeconds = rideEta ?? quote.etaSeconds;
+  const displayedRouteError = quote.error ?? tripRouteError;
+
+  const restoreCurrentRide = useCallback(async () => {
+    try {
+      const current = await riderApi.currentRide();
+      const active = current.ride ?? null;
+      if (!active) {
+        setRide(null);
+        setStops([]);
+        setRideStatus(undefined);
+        return;
+      }
+      setRide(active);
+      setStops(pointsFromStops(current.stops));
+      setRideStatus(active.status);
+      if (
+        typeof active.pickup_lat === 'number'
+        && typeof active.pickup_lng === 'number'
+      ) {
+        setPickup({
+          lat: active.pickup_lat,
+          lng: active.pickup_lng,
+          label: active.pickup_address ?? 'Pickup',
+        });
+      }
+      if (
+        typeof active.dropoff_lat === 'number'
+        && typeof active.dropoff_lng === 'number'
+      ) {
+        setDropoff({
+          lat: active.dropoff_lat,
+          lng: active.dropoff_lng,
+          label: active.dropoff_address ?? 'Destination',
+        });
+      }
+      // A missing ride is the normal signed-in state; never surface its 404.
+      setStage(stageFromRide(active.status));
+    } catch {
+      // No active ride: stay on the current screen.
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void session.ready.then(async (tokens) => {
+      if (cancelled) return;
+      if (!tokens) {
+        setBooting(false);
+        return;
+      }
+      try {
+        const profile = await riderApi.me();
+        if (profile.user?.role && profile.user.role !== 'rider') {
+          await session.clear();
+          if (!cancelled) setLoginError(NOT_A_RIDER);
+          return;
+        }
+        rideSocket.connect();
+        await restoreCurrentRide();
+        if (!cancelled) setStage((current) => (current === 'login' ? 'home' : current));
+      } catch (cause) {
+        if (!cancelled) setLoginError(apiFailureMessage(cause));
+      } finally {
+        if (!cancelled) setBooting(false);
+      }
+    }).catch(() => {
+      if (!cancelled) setBooting(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [restoreCurrentRide]);
+
+  useEffect(() => {
+    const offRide = rideSocket.on('ride.updated', (message) => {
+      if (message.status) {
+        setRideStatus(message.status);
+        setStage((current) => stageForStatus(message.status, current));
+      }
+      const nextEta = etaFromRideMessage(message);
+      if (nextEta !== undefined) setRideEta(nextEta);
+      const nextDriver = driverPointFromRideMessage(message);
+      if (nextDriver) setDriver(nextDriver);
+    });
+    const offDriver = rideSocket.on('driver.location', (message) => {
+      if (typeof message.lat === 'number' && typeof message.lng === 'number') {
+        setDriver({ lat: message.lat, lng: message.lng, label: 'Driver' });
+      }
+    });
+    const offStatus = rideSocket.onStatus((status) => {
+      // A reconnect re-reads the authoritative current ride. Subscriptions are
+      // installed once and torn down here, so reconnect never duplicates them.
+      if (status === 'open') void restoreCurrentRide();
+    });
+    return () => {
+      offRide();
+      offDriver();
+      offStatus();
+    };
+  }, [restoreCurrentRide]);
+
+  useEffect(() => {
+    if (stage !== 'receipt' || !ride?.id) return;
+    let alive = true;
+    setReceiptError(undefined);
+    riderApi.receipt(ride.id)
+      .then((body) => {
+        if (alive) setReceipt(body);
+      })
+      .catch((cause: unknown) => {
+        if (alive) setReceiptError(apiFailureMessage(cause));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [stage, ride?.id]);
+
+  useEffect(() => {
+    if (stage !== 'search' || placeQuery.trim().length < 2) {
+      setPlaceResults([]);
+      setPlaceLoading(false);
+      return;
+    }
+    let alive = true;
+    setPlaceLoading(true);
+    setPlaceError(undefined);
+    const handle = globalThis.setTimeout(() => {
+      riderApi.places(placeQuery, pickup)
+        .then((body) => {
+          if (alive) setPlaceResults(normalizePlaces(body.places));
+        })
+        .catch((cause: unknown) => {
+          if (alive) {
+            setPlaceResults([]);
+            setPlaceError(apiFailureMessage(cause));
+          }
+        })
+        .finally(() => {
+          if (alive) setPlaceLoading(false);
+        });
+    }, 200);
+    return () => {
+      alive = false;
+      globalThis.clearTimeout(handle);
+    };
+  }, [stage, placeQuery, placeVersion, pickup.lat, pickup.lng]);
+
+  const pingLocation = useCallback((point: ApiPoint) => riderApi.ping(point), []);
+  useLocationPing(isRiderLocationLive(stage) && session.current() !== null, pingLocation);
+
+  const handleLogin = async (email: string, password: string): Promise<void> => {
+    setLoginBusy(true);
+    setLoginError(undefined);
+    try {
+      const tokens = await riderApi.login(email, password);
+      if (!tokens.access_token || !tokens.refresh_token) {
+        setLoginError('The server did not return a session.');
+        return;
+      }
+      await session.save({
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token,
+      });
+      const profile = await riderApi.me();
+      if (profile.user?.role && profile.user.role !== 'rider') {
+        await session.clear();
+        setLoginError(NOT_A_RIDER);
+        return;
+      }
+      rideSocket.connect();
+      await restoreCurrentRide();
+      setStage((current) => (current === 'login' ? 'home' : current));
+    } catch (cause) {
+      setLoginError(apiFailureMessage(cause));
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleRequest = async (): Promise<void> => {
+    if (selectedTier === undefined || requestBusy) return;
+    setRequestBusy(true);
+    setRequestError(undefined);
+    const index = quote.estimates.findIndex(
+      (estimate, estimateIndex) => tierIdFor(estimate.vehicle_type, estimateIndex) === selectedTier,
+    );
+    const chosen = index >= 0 ? quote.estimates[index] : undefined;
+    try {
+      const created = await riderApi.requestRide(
+        {
+          pickup,
+          dropoff,
+          vehicleType: chosen?.vehicle_type,
+        },
+        newIdempotencyKey(),
+      );
+      setRide(created.ride ?? null);
+      setStops(pointsFromStops(created.stops));
+      setRideStatus(created.ride?.status ?? 'pending');
+      setRideEta(undefined);
+      setDriver(undefined);
+      setStage('matching');
+    } catch (cause) {
+      setRequestError(apiFailureMessage(cause));
+    } finally {
+      setRequestBusy(false);
+    }
+  };
+
+  const handleSelectPlace = (place: PlaceResult): void => {
+    const selected: ApiPoint = {
+      lat: place.lat,
+      lng: place.lng,
+      label: place.address ?? place.name,
+    };
+    if (searchMode === 'destination') {
+      setPendingDestination(place);
+      return;
+    }
+    setDropoff(selected);
+    setSelectedTier(undefined);
+    setStage('home');
+  };
+
+  const handleConfirmDestination = async (): Promise<void> => {
+    if (!pendingDestination || !ride?.id || requestBusy) return;
+    const next: ApiPoint = {
+      lat: pendingDestination.lat,
+      lng: pendingDestination.lng,
+      label: pendingDestination.address ?? pendingDestination.name,
+    };
+    setRequestBusy(true);
+    setRouteErrorForTrip(undefined);
+    try {
+      await riderApi.changeDestination(ride.id, next);
+      const route = await riderApi.route(pickup, next);
+      quote.setRouteState(routeStateFromApi(route, false));
+      quote.setEtaSeconds(typeof route.total_duration_s === 'number' ? route.total_duration_s : undefined);
+      setRideEta(undefined);
+      setDropoff(next);
+      setStage('trip');
+    } catch (cause) {
+      setRouteErrorForTrip(apiFailureMessage(cause));
+      setStage('trip');
+    } finally {
+      setRequestBusy(false);
+    }
+  };
+
+  const handleRetryRoute = (): void => {
+    setRouteErrorForTrip(undefined);
+    quote.refresh();
+  };
+
+  const handleRate = (): void => setRated(true);
+
+  const handleDone = async (): Promise<void> => {
+    if (ride?.id && rated) {
+      try {
+        await riderApi.rate(ride.id, 5);
+      } catch (cause) {
+        setReceiptError(apiFailureMessage(cause));
+        return;
+      }
+    }
+    setRide(null);
+    setStops([]);
+    setRideStatus(undefined);
+    setRideEta(undefined);
+    setDriver(undefined);
+    setReceipt(undefined);
+    setReceiptError(undefined);
+    setRated(false);
+    setSelectedTier(undefined);
+    setStage('home');
+  };
 
   return (
-    <View
-      testID="rider-app-root"
-      style={{
-        flex: 1,
-        backgroundColor: theme.color.bg,
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: theme.space[4],
-      }}
-    >
-      <Text
-        style={{
-          color: theme.color.fg,
-          fontSize: theme.font.base,
-          fontWeight: theme.font.strong as TextStyle['fontWeight'],
-        }}
-      >
-        Rider shell
-      </Text>
+    <View testID="rider-app-root" style={{ flex: 1, backgroundColor: theme.color.bg }}>
+      {stage === 'login' ? (
+        <LoginScreen onLogin={handleLogin} error={loginError} busy={loginBusy || booting} />
+      ) : null}
+
+      {stage === 'home' ? (
+        <HomeScreen
+          pickup={pickup}
+          dropoff={dropoff}
+          routeState={quote.routeState}
+          estimates={quote.estimates}
+          currency={quote.currency}
+          etaSeconds={etaSeconds}
+          selectedTier={selectedTier}
+          loading={quote.loading}
+          quoteError={displayedRouteError}
+          requestError={requestError}
+          requestBusy={requestBusy}
+          onPickupPress={() => {
+            setSearchMode('dropoff');
+            setPlaceQuery('');
+            setPlaceResults([]);
+            setStage('search');
+          }}
+          onDropoffPress={() => {
+            setSearchMode('dropoff');
+            setPlaceQuery('');
+            setPlaceResults([]);
+            setStage('search');
+          }}
+          onSelectTier={setSelectedTier}
+          onRetryQuote={handleRetryRoute}
+          onRequest={handleRequest}
+        />
+      ) : null}
+
+      {stage === 'search' ? (
+        <PlaceSearchScreen
+          query={placeQuery}
+          results={placeResults}
+          error={placeError}
+          loading={placeLoading}
+          onQueryChange={setPlaceQuery}
+          onSelect={handleSelectPlace}
+          onBack={() => setStage(searchMode === 'destination' ? 'trip' : 'home')}
+          onRetry={() => setPlaceVersion((version) => version + 1)}
+          onConfirm={searchMode === 'destination' ? handleConfirmDestination : undefined}
+          confirmLabel={requestBusy ? 'Saving…' : 'Confirm destination'}
+        />
+      ) : null}
+
+      {stage === 'matching' ? (
+        <MatchingScreen
+          pickup={pickup}
+          dropoff={dropoff}
+          routeState={quote.routeState}
+          status={rideStatus}
+          etaSeconds={etaSeconds}
+          error={displayedRouteError}
+          onRetryRoute={handleRetryRoute}
+        />
+      ) : null}
+
+      {stage === 'trip' ? (
+        <TripScreen
+          pickup={pickup}
+          dropoff={dropoff}
+          stops={stops}
+          driver={driver}
+          routeState={quote.routeState}
+          status={rideStatus}
+          etaSeconds={etaSeconds}
+          error={displayedRouteError}
+          onChangeDestination={() => {
+            setSearchMode('destination');
+            setPendingDestination(undefined);
+            setPlaceQuery('');
+            setPlaceResults([]);
+            setStage('search');
+          }}
+          onRetryRoute={handleRetryRoute}
+        />
+      ) : null}
+
+      {stage === 'receipt' ? (
+        <ReceiptScreen
+          receipt={receipt}
+          rateError={receiptError}
+          rated={rated}
+          onRate={handleRate}
+          onDone={handleDone}
+        />
+      ) : null}
+
       <StatusBar style="auto" />
     </View>
   );
@@ -33,7 +451,7 @@ function RiderShell() {
 export default function App() {
   return (
     <TokenProvider mode="rider">
-      <RiderShell />
+      <RiderApp />
     </TokenProvider>
   );
 }

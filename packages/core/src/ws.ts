@@ -98,6 +98,20 @@ function detach(socket: SocketLike): void {
   socket.onclose = null;
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+/**
+ * The API broadcasts `{type, data}`; the typed event shapes describe `data`.
+ * Normalize at the socket boundary so screens never see a nested event. Flat
+ * frames remain accepted for older harnesses and direct unit tests.
+ */
+export function normalizeServerMessage(value: unknown): unknown {
+  if (!isRecord(value) || !isRecord(value.data) || typeof value.type !== 'string') return value;
+  return { ...value.data, type: value.type };
+}
+
 /** Typed /ws client with app-level ping/pong heartbeat and backoff reconnect. */
 export class RideSocketService {
   private readonly options: {
@@ -194,11 +208,11 @@ export class RideSocketService {
   }
 
   acceptRide(rideId: string): boolean {
-    return this.send({ type: 'ride.accept', ride_id: rideId });
+    return this.send({ type: 'ride.accept', data: { ride_id: rideId } });
   }
 
   declineRide(rideId: string): boolean {
-    return this.send({ type: 'ride.decline', ride_id: rideId });
+    return this.send({ type: 'ride.decline', data: { ride_id: rideId } });
   }
 
   private open(): void {
@@ -241,9 +255,10 @@ export class RideSocketService {
         return;
       }
     }
-    if (!isServerMessage(parsed)) return;
-    if (parsed.type === 'pong') this.clearPongTimeout();
-    this.emit(parsed);
+    const message = normalizeServerMessage(parsed);
+    if (!isServerMessage(message)) return;
+    if (message.type === 'pong') this.clearPongTimeout();
+    this.emit(message);
   }
 
   private emit(message: ServerMessage): void {

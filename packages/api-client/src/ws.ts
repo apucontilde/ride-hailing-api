@@ -47,9 +47,10 @@ export interface DriverLocationMessage {
 }
 
 export type ServerMessage = PongMessage | RideOfferMessage | RideUpdatedMessage | DriverLocationMessage;
+/** The /ws hub reads ride commands from the same `{type, data}` envelope it emits. */
 export type ClientMessage = PingMessage
-  | { type: 'ride.accept'; ride_id: string }
-  | { type: 'ride.decline'; ride_id: string };
+  | { type: 'ride.accept'; data: { ride_id: string } }
+  | { type: 'ride.decline'; data: { ride_id: string } };
 
 export function isServerMessage(value: unknown): value is ServerMessage {
   if (!value || typeof value !== 'object') return false;

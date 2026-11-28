@@ -1,31 +1,459 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { Text, View, type TextStyle } from 'react-native';
+import { Text, View } from 'react-native';
+import type {
+  DriverLocationMessage,
+  RideOfferMessage,
+  RideUpdatedMessage,
+} from '@ride-hailing/api-client';
 import { TokenProvider, useTheme } from '@poc/ui';
+import type { ConnectionStatus } from '@poc/core';
+import { driverApi, session } from './src/api/client';
+import { rideSocket } from './src/api/socket';
+import { publicMessage } from './src/core/errors';
+import { asRecord, optionalNumber, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
+import { offerFromMessage, secondsRemaining } from './src/core/offer';
+import { stageAfterLocation, stageAfterRideUpdated, stageForStatus, type RideUpdatedLike } from './src/core/stage';
+import { currentPosition, ensurePermission as ensureLocationPermission, watchPosition } from './src/core/location';
+import { earningsFrom, receiptFrom, type EarningsSnapshot, type ReceiptSnapshot } from './src/core/receipt';
+import { LoginScreen } from './src/features/auth/LoginScreen';
+import { OnlineScreen } from './src/features/online/OnlineScreen';
+import { OfferSheet } from './src/features/offer/OfferSheet';
+import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
+import { TripScreen } from './src/features/trip/TripScreen';
+import { useDriverRoute } from './src/features/trip/useDriverRoute';
 
-function DriverShell() {
+const LOCATION_POLL_MS = 2_500;
+
+function DriverApp() {
   const theme = useTheme();
+  const [booted, setBooted] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
+  const [bootError, setBootError] = useState<string | undefined>(undefined);
+  const [online, setOnline] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [connection, setConnection] = useState<ConnectionStatus>('idle');
+  const [stage, setStage] = useState<DriverStage>('none');
+  const [ride, setRide] = useState<RideSnapshot | null>(null);
+  const [offer, setOffer] = useState<OfferDetails | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [driver, setDriver] = useState<PositionFix | undefined>(undefined);
+  const [nearPickup, setNearPickup] = useState(false);
+  const [messageEta, setMessageEta] = useState<number | undefined>(undefined);
+  const [receipt, setReceipt] = useState<ReceiptSnapshot | null>(null);
+  const [earnings, setEarnings] = useState<EarningsSnapshot | null>(null);
+  const [completionError, setCompletionError] = useState<string | undefined>(undefined);
+  const [appError, setAppError] = useState<string | undefined>(undefined);
+
+  const rideIdRef = useRef<string | undefined>(undefined);
+  const offerIdRef = useRef<string | undefined>(undefined);
+  const stageRef = useRef<DriverStage>('none');
+  const restoredIdRef = useRef<string | undefined>(undefined);
+
+  const routeFrom = ride?.pickup ?? offer?.pickup ?? driver;
+  const routeTo = ride?.dropoff ?? offer?.dropoff;
+  const routeInfo = useDriverRoute(routeFrom, routeTo);
+  const etaSeconds = messageEta ?? routeInfo.etaSeconds;
+  const remaining = offer?.expiresAtMs === undefined
+    ? undefined
+    : secondsRemaining(offer.expiresAtMs, nowMs);
+
+  const applyStage = useCallback((next: DriverStage) => {
+    stageRef.current = next;
+    setStage(next);
+  }, []);
+
+  const loadCompletion = useCallback(async (rideId: string) => {
+    setCompletionError(undefined);
+    try {
+      const [receiptResponse, earningsResponse] = await Promise.all([
+        driverApi.getReceipt(rideId),
+        driverApi.getEarnings(),
+      ]);
+      setReceipt(receiptFrom(receiptResponse));
+      setEarnings(earningsFrom(earningsResponse));
+    } catch (cause) {
+      setCompletionError(publicMessage(cause));
+    }
+  }, []);
+
+  /** Reconnect restores the active ride; repeated opens of one ride do no work twice. */
+  const restoreCurrentRide = useCallback(async () => {
+    try {
+      const parsed = parseRideResponse(await driverApi.getCurrentRide());
+      if (!parsed) {
+        if (restoredIdRef.current !== undefined) {
+          restoredIdRef.current = undefined;
+          rideIdRef.current = undefined;
+          setRide(null);
+          applyStage('none');
+        }
+        return;
+      }
+      if (restoredIdRef.current === parsed.id && rideIdRef.current === parsed.id) return;
+      restoredIdRef.current = parsed.id;
+      rideIdRef.current = parsed.id;
+      offerIdRef.current = undefined;
+      setOffer(null);
+      setRide(parsed);
+      applyStage(stageForStatus(parsed.status));
+      if (parsed.status === 'completed') void loadCompletion(parsed.id);
+    } catch (cause) {
+      setAppError(publicMessage(cause));
+    }
+  }, [applyStage, loadCompletion]);
+
+  // One socket, one listener set, mounted for the whole authenticated shell so
+  // offers arrive on any section (online, trip, receipt). The connection is
+  // opened only once a session exists: browsers cannot send upgrade headers,
+  // so a tokenless /ws is a 401 and would burn the reconnect budget before the
+  // driver ever logs in.
+  useEffect(() => {
+    const offOffer = rideSocket.on('ride.offer', (message: RideOfferMessage) => {
+      const details = offerFromMessage(message, Date.now());
+      const rideId = details.rideId;
+      if (!rideId) return;
+      offerIdRef.current = rideId;
+      setOffer({ ...details, rideId });
+      setMessageEta(details.etaSeconds);
+      setNowMs(Date.now());
+      // The server's offer frame carries the ride id; details come from the API.
+      void driverApi.getRideById(rideId)
+        .then((response) => {
+          if (offerIdRef.current !== rideId) return;
+          const parsed = parseRideResponse(response);
+          if (!parsed) return;
+          setOffer((current) => {
+            if (!current || current.rideId !== rideId) return current;
+            return {
+              ...current,
+              pickup: current.pickup ?? parsed.pickup,
+              dropoff: current.dropoff ?? parsed.dropoff,
+              pickupAddress: current.pickupAddress ?? parsed.pickupAddress,
+              dropoffAddress: current.dropoffAddress ?? parsed.dropoffAddress,
+              estimateMajor: current.estimateMajor ?? parsed.fareMajor,
+              currency: current.currency ?? parsed.currency,
+            };
+          });
+        })
+        .catch(() => {
+          // The id-only offer remains renderable; no invented estimate/coordinates.
+        });
+    });
+
+    const offUpdated = rideSocket.on('ride.updated', (message: RideUpdatedMessage) => {
+      if (message.ride_id && rideIdRef.current && message.ride_id !== rideIdRef.current) return;
+      if (message.ride_id) rideIdRef.current = message.ride_id;
+      const eta = optionalNumber(asRecord(message)?.eta_seconds);
+      if (eta !== undefined) setMessageEta(eta);
+      applyStage(stageAfterRideUpdated(stageRef.current, message as RideUpdatedLike, rideIdRef.current));
+      if (message.status === 'completed' && message.ride_id) void loadCompletion(message.ride_id);
+    });
+
+    const offLocation = rideSocket.on('driver.location', (message: DriverLocationMessage) => {
+      setDriver({
+        lat: message.lat,
+        lng: message.lng,
+        ...(message.heading === undefined ? {} : { heading: message.heading }),
+        ...(message.speed === undefined ? {} : { speed: message.speed }),
+      });
+      setNearPickup(message.near_pickup === true);
+      // Advisory only: arrival can ONLY come from ride.updated.
+      applyStage(stageAfterLocation(stageRef.current, message.near_pickup, message.distance_to_pickup_m));
+    });
+
+    const offStatus = rideSocket.onStatus((next) => {
+      setConnection(next);
+      if (next === 'open') void restoreCurrentRide();
+    });
+
+    if (!authenticated || !session.accessToken()) return undefined;
+    rideSocket.connect();
+    return () => {
+      offOffer();
+      offUpdated();
+      offLocation();
+      offStatus();
+      rideSocket.stop();
+    };
+  }, [authenticated, applyStage, loadCompletion, restoreCurrentRide]);
+
+  useEffect(() => {
+    let alive = true;
+    void session.ready
+      .then(async (tokens) => {
+        if (!alive) return;
+        if (tokens) {
+          try {
+            const profile = await driverApi.getDriverMe();
+            if (!alive) return;
+            setOnline(profile.driver?.status === 'online');
+            setAuthenticated(true);
+          } catch {
+            if (!alive) return;
+            await session.clear();
+          }
+        }
+        if (alive) setBooted(true);
+      })
+      .catch((cause: unknown) => {
+        if (alive) {
+          setBootError(publicMessage(cause));
+          setBooted(true);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!offer?.expiresAtMs) return undefined;
+    const tick = (): void => setNowMs(Date.now());
+    tick();
+    const handle = globalThis.setInterval(tick, 1_000);
+    return () => globalThis.clearInterval(handle);
+  }, [offer?.expiresAtMs]);
+
+  // Expiry is the only non-explicit dismissal: it comes from the API deadline.
+  useEffect(() => {
+    if (offer?.expiresAtMs !== undefined && remaining === 0) {
+      offerIdRef.current = undefined;
+      setOffer(null);
+    }
+  }, [offer?.expiresAtMs, remaining]);
+
+  // Server geofence needs a live positions row even for a stationary driver.
+  useEffect(() => {
+    if (!online) return undefined;
+    let cancelled = false;
+    let stopWatch: (() => void) | undefined;
+    let poll: ReturnType<typeof globalThis.setInterval> | undefined;
+    const publish = (fix: PositionFix | undefined): void => {
+      if (!fix) return;
+      setDriver(fix);
+      void driverApi.publishLocation(fix).catch(() => {
+        // Best-effort telemetry: a dropped fix must not break the UI loop.
+      });
+    };
+    void (async () => {
+      const granted = await ensureLocationPermission();
+      if (!granted || cancelled) return;
+      publish(await currentPosition());
+      stopWatch = await watchPosition(publish);
+      poll = globalThis.setInterval(() => {
+        void currentPosition().then(publish).catch(() => undefined);
+      }, LOCATION_POLL_MS);
+    })();
+    return () => {
+      cancelled = true;
+      if (stopWatch) stopWatch();
+      if (poll !== undefined) globalThis.clearInterval(poll);
+    };
+  }, [online]);
+
+  const onAuthenticated = (): void => {
+    setAuthenticated(true);
+    void driverApi.getDriverMe()
+      .then((profile) => setOnline(profile.driver?.status === 'online'))
+      .catch((cause) => setAppError(publicMessage(cause)));
+  };
+
+  const toggleOnline = async (): Promise<void> => {
+    setBusy(true);
+    setAppError(undefined);
+    try {
+      const next = !online;
+      await driverApi.setOnline(next ? 'online' : 'offline');
+      setOnline(next);
+      if (next) publishOnlineFix();
+    } catch (cause) {
+      setAppError(publicMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const publishOnlineFix = (): void => {
+    void currentPosition()
+      .then((fix) => {
+        if (!fix) return;
+        setDriver(fix);
+        return driverApi.publishLocation(fix);
+      })
+      .catch(() => {
+        // Permission can be denied; the loop stays usable without a fix.
+      });
+  };
+
+  const acceptOffer = async (): Promise<void> => {
+    if (!offer) return;
+    const current = offer;
+    setBusy(true);
+    setAppError(undefined);
+    const sentOverSocket = rideSocket.acceptRide(current.rideId);
+    try {
+      if (!sentOverSocket) await driverApi.acceptRide(current.rideId);
+      offerIdRef.current = undefined;
+      setOffer(null);
+      rideIdRef.current = current.rideId;
+      restoredIdRef.current = current.rideId;
+      setRide({
+        id: current.rideId,
+        status: 'accepted',
+        pickup: current.pickup,
+        dropoff: current.dropoff,
+        pickupAddress: current.pickupAddress,
+        dropoffAddress: current.dropoffAddress,
+        currency: current.currency,
+        fareMajor: current.estimateMajor,
+        etaSeconds: current.etaSeconds,
+        stops: [],
+      });
+      applyStage('enroute');
+      void driverApi.getRideById(current.rideId)
+        .then((response) => {
+          const parsed = parseRideResponse(response);
+          if (parsed && rideIdRef.current === current.rideId) setRide(parsed);
+        })
+        .catch(() => undefined);
+    } catch (cause) {
+      setAppError(publicMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const passOffer = (): void => {
+    if (!offer) return;
+    rideSocket.declineRide(offer.rideId);
+    offerIdRef.current = undefined;
+    setOffer(null);
+  };
+
+  const startTrip = async (): Promise<void> => {
+    if (!ride) return;
+    setBusy(true);
+    setAppError(undefined);
+    try {
+      await driverApi.setRideStatus(ride.id, 'in_progress');
+      applyStage('in_progress');
+    } catch (cause) {
+      setAppError(publicMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const completeTrip = async (): Promise<void> => {
+    if (!ride) return;
+    setBusy(true);
+    setAppError(undefined);
+    try {
+      await driverApi.setRideStatus(ride.id, 'completed');
+      applyStage('completed');
+      await loadCompletion(ride.id);
+    } catch (cause) {
+      setAppError(publicMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitRating = async (score: number): Promise<void> => {
+    if (!ride) return;
+    setBusy(true);
+    setAppError(undefined);
+    try {
+      await driverApi.rateRider(ride.id, score);
+    } catch (cause) {
+      setAppError(publicMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const retryCompletion = (): void => {
+    if (ride) void loadCompletion(ride.id);
+  };
 
   return (
     <View
       testID="driver-app-root"
-      style={{
-        flex: 1,
-        backgroundColor: theme.color.bg,
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: theme.space[4],
-      }}
+      style={{ flex: 1, backgroundColor: theme.color.bg }}
     >
-      <Text
-        style={{
-          color: theme.color.fg,
-          fontSize: theme.font.base,
-          fontWeight: theme.font.strong as TextStyle['fontWeight'],
-        }}
-      >
-        Driver shell
-      </Text>
       <StatusBar style="light" />
+      {!booted ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>Loading…</Text>
+        </View>
+      ) : bootError ? (
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: theme.space[4] }}>
+          <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{bootError}</Text>
+        </View>
+      ) : !authenticated ? (
+        <LoginScreen onAuthenticated={onAuthenticated} />
+      ) : (
+        <>
+          {stage === 'none' ? (
+            <OnlineScreen
+              online={online}
+              busy={busy}
+              connection={connection}
+              route={routeInfo.state}
+              routeError={routeInfo.error}
+              etaSeconds={undefined}
+              pickup={ride?.pickup ?? offer?.pickup}
+              dropoff={ride?.dropoff ?? offer?.dropoff}
+              driver={driver}
+              nearPickup={nearPickup}
+              onToggle={() => void toggleOnline()}
+              onRetryRoute={routeInfo.retry}
+            />
+          ) : null}
+          {offer && stage === 'none' ? (
+            <OfferSheet
+              offer={offer}
+              secondsRemaining={remaining}
+              route={routeInfo.state}
+              routeError={routeInfo.error}
+              busy={busy}
+              onAccept={() => void acceptOffer()}
+              onPass={passOffer}
+              onRetryRoute={routeInfo.retry}
+            />
+          ) : null}
+          {stage !== 'none' && stage !== 'completed' ? (
+            <TripScreen
+              stage={stage}
+              ride={ride}
+              route={routeInfo.state}
+              routeError={routeInfo.error}
+              etaSeconds={etaSeconds}
+              driver={driver}
+              busy={busy}
+              onStart={() => void startTrip()}
+              onComplete={() => void completeTrip()}
+              onRetryRoute={routeInfo.retry}
+            />
+          ) : null}
+          {stage === 'completed' ? (
+            <ReceiptScreen
+              receipt={receipt}
+              earnings={earnings}
+              error={completionError ?? appError}
+              busy={busy}
+              onRetry={retryCompletion}
+              onSubmitRating={(score) => void submitRating(score)}
+            />
+          ) : null}
+          {stage !== 'completed' && appError ? (
+            <View style={{ position: 'absolute', left: theme.space[2], right: theme.space[2], top: theme.space[2] }}>
+              <Text style={{ color: theme.color.fg, fontSize: theme.font.micro }}>{appError}</Text>
+            </View>
+          ) : null}
+        </>
+      )}
     </View>
   );
 }
@@ -33,7 +461,7 @@ function DriverShell() {
 export default function App() {
   return (
     <TokenProvider mode="driver">
-      <DriverShell />
+      <DriverApp />
     </TokenProvider>
   );
 }

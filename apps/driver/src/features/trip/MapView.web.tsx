@@ -1,0 +1,131 @@
+import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { Text, View } from 'react-native';
+import maplibregl from 'maplibre-gl';
+import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
+import { ROUTE_LAYER_ID, ROUTE_SOURCE_ID, webMapOptions, webRouteLine } from '@poc/mapkit/web';
+import { useTheme } from '@poc/ui';
+import { mapKitTokens } from '../../theme/mapTokens';
+import type { MapViewProps } from './mapTypes';
+
+const DEFAULT_ZOOM = 13;
+
+/** MapLibre GL JS; only API geometry is ever added to the route source. */
+export default function MapViewWeb({ route, pickup, dropoff, driver }: MapViewProps) {
+  const theme = useTheme();
+  const tokens = useMemo(() => mapKitTokens(theme), [theme]);
+  const markers = useMemo(() => markerColors(tokens), [tokens]);
+  const options = useMemo(() => webMapOptions(tokens), [tokens]);
+  const line = useMemo(() => webRouteLine(route, tokens), [route, tokens]);
+  const hostRef = useRef<View | null>(null);
+  const mapRef = useRef<maplibregl.Map | null>(null);
+  const markerRefs = useRef<maplibregl.Marker[]>([]);
+  const [ready, setReady] = useState(false);
+
+  const coordinateKey = route.status === 'error'
+    ? 'error'
+    : route.coordinates.map((point) => `${point.lat},${point.lng}`).join(';');
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host || mapRef.current) return undefined;
+    const first = driver ?? pickup ?? dropoff;
+    const map = new maplibregl.Map({
+      container: host as unknown as HTMLElement,
+      style: options.style,
+      ...(first ? { center: [first.lng, first.lat] as [number, number] } : {}),
+      zoom: DEFAULT_ZOOM,
+      attributionControl: false,
+    });
+    mapRef.current = map;
+    if (options.attributionControl) {
+      map.addControl(new maplibregl.AttributionControl({ compact: options.attributionCompact }), 'bottom-right');
+    }
+    const onLoad = (): void => setReady(true);
+    map.on('load', onLoad);
+    return () => {
+      map.off('load', onLoad);
+      markerRefs.current.forEach((marker) => marker.remove());
+      markerRefs.current = [];
+      map.remove();
+      mapRef.current = null;
+      setReady(false);
+    };
+  }, [options.style, options.backgroundColor, options.attributionControl, options.attributionCompact]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !map.isStyleLoaded()) return undefined;
+    if (map.getLayer(ROUTE_LAYER_ID)) map.removeLayer(ROUTE_LAYER_ID);
+    if (map.getSource(ROUTE_SOURCE_ID)) map.removeSource(ROUTE_SOURCE_ID);
+    if (!line) return undefined;
+
+    map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: line.feature as unknown as GeoJSON.Feature });
+    const layer = {
+      ...line.layer,
+      paint: {
+        ...line.layer.paint,
+        'line-opacity': 0,
+        'line-opacity-transition': { duration: line.props.revealDurationMs, delay: 0 },
+      },
+    } as maplibregl.LayerSpecification;
+    map.addLayer(layer);
+    const frame = globalThis.requestAnimationFrame(() => {
+      if (map.getLayer(ROUTE_LAYER_ID)) map.setPaintProperty(ROUTE_LAYER_ID, 'line-opacity', 1);
+    });
+    return () => globalThis.cancelAnimationFrame(frame);
+  }, [ready, coordinateKey, line]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return undefined;
+    markerRefs.current.forEach((marker) => marker.remove());
+    markerRefs.current = [];
+
+    const addMarker = (point: { lat: number; lng: number }, color: string, label: string): void => {
+      const element = document.createElement('div');
+      element.textContent = label;
+      element.style.display = 'flex';
+      element.style.alignItems = 'center';
+      element.style.justifyContent = 'center';
+      element.style.width = `${String(theme.size.touchMin)}px`;
+      element.style.height = `${String(theme.size.touchMin)}px`;
+      element.style.backgroundColor = color;
+      element.style.color = theme.color.fg;
+      element.style.borderColor = markers.outline;
+      element.style.borderWidth = `${String(theme.border.width)}px`;
+      element.style.borderStyle = 'solid';
+      element.style.borderRadius = `${String(theme.radius.md)}px`;
+      element.style.fontSize = `${String(theme.font.base)}px`;
+      markerRefs.current.push(
+        new maplibregl.Marker({ element }).setLngLat([point.lng, point.lat]).addTo(map),
+      );
+    };
+    if (pickup) addMarker(pickup, markers.pickup, 'P');
+    if (dropoff) addMarker(dropoff, markers.dropoff, 'D');
+    if (driver) addMarker(driver, markers.driver, 'Y');
+    return () => {
+      markerRefs.current.forEach((marker) => marker.remove());
+      markerRefs.current = [];
+    };
+  }, [ready, pickup?.lat, pickup?.lng, dropoff?.lat, dropoff?.lng, driver?.lat, driver?.lng, markers, theme]);
+
+  return (
+    <View style={{ flex: 1, backgroundColor: options.backgroundColor }}>
+      <View ref={hostRef as Ref<View>} style={{ flex: 1 }} />
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          bottom: theme.space[1],
+          left: theme.space[1],
+          right: theme.space[1],
+          alignItems: 'center',
+        }}
+      >
+        <Text style={{ color: theme.color.fg, fontSize: theme.font.base, backgroundColor: theme.color.surface }}>
+          {MAP_ATTRIBUTION}
+        </Text>
+      </View>
+    </View>
+  );
+}

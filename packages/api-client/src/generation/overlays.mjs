@@ -89,12 +89,26 @@ export const definitionPatches = {
   'handler.ErrorDetail': (definition) => ({ ...definition, required: ['code', 'message'] }),
   'handler.ErrorResponse': (definition) => ({ ...definition, required: ['error'] }),
   'handler.RideWithStopsResponse': (definition) => patchProperties(definition, { ride: { 'x-nullable': true } }),
+  // Every pointer field in internal/model.Ride is emitted as JSON null when
+  // unset. Swagger 2.0 cannot express that, so the generator overlay has to
+  // declare all of them nullable; otherwise a successful POST /rides fails
+  // response validation on accepted_at/driver_id/etc. and the rider UI shows
+  // a network error for a ride that was actually created.
   'model.Ride': (definition) => patchProperties(definition, {
+    driver_id: { 'x-nullable': true },
     fare_region_id: { 'x-nullable': true },
+    fare_rate_id: { 'x-nullable': true },
+    fare_currency: { 'x-nullable': true },
     grade_uplift_pct: { 'x-nullable': true },
     grade_ascent_m: { 'x-nullable': true },
     actual_distance_m: { 'x-nullable': true },
     actual_duration_s: { 'x-nullable': true },
+    requested_at: { 'x-nullable': true },
+    accepted_at: { 'x-nullable': true },
+    driver_arrived_at: { 'x-nullable': true },
+    started_at: { 'x-nullable': true },
+    completed_at: { 'x-nullable': true },
+    cancelled_at: { 'x-nullable': true },
   }),
 };
 

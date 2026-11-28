@@ -2,7 +2,7 @@
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/swagger.json",
   "sourceSha256": "5a4475fcd15a96d0ce6e3c5d0a013326e46cd291ad50dd4d8a3b77b614899841",
-  "overlaysSha256": "afb6adc826581688cd2f830fbf803cf6eaa95cf6330518537d1b84ad50e9cec5",
+  "overlaysSha256": "21c56ff4e5e8d1774a0a7e06673f86e7502dc49a77ddd643ad0f01727468a2f0",
   "specVersion": "2.0",
   "definitionCount": 67,
   "operationCount": 78,

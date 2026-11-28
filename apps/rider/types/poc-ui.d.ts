@@ -1,9 +1,13 @@
 declare module '@poc/ui' {
-  import type { ReactNode } from 'react';
+  import type { ReactElement, ReactNode } from 'react';
+  import type { TextStyle } from 'react-native';
 
   export type TokenMode = 'rider' | 'driver';
+  export type Density = 'compact' | 'default' | 'comfortable';
+
   export interface UiTheme {
     mode: TokenMode;
+    appearance: 'light' | 'dark';
     color: {
       bg: string;
       surface: string;
@@ -16,6 +20,11 @@ declare module '@poc/ui' {
       mapGrid: string;
       route: string;
     };
+    space: { 1: number; 2: number; 3: number; 4: number; 5: number };
+    radius: { sm: number; md: number; lg: number };
+    border: { width: number; style: string };
+    shadow: { surface: string };
+    size: { touchMin: number; routeWidth: number };
     font: {
       base: number;
       micro: number;
@@ -23,10 +32,149 @@ declare module '@poc/ui' {
       trackingNumeric: string;
       trackingMicro: string;
     };
-    space: { 1: number; 2: number; 3: number; 4: number; 5: number };
-    size: { touchMin: number; routeWidth: number };
+    duration: { fast: string; normal: string };
+    easing: string;
   }
 
-  export function TokenProvider(props: { mode?: TokenMode; children: ReactNode }): JSX.Element;
+  export function TokenProvider(props: { mode?: TokenMode; children: ReactNode }): ReactElement;
   export function useTheme(override?: TokenMode): UiTheme;
+  export function themeFor(mode: TokenMode): UiTheme;
+  export function numericText(theme: UiTheme): TextStyle;
+  export function microLabelText(theme: UiTheme): TextStyle;
+
+  export type ButtonVariant = 'primary' | 'secondary' | 'quiet';
+  export interface ButtonProps {
+    label: string;
+    onPress?: () => void;
+    variant?: ButtonVariant;
+    density?: Density;
+    mode?: TokenMode;
+    disabled?: boolean;
+    accessibilityLabel?: string;
+    testID?: string;
+  }
+  export function Button(props: ButtonProps): ReactElement;
+
+  export type TextFieldVariant = 'default' | 'error';
+  export interface TextFieldProps {
+    label: string;
+    value: string;
+    onChangeText?: (value: string) => void;
+    placeholder?: string;
+    helperText?: string;
+    variant?: TextFieldVariant;
+    density?: Density;
+    mode?: TokenMode;
+    testID?: string;
+  }
+  export function TextField(props: TextFieldProps): ReactElement;
+
+  export type SheetVariant = 'raised' | 'flat';
+  export interface SheetProps {
+    title?: string;
+    eyebrow?: string;
+    children: ReactNode;
+    variant?: SheetVariant;
+    density?: Density;
+    mode?: TokenMode;
+  }
+  export function Sheet(props: SheetProps): ReactElement;
+
+  export type TierRowVariant = 'selectable' | 'static';
+  export interface TierRowProps {
+    label: string;
+    total: string;
+    detail?: string;
+    badge?: string;
+    selected?: boolean;
+    etaLabel?: string;
+    onPress?: () => void;
+    variant?: TierRowVariant;
+    density?: Density;
+    mode?: TokenMode;
+    testID?: string;
+  }
+  export function TierRow(props: TierRowProps): ReactElement;
+
+  export type StatusChipTone = 'neutral' | 'accent' | 'quiet';
+  export interface StatusChipProps {
+    label: string;
+    tone?: StatusChipTone;
+    density?: Density;
+    mode?: TokenMode;
+    testID?: string;
+  }
+  export function StatusChip(props: StatusChipProps): ReactElement;
+
+  export type MapOverlayTone = 'ready' | 'estimate' | 'error';
+  export interface MapOverlayProps {
+    children?: ReactNode;
+    caption?: string;
+    tone?: MapOverlayTone;
+    position?: 'top' | 'bottom';
+    floating?: boolean;
+    density?: Density;
+    mode?: TokenMode;
+  }
+  export function MapOverlay(props: MapOverlayProps): ReactElement;
+
+  export type OfferCardVariant = 'full' | 'compact';
+  export interface OfferCardProps {
+    pickup: string;
+    dropoff: string;
+    estimate: string;
+    etaLabel?: string;
+    secondsRemaining?: number;
+    totalSeconds?: number;
+    onAccept?: () => void;
+    onPass?: () => void;
+    variant?: OfferCardVariant;
+    density?: Density;
+    mode?: TokenMode;
+  }
+  export function OfferCard(props: OfferCardProps): ReactElement;
+
+  export type EmptyStateVariant = 'default' | 'compact';
+  export interface EmptyStateProps {
+    title: string;
+    message: string;
+    actionLabel?: string;
+    onAction?: () => void;
+    variant?: EmptyStateVariant;
+    density?: Density;
+    mode?: TokenMode;
+  }
+  export function EmptyState(props: EmptyStateProps): ReactElement;
+
+  export type ErrorRowVariant = 'inline' | 'banner';
+  export interface ErrorRowProps {
+    message: string;
+    onRetry?: () => void;
+    retryLabel?: string;
+    variant?: ErrorRowVariant;
+    density?: Density;
+    mode?: TokenMode;
+    testID?: string;
+  }
+  export function ErrorRow(props: ErrorRowProps): ReactElement;
+
+  export interface SectionHeaderProps {
+    title: string;
+    eyebrow?: string;
+    trailing?: ReactNode;
+    density?: Density;
+    mode?: TokenMode;
+  }
+  export function SectionHeader(props: SectionHeaderProps): ReactElement;
+
+  export type BackButtonVariant = 'bordered' | 'plain';
+  export interface BackButtonProps {
+    onPress?: () => void;
+    label?: string;
+    variant?: BackButtonVariant;
+    density?: Density;
+    mode?: TokenMode;
+    testID?: string;
+  }
+  export function BackButton(props: BackButtonProps): ReactElement;
 }

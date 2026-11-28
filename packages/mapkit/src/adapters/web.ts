@@ -49,6 +49,8 @@ export function toGeoJsonLine(props: PolylineProps): GeoJsonLineFeature {
 export interface WebLineLayer {
   readonly id: string;
   readonly type: 'line';
+  /** MapLibre rejects addLayer without a source that was added first. */
+  readonly source: string;
   readonly paint: {
     readonly 'line-color': string;
     readonly 'line-width': number;
@@ -57,6 +59,7 @@ export interface WebLineLayer {
 }
 
 export const ROUTE_LAYER_ID = 'poc-route-line';
+export const ROUTE_SOURCE_ID = 'poc-route-source';
 
 export function webPolylineLayer(props: PolylineProps): WebLineLayer {
   const paint: {
@@ -65,7 +68,7 @@ export function webPolylineLayer(props: PolylineProps): WebLineLayer {
     'line-dasharray'?: readonly number[];
   } = { 'line-color': props.color, 'line-width': props.width };
   if (props.dashed && props.dashArray) paint['line-dasharray'] = props.dashArray;
-  return { id: ROUTE_LAYER_ID, type: 'line', paint };
+  return { id: ROUTE_LAYER_ID, type: 'line', source: ROUTE_SOURCE_ID, paint };
 }
 
 /** Single entry point for web screens: null means "draw nothing, show Retry". */

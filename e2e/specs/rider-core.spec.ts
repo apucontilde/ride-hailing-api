@@ -29,6 +29,7 @@ import {
   VIEWPORT,
   acceptRideAsDriver,
   completeRideAsDriver,
+  connectDriverSocket,
   createAccount,
   expectEstimateBanner,
   expectMapAttribution,
@@ -47,6 +48,7 @@ import {
   waitForRideStatus,
   type Credentials,
   type LatLng,
+  type SocketCompanion,
 } from '../helpers';
 
 const PICKUP: LatLng = { latitude: 40.7128, longitude: -74.006 };
@@ -65,9 +67,13 @@ async function newRiderContext(browser: Browser): Promise<BrowserContext> {
 async function prepareDriverCompanion(
   request: Parameters<typeof goOnlineAsDriver>[0],
   driver: Credentials,
-): Promise<void> {
+): Promise<SocketCompanion> {
+  // The socket must exist before dispatch: the server skips a driver whose
+  // connection is not already registered in the hub.
+  const socket = await connectDriverSocket(request, driver);
   await goOnlineAsDriver(request, driver, DRIVER_SPOT);
   await waitForDriverLocation(request, driver);
+  return socket;
 }
 
 test.describe('rider core loop — Expo web', () => {
@@ -77,11 +83,12 @@ test.describe('rider core loop — Expo web', () => {
     const driver = await createAccount(request, uniqueCredentials('driver'));
     const context = await newRiderContext(browser);
     let page: Page | undefined;
+    let companion: SocketCompanion | undefined;
 
     try {
-      // Dispatch is one-shot: the companion must be online with a fresh
-      // position BEFORE the rider creates the ride.
-      await prepareDriverCompanion(request, driver);
+      // Dispatch is one-shot: the companion must be online, positioned and
+      // socket-connected BEFORE the rider creates the ride.
+      companion = await prepareDriverCompanion(request, driver);
 
       page = await context.newPage();
       await openApp(page, RIDER_URL, PICKUP);
@@ -107,9 +114,12 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-trip')).toBeVisible();
 
       // Arrival is server-owned; the companion pushes a fix at the pickup.
-      await completeRideAsDriver(request, driver, PICKUP);
-      await expect(tid(page, 'rider-trip-status')).toContainText(/in progress|completed|trip/i, {
-        timeout: 45_000,
+      // Assert the in-progress trip UI before the terminal write moves the
+      // rider to the receipt screen.
+      await completeRideAsDriver(request, driver, PICKUP, async () => {
+        await expect(tid(page, 'rider-trip-status')).toContainText(/trip in progress/i, {
+          timeout: 15_000,
+        });
       });
 
       await expect(tid(page, 'rider-receipt')).toBeVisible({ timeout: 45_000 });
@@ -120,6 +130,7 @@ test.describe('rider core loop — Expo web', () => {
       await tid(page, 'rider-receipt-done').click();
       await expect(tid(page, 'rider-home')).toBeVisible();
     } finally {
+      companion?.close();
       await context.close();
     }
   });

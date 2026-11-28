@@ -48,7 +48,8 @@ function expectContains(file, needle) {
 expectContains('generated/schemas.ts', 'export const errorResponseSchema = HandlerErrorResponseSchema;');
 expectContains('generated/schemas.ts', '"is_estimate": z.boolean().optional()');
 expectContains('generated/schemas.ts', '"legs": z.array(HandlerEstimateLegSchema).optional()');
-expectContains('generated/schemas.ts', '"fare_currency": z.string().optional()');
+// model.Ride.FareCurrency is a *string: legacy rides carry JSON null here.
+expectContains('generated/schemas.ts', '"fare_currency": z.string().nullable().optional()');
 expectContains('generated/schemas.ts', '"total_ascent_m": z.number().optional()');
 expectContains('generated/operations.ts', '"/api/v1/navigation/route"');
 expectContains('generated/operations.ts', '"/api/v1/estimates/price"');

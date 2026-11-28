@@ -1,0 +1,117 @@
+import { useEffect, useRef, useState } from 'react';
+import { Text, View } from 'react-native';
+import { Camera, GeoJSONSource, Layer, Map, Marker } from '@maplibre/maplibre-react-native';
+import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
+import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
+import { useTheme } from '@poc/ui';
+import { mapKitTokens } from './tokens';
+import { routeLineFeature, routeLinePaint } from './routeGeoJson';
+import type { MapPoint, RiderMapProps } from './types';
+
+export default function MapView({
+  route,
+  pickup,
+  dropoff,
+  driver,
+  stops,
+  testID,
+  driverMarkerTestID,
+}: RiderMapProps) {
+  const theme = useTheme();
+  const tokens = mapKitTokens(theme);
+  const markers = markerColors(tokens);
+  const nativeOptions = nativeMapOptions(tokens);
+  const nativeLine = nativePolylineProps(route, tokens);
+  const line = nativeLine
+    ? {
+        coordinates: nativeLine.coordinates,
+        color: nativeLine.lineColor,
+        width: nativeLine.lineWidth,
+        dashed: nativeLine.dashed,
+        dashArray: nativeLine.dashArray,
+      }
+    : null;
+  const [cameraVersion, setCameraVersion] = useState(0);
+
+  const centerPoint: MapPoint | undefined = pickup ?? dropoff ?? driver;
+  const center: [number, number] = [
+    centerPoint?.lng ?? 0,
+    centerPoint?.lat ?? 0,
+  ];
+  // Changing the route endpoints is a deliberate camera move; location fixes
+  // are not (the route reveal is the only map motion on a fresh fix).
+  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
+  const lastEndpointKey = useRef(endpointKey);
+  useEffect(() => {
+    if (lastEndpointKey.current === endpointKey) return;
+    lastEndpointKey.current = endpointKey;
+    setCameraVersion((version) => version + 1);
+  }, [endpointKey]);
+
+  const markerView = (point: MapPoint, color: string, label: string, markerTestID?: string) => (
+    <View
+      testID={markerTestID}
+      style={{
+        width: theme.size.touchMin,
+        height: theme.size.touchMin,
+        alignItems: 'center',
+        justifyContent: 'center',
+        backgroundColor: color,
+        borderColor: markers.outline,
+        borderWidth: theme.border.width,
+        borderRadius: theme.radius.md,
+      }}
+    >
+      <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{label}</Text>
+    </View>
+  );
+
+  return (
+    <View testID={testID} style={{ flex: 1, backgroundColor: nativeOptions.backgroundColor }}>
+      <Map
+        mapStyle={nativeOptions.styleURL}
+        attribution={nativeOptions.attributionEnabled}
+        logo={nativeOptions.logoEnabled}
+        style={{ flex: 1 }}
+      >
+        <Camera key={`camera-${cameraVersion}`} center={center} zoom={13} />
+        {line ? (
+          <GeoJSONSource id="rider-route-source" data={routeLineFeature(line)}>
+            <Layer
+              id="rider-route-line"
+              source="rider-route-source"
+              type="line"
+              paint={routeLinePaint(line)}
+            />
+          </GeoJSONSource>
+        ) : null}
+        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView(pickup, markers.pickup, 'P')}</Marker> : null}
+        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView(dropoff, markers.dropoff, 'D')}</Marker> : null}
+        {stops?.map((stop, index) => (
+          <Marker key={`stop-${index}`} lngLat={[stop.lng, stop.lat]}>
+            {markerView(stop, markers.outline, String(index + 1))}
+          </Marker>
+        ))}
+        {driver ? (
+          <Marker lngLat={[driver.lng, driver.lat]}>
+            {markerView(driver, markers.driver, 'Rider', driverMarkerTestID)}
+          </Marker>
+        ) : null}
+      </Map>
+      <View
+        pointerEvents="none"
+        style={{
+          position: 'absolute',
+          bottom: theme.space[1],
+          left: theme.space[1],
+          right: theme.space[1],
+          alignItems: 'center',
+        }}
+      >
+        <Text style={{ color: theme.color.fg, fontSize: theme.font.base, backgroundColor: theme.color.surface }}>
+          {MAP_ATTRIBUTION}
+        </Text>
+      </View>
+    </View>
+  );
+}

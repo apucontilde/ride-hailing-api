@@ -283,6 +283,7 @@ export async function completeRideAsDriver(
   request: APIRequestContext,
   creds: Credentials,
   pickup: LatLng = { latitude: 40.7128, longitude: -74.006 },
+  onInProgress?: () => Promise<void>,
 ): Promise<void> {
   const { token } = await apiLogin(request, creds);
   const auth = { Authorization: `Bearer ${token}` };
@@ -298,14 +299,14 @@ export async function completeRideAsDriver(
       headers: auth,
       data: { lat: pickup.latitude, lng: pickup.longitude, heading: 0, speed: 0 },
     });
-    const check = await request.get(`${API_BASE_URL}/api/v1/driver/rides/current`, { headers: auth });
+    const check = await request.get(`${API_BASE_URL}/api/v1/driver/rides/${ride.id}`, { headers: auth });
     if (check.ok()) {
-      const body = (await check.json()) as { ride: { status: string } | null };
-      if (body.ride?.status === 'driver_arrived') break;
+      const body = (await check.json()) as { ride: { status: string } };
+      if (body.ride.status === 'driver_arrived') break;
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  await waitForRideStatus(request, creds, ['driver_arrived']);
+  await waitForRideStatus(request, creds, ['driver_arrived'], 45_000, ride.id);
 
   for (const status of ['in_progress', 'completed']) {
     const res = await request.put(`${API_BASE_URL}/api/v1/driver/rides/${ride.id}/status`, {
@@ -313,7 +314,12 @@ export async function completeRideAsDriver(
       data: { status },
     });
     if (!res.ok()) throw new Error(`${status} failed: ${res.status()} ${await res.text()}`);
-    await waitForRideStatus(request, creds, [status]);
+    // /driver/rides/current filters to active statuses, so a completed ride
+    // disappears from it. Poll the ride by id to observe the terminal state.
+    await waitForRideStatus(request, creds, [status], 45_000, ride.id);
+    // The rider screen leaves the trip stage as soon as `completed` lands, so
+    // assertions about the in-progress UI must run before the terminal write.
+    if (status === 'in_progress' && onInProgress) await onInProgress();
   }
 }
 
@@ -334,6 +340,53 @@ export async function goOnlineAsDriver(
     headers: auth,
     data: { lat: position.latitude, lng: position.longitude, heading: 0, speed: 0 },
   });
+}
+
+export interface SocketCompanion {
+  readonly close: () => void;
+}
+
+/**
+ * Dispatch only offers a ride to a driver whose socket is already in the hub.
+ * API-only `goOnlineAsDriver` cannot satisfy that, so rider specs keep a real
+ * driver WebSocket open for the whole request. The app-level token is passed in
+ * the query string because browsers cannot set WebSocket upgrade headers.
+ */
+export async function connectDriverSocket(
+  request: APIRequestContext,
+  creds: Credentials,
+): Promise<SocketCompanion> {
+  const { token } = await apiLogin(request, creds);
+  const url = new URL('/ws', API_BASE_URL.replace(/^http/, 'ws'));
+  url.searchParams.set('access_token', token);
+  const ws = new WebSocket(url.toString());
+
+  await new Promise<void>((resolve, reject) => {
+    const timeout = globalThis.setTimeout(() => {
+      reject(new Error(`driver socket did not open within 15s for ${creds.email}`));
+    }, 15_000);
+    ws.onopen = () => {
+      globalThis.clearTimeout(timeout);
+      resolve();
+    };
+    ws.onerror = () => {
+      globalThis.clearTimeout(timeout);
+      reject(new Error(`driver socket failed to open for ${creds.email}`));
+    };
+  });
+
+  // Keep the connection alive through offer/accept/completion; the server has
+  // an app-level 20s ping/pong expectation on long-lived sockets.
+  const ping = globalThis.setInterval(() => {
+    if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'ping' }));
+  }, 10_000);
+
+  return {
+    close() {
+      globalThis.clearInterval(ping);
+      ws.close();
+    },
+  };
 }
 
 /** Poll the driver profile until the online toggle has reached the server. */
@@ -389,9 +442,18 @@ export async function waitForRideStatus(
   creds: Credentials,
   statuses: string[],
   timeout = 45_000,
+  rideId?: string,
 ): Promise<{ id: string; status: string }> {
   const { token } = await apiLogin(request, creds);
-  const path = creds.role === 'driver' ? '/api/v1/driver/rides/current' : '/api/v1/rides/current';
+  // "current" deliberately excludes completed rides. A companion driving the
+  // trip to completion must poll by id, or the terminal status is invisible.
+  const path = rideId
+    ? creds.role === 'driver'
+      ? `/api/v1/driver/rides/${rideId}`
+      : `/api/v1/rides/${rideId}`
+    : creds.role === 'driver'
+      ? '/api/v1/driver/rides/current'
+      : '/api/v1/rides/current';
   const deadline = Date.now() + timeout;
   let last = 'none';
   while (Date.now() < deadline) {
@@ -499,7 +561,13 @@ export async function installFixtureScenario(page: Page, scenario: FixtureScenar
         try {
           const payload = JSON.parse(raw) as Record<string, unknown>;
           if (payload.type === 'ride.offer' || payload.type === 'ride.updated') {
-            payload.eta_seconds = unknownEtaResponse.eta_seconds;
+            // The hub wraps event fields in `data`; rewrite there, not on the
+            // envelope, or the app's normalization drops the injected value.
+            const data = payload.data;
+            const target = typeof data === 'object' && data !== null
+              ? data as Record<string, unknown>
+              : payload;
+            target.eta_seconds = unknownEtaResponse.eta_seconds;
           }
           ws.send(JSON.stringify(payload));
         } catch {

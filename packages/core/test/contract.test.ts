@@ -141,7 +141,19 @@ describe('websocket service', () => {
     expect(JSON.parse(sockets[0]?.sent[0] ?? '{}')).toEqual({ type: 'ping' });
 
     sockets[0]?.onmessage?.({ data: JSON.stringify({ type: 'ride.updated', status: 'accepted' }) });
-    expect(updates).toEqual(['accepted']);
+    // The live hub wraps payloads as `{type, data}`; both shapes must dispatch.
+    sockets[0]?.onmessage?.({
+      data: JSON.stringify({ type: 'ride.updated', data: { status: 'in_progress' } }),
+    });
+    expect(updates).toEqual(['accepted', 'in_progress']);
+
+    // Inbound and outbound frames share the hub's envelope: a flat ride_id is
+    // ignored by the Go hub, so the accept must nest it under `data`.
+    expect(service.acceptRide('ride-1')).toBe(true);
+    expect(JSON.parse(sockets[0]?.sent.at(-1) ?? '{}')).toEqual({
+      type: 'ride.accept',
+      data: { ride_id: 'ride-1' },
+    });
 
     sockets[0]?.onclose?.({});
     expect(service.getStatus()).toBe('reconnecting');
