@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "Ride Hailing Driver",
+    "slug": "ride-hailing-driver",
+    "version": "1.0.0",
+    "scheme": "ridehailingdriver",
+    "orientation": "portrait",
+    "userInterfaceStyle": "automatic",
+    "platforms": ["ios", "android", "web"],
+    "android": {
+      "package": "com.ridehailing.poc.driver"
+    },
+    "web": {
+      "bundler": "metro"
+    },
+    "plugins": [
+      "@maplibre/maplibre-react-native",
+      "expo-secure-store"
+    ]
+  }
+}

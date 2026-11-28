@@ -1,0 +1,13 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "baseUrl": ".",
+    "types": ["react", "react-native"],
+    "paths": {
+      "@poc/ui": ["./types/poc-ui.d.ts"]
+    }
+  },
+  "include": ["**/*.ts", "**/*.tsx", "types/**/*.d.ts"],
+  "exclude": ["node_modules", "dist", "../../packages/ui/src/**/*"]
+}

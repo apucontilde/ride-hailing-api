@@ -18,6 +18,10 @@ build/
 # npm workspace installs (package-lock.json IS committed).
 node_modules/
 apps/*/.expo/
+apps/*/dist/
+apps/*/android/
+apps/*/ios/
+.expo/
 
 .dart_tool
 .idea
