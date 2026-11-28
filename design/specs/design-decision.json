@@ -1,0 +1,27 @@
+{
+  "decidedAt": "2026-11-28",
+  "selected": ["neutral"],
+  "source": "Owner pick recorded 2026-11-28 (option-exploration artifact retired and deleted). Keep/change notes for C are derived from the recorded rationale and its 'may read as generic' risk; they are not owner-typed annotations. A and B were not annotated.",
+  "options": {
+    "calm": {
+      "picked": false,
+      "keep": "",
+      "change": "",
+      "note": "Not selected. Soft blue/teal, 14px radius, consumer-calm rider + clear dark driver."
+    },
+    "signal": {
+      "picked": false,
+      "keep": "",
+      "change": "",
+      "note": "Not selected. Amber/black, compact all-caps; strongest identity but contrast/fatigue risk."
+    },
+    "neutral": {
+      "picked": true,
+      "keep": "Map-first restraint, thin borders, one green accent, quiet light rider / quiet dark driver.",
+      "change": "Add a signature type + motion system (tabular numbers, sparse micro-labels, route-draw reveal) so the look does not read as generic.",
+      "ownerAnnotations": false,
+      "note": "Encoded in design/specs/design-language.md and the per-role token deltas there."
+    }
+  },
+  "note": "Rider and driver share base primitives; per-role deltas live in packages/tokens/src/{rider,driver}.json"
+}
