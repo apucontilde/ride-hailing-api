@@ -2,7 +2,7 @@
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/swagger.json",
   "sourceSha256": "5a4475fcd15a96d0ce6e3c5d0a013326e46cd291ad50dd4d8a3b77b614899841",
-  "overlaysSha256": "fd3573b52588bbb8596b80c7663df1688617df115c5eb30e948f14aa153920c8",
+  "overlaysSha256": "afb6adc826581688cd2f830fbf803cf6eaa95cf6330518537d1b84ad50e9cec5",
   "specVersion": "2.0",
   "definitionCount": 67,
   "operationCount": 78,
@@ -41,6 +41,10 @@
     {
       "id": "operation-ids",
       "detail": "Raw operationIds contain \"-\" and \"ByID\"; generated method names are sanitized to camelCase. OPERATIONS keeps both the sanitized key and the raw specOperationId."
+    },
+    {
+      "id": "required-error-envelope",
+      "detail": "Swagger 2.0 marks the error envelope fields optional. The generator marks error, code and message required in memory to match the Go error contract; no server change was needed."
     }
   ],
   "generatedFiles": [

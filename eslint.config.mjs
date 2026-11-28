@@ -177,6 +177,17 @@ export default [
       '**/build/**',
       '**/coverage/**',
       '**/.expo/**',
+      // Generated/derived output: Metro/Flutter bundles, Storybook static
+      // builds and visual baselines are not Expo workspace source.
+      '**/*.bundle.{js,mjs,cjs}',
+      '**/storybook-static/**',
+      '**/baselines/**',
+      '**/.dart_tool/**',
+      // Legacy Flutter tree: compiled Dart-to-JS output lives here; it is
+      // owned by the Flutter toolchain, not by this ESLint workspace.
+      'rider_app/**',
+      'driver_app/**',
+      'shared/**',
       'e2e/**', // retained as-is; its own harness owns its linting
     ],
   },

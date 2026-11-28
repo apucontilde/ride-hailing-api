@@ -83,6 +83,11 @@ function patchProperties(definition, patches) {
 // these fields. Marking them x-nullable in memory keeps the generated schemas
 // honest without changing the wire contract or the Go structs.
 export const definitionPatches = {
+  // The Go handler always sends {"error":{"code","message"}}. Swagger 2.0
+  // marked every field optional, so the generated envelope accepted bodies
+  // like {"message":"nope"}; require the fields the wire contract guarantees.
+  'handler.ErrorDetail': (definition) => ({ ...definition, required: ['code', 'message'] }),
+  'handler.ErrorResponse': (definition) => ({ ...definition, required: ['error'] }),
   'handler.RideWithStopsResponse': (definition) => patchProperties(definition, { ride: { 'x-nullable': true } }),
   'model.Ride': (definition) => patchProperties(definition, {
     fare_region_id: { 'x-nullable': true },
@@ -147,5 +152,9 @@ export const KNOWN_SPEC_GAPS = [
   {
     id: 'operation-ids',
     detail: 'Raw operationIds contain "-" and "ByID"; generated method names are sanitized to camelCase. OPERATIONS keeps both the sanitized key and the raw specOperationId.',
+  },
+  {
+    id: 'required-error-envelope',
+    detail: 'Swagger 2.0 marks the error envelope fields optional. The generator marks error, code and message required in memory to match the Go error contract; no server change was needed.',
   },
 ];

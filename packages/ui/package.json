@@ -1,0 +1,20 @@
+{
+  "name": "@poc/ui",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Role-agnostic shared UI primitives for the Expo POC (design language C · Neutral Utility), rendered through react-native-web in Storybook.",
+  "scripts": {
+    "test:visual": "node ../../scripts/visual-baselines.mjs"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@poc/tokens": "*"
+  },
+  "peerDependencies": {
+    "react": ">=18",
+    "react-native-web": ">=0.19"
+  }
+}

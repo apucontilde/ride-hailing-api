@@ -5,25 +5,26 @@ import { z } from 'zod';
 import { ApiClientBase, defineOperation } from '../client.js';
 import type { ApiClientConfig, CallArgs, OperationDescriptor } from '../client.js';
 import * as schemas from './schemas.js';
+import type * as types from './types.js';
 
 /** Exact registered paths, keyed by generated method name. Intended for MSW handlers. */
 export const API_PATHS = {
-  deleteDevicesById: "/api/v1/devices/{token}",
-  deleteDeviceTokensById: "/api/v1/device-tokens/{token}",
-  deleteRiderFavoritesById: "/api/v1/rider/favorites/{id}",
+  deleteDevicesById: "/api/v1/devices/:token",
+  deleteDeviceTokensById: "/api/v1/device-tokens/:token",
+  deleteRiderFavoritesById: "/api/v1/rider/favorites/:id",
   deleteRiderMe: "/api/v1/rider/me",
-  deleteRiderPaymentMethodsById: "/api/v1/rider/payment-methods/{id}",
+  deleteRiderPaymentMethodsById: "/api/v1/rider/payment-methods/:id",
   getDriverMe: "/api/v1/driver/me",
   getDriverMeDocuments: "/api/v1/driver/me/documents",
   getDriverMeEarnings: "/api/v1/driver/me/earnings",
   getDriverMeVehicle: "/api/v1/driver/me/vehicle",
   getDriverRatings: "/api/v1/driver/ratings",
-  getDriverRidesById: "/api/v1/driver/rides/{id}",
-  getDriverRidesByIdRider: "/api/v1/driver/rides/{id}/rider",
+  getDriverRidesById: "/api/v1/driver/rides/:id",
+  getDriverRidesByIdRider: "/api/v1/driver/rides/:id/rider",
   getDriverRidesCurrent: "/api/v1/driver/rides/current",
   getDriverRidesHistory: "/api/v1/driver/rides/history",
   getDriverRidesQueue: "/api/v1/driver/rides/queue",
-  getDriversByIdLocation: "/api/v1/drivers/{id}/location",
+  getDriversByIdLocation: "/api/v1/drivers/:id/location",
   getEstimatesEta: "/api/v1/estimates/eta",
   getGeoEta: "/api/v1/geo/eta",
   getGeoIsochrone: "/api/v1/geo/isochrone",
@@ -41,8 +42,8 @@ export const API_PATHS = {
   getRiderMePreferences: "/api/v1/rider/me/preferences",
   getRiderPaymentMethods: "/api/v1/rider/payment-methods",
   getRiderRatings: "/api/v1/rider/ratings",
-  getRidesById: "/api/v1/rides/{id}",
-  getRidesByIdReceipt: "/api/v1/rides/{id}/receipt",
+  getRidesById: "/api/v1/rides/:id",
+  getRidesByIdReceipt: "/api/v1/rides/:id/receipt",
   getRidesCurrent: "/api/v1/rides/current",
   getRidesHistory: "/api/v1/rides/history",
   getVersion: "/api/v1/version",
@@ -61,31 +62,31 @@ export const API_PATHS = {
   postDriverEarningsWithdraw: "/api/v1/driver/earnings/withdraw",
   postDriverMeDocuments: "/api/v1/driver/me/documents",
   postDriverRegister: "/api/v1/driver/register",
-  postDriverRidesByIdAccept: "/api/v1/driver/rides/{id}/accept",
-  postDriverRidesByIdCancel: "/api/v1/driver/rides/{id}/cancel",
-  postDriverRidesByIdDecline: "/api/v1/driver/rides/{id}/decline",
-  postDriverRidesByIdRate: "/api/v1/driver/rides/{id}/rate",
+  postDriverRidesByIdAccept: "/api/v1/driver/rides/:id/accept",
+  postDriverRidesByIdCancel: "/api/v1/driver/rides/:id/cancel",
+  postDriverRidesByIdDecline: "/api/v1/driver/rides/:id/decline",
+  postDriverRidesByIdRate: "/api/v1/driver/rides/:id/rate",
   postEstimatesPrice: "/api/v1/estimates/price",
   postFeedback: "/api/v1/feedback",
   postPromotionsApply: "/api/v1/promotions/apply",
   postRiderFavorites: "/api/v1/rider/favorites",
   postRiderPaymentMethods: "/api/v1/rider/payment-methods",
   postRides: "/api/v1/rides",
-  postRidesByIdCancel: "/api/v1/rides/{id}/cancel",
-  postRidesByIdRate: "/api/v1/rides/{id}/rate",
-  postRidesByIdTip: "/api/v1/rides/{id}/tip",
+  postRidesByIdCancel: "/api/v1/rides/:id/cancel",
+  postRidesByIdRate: "/api/v1/rides/:id/rate",
+  postRidesByIdTip: "/api/v1/rides/:id/tip",
   postSos: "/api/v1/sos",
   putDriverMe: "/api/v1/driver/me",
   putDriverMeStatus: "/api/v1/driver/me/status",
   putDriverMeVehicle: "/api/v1/driver/me/vehicle",
-  putDriverRidesByIdStatus: "/api/v1/driver/rides/{id}/status",
+  putDriverRidesByIdStatus: "/api/v1/driver/rides/:id/status",
   putGeoDriverLocation: "/api/v1/geo/driver/location",
   putGeoDriverLocationBatch: "/api/v1/geo/driver/location/batch",
   putGeoRiderLocation: "/api/v1/geo/rider/location",
   putRiderMe: "/api/v1/rider/me",
   putRiderMePreferences: "/api/v1/rider/me/preferences",
   putRiderMeStatus: "/api/v1/rider/me/status",
-  putRidesByIdDestination: "/api/v1/rides/{id}/destination",
+  putRidesByIdDestination: "/api/v1/rides/:id/destination",
 } as const;
 
 export const OPERATIONS = {
@@ -94,7 +95,7 @@ export const OPERATIONS = {
     id: "deleteDevicesById",
     specOperationId: "deleteDevices-ByID",
     method: "DELETE",
-    path: "/api/v1/devices/{token}",
+    path: "/api/v1/devices/:token",
     successStatuses: [204],
     errorStatuses: [500],
     auth: true,
@@ -105,7 +106,7 @@ export const OPERATIONS = {
     id: "deleteDeviceTokensById",
     specOperationId: "deleteDevice-tokens-ByID",
     method: "DELETE",
-    path: "/api/v1/device-tokens/{token}",
+    path: "/api/v1/device-tokens/:token",
     successStatuses: [204],
     errorStatuses: [500],
     auth: true,
@@ -116,7 +117,7 @@ export const OPERATIONS = {
     id: "deleteRiderFavoritesById",
     specOperationId: "deleteRider-favorites-ByID",
     method: "DELETE",
-    path: "/api/v1/rider/favorites/{id}",
+    path: "/api/v1/rider/favorites/:id",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -138,7 +139,7 @@ export const OPERATIONS = {
     id: "deleteRiderPaymentMethodsById",
     specOperationId: "deleteRider-payment-methods-ByID",
     method: "DELETE",
-    path: "/api/v1/rider/payment-methods/{id}",
+    path: "/api/v1/rider/payment-methods/:id",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -204,7 +205,7 @@ export const OPERATIONS = {
     id: "getDriverRidesById",
     specOperationId: "getDriver-rides-ByID",
     method: "GET",
-    path: "/api/v1/driver/rides/{id}",
+    path: "/api/v1/driver/rides/:id",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -215,7 +216,7 @@ export const OPERATIONS = {
     id: "getDriverRidesByIdRider",
     specOperationId: "getDriver-rides-ByID-rider",
     method: "GET",
-    path: "/api/v1/driver/rides/{id}/rider",
+    path: "/api/v1/driver/rides/:id/rider",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -259,7 +260,7 @@ export const OPERATIONS = {
     id: "getDriversByIdLocation",
     specOperationId: "getDrivers-ByID-location",
     method: "GET",
-    path: "/api/v1/drivers/{id}/location",
+    path: "/api/v1/drivers/:id/location",
     successStatuses: [200],
     errorStatuses: [404],
     auth: true,
@@ -457,7 +458,7 @@ export const OPERATIONS = {
     id: "getRidesById",
     specOperationId: "getRides-ByID",
     method: "GET",
-    path: "/api/v1/rides/{id}",
+    path: "/api/v1/rides/:id",
     successStatuses: [200],
     errorStatuses: [404],
     auth: true,
@@ -468,7 +469,7 @@ export const OPERATIONS = {
     id: "getRidesByIdReceipt",
     specOperationId: "getRides-ByID-receipt",
     method: "GET",
-    path: "/api/v1/rides/{id}/receipt",
+    path: "/api/v1/rides/:id/receipt",
     successStatuses: [200],
     errorStatuses: [404],
     auth: true,
@@ -689,7 +690,7 @@ export const OPERATIONS = {
     id: "postDriverRidesByIdAccept",
     specOperationId: "postDriver-rides-ByID-accept",
     method: "POST",
-    path: "/api/v1/driver/rides/{id}/accept",
+    path: "/api/v1/driver/rides/:id/accept",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -700,7 +701,7 @@ export const OPERATIONS = {
     id: "postDriverRidesByIdCancel",
     specOperationId: "postDriver-rides-ByID-cancel",
     method: "POST",
-    path: "/api/v1/driver/rides/{id}/cancel",
+    path: "/api/v1/driver/rides/:id/cancel",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -711,7 +712,7 @@ export const OPERATIONS = {
     id: "postDriverRidesByIdDecline",
     specOperationId: "postDriver-rides-ByID-decline",
     method: "POST",
-    path: "/api/v1/driver/rides/{id}/decline",
+    path: "/api/v1/driver/rides/:id/decline",
     successStatuses: [200],
     errorStatuses: [400, 404, 422],
     auth: true,
@@ -722,7 +723,7 @@ export const OPERATIONS = {
     id: "postDriverRidesByIdRate",
     specOperationId: "postDriver-rides-ByID-rate",
     method: "POST",
-    path: "/api/v1/driver/rides/{id}/rate",
+    path: "/api/v1/driver/rides/:id/rate",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -802,7 +803,7 @@ export const OPERATIONS = {
     id: "postRidesByIdCancel",
     specOperationId: "postRides-ByID-cancel",
     method: "POST",
-    path: "/api/v1/rides/{id}/cancel",
+    path: "/api/v1/rides/:id/cancel",
     successStatuses: [200],
     errorStatuses: [400],
     auth: true,
@@ -813,7 +814,7 @@ export const OPERATIONS = {
     id: "postRidesByIdRate",
     specOperationId: "postRides-ByID-rate",
     method: "POST",
-    path: "/api/v1/rides/{id}/rate",
+    path: "/api/v1/rides/:id/rate",
     successStatuses: [200],
     errorStatuses: [400, 404, 422],
     auth: true,
@@ -825,7 +826,7 @@ export const OPERATIONS = {
     id: "postRidesByIdTip",
     specOperationId: "postRides-ByID-tip",
     method: "POST",
-    path: "/api/v1/rides/{id}/tip",
+    path: "/api/v1/rides/:id/tip",
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
@@ -883,7 +884,7 @@ export const OPERATIONS = {
     id: "putDriverRidesByIdStatus",
     specOperationId: "putDriver-rides-ByID-status",
     method: "PUT",
-    path: "/api/v1/driver/rides/{id}/status",
+    path: "/api/v1/driver/rides/:id/status",
     successStatuses: [200],
     errorStatuses: [400, 404, 422, 500],
     auth: true,
@@ -966,7 +967,7 @@ export const OPERATIONS = {
     id: "putRidesByIdDestination",
     specOperationId: "putRides-ByID-destination",
     method: "PUT",
-    path: "/api/v1/rides/{id}/destination",
+    path: "/api/v1/rides/:id/destination",
     successStatuses: [200],
     errorStatuses: [400, 404, 409, 422, 500],
     auth: true,
@@ -1006,7 +1007,7 @@ export class ApiClient {
   }
 
   /** DELETE /api/v1/rider/me */
-  deleteRiderMe(init?: RequestInit): Promise<HandlerMessageResponse> {
+  deleteRiderMe(init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.deleteRiderMe, {  }, init);
   }
 
@@ -1018,7 +1019,7 @@ export class ApiClient {
   }
 
   /** GET /api/v1/driver/me */
-  getDriverMe(init?: RequestInit): Promise<HandlerDriverResponse> {
+  getDriverMe(init?: RequestInit): Promise<types.HandlerDriverResponse> {
     return this.call(OPERATIONS.getDriverMe, {  }, init);
   }
 
@@ -1028,7 +1029,7 @@ export class ApiClient {
   }
 
   /** GET /api/v1/driver/me/earnings */
-  getDriverMeEarnings(init?: RequestInit): Promise<ClientEarningsSummary> {
+  getDriverMeEarnings(init?: RequestInit): Promise<types.ClientEarningsSummary> {
     return this.call(OPERATIONS.getDriverMeEarnings, {  }, init);
   }
 
@@ -1042,7 +1043,7 @@ export class ApiClient {
     "page"?: number,
     "per_page"?: number,
     "ride_id"?: string,
-  }, init?: RequestInit): Promise<HandlerRatingListResponse> {
+  }, init?: RequestInit): Promise<types.HandlerRatingListResponse> {
     return this.call(OPERATIONS.getDriverRatings, { query: { "page": args.page, "per_page": args.per_page, "ride_id": args.ride_id } }, init);
   }
 
@@ -1056,7 +1057,7 @@ export class ApiClient {
   /** GET /api/v1/driver/rides/{id}/rider */
   getDriverRidesByIdRider(args: {
     "id": string,
-  }, init?: RequestInit): Promise<HandlerDriverRiderInfoResponse> {
+  }, init?: RequestInit): Promise<types.HandlerDriverRiderInfoResponse> {
     return this.call(OPERATIONS.getDriverRidesByIdRider, { path: { "id": String(args.id) } }, init);
   }
 
@@ -1071,14 +1072,14 @@ export class ApiClient {
   }
 
   /** GET /api/v1/driver/rides/queue */
-  getDriverRidesQueue(init?: RequestInit): Promise<HandlerQueueResponse> {
+  getDriverRidesQueue(init?: RequestInit): Promise<types.HandlerQueueResponse> {
     return this.call(OPERATIONS.getDriverRidesQueue, {  }, init);
   }
 
   /** GET /api/v1/drivers/{id}/location */
   getDriversByIdLocation(args: {
     "id": string,
-  }, init?: RequestInit): Promise<HandlerDriverLocationResponse> {
+  }, init?: RequestInit): Promise<types.HandlerDriverLocationResponse> {
     return this.call(OPERATIONS.getDriversByIdLocation, { path: { "id": String(args.id) } }, init);
   }
 
@@ -1088,7 +1089,7 @@ export class ApiClient {
     "from_lng": number,
     "to_lat": number,
     "to_lng": number,
-  }, init?: RequestInit): Promise<HandlerEstimatesETAResponse> {
+  }, init?: RequestInit): Promise<types.HandlerEstimatesETAResponse> {
     return this.call(OPERATIONS.getEstimatesEta, { query: { "from_lat": args.from_lat, "from_lng": args.from_lng, "to_lat": args.to_lat, "to_lng": args.to_lng } }, init);
   }
 
@@ -1098,7 +1099,7 @@ export class ApiClient {
     "from_lng": number,
     "to_lat": number,
     "to_lng": number,
-  }, init?: RequestInit): Promise<HandlerEstimatesETAResponse> {
+  }, init?: RequestInit): Promise<types.HandlerEstimatesETAResponse> {
     return this.call(OPERATIONS.getGeoEta, { query: { "from_lat": args.from_lat, "from_lng": args.from_lng, "to_lat": args.to_lat, "to_lng": args.to_lng } }, init);
   }
 
@@ -1113,22 +1114,22 @@ export class ApiClient {
     "lng": number,
     "radius"?: number,
     "limit"?: number,
-  }, init?: RequestInit): Promise<HandlerNearbyDriversResponse> {
+  }, init?: RequestInit): Promise<types.HandlerNearbyDriversResponse> {
     return this.call(OPERATIONS.getGeoNearbyDrivers, { query: { "lat": args.lat, "lng": args.lng, "radius": args.radius, "limit": args.limit } }, init);
   }
 
   /** GET /health */
-  getHealth(init?: RequestInit): Promise<HandlerHealthResponse> {
+  getHealth(init?: RequestInit): Promise<types.HandlerHealthResponse> {
     return this.call(OPERATIONS.getHealth, {  }, init);
   }
 
   /** GET /health/ready */
-  getHealthReady(init?: RequestInit): Promise<HandlerReadinessResponse> {
+  getHealthReady(init?: RequestInit): Promise<types.HandlerReadinessResponse> {
     return this.call(OPERATIONS.getHealthReady, {  }, init);
   }
 
   /** GET /api/v1/heatmap */
-  getHeatmap(init?: RequestInit): Promise<HandlerHeatmapResponse> {
+  getHeatmap(init?: RequestInit): Promise<types.HandlerHeatmapResponse> {
     return this.call(OPERATIONS.getHeatmap, {  }, init);
   }
 
@@ -1138,7 +1139,7 @@ export class ApiClient {
     "from_lng": number,
     "to_lat": number,
     "to_lng": number,
-  }, init?: RequestInit): Promise<HandlerNavigationRouteResponse> {
+  }, init?: RequestInit): Promise<types.HandlerNavigationRouteResponse> {
     return this.call(OPERATIONS.getNavigationRoute, { query: { "from_lat": args.from_lat, "from_lng": args.from_lng, "to_lat": args.to_lat, "to_lng": args.to_lng } }, init);
   }
 
@@ -1149,12 +1150,12 @@ export class ApiClient {
     "q"?: string,
     "radius"?: number,
     "limit"?: number,
-  }, init?: RequestInit): Promise<HandlerPlacesResponse> {
+  }, init?: RequestInit): Promise<types.HandlerPlacesResponse> {
     return this.call(OPERATIONS.getPlacesAutocomplete, { query: { "lat": args.lat, "lng": args.lng, "q": args.q, "radius": args.radius, "limit": args.limit } }, init);
   }
 
   /** GET /api/v1/places/details */
-  getPlacesDetails(init?: RequestInit): Promise<HandlerPlacesResponse> {
+  getPlacesDetails(init?: RequestInit): Promise<types.HandlerPlacesResponse> {
     return this.call(OPERATIONS.getPlacesDetails, {  }, init);
   }
 
@@ -1163,12 +1164,12 @@ export class ApiClient {
     "lat": number,
     "lng": number,
     "radius"?: number,
-  }, init?: RequestInit): Promise<HandlerGeocodeResponse> {
+  }, init?: RequestInit): Promise<types.HandlerGeocodeResponse> {
     return this.call(OPERATIONS.getPlacesGeocode, { query: { "lat": args.lat, "lng": args.lng, "radius": args.radius } }, init);
   }
 
   /** GET /api/v1/promotions */
-  getPromotions(init?: RequestInit): Promise<HandlerPromotionsResponse> {
+  getPromotions(init?: RequestInit): Promise<types.HandlerPromotionsResponse> {
     return this.call(OPERATIONS.getPromotions, {  }, init);
   }
 
@@ -1178,12 +1179,12 @@ export class ApiClient {
   }
 
   /** GET /api/v1/rider/me */
-  getRiderMe(init?: RequestInit): Promise<HandlerRiderProfileResponse> {
+  getRiderMe(init?: RequestInit): Promise<types.HandlerRiderProfileResponse> {
     return this.call(OPERATIONS.getRiderMe, {  }, init);
   }
 
   /** GET /api/v1/rider/me/preferences */
-  getRiderMePreferences(init?: RequestInit): Promise<HandlerStubResponse> {
+  getRiderMePreferences(init?: RequestInit): Promise<types.HandlerStubResponse> {
     return this.call(OPERATIONS.getRiderMePreferences, {  }, init);
   }
 
@@ -1197,26 +1198,26 @@ export class ApiClient {
     "page"?: number,
     "per_page"?: number,
     "ride_id"?: string,
-  }, init?: RequestInit): Promise<HandlerRatingListResponse> {
+  }, init?: RequestInit): Promise<types.HandlerRatingListResponse> {
     return this.call(OPERATIONS.getRiderRatings, { query: { "page": args.page, "per_page": args.per_page, "ride_id": args.ride_id } }, init);
   }
 
   /** GET /api/v1/rides/{id} */
   getRidesById(args: {
     "id": string,
-  }, init?: RequestInit): Promise<HandlerRideWithStopsResponse> {
+  }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.getRidesById, { path: { "id": String(args.id) } }, init);
   }
 
   /** GET /api/v1/rides/{id}/receipt */
   getRidesByIdReceipt(args: {
     "id": string,
-  }, init?: RequestInit): Promise<HandlerRideReceiptResponse> {
+  }, init?: RequestInit): Promise<types.HandlerRideReceiptResponse> {
     return this.call(OPERATIONS.getRidesByIdReceipt, { path: { "id": String(args.id) } }, init);
   }
 
   /** GET /api/v1/rides/current */
-  getRidesCurrent(init?: RequestInit): Promise<HandlerRideWithStopsResponse> {
+  getRidesCurrent(init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.getRidesCurrent, {  }, init);
   }
 
@@ -1224,12 +1225,12 @@ export class ApiClient {
   getRidesHistory(args: {
     "page"?: number,
     "per_page"?: number,
-  }, init?: RequestInit): Promise<HandlerRideListResponse> {
+  }, init?: RequestInit): Promise<types.HandlerRideListResponse> {
     return this.call(OPERATIONS.getRidesHistory, { query: { "page": args.page, "per_page": args.per_page } }, init);
   }
 
   /** GET /api/v1/version */
-  getVersion(init?: RequestInit): Promise<HandlerVersionResponse> {
+  getVersion(init?: RequestInit): Promise<types.HandlerVersionResponse> {
     return this.call(OPERATIONS.getVersion, {  }, init);
   }
 
@@ -1240,78 +1241,78 @@ export class ApiClient {
 
   /** POST /api/v1/auth/forgot-password */
   postAuthForgotPassword(args: {
-    body: HandlerForgotPasswordRequest,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+    body: types.HandlerForgotPasswordRequest,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthForgotPassword, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/login */
   postAuthLogin(args: {
-    body: HandlerLoginRequest,
-  }, init?: RequestInit): Promise<HandlerLoginResponse> {
+    body: types.HandlerLoginRequest,
+  }, init?: RequestInit): Promise<types.HandlerLoginResponse> {
     return this.call(OPERATIONS.postAuthLogin, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/logout */
   postAuthLogout(args: {
-    body: HandlerLogoutRequest,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+    body: types.HandlerLogoutRequest,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthLogout, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/refresh */
   postAuthRefresh(args: {
-    body: HandlerRefreshRequest,
-  }, init?: RequestInit): Promise<HandlerTokenPair> {
+    body: types.HandlerRefreshRequest,
+  }, init?: RequestInit): Promise<types.HandlerTokenPair> {
     return this.call(OPERATIONS.postAuthRefresh, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/register */
   postAuthRegister(args: {
-    body: HandlerRegisterRequest,
-  }, init?: RequestInit): Promise<HandlerRegisterResponse> {
+    body: types.HandlerRegisterRequest,
+  }, init?: RequestInit): Promise<types.HandlerRegisterResponse> {
     return this.call(OPERATIONS.postAuthRegister, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/reset-password */
   postAuthResetPassword(args: {
-    body: HandlerResetPasswordRequest,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+    body: types.HandlerResetPasswordRequest,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthResetPassword, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/social */
   postAuthSocial(args: {
-    body: HandlerSocialLoginRequest,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+    body: types.HandlerSocialLoginRequest,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthSocial, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/verify-email */
   postAuthVerifyEmail(args: {
-    body: HandlerVerifyCodeRequest,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+    body: types.HandlerVerifyCodeRequest,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthVerifyEmail, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/verify-phone */
   postAuthVerifyPhone(args: {
-    body: HandlerVerifyCodeRequest,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+    body: types.HandlerVerifyCodeRequest,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthVerifyPhone, { body: args.body }, init);
   }
 
   /** POST /api/v1/devices */
   postDevices(args: {
-    body: HandlerDeviceRegisterRequest,
-  }, init?: RequestInit): Promise<HandlerDeviceResponse> {
+    body: types.HandlerDeviceRegisterRequest,
+  }, init?: RequestInit): Promise<types.HandlerDeviceResponse> {
     return this.call(OPERATIONS.postDevices, { body: args.body }, init);
   }
 
   /** POST /api/v1/device-tokens */
   postDeviceTokens(args: {
-    body: HandlerDeviceRegisterRequest,
-  }, init?: RequestInit): Promise<HandlerDeviceResponse> {
+    body: types.HandlerDeviceRegisterRequest,
+  }, init?: RequestInit): Promise<types.HandlerDeviceResponse> {
     return this.call(OPERATIONS.postDeviceTokens, { body: args.body }, init);
   }
 
@@ -1319,7 +1320,7 @@ export class ApiClient {
   postDriverEarningsWithdraw(args: {
     body: unknown,
     headers?: Record<string, string>,
-  }, init?: RequestInit): Promise<ClientWithdrawalResponse> {
+  }, init?: RequestInit): Promise<types.ClientWithdrawalResponse> {
     return this.call(OPERATIONS.postDriverEarningsWithdraw, { body: args.body, headers: args.headers }, init);
   }
 
@@ -1329,7 +1330,7 @@ export class ApiClient {
   }
 
   /** POST /api/v1/driver/register */
-  postDriverRegister(init?: RequestInit): Promise<HandlerDriverResponse> {
+  postDriverRegister(init?: RequestInit): Promise<types.HandlerDriverResponse> {
     return this.call(OPERATIONS.postDriverRegister, {  }, init);
   }
 
@@ -1350,7 +1351,7 @@ export class ApiClient {
   /** POST /api/v1/driver/rides/{id}/decline */
   postDriverRidesByIdDecline(args: {
     "id": string,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postDriverRidesByIdDecline, { path: { "id": String(args.id) } }, init);
   }
 
@@ -1363,20 +1364,20 @@ export class ApiClient {
 
   /** POST /api/v1/estimates/price */
   postEstimatesPrice(args: {
-    body: HandlerEstimatePriceRequest,
-  }, init?: RequestInit): Promise<HandlerEstimatesPriceResponse> {
+    body: types.HandlerEstimatePriceRequest,
+  }, init?: RequestInit): Promise<types.HandlerEstimatesPriceResponse> {
     return this.call(OPERATIONS.postEstimatesPrice, { body: args.body }, init);
   }
 
   /** POST /api/v1/feedback */
   postFeedback(args: {
-    body: HandlerFeedbackRequest,
-  }, init?: RequestInit): Promise<HandlerFeedbackResponse> {
+    body: types.HandlerFeedbackRequest,
+  }, init?: RequestInit): Promise<types.HandlerFeedbackResponse> {
     return this.call(OPERATIONS.postFeedback, { body: args.body }, init);
   }
 
   /** POST /api/v1/promotions/apply */
-  postPromotionsApply(init?: RequestInit): Promise<HandlerMessageResponse> {
+  postPromotionsApply(init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postPromotionsApply, {  }, init);
   }
 
@@ -1392,51 +1393,51 @@ export class ApiClient {
 
   /** POST /api/v1/rides */
   postRides(args: {
-    body: HandlerRideRequest,
-  }, init?: RequestInit): Promise<HandlerRideWithStopsResponse> {
+    body: types.HandlerRideRequest,
+  }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.postRides, { body: args.body }, init);
   }
 
   /** POST /api/v1/rides/{id}/cancel */
   postRidesByIdCancel(args: {
     "id": string,
-  }, init?: RequestInit): Promise<HandlerRideResponse> {
+  }, init?: RequestInit): Promise<types.HandlerRideResponse> {
     return this.call(OPERATIONS.postRidesByIdCancel, { path: { "id": String(args.id) } }, init);
   }
 
   /** POST /api/v1/rides/{id}/rate */
   postRidesByIdRate(args: {
     "id": string,
-    body: HandlerRateRideRequest,
-  }, init?: RequestInit): Promise<HandlerMessageResponse> {
+    body: types.HandlerRateRideRequest,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postRidesByIdRate, { body: args.body, path: { "id": String(args.id) } }, init);
   }
 
   /** POST /api/v1/rides/{id}/tip */
   postRidesByIdTip(args: {
     "id": string,
-  }, init?: RequestInit): Promise<HandlerStubResponse> {
+  }, init?: RequestInit): Promise<types.HandlerStubResponse> {
     return this.call(OPERATIONS.postRidesByIdTip, { path: { "id": String(args.id) } }, init);
   }
 
   /** POST /api/v1/sos */
   postSos(args: {
-    body: HandlerSosRequest,
-  }, init?: RequestInit): Promise<HandlerSOSResponse> {
+    body: types.HandlerSosRequest,
+  }, init?: RequestInit): Promise<types.HandlerSOSResponse> {
     return this.call(OPERATIONS.postSos, { body: args.body }, init);
   }
 
   /** PUT /api/v1/driver/me */
   putDriverMe(args: {
-    body: HandlerUpdateDriverRequest,
-  }, init?: RequestInit): Promise<HandlerDriverResponse> {
+    body: types.HandlerUpdateDriverRequest,
+  }, init?: RequestInit): Promise<types.HandlerDriverResponse> {
     return this.call(OPERATIONS.putDriverMe, { body: args.body }, init);
   }
 
   /** PUT /api/v1/driver/me/status */
   putDriverMeStatus(args: {
-    body: HandlerUpdateStatusRequest,
-  }, init?: RequestInit): Promise<HandlerDriverResponse> {
+    body: types.HandlerUpdateStatusRequest,
+  }, init?: RequestInit): Promise<types.HandlerDriverResponse> {
     return this.call(OPERATIONS.putDriverMeStatus, { body: args.body }, init);
   }
 
@@ -1448,14 +1449,14 @@ export class ApiClient {
   /** PUT /api/v1/driver/rides/{id}/status */
   putDriverRidesByIdStatus(args: {
     "id": string,
-    body: HandlerUpdateRideStatusRequest,
-  }, init?: RequestInit): Promise<HandlerRideResponse> {
+    body: types.HandlerUpdateRideStatusRequest,
+  }, init?: RequestInit): Promise<types.HandlerRideResponse> {
     return this.call(OPERATIONS.putDriverRidesByIdStatus, { body: args.body, path: { "id": String(args.id) } }, init);
   }
 
   /** PUT /api/v1/geo/driver/location */
   putGeoDriverLocation(args: {
-    body: HandlerLocationUpdate,
+    body: types.HandlerLocationUpdate,
   }, init?: RequestInit): Promise<unknown> {
     return this.call(OPERATIONS.putGeoDriverLocation, { body: args.body }, init);
   }
@@ -1469,15 +1470,15 @@ export class ApiClient {
 
   /** PUT /api/v1/geo/rider/location */
   putGeoRiderLocation(args: {
-    body: HandlerLocationUpdate,
+    body: types.HandlerLocationUpdate,
   }, init?: RequestInit): Promise<unknown> {
     return this.call(OPERATIONS.putGeoRiderLocation, { body: args.body }, init);
   }
 
   /** PUT /api/v1/rider/me */
   putRiderMe(args: {
-    body: HandlerUpdateRiderRequest,
-  }, init?: RequestInit): Promise<HandlerRiderResponse> {
+    body: types.HandlerUpdateRiderRequest,
+  }, init?: RequestInit): Promise<types.HandlerRiderResponse> {
     return this.call(OPERATIONS.putRiderMe, { body: args.body }, init);
   }
 
@@ -1488,16 +1489,16 @@ export class ApiClient {
 
   /** PUT /api/v1/rider/me/status */
   putRiderMeStatus(args: {
-    body: HandlerUpdateStatusRequest,
-  }, init?: RequestInit): Promise<HandlerRiderResponse> {
+    body: types.HandlerUpdateStatusRequest,
+  }, init?: RequestInit): Promise<types.HandlerRiderResponse> {
     return this.call(OPERATIONS.putRiderMeStatus, { body: args.body }, init);
   }
 
   /** PUT /api/v1/rides/{id}/destination */
   putRidesByIdDestination(args: {
     "id": string,
-    body: HandlerChangeDestinationRequest,
-  }, init?: RequestInit): Promise<HandlerRideWithStopsResponse> {
+    body: types.HandlerChangeDestinationRequest,
+  }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.putRidesByIdDestination, { body: args.body, path: { "id": String(args.id) } }, init);
   }
 

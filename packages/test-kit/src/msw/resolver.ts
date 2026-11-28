@@ -90,7 +90,11 @@ export interface MockResponse {
   headers?: Record<string, string>;
 }
 
-export function createMockState(_scenario: ScenarioName = 'happy'): MockState {
+export function createMockState(scenario: ScenarioName = 'happy'): MockState {
+  // State starts identical in every scenario; the scenario shapes responses in
+  // resolveApiRequest. The argument is kept so both mock entry points share one
+  // state-construction signature.
+  void scenario;
   return {
     ride: null,
     driverLocation: { lat: COORDS.pickup.lat, lng: COORDS.pickup.lng },

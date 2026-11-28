@@ -12,8 +12,13 @@ in the monorepo (`tokens → nothing`).
 | `src/rider.json` | Semantic aliases into primitives + the rider density/mode overrides. |
 | `src/driver.json` | Semantic aliases into primitives + the driver density/mode overrides. |
 | `style-dictionary.config.mjs` | Injects one role file per platform and builds both output sets. |
+| `scripts/token-utils.mjs` | Shared DTCG v5 leaf reader + alias resolver used by both gates. |
 | `scripts/check-contrast.mjs` | WCAG AA and touch-target gate. |
 | `scripts/check-parity.mjs` | One-primitive-truth gate. |
+
+Every source leaf is a Style Dictionary v5 DTCG token: `{ "$value": ..., "$type": ... }`
+(group-level `$type` is inherited). Plain primitives and legacy `value`/`type` leaves are
+rejected by `check:parity`, not silently skipped by the build.
 
 Build output (generated, do not edit):
 
@@ -23,8 +28,19 @@ dist/driver/tokens.css  dist/driver/tokens.ts
 ```
 
 CSS custom properties are kebab-cased paths (`color.mapBg` → `--color-map-bg`, `app.mode` →
-`--app-mode`) and emitted under `:root` in each role file. The TypeScript file exports
-`tokens` (`as const`), `Tokens`, and a default export with the paths intact.
+`--app-mode`) and emitted under `:root` in each role file with **resolved literal values**
+(not `{aliases}`). The TypeScript file exports `tokens` (`as const`), `Tokens`, and a default
+export with the paths intact as a nested object of resolved literals — e.g.
+`tokens.color.bg === '#FAFAF8'`, `tokens.size.routeWidth === '3.5px'`,
+`tokens.font.weight.strong === 700`.
+
+Shape caveats for consumers:
+
+- Values are literals, not `var(--…)` references; aliases are resolved at build time.
+- `$type` is build metadata only and never appears in the emitted objects/CSS.
+- The two sets share identical paths; only the locked role deltas differ.
+- A full-path `name` transform is registered so Style Dictionary's uniqueness check does not
+  flag legitimate repeated leaf names (`0`, `surface`, `micro`).
 
 ## Usage
 
@@ -61,7 +77,8 @@ shared component may hardcode a color, spacing step, radius, duration or font si
 
 `src/base.json` is the only file allowed to declare a raw design value. A role file may contain:
 
-- **Aliases** of the form `"{palette.neutral.1}"`, targeting a primitive leaf in `base.json`;
+- **Aliases** of the form `"$value": "{palette.neutral.1}"` (with a matching `$type`), targeting a
+  primitive leaf in `base.json`;
 - **Only these raw overrides**, at their exact locked values:
 
   | Path | Rider | Driver |
@@ -105,5 +122,6 @@ into these ramps.
   `palette.map.darkBg` and aliased from `src/driver.json`; no ramp value was changed.
 - `color.line` is a derived semantic alias (light: `palette.neutral.3`, dark: `palette.dark.2`)
   so the border contract has a token; it introduces no new primitive.
-- Style Dictionary is pinned to `^5.8.0`, which requires Node >= 22. The check scripts use only
-  Node built-ins and can run before install.
+- Style Dictionary is pinned to `^5.8.0` (resolved 5.8.0), which requires Node >= 22 and detects
+  DTCG syntax from `$value`/`$type`. The check scripts use only Node built-ins and can run before
+  install.

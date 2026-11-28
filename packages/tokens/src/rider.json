@@ -1,25 +1,25 @@
 {
   "color": {
-    "bg": "{palette.neutral.1}",
-    "surface": "{palette.neutral.0}",
-    "fg": "{palette.neutral.5}",
-    "muted": "{palette.neutral.4}",
-    "action": "{palette.green.0}",
-    "actionInk": "{palette.neutral.0}",
-    "line": "{palette.neutral.3}",
-    "mapBg": "{palette.neutral.2}",
-    "mapGrid": "{palette.neutral.3}",
-    "route": "{palette.green.0}"
+    "bg": { "$value": "{palette.neutral.1}", "$type": "color" },
+    "surface": { "$value": "{palette.neutral.0}", "$type": "color" },
+    "fg": { "$value": "{palette.neutral.5}", "$type": "color" },
+    "muted": { "$value": "{palette.neutral.4}", "$type": "color" },
+    "action": { "$value": "{palette.green.0}", "$type": "color" },
+    "actionInk": { "$value": "{palette.neutral.0}", "$type": "color" },
+    "line": { "$value": "{palette.neutral.3}", "$type": "color" },
+    "mapBg": { "$value": "{palette.neutral.2}", "$type": "color" },
+    "mapGrid": { "$value": "{palette.neutral.3}", "$type": "color" },
+    "route": { "$value": "{palette.green.0}", "$type": "color" }
   },
   "size": {
-    "touchMin": "48px"
+    "touchMin": { "$value": "48px", "$type": "dimension" }
   },
   "font": {
     "size": {
-      "base": "16px"
+      "base": { "$value": "16px", "$type": "dimension" }
     }
   },
   "app": {
-    "mode": "light"
+    "mode": { "$value": "light", "$type": "string" }
   }
 }

@@ -15,6 +15,10 @@ build/
 # scripts/import-elevation.sh); never commit the artifact.
 /elevtool
 
+# npm workspace installs (package-lock.json IS committed).
+node_modules/
+apps/*/.expo/
+
 .dart_tool
 .idea
 .opencode

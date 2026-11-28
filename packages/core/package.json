@@ -1,0 +1,31 @@
+{
+  "name": "@poc/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Framework-neutral runtime primitives for the Expo POC: platform storage, sessions, API error contract, retry and typed WebSocket events.",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./storage": "./src/storage/index.ts",
+    "./session": "./src/session.ts",
+    "./api": "./src/api.ts",
+    "./ws": "./src/ws.ts",
+    "./retry": "./src/retry.ts"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@ride-hailing/api-client": "*"
+  },
+  "peerDependencies": {
+    "expo-secure-store": "*"
+  },
+  "peerDependenciesMeta": {
+    "expo-secure-store": {
+      "optional": true
+    }
+  }
+}

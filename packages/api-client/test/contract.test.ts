@@ -99,7 +99,7 @@ describe('transport', () => {
     });
     // Validation is off for this synthetic operation so the {status} body passes.
     await client.call(operation, {});
-    const [url, init] = fetchFn.mock.calls[0] as [URL, RequestInit];
+    const [url, init] = fetchFn.mock.calls[0] as unknown as [URL, RequestInit];
     expect(String(url)).toBe('http://api.test/health');
     expect(new Headers(init.headers).has('Authorization')).toBe(false);
   });

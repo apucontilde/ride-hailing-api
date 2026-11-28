@@ -53,6 +53,14 @@ function refName(ref) {
   return pascal(String(ref).split('/').pop());
 }
 
+// MSW (used by @ride-hailing/test-kit) matches ":param" segments; Swagger
+// paths use "{param}". Descriptors carry the MSW form so handlers can match,
+// while ApiClientBase substitutes both forms before a request is made — the
+// wire path sent to the Go API is unchanged.
+function operationPath(specPath) {
+  return specPath.replace(/\{([^}]+)\}/g, ':$1');
+}
+
 function collectRefs(node, found) {
   if (!node || typeof node !== 'object') return;
   if (Array.isArray(node)) {
@@ -63,45 +71,95 @@ function collectRefs(node, found) {
   for (const value of Object.values(node)) collectRefs(value, found);
 }
 
-function cyclicDefinitions(definitions) {
+// Swagger keys are raw names ("model.DeviceToken"); emitted schemas are
+// PascalCased ("ModelDeviceTokenSchema"). Build the dependency graph in the
+// emitted namespace — comparing raw keys against PascalCase refs drops every
+// edge and leaves forward references that throw at module evaluation time.
+function definitionDependencies(definitions) {
+  const known = new Set(Object.keys(definitions).map(pascal));
   const deps = new Map();
-  for (const [name, schema] of Object.entries(definitions)) {
+  for (const [rawName, schema] of Object.entries(definitions)) {
     const found = new Set();
     collectRefs(schema, found);
-    deps.set(name, [...found].filter((dep) => Object.hasOwn(definitions, dep)));
+    deps.set(pascal(rawName), [...found].filter((dep) => known.has(dep)));
   }
-  const state = new Map();
+  return deps;
+}
+
+function cyclicDefinitions(definitions) {
+  const deps = definitionDependencies(definitions);
+  const index = new Map();
+  const low = new Map();
+  const stack = [];
+  const onStack = new Set();
   const cyclic = new Set();
-  const walk = (name) => {
-    if (state.get(name) === 'done') return;
-    state.set(name, 'visiting');
+  let nextIndex = 0;
+
+  // Tarjan SCC: a dependency cycle cannot be topologically ordered, so every
+  // member of a cyclic component (not only the DFS back-edge target) must be
+  // referenced through z.lazy. Otherwise a member declared first would read a
+  // later member's const while it is still in the temporal dead zone.
+  const connect = (name) => {
+    index.set(name, nextIndex);
+    low.set(name, nextIndex);
+    nextIndex += 1;
+    stack.push(name);
+    onStack.add(name);
     for (const dep of deps.get(name) ?? []) {
-      if (state.get(dep) === 'visiting') cyclic.add(dep);
-      else if (!state.has(dep)) walk(dep);
+      if (!index.has(dep)) {
+        connect(dep);
+        low.set(name, Math.min(low.get(name), low.get(dep)));
+      } else if (onStack.has(dep)) {
+        low.set(name, Math.min(low.get(name), index.get(dep)));
+      }
     }
-    state.set(name, 'done');
+    if (low.get(name) !== index.get(name)) return;
+    const component = [];
+    let member;
+    do {
+      member = stack.pop();
+      onStack.delete(member);
+      component.push(member);
+    } while (member !== name);
+    if (component.length > 1 || (deps.get(name) ?? []).includes(name)) {
+      for (const member of component) cyclic.add(member);
+    }
   };
-  for (const name of Object.keys(definitions)) walk(name);
+  for (const name of deps.keys()) if (!index.has(name)) connect(name);
   return cyclic;
 }
 
 function definitionOrder(definitions) {
-  const deps = new Map();
-  for (const [name, schema] of Object.entries(definitions)) {
-    const found = new Set();
-    collectRefs(schema, found);
-    deps.set(name, [...found].filter((dep) => Object.hasOwn(definitions, dep)));
-  }
+  const deps = definitionDependencies(definitions);
+  const byName = new Map(Object.entries(definitions).map(([rawName, schema]) => {
+    const name = pascal(rawName);
+    return [name, { name, schema }];
+  }));
+  if (byName.size !== Object.keys(definitions).length) throw new Error('definition name collision after pascalization');
   const ordered = [];
-  const state = new Map();
+  const state = new Set();
   const visit = (name) => {
     if (state.has(name)) return;
-    state.set(name, true);
+    state.add(name);
     for (const dep of deps.get(name) ?? []) visit(dep);
-    ordered.push(name);
+    ordered.push(byName.get(name));
   };
-  for (const name of Object.keys(definitions)) visit(name);
+  for (const name of byName.keys()) visit(name);
   return ordered;
+}
+
+// Guard against a future generator regression: every non-lazy reference must
+// point at a schema declared earlier in the emitted module.
+function assertNoEagerForwardRefs(definitions, order, cyclic) {
+  const positions = new Map(order.map((entry, index) => [entry.name, index]));
+  const deps = definitionDependencies(definitions);
+  for (const { name } of order) {
+    for (const dep of deps.get(name) ?? []) {
+      if (positions.get(dep) > positions.get(name) && !cyclic.has(dep)) {
+        throw new Error(`${name}Schema references ${dep}Schema before its declaration without z.lazy`);
+      }
+    }
+  }
 }
 
 function descriptionComment(text) {
@@ -188,7 +246,7 @@ function tsType(param) {
 
 function bodyType(param) {
   const schema = param?.schema;
-  if (schema?.$ref) return refName(schema.$ref);
+  if (schema?.$ref) return `types.${refName(schema.$ref)}`;
   if (schema?.type === 'object' && schema.properties) return 'Record<string, unknown>';
   return 'unknown';
 }
@@ -289,7 +347,7 @@ function argsType(parts) {
   return `{\n${fields.join('\n')}\n  }`;
 }
 
-function renderSchemas(definitions, ctx, specHash) {
+function renderSchemas(order, ctx, specHash) {
   const lines = [
     '// GENERATED FILE — DO NOT EDIT.',
     `// Source: docs/swagger.json (sha256 ${specHash.slice(0, 16)}…).`,
@@ -298,20 +356,27 @@ function renderSchemas(definitions, ctx, specHash) {
     "import { z } from 'zod';",
     '',
   ];
-  for (const rawName of definitionOrder(definitions)) {
-    const name = pascal(rawName);
-    const schema = definitions[rawName];
+  for (const { name, schema } of order) {
     lines.push(descriptionComment(schema.description ?? ''));
     lines.push(`export const ${name}Schema = ${schemaExpr(schema, ctx)};`);
     lines.push('');
   }
+  // Historical lower-camel imports (handlerEstimateSchema, etc.) are aliases
+  // of the PascalCase exports, never separate schemas with separate state.
+  const canonical = new Set(order.map(({ name }) => `${name}Schema`));
+  for (const { name } of order) {
+    const alias = `${name[0].toLowerCase()}${name.slice(1)}Schema`;
+    if (canonical.has(alias)) throw new Error(`schema alias collides with a generated export: ${alias}`);
+    lines.push(`export const ${alias} = ${name}Schema;`);
+  }
+  lines.push('');
   lines.push('// Stable alias used by the transport error parser.');
   lines.push('export const errorResponseSchema = HandlerErrorResponseSchema;');
   lines.push('');
   return lines.join('\n');
 }
 
-function renderTypes(definitions, ctx) {
+function renderTypes(order) {
   const lines = [
     '// GENERATED FILE — DO NOT EDIT.',
     '// Regenerate with: npm run api:generate. Verified by: npm run api:check.',
@@ -320,8 +385,7 @@ function renderTypes(definitions, ctx) {
     "import * as schemas from './schemas.js';",
     '',
   ];
-  for (const rawName of definitionOrder(definitions)) {
-    const name = pascal(rawName);
+  for (const { name } of order) {
     lines.push(`export type ${name} = z.infer<typeof schemas.${name}Schema>;`);
   }
   lines.push('');
@@ -341,8 +405,9 @@ function renderTypes(definitions, ctx) {
     ['EarningsSummary', 'ClientEarningsSummary'],
     ['WithdrawalResponse', 'ClientWithdrawalResponse'],
   ];
+  const names = new Set(order.map((entry) => entry.name));
   for (const [alias, target] of aliases) {
-    if (Object.hasOwn(definitions, target)) lines.push(`export type ${alias} = ${target};`);
+    if (names.has(target)) lines.push(`export type ${alias} = ${target};`);
   }
   lines.push('');
   return lines.join('\n');
@@ -358,11 +423,12 @@ function renderOperations(spec, ops, ctx) {
     "import { ApiClientBase, defineOperation } from '../client.js';",
     "import type { ApiClientConfig, CallArgs, OperationDescriptor } from '../client.js';",
     "import * as schemas from './schemas.js';",
+    "import type * as types from './types.js';",
     '',
     '/** Exact registered paths, keyed by generated method name. Intended for MSW handlers. */',
     'export const API_PATHS = {',
   ];
-  for (const op of ops) lines.push(`  ${op.name}: ${str(op.path)},`);
+  for (const op of ops) lines.push(`  ${op.name}: ${str(operationPath(op.path))},`);
   lines.push('} as const;');
   lines.push('');
   lines.push('export const OPERATIONS = {');
@@ -380,7 +446,7 @@ function renderOperations(spec, ops, ctx) {
     lines.push(`    id: ${str(op.name)},`);
     lines.push(`    specOperationId: ${str(op.rawId)},`);
     lines.push(`    method: ${str(op.method)},`);
-    lines.push(`    path: ${str(op.path)},`);
+    lines.push(`    path: ${str(operationPath(op.path))},`);
     lines.push(`    successStatuses: [${success.statuses.join(', ')}],`);
     lines.push(`    errorStatuses: [${errorCodes.join(', ')}],`);
     lines.push(`    auth: ${auth},`);
@@ -437,7 +503,9 @@ function propAccess(name) {
 }
 
 function refOrInlineType(schema, ctx) {
-  if (schema?.$ref) return refName(schema.$ref);
+  // z.infer types live in types.ts; qualify them so method signatures compile
+  // in operations.ts instead of referencing bare, unimported type names.
+  if (schema?.$ref) return `types.${refName(schema.$ref)}`;
   // Inline success schemas are rare in this spec. `unknown` is the honest type
   // until the server declares a named definition (no invented contract).
   void ctx;
@@ -452,11 +520,13 @@ export function generate(specText = readFileSync(SPEC_PATH, 'utf8')) {
   const { spec, patched, errorDefaults } = applyOverlays(parsed);
   const definitions = spec.definitions ?? {};
   const ctx = { cyclic: cyclicDefinitions(definitions) };
+  const order = definitionOrder(definitions);
+  assertNoEagerForwardRefs(definitions, order, ctx.cyclic);
   const ops = operationsFrom(spec);
 
   const files = {
-    'schemas.ts': renderSchemas(definitions, ctx, specHash),
-    'types.ts': renderTypes(definitions, ctx),
+    'schemas.ts': renderSchemas(order, ctx, specHash),
+    'types.ts': renderTypes(order),
     'operations.ts': renderOperations(spec, ops, ctx),
     'manifest.json': `${JSON.stringify({
       generator: 'packages/api-client/scripts/generate.mjs',

@@ -1,0 +1,388 @@
+{
+  "generatedBy": "node scripts/visual-baselines.mjs",
+  "renderer": "msedge",
+  "viewport": {
+    "width": 520,
+    "height": 720
+  },
+  "modes": [
+    "rider",
+    "driver"
+  ],
+  "stories": [
+    {
+      "id": "components-backbutton--bordered",
+      "title": "Components/BackButton",
+      "name": "Bordered",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-backbutton/bordered/rider.png",
+          "sha256": "81eedfb78e7f6d77f0d38601293bf52c8f295ca26780fbf3a354e97f42411c86"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-backbutton/bordered/driver.png",
+          "sha256": "e5f5116726fcec14a095b754d6c084a4ccffcdb07455d28f7630c80a17a4ca35"
+        }
+      ]
+    },
+    {
+      "id": "components-backbutton--plain",
+      "title": "Components/BackButton",
+      "name": "Plain",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-backbutton/plain/rider.png",
+          "sha256": "8063e330f8a59f734a44011dd284a8dd0935a2bbc2cd0d3faa03694c415fa7a3"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-backbutton/plain/driver.png",
+          "sha256": "bca9fdc548bf95eb053d6b244ce08ad92554d3b1ba9c6d31b92ea58e2160653e"
+        }
+      ]
+    },
+    {
+      "id": "components-button--primary",
+      "title": "Components/Button",
+      "name": "Primary",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-button/primary/rider.png",
+          "sha256": "94fe1ec7b6c2b74b13cd33f6a353eebea6247630e863dd35ce6896a6d9f56572"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-button/primary/driver.png",
+          "sha256": "2ef2d4c861bfb412a06b7522eb6de93b1d39e0ef9bc8410182e0ff5954da027f"
+        }
+      ]
+    },
+    {
+      "id": "components-button--secondary",
+      "title": "Components/Button",
+      "name": "Secondary",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-button/secondary/rider.png",
+          "sha256": "774317b96a827875402eb200c9bc253da6485076b30ce2324013f211231d886d"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-button/secondary/driver.png",
+          "sha256": "0286f68cd054101aa49cceb95df5d670b456206f830612bb07636a8bc11290bf"
+        }
+      ]
+    },
+    {
+      "id": "components-emptystate--no-rides",
+      "title": "Components/EmptyState",
+      "name": "No Rides",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-emptystate/no-rides/rider.png",
+          "sha256": "734bed988d773e4279155a86d0b445457196adae8ac7f294ed44c5f2a5717929"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-emptystate/no-rides/driver.png",
+          "sha256": "d4bdbe03744a5494ca32310f417aa1ed272cfb5eae1434f81c1adb2ced126f3c"
+        }
+      ]
+    },
+    {
+      "id": "components-emptystate--with-action",
+      "title": "Components/EmptyState",
+      "name": "With Action",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-emptystate/with-action/rider.png",
+          "sha256": "7172e0ca6e57b03e08800047193bafd6b3da19cb9712f847e947a75328bf9f8f"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-emptystate/with-action/driver.png",
+          "sha256": "d25103e1d699a34893cf628a35aabff6dbbf78c4605e6cdd7c2274940ce7f00d"
+        }
+      ]
+    },
+    {
+      "id": "components-errorrow--inline",
+      "title": "Components/ErrorRow",
+      "name": "Inline",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-errorrow/inline/rider.png",
+          "sha256": "6b6ab24453c02ceffe3ad16ae6787b1fa2c915d9eb9ef64c1de00f7ca766e451"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-errorrow/inline/driver.png",
+          "sha256": "c59b0db2f70dd216736966ba318f37a0476bb397f611d4a766dfd91b8d34261a"
+        }
+      ]
+    },
+    {
+      "id": "components-errorrow--retryable",
+      "title": "Components/ErrorRow",
+      "name": "Retryable",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-errorrow/retryable/rider.png",
+          "sha256": "ab822ecf910fa5b3d2c6a876eb256564a15ef7f054a130e328ce56c1d0d2db62"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-errorrow/retryable/driver.png",
+          "sha256": "ccfcaf935e1508c2511b6735c050cf0ba2b6e0a7587fe9d384f90ab07fd04dff"
+        }
+      ]
+    },
+    {
+      "id": "components-mapoverlay--estimated",
+      "title": "Components/MapOverlay",
+      "name": "Estimated",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-mapoverlay/estimated/rider.png",
+          "sha256": "f114f9432fdf0f17f2aff9ab1cd59777b2bb8a70f00b38a6938a73fc8dcc391b"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-mapoverlay/estimated/driver.png",
+          "sha256": "14beabfa44d4b386e7f600c095f0c2e097f1857f7bf6240a4ed92f949bcf606a"
+        }
+      ]
+    },
+    {
+      "id": "components-mapoverlay--ready",
+      "title": "Components/MapOverlay",
+      "name": "Ready",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-mapoverlay/ready/rider.png",
+          "sha256": "40206c17dafeb749895345d435efeb4345f3e8d36b5ca38d6581979b1adad3b7"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-mapoverlay/ready/driver.png",
+          "sha256": "5b6b501c4d572eeec9ca2f493a2420a2326880c674a16f09e9408da6c7335d07"
+        }
+      ]
+    },
+    {
+      "id": "components-offercard--countdown",
+      "title": "Components/OfferCard",
+      "name": "Countdown",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-offercard/countdown/rider.png",
+          "sha256": "929b0c3f9d2ca160462e02d95cd37c61d11eae5f2a5012d2983c57733dfd2b3a"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-offercard/countdown/driver.png",
+          "sha256": "05814c52649302e9a4c3d5bb5b2d7cc6a2256c18b29c10c37308d29f90ac11e0"
+        }
+      ]
+    },
+    {
+      "id": "components-offercard--eta-unknown",
+      "title": "Components/OfferCard",
+      "name": "Eta Unknown",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-offercard/eta-unknown/rider.png",
+          "sha256": "5110469725c732e49a453bd65a26956842207d82f38ee50a0fd43219ba7b367d"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-offercard/eta-unknown/driver.png",
+          "sha256": "39a8bf5e02f382c711bc8733059693cdc3771e4d74d8bdabc57d4f5e0dbad443"
+        }
+      ]
+    },
+    {
+      "id": "components-sectionheader--plain",
+      "title": "Components/SectionHeader",
+      "name": "Plain",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-sectionheader/plain/rider.png",
+          "sha256": "9d624d9cc4dc8cd3e113c5edc99875f93aa2517c56830e8c5e2a62bd03f9f59b"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-sectionheader/plain/driver.png",
+          "sha256": "e02c380b2acb35fdd49b217f7be99e5116627fef5c7d15cd4271bb7cc738aa9e"
+        }
+      ]
+    },
+    {
+      "id": "components-sectionheader--with-micro-label",
+      "title": "Components/SectionHeader",
+      "name": "With Micro Label",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-sectionheader/with-micro-label/rider.png",
+          "sha256": "20eed6968117ca707fbadc7a1eaf2a353f658b1c8af7bd423e672743008a3efb"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-sectionheader/with-micro-label/driver.png",
+          "sha256": "8f8b332189c0ba3f237ea400cece11b92e5c87207ad011052feb94706d0d4631"
+        }
+      ]
+    },
+    {
+      "id": "components-sheet--flat",
+      "title": "Components/Sheet",
+      "name": "Flat",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-sheet/flat/rider.png",
+          "sha256": "6e4495e6f32cc02c50cf9afe3a70d91d66ebf8aa38721671f3d428c39c376fa6"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-sheet/flat/driver.png",
+          "sha256": "a391b26166f39f29c419211bac6dd5574f72ce4151cf918638324b481cac8c82"
+        }
+      ]
+    },
+    {
+      "id": "components-sheet--quote",
+      "title": "Components/Sheet",
+      "name": "Quote",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-sheet/quote/rider.png",
+          "sha256": "6923bb5372250a951fb4184dbca4397e2d3ddc0f569490b8d01a63776dc1281e"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-sheet/quote/driver.png",
+          "sha256": "f8b22e9ac1645079527187aa1ea70773b387d272b62b8a96f210ee55f69253ec"
+        }
+      ]
+    },
+    {
+      "id": "components-statuschip--accent",
+      "title": "Components/StatusChip",
+      "name": "Accent",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-statuschip/accent/rider.png",
+          "sha256": "a2a5e523b718b129f502bf991e175b94c1c69ee02416f2dfe6482841f11ed3d0"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-statuschip/accent/driver.png",
+          "sha256": "6193a666ab5bd2bc38b35b65b4e82afcf83b639c7ae3a6772438a5f5d3a0b6bf"
+        }
+      ]
+    },
+    {
+      "id": "components-statuschip--neutral",
+      "title": "Components/StatusChip",
+      "name": "Neutral",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-statuschip/neutral/rider.png",
+          "sha256": "db0796048dce212b0155699c39cdc89f229a4a64ddd82f2e0a9378a21a25c782"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-statuschip/neutral/driver.png",
+          "sha256": "c2bd459d85f959f28a4c1cc800483b5151e621341c6f66ac15b1f0d6a4996a8b"
+        }
+      ]
+    },
+    {
+      "id": "components-textfield--default",
+      "title": "Components/TextField",
+      "name": "Default",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-textfield/default/rider.png",
+          "sha256": "2e66c0d191a842efb1945b1e14dcdb557d42e2ffe09df535e98d5125148720b9"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-textfield/default/driver.png",
+          "sha256": "d77b476170e46e87adc5db2ec71e1f4f6d0bddedc3c484a83237b88d0764e130"
+        }
+      ]
+    },
+    {
+      "id": "components-textfield--error",
+      "title": "Components/TextField",
+      "name": "Error",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-textfield/error/rider.png",
+          "sha256": "7e5442b92ba0889ca3f2e9722700604cce5da83b04be4b259a48e7d51a3ea3f6"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-textfield/error/driver.png",
+          "sha256": "eb02ec6b498d205e58a87c175d2c454aafb24072b5081c0451165ec9c51a6923"
+        }
+      ]
+    },
+    {
+      "id": "components-tierrow--eta-unavailable",
+      "title": "Components/TierRow",
+      "name": "Eta Unavailable",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-tierrow/eta-unavailable/rider.png",
+          "sha256": "0c3428c0d4732b24a49e8e99f4538b98cbeedd9ccac84df1524947e8f603cde9"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-tierrow/eta-unavailable/driver.png",
+          "sha256": "ba3971fcb7a0ba78af2f386d34e748544ebf2cd61a6e24656f8c224fcc2626f7"
+        }
+      ]
+    },
+    {
+      "id": "components-tierrow--selected",
+      "title": "Components/TierRow",
+      "name": "Selected",
+      "modes": [
+        {
+          "mode": "rider",
+          "baseline": "components-tierrow/selected/rider.png",
+          "sha256": "8ebdd0a9f1562e359226e199258e3b7bf60463487f67cd994dd7b6e3a44cc840"
+        },
+        {
+          "mode": "driver",
+          "baseline": "components-tierrow/selected/driver.png",
+          "sha256": "a1b65b3d7083ae181e48d27e04a1237d26c5dc677f5bcc1aab67d0166d889495"
+        }
+      ]
+    }
+  ]
+}

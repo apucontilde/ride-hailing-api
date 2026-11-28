@@ -1,27 +1,32 @@
 /**
- * design:parity — enforces the one-primitive-truth rule.
+ * design:parity — enforces the one-primitive-truth rule on DTCG v5 token files.
  *
  * 1. Role files may contain only aliases of base.json primitives, plus the
  *    three explicitly allowed density/mode overrides with their locked values.
  *    Any other raw value (hex, px, ms, radius, ...) is a failure.
- * 2. The resolved rider and driver token sets must agree on every primitive.
- * 3. Both roles must expose the same semantic paths (no one-sided tokens).
+ * 2. Every leaf must use `$value`/`$type` (DTCG); legacy `value`/`type` or plain
+ *    primitive leaves fail instead of being silently skipped.
+ * 3. The resolved rider and driver token sets must agree on every primitive.
+ * 4. Both roles must expose the same semantic paths (no one-sided tokens).
  */
-import { readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { ALIAS, flattenValues, readTokens, resolveAllValues, tokenLeaves } from './token-utils.mjs';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const read = (name) => JSON.parse(readFileSync(join(root, 'src', name), 'utf8'));
-const ALIAS = /^\{([^{}]+)\}$/;
-
-const base = read('base.json');
-const roles = { rider: read('rider.json'), driver: read('driver.json') };
+const base = readTokens('base.json');
+const roles = { rider: readTokens('rider.json'), driver: readTokens('driver.json') };
 
 const ALLOWED_OVERRIDES = {
-  'size.touchMin': { rider: '48px', driver: '56px' },
-  'font.size.base': { rider: '16px', driver: '18px' },
-  'app.mode': { rider: 'light', driver: 'dark' },
+  'size.touchMin': {
+    rider: { value: '48px', type: 'dimension' },
+    driver: { value: '56px', type: 'dimension' },
+  },
+  'font.size.base': {
+    rider: { value: '16px', type: 'dimension' },
+    driver: { value: '18px', type: 'dimension' },
+  },
+  'app.mode': {
+    rider: { value: 'light', type: 'string' },
+    driver: { value: 'dark', type: 'string' },
+  },
 };
 
 // The locked per-role delta table (design-language.md), plus its derived line token.
@@ -37,7 +42,9 @@ const EXPECTED_SEMANTICS = {
     'color.mapBg': '#F1F2ED',
     'color.mapGrid': '#E0E2D9',
     'color.route': '#2F6F4F',
-    ...Object.fromEntries(Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values.rider])),
+    ...Object.fromEntries(
+      Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values.rider.value]),
+    ),
   },
   driver: {
     'color.bg': '#171816',
@@ -50,86 +57,50 @@ const EXPECTED_SEMANTICS = {
     'color.mapBg': '#1B1C19',
     'color.mapGrid': '#30322C',
     'color.route': '#7BC47F',
-    ...Object.fromEntries(Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values.driver])),
+    ...Object.fromEntries(
+      Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values.driver.value]),
+    ),
   },
 };
 
-const pathGet = (obj, path) =>
-  path.split('.').reduce((node, key) => (node == null ? undefined : node[key]), obj);
-
-function leaves(obj, prefix = '') {
-  const out = [];
-  for (const [key, value] of Object.entries(obj)) {
-    const path = prefix ? `${prefix}.${key}` : key;
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      out.push(...leaves(value, path));
-    } else {
-      out.push({ path, value });
-    }
-  }
-  return out;
-}
-
-function merge(target, source) {
-  for (const [key, value] of Object.entries(source)) {
-    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-      if (target[key] === null || typeof target[key] !== 'object') target[key] = {};
-      merge(target[key], value);
-    } else {
-      target[key] = value;
-    }
-  }
-  return target;
-}
-
-function resolveValue(value, tokens, trail, stack = []) {
-  if (typeof value !== 'string' || !ALIAS.test(value)) return value;
-  const ref = value.match(ALIAS)[1];
-  if (stack.includes(ref)) throw new Error(`Circular alias at ${trail}: {${ref}}`);
-  const target = pathGet(tokens, ref);
-  if (target === undefined) throw new Error(`Unresolved alias {${ref}} at ${trail}`);
-  if (target !== null && typeof target === 'object') {
-    throw new Error(`Alias {${ref}} at ${trail} points to a token group, not a value`);
-  }
-  return resolveValue(target, tokens, trail, [...stack, ref]);
-}
-
-function resolveAll(tokens) {
-  const out = structuredClone(tokens);
-  const visit = (node, trail) => {
-    for (const [key, value] of Object.entries(node)) {
-      const path = [...trail, key].join('.');
-      if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-        visit(value, [...trail, key]);
-      } else {
-        node[key] = resolveValue(value, tokens, path);
-      }
-    }
-  };
-  visit(out, []);
-  return out;
-}
-
 const failures = [];
 const fail = (message) => failures.push(message);
-const primitiveLeaves = leaves(base);
+const isDtcg = (syntax) => syntax === 'dtcg' || syntax === 'dtcg-inherited-type';
+
+const primitiveLeaves = tokenLeaves(base);
 const primitivePaths = new Set(primitiveLeaves.map(({ path }) => path));
+const primitiveTypes = new Map(primitiveLeaves.map(({ path, type }) => [path, type]));
 const semanticPaths = {};
+
+console.log('[base syntax]');
+for (const leaf of primitiveLeaves) {
+  if (!isDtcg(leaf.syntax)) {
+    fail(`base: "${leaf.path}" must use DTCG $value/$type syntax, got ${leaf.syntax}`);
+  }
+}
 
 for (const role of Object.keys(roles)) {
   console.log(`\n[${role}]`);
   let rawCount = 0;
   let aliasCount = 0;
+  const leaves = tokenLeaves(roles[role]);
 
-  for (const { path, value } of leaves(roles[role])) {
+  for (const leaf of leaves) {
+    const { path, value, type, syntax } = leaf;
+    if (!isDtcg(syntax)) {
+      fail(`${role}: "${path}" must use DTCG $value/$type syntax, got ${syntax}`);
+      continue;
+    }
     if (primitivePaths.has(path)) {
       fail(`${role}: role file shadows primitive "${path}"`);
       continue;
     }
     if (Object.hasOwn(ALLOWED_OVERRIDES, path)) {
       const expected = ALLOWED_OVERRIDES[path][role];
-      if (value !== expected) {
-        fail(`${role}: ${path} must be ${JSON.stringify(expected)}, got ${JSON.stringify(value)}`);
+      if (value !== expected.value || type !== expected.type) {
+        fail(
+          `${role}: ${path} must be ${JSON.stringify(expected.value)} (${expected.type}), got ${JSON.stringify(value)} (${type})`,
+        );
       } else {
         rawCount += 1;
       }
@@ -139,6 +110,10 @@ for (const role of Object.keys(roles)) {
       const ref = value.match(ALIAS)[1];
       if (!primitivePaths.has(ref)) {
         fail(`${role}: ${path} aliases "${ref}", which is not a base.json primitive`);
+      } else if (type && primitiveTypes.get(ref) && type !== primitiveTypes.get(ref)) {
+        fail(
+          `${role}: ${path} type drift — ${type} alias points to ${ref} (${primitiveTypes.get(ref)})`,
+        );
       } else {
         aliasCount += 1;
       }
@@ -149,7 +124,7 @@ for (const role of Object.keys(roles)) {
     );
   }
 
-  semanticPaths[role] = new Set(leaves(roles[role]).map(({ path }) => path));
+  semanticPaths[role] = new Set(leaves.map(({ path }) => path));
   console.log(`  ${aliasCount} primitive aliases, ${rawCount} locked overrides`);
 }
 
@@ -163,19 +138,24 @@ for (const [a, b] of [
 }
 
 console.log('\n[primitive parity]');
+const baseValues = flattenValues(base);
+const roleValues = {
+  rider: flattenValues(roles.rider),
+  driver: flattenValues(roles.driver),
+};
 let resolved;
 try {
   resolved = {
-    rider: resolveAll(merge(structuredClone(base), roles.rider)),
-    driver: resolveAll(merge(structuredClone(base), roles.driver)),
+    rider: resolveAllValues({ ...baseValues, ...roleValues.rider }),
+    driver: resolveAllValues({ ...baseValues, ...roleValues.driver }),
   };
 } catch (error) {
   fail(`token resolution: ${error.message}`);
 }
 if (resolved) {
   for (const { path, value } of primitiveLeaves) {
-    const riderValue = pathGet(resolved.rider, path);
-    const driverValue = pathGet(resolved.driver, path);
+    const riderValue = resolved.rider[path];
+    const driverValue = resolved.driver[path];
     const same =
       JSON.stringify(riderValue) === JSON.stringify(value) &&
       JSON.stringify(driverValue) === JSON.stringify(value);
@@ -192,7 +172,7 @@ if (resolved) {
   console.log('\n[locked semantic values]');
   for (const role of Object.keys(EXPECTED_SEMANTICS)) {
     for (const [path, expected] of Object.entries(EXPECTED_SEMANTICS[role])) {
-      const actual = pathGet(resolved[role], path);
+      const actual = resolved[role][path];
       if (actual !== expected) {
         fail(
           `${role}: locked ${path} must be ${JSON.stringify(expected)}, resolved to ${JSON.stringify(actual)}`,

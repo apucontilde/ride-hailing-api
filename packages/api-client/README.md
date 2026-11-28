@@ -15,14 +15,17 @@ npm run api:check      # verify checked-in output, hash and contract invariants
 document, applies **tooling-only** overlays from `src/generation/overlays.mjs`,
 and writes:
 
-- `src/generated/schemas.ts` — one Zod schema per definition. Objects use
-  `.catchall(z.unknown())` so additive wire fields (`is_estimate`, `legs`,
-  `fare_currency`, future fields) are preserved instead of stripped.
+- `src/generated/schemas.ts` — one Zod schema per definition, declared in
+  dependency order (cyclic components use `z.lazy`), plus lower-camel aliases
+  (`handlerEstimateSchema`, etc.). Objects use `.catchall(z.unknown())` so
+  additive wire fields (`is_estimate`, `legs`, `fare_currency`, future fields)
+  are preserved instead of stripped.
 - `src/generated/types.ts` — `z.infer` types plus stable domain aliases.
 - `src/generated/operations.ts` — `API_PATHS` (used by `@ride-hailing/test-kit`),
-  an `OPERATIONS` descriptor per route (method, path, success/error statuses,
-  auth flag, request/response schemas) and an `ApiClient` class with one typed
-  method per operation.
+  an `OPERATIONS` descriptor per route (method, MSW-style `:param` path,
+  success/error statuses, auth flag, request/response schemas) and an
+  `ApiClient` class with one typed method per operation. `ApiClientBase`
+  substitutes both `:param` and Swagger `{param}` segments before fetching.
 - `src/generated/manifest.json` — source/overlay hashes, counts and known gaps.
 
 Never hand-edit `src/generated/**`; `api:check` compares byte-for-byte.

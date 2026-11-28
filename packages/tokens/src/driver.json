@@ -1,25 +1,25 @@
 {
   "color": {
-    "bg": "{palette.dark.0}",
-    "surface": "{palette.dark.1}",
-    "fg": "{palette.dark.4}",
-    "muted": "{palette.dark.3}",
-    "action": "{palette.green.1}",
-    "actionInk": "{palette.green.2}",
-    "line": "{palette.dark.2}",
-    "mapBg": "{palette.map.darkBg}",
-    "mapGrid": "{palette.dark.2}",
-    "route": "{palette.green.1}"
+    "bg": { "$value": "{palette.dark.0}", "$type": "color" },
+    "surface": { "$value": "{palette.dark.1}", "$type": "color" },
+    "fg": { "$value": "{palette.dark.4}", "$type": "color" },
+    "muted": { "$value": "{palette.dark.3}", "$type": "color" },
+    "action": { "$value": "{palette.green.1}", "$type": "color" },
+    "actionInk": { "$value": "{palette.green.2}", "$type": "color" },
+    "line": { "$value": "{palette.dark.2}", "$type": "color" },
+    "mapBg": { "$value": "{palette.map.darkBg}", "$type": "color" },
+    "mapGrid": { "$value": "{palette.dark.2}", "$type": "color" },
+    "route": { "$value": "{palette.green.1}", "$type": "color" }
   },
   "size": {
-    "touchMin": "56px"
+    "touchMin": { "$value": "56px", "$type": "dimension" }
   },
   "font": {
     "size": {
-      "base": "18px"
+      "base": { "$value": "18px", "$type": "dimension" }
     }
   },
   "app": {
-    "mode": "dark"
+    "mode": { "$value": "dark", "$type": "string" }
   }
 }

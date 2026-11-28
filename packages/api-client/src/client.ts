@@ -100,7 +100,11 @@ export class ApiClientBase {
     const token = typeof this.config.token === 'function' ? this.config.token() : this.config.token;
     if (token && operation.auth) headers.set('Authorization', `Bearer ${token}`);
 
-    const path = operation.path.replace(/\{([^}]+)\}/g, (_match, key: string) => {
+    // Generated descriptors use MSW-friendly ":param" segments; hand-written
+    // descriptors may still use Swagger "{param}". Neither reaches the wire
+    // unsubstituted.
+    const path = operation.path.replace(/\{([^}]+)\}|:([A-Za-z_][A-Za-z0-9_]*)/g, (_match, braced: string, colon: string) => {
+      const key = braced ?? colon;
       const value = args.path?.[key];
       if (value === undefined) throw new TypeError(`missing path parameter "${key}" for ${operation.id}`);
       return encodeURIComponent(String(value));

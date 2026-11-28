@@ -146,13 +146,20 @@ function resolveStep(step) {
 
 function run(command) {
   return new Promise((resolvePromise) => {
-    // `npm` is npm.cmd on Windows; resolve it explicitly instead of using
-    // shell:true (deprecated and escapes arguments incorrectly).
-    const executable = process.platform === 'win32' && command[0] === 'npm' ? 'npm.cmd' : command[0];
-    const child = spawn(executable, command.slice(1), {
+    // Node 26 on Windows cannot spawn npm.cmd with shell:false (EINVAL). Prefer
+    // npm's JS CLI through the current Node executable; fall back to a shell on
+    // Windows when npm_execpath is unavailable (e.g. direct `node` invocation).
+    const isNpm = command[0] === 'npm';
+    const npmCli = isNpm ? process.env.npm_execpath : null;
+    const viaNode = isNpm && npmCli && npmCli.endsWith('.js');
+    const executable = viaNode
+      ? process.execPath
+      : process.platform === 'win32' && isNpm ? 'npm.cmd' : command[0];
+    const args = viaNode ? [npmCli, ...command.slice(1)] : command.slice(1);
+    const child = spawn(executable, args, {
       cwd: ROOT,
       stdio: 'inherit',
-      shell: false,
+      shell: process.platform === 'win32' && isNpm && !viaNode,
     });
     child.on('error', (error) => {
       console.error(`verify: could not start ${command.join(' ')}: ${error.message}`);

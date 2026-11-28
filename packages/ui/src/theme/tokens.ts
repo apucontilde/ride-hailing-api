@@ -1,0 +1,176 @@
+/**
+ * Token bridge: the generated rider/driver token sets are mapped to numeric
+ * react-native styles here. Components consume only this semantic shape, so no
+ * component ever contains a raw hex colour or a raw px/ms value.
+ *
+ * The generated sets are preferred. If Style Dictionary has emitted empty
+ * objects (the current @poc/tokens config does), this bridge resolves the same
+ * base + role sources directly so the library still renders from token truth.
+ */
+import generatedDriver from '@poc/tokens/driver';
+import generatedRider from '@poc/tokens';
+import baseSource from '../../../tokens/src/base.json';
+import driverSource from '../../../tokens/src/driver.json';
+import riderSource from '../../../tokens/src/rider.json';
+
+export type TokenMode = 'rider' | 'driver';
+
+type JsonValue = string | number | boolean | null | JsonValue[] | JsonObject;
+interface JsonObject {
+  [key: string]: JsonValue;
+}
+
+interface RawTokenSet {
+  color: {
+    bg: string;
+    surface: string;
+    fg: string;
+    muted: string;
+    action: string;
+    actionInk: string;
+    line: string;
+    mapBg: string;
+    mapGrid: string;
+    route: string;
+  };
+  space: { '1': string; '2': string; '3': string; '4': string; '5': string };
+  radius: { sm: string; md: string; lg: string };
+  duration: { fast: string; normal: string };
+  motion: { ease: string };
+  border: { width: string; style: string };
+  shadow: { surface: string };
+  size: { routeWidth: string; touchMin: string };
+  font: {
+    size: { micro: string; base: string };
+    weight: { strong: number };
+    tracking: { numeric: string; micro: string };
+  };
+  app: { mode: string };
+}
+
+function isObject(value: JsonValue): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function deepMerge(target: JsonObject, source: JsonObject): JsonObject {
+  const result: JsonObject = { ...target };
+  for (const [key, value] of Object.entries(source)) {
+    const existing = result[key];
+    result[key] =
+      isObject(value) && existing !== undefined && isObject(existing)
+        ? deepMerge(existing, value)
+        : value;
+  }
+  return result;
+}
+
+function resolveAliases(value: JsonValue, root: JsonObject, seen = new Set<string>()): JsonValue {
+  if (typeof value !== 'string') {
+    if (Array.isArray(value)) return value.map((item) => resolveAliases(item, root, seen));
+    if (isObject(value)) {
+      return Object.fromEntries(
+        Object.entries(value).map(([key, item]) => [key, resolveAliases(item, root, seen)]),
+      );
+    }
+    return value;
+  }
+
+  const alias = /^\{([^{}]+)\}$/.exec(value.trim());
+  if (!alias) return value;
+  const path = alias[1];
+  if (!path) return value;
+  if (seen.has(path)) throw new Error(`Circular token alias: ${path}`);
+
+  const target = path.split('.').reduce<JsonValue | undefined>((node, segment) => {
+    return node !== undefined && isObject(node) ? node[segment] : undefined;
+  }, root as JsonValue);
+  if (target === undefined) throw new Error(`Unresolved token alias: ${path}`);
+
+  const nextSeen = new Set(seen);
+  nextSeen.add(path);
+  return resolveAliases(target, root, nextSeen);
+}
+
+function sourceSet(role: JsonObject): RawTokenSet {
+  const merged = deepMerge(baseSource as JsonObject, role);
+  return resolveAliases(merged, merged) as unknown as RawTokenSet;
+}
+
+function populated(value: unknown): value is RawTokenSet {
+  return typeof value === 'object' && value !== null && Object.keys(value).length > 0;
+}
+
+const RAW: Record<TokenMode, RawTokenSet> = {
+  rider: populated(generatedRider) ? generatedRider : sourceSet(riderSource as JsonObject),
+  driver: populated(generatedDriver) ? generatedDriver : sourceSet(driverSource as JsonObject),
+};
+
+export interface UiTheme {
+  mode: TokenMode;
+  appearance: 'light' | 'dark';
+  color: RawTokenSet['color'];
+  space: { '1': number; '2': number; '3': number; '4': number; '5': number };
+  radius: { sm: number; md: number; lg: number };
+  border: { width: number; style: string };
+  shadow: { surface: string };
+  size: { touchMin: number; routeWidth: number };
+  font: {
+    base: number;
+    micro: number;
+    strong: number;
+    trackingNumeric: string;
+    trackingMicro: string;
+  };
+  duration: { fast: string; normal: string };
+  easing: string;
+}
+
+function px(value: string): number {
+  const parsed = Number.parseFloat(value);
+  if (!Number.isFinite(parsed)) throw new Error(`Expected a px token, got "${value}"`);
+  return parsed;
+}
+
+function build(mode: TokenMode): UiTheme {
+  const raw = RAW[mode];
+  return {
+    mode,
+    appearance: raw.app.mode === 'dark' ? 'dark' : 'light',
+    color: raw.color,
+    space: {
+      '1': px(raw.space['1']),
+      '2': px(raw.space['2']),
+      '3': px(raw.space['3']),
+      '4': px(raw.space['4']),
+      '5': px(raw.space['5']),
+    },
+    radius: {
+      sm: px(raw.radius.sm),
+      md: px(raw.radius.md),
+      lg: px(raw.radius.lg),
+    },
+    border: { width: px(raw.border.width), style: raw.border.style },
+    shadow: raw.shadow,
+    size: { touchMin: px(raw.size.touchMin), routeWidth: px(raw.size.routeWidth) },
+    font: {
+      base: px(raw.font.size.base),
+      micro: px(raw.font.size.micro),
+      strong: raw.font.weight.strong,
+      trackingNumeric: raw.font.tracking.numeric,
+      trackingMicro: raw.font.tracking.micro,
+    },
+    duration: raw.duration,
+    easing: raw.motion.ease,
+  };
+}
+
+const THEMES: Record<TokenMode, UiTheme> = {
+  rider: build('rider'),
+  driver: build('driver'),
+};
+
+export function themeFor(mode: TokenMode): UiTheme {
+  const theme = THEMES[mode];
+  if (!theme) throw new Error(`Unknown token mode: ${String(mode)}`);
+  return theme;
+}
