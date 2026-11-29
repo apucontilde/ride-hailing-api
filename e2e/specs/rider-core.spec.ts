@@ -12,15 +12,10 @@
  * unreachable. Only route/price/ETA are stubbed — auth, places, rides,
  * dispatch and the WebSocket remain real.
  *
- * ASSUMPTIONS to confirm once the rider screen agent lands:
- * 1. `rider-place-search` opens a screen with `rider-place-query` and a
- *    `rider-place-result-*` row (e2eserver seeds "E2E Destination Plaza").
- * 2. Selecting a place fetches the route/price and renders `rider-quote`
- *    with at least one `rider-tier-*` row before `rider-request` is enabled.
- * 3. `rider-change-destination` opens the same place query; confirming returns
- *    to `rider-trip` without resetting the ride.
- * 4. `rider-receipt-rate` is actionable in place and `rider-receipt-done`
- *    finalises the receipt (no extra un-contracted rating button is required).
+ * These selectors are locked in design/specs/e2e-contract.md and exercised by
+ * this suite: place search/result rows, quote tiers, matching, trip, destination
+ * change and the in-place receipt/rate/done controls. A selector rename must
+ * update that contract first.
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';

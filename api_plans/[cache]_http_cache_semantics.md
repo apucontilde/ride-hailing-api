@@ -20,7 +20,7 @@ is real work and is called out in §3 D6.
 
 A tree-wide search for `Cache-Control`, `ETag`, `Last-Modified`, `Expires`, `Vary`,
 `If-None-Match`, `If-Modified-Since`, `Pragma`, `Age`, `Stale-While-Revalidate` and `304`
-across `*.go`/`*.dart`/`*.json`/`*.md` finds **no real usage**. The only matches are incidental
+across `*.go`/`*.{ts,tsx}`/`*.json`/`*.md` finds **no real usage**. The only matches are incidental
 English (a status-code list in a comment at `internal/middleware/idempotency.go:139-141`, and the
 `DriverPresenceMaxAgeS` constant at `internal/repository/geo_repo.go:200`). Concretely:
 
@@ -87,21 +87,22 @@ A **strong** `ETag` derived from the response representation plus the row's `upd
 **D4 = A — do not enable 304 on state machines or the realtime paths.** Excluded:
 `GET /rides/current`, `GET /driver/rides/current`, `/driver/rides/queue`,
 `/geo/nearby-drivers`, `/drivers/:id/location`, `/geo/eta`, `/estimates/eta` — these are polled
-every 5–30 s (`rider_app/lib/features/home/data/current_ride_provider.dart:73-78`;
-`driver_tracking_provider.dart:57,84,126-130`) and their whole point is freshness. They keep the
-`no-store` default (D1) precisely so a client cannot serve a stale ride state.
+on a short interval and via WS events (`apps/rider/App.tsx`, `apps/driver/App.tsx`); their whole point
+is freshness. They keep the `no-store` default (D1) precisely so a client cannot serve a stale ride
+state. (The former Flutter path citations in this section are historical: the tree was hard-deleted
+2026-11-28; git history is the archive.)
 
 **D5 = A — CORS must expose what we add.** Add `ETag` and `Cache-Control` to `ExposeHeaders`
 (`internal/router/router.go:142`), and set `Vary` correctly — `Vary: Accept-Encoding` once the
 compression work lands (`[perf]_response_compression_and_pools.md`), never `Vary: *`.
 
-**D6 = A — client opt-in is part of the plan, and the error asymmetry must not widen.** Both
-Flutter apps must actually send `If-None-Match` and handle 304 before any of this pays off; that
-is a `rider_app_plans/` / `driver_app_plans/` follow-up, noted here so it is not lost. The hard
-constraint from `AGENTS.md:169-173`: the rider app renders a straight-line polyline on **any**
-error status (`rider_app/lib/features/home/presentation/home_screen.dart:157`), so a validator
-implementation must never turn a success into a 4xx, and a 304 must never be produced for a
-response the client cannot reconstitute from its cache.
+**D6 = A — client opt-in is part of the plan, and the error asymmetry must not widen.** Both Expo
+apps would have to send `If-None-Match` and handle 304 before any of this pays off; that is a
+`rider_app_plans/` / `driver_app_plans/` follow-up, noted here so it is not lost. The hard
+constraint from `AGENTS.md` (`## Routing endpoint contract`): the rider app draws **no** line on a
+route error (`apps/rider/src/features/map/route.ts`), so a validator implementation must never turn
+a success into a 4xx, and a 304 must never be produced for a response the client cannot
+reconstitute from its cache.
 
 ## 4. Portability
 

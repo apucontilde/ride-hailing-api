@@ -1,3 +1,6 @@
+> Historical implementation log. Part A (backend) is current; Part B describes the retired Flutter
+> rider app and is kept only as history. The Expo rider consumes `GET /places/autocomplete` through
+> `packages/api-client/`; see `rider_app_plans/STATUS.md` for the current app surface.
 
 # Part A — Backend (ride-hailing-api)
 ## T1. Migration: places table with PostGIS + full-text

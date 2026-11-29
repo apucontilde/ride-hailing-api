@@ -20,15 +20,9 @@ export default defineConfig({
       '**/build/**',
       '**/coverage/**',
       '**/.expo/**',
-      '**/.dart_tool/**',
       '**/storybook-static/**',
       '**/baselines/**',
       '**/*.bundle.{js,mjs,cjs}',
-      // Legacy Flutter tree (generated Dart JS lives under build/web and
-      // .dart_tool); none of it is a Vitest suite.
-      'rider_app/**',
-      'driver_app/**',
-      'shared/**',
       // Playwright's own harness owns these specs.
       '**/e2e/**',
       '**/{karma,rollup,webpack,vite,vitest,jest,ava,babel,nyc,cypress,playwright}.config.*',

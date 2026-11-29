@@ -1,6 +1,6 @@
 # ride-hailing-api
 
-Go + Gin ride-hailing backend with PostGIS spatial queries, pgRouting navigation, and a companion Flutter rider app.
+Go + Gin ride-hailing backend with PostGIS spatial queries, pgRouting navigation, and companion Expo + TypeScript rider/driver POC apps.
 
 ## Stack
 
@@ -8,7 +8,7 @@ Go + Gin ride-hailing backend with PostGIS spatial queries, pgRouting navigation
 - **PostgreSQL 16 + PostGIS 3.5** — geospatial storage, nearest-driver queries, road network routing (pgRouting is optional: the default routing engine is Go-native)
 - **JWT (HS256) + bcrypt** — auth tokens, password hashing
 - **WebSocket (gorilla/websocket)** — real-time driver communication
-- **Flutter 3.44** — rider app (separate project at `rider_app/`)
+- **Expo 54 + TypeScript** — rider/driver POC apps at `apps/rider/` and `apps/driver/`, shared packages at `packages/`, E2E at `e2e/`
 
 ## Architecture
 
@@ -30,7 +30,7 @@ internal/database (Postgres connection + migrations)
 - Keep rider and driver flows under one auth system with role-based access control.
 - Support the core trip lifecycle end to end: request, dispatch, accept, track, complete, and rate.
 - Provide real-time rider-driver communication through WebSockets.
-- Keep the Flutter rider app (`rider_app/`) aligned with the API surface.
+- Keep the Expo rider/driver apps aligned with the API surface via the generated client at `packages/api-client/`.
 
 ## Running tests
 
@@ -284,5 +284,6 @@ country-wide graph; a `500`/straight-line fallback means it didn't load.
 ### Low priority
 - **Rate limiting with Redis** — current limiters are in-memory and single-instance only
 - **CI/CD pipeline** — no GitHub Actions, Docker build, or deployment config
-- **Flutter screens** — the companion app still needs production UI flows
-- **E2E tests** — no browser or device-level tests for the Flutter app
+- **POC screen depth** — the Expo apps cover the thin core loop only, not full production UI
+- **Android background tracking** — open owner-locked stage 02
+  (`rider_app_plans/02_[expo]_background_tracking.md`; the `[expo]` head landed 2026-11-28)

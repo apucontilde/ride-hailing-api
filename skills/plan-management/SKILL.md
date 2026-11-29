@@ -27,8 +27,8 @@ claim is verified by `antagonistic-reviewer` before it is recorded.
 | Directory | Owner agent | Verification |
 | --- | --- | --- |
 | `api_plans/` | `api-planner` | `make test` + `gofmt -w <files> && go vet ./...` |
-| `rider_app_plans/` | `rider-planner` | `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1) |
-| `driver_app_plans/` | `driver-planner` | `make flutter-analyze` + `make flutter-test` (both platforms — `AGENTS.md` fact 1) |
+| `rider_app_plans/` | `rider-planner` | `npm run verify` + `npm run test:unit` (web/static); `npm run test:android` on the Windows host — `AGENTS.md` fact 1 |
+| `driver_app_plans/` | `driver-planner` | `npm run verify` + `npm run test:unit` (web/static); `npm run test:android` on the Windows host — `AGENTS.md` fact 1 |
 
 ## Numbers and tags
 
@@ -58,7 +58,10 @@ when the prerequisite is already in the code rather than an open plan — that a
 earn the `NN_` prefix (see the unnumbered `[routing]_valle_central.md` and
 `[push]_production_provider.md`, both of which name landed work). The `NN_` prefix belongs only
 to a plan that depends on another **open** plan: `depends_on` must name an *open* plan file to
-earn it.
+earn it. **Owner-locked exception:** if the owner explicitly retains a stage label after its head
+lands, keep the `NN_` name, change `depends_on` to a landed-capability pointer
+(`"<tag> capability (STATUS.md)"`), and record the exception in the domain `STATUS.md` Open plans
+row. Do not create a new open file to justify the number.
 
 ## STATUS.md shape
 

@@ -1,4 +1,4 @@
-.PHONY: all build run test test-integration benchmark bench-integration lint clean docker-up docker-down migrate-up migrate-down seed seed-fares import-osm import-elevation download-osm download-osm-san-jose export-places openapi flutter-bootstrap flutter-analyze flutter-test
+.PHONY: all build run test test-integration benchmark bench-integration lint clean docker-up docker-down migrate-up migrate-down seed seed-fares import-osm import-elevation download-osm download-osm-san-jose export-places openapi expo-verify expo-test expo-android
 
 # Recipes are POSIX sh (export/rm/./scripts/*.sh). On Windows, GNU make defaults
 # to cmd.exe unless a POSIX shell is found; Git puts only ...\Git\cmd on the
@@ -114,16 +114,13 @@ export-places:
 openapi:
 	./scripts/update-openapi.sh
 
-# `dart run melos` resolves the melos pinned in the root pubspec dev_dependency —
-# no global install, same command on native Windows (I:\flutter on PATH) and
-# WSL (FVM SDK on PATH). Override MELOS=melos to use a globally activated melos.
-MELOS ?= dart run melos
+# Expo/TypeScript UI gates (npm workspaces at the repo root). Android runs on
+# the Windows emulator host only — see AGENTS.md fact 1.
+expo-verify:
+	npm run verify
 
-flutter-bootstrap:
-	$(MELOS) bootstrap
+expo-test:
+	npm run test:unit
 
-flutter-analyze:
-	$(MELOS) run analyze
-
-flutter-test:
-	$(MELOS) run test
+expo-android:
+	npm run test:android

@@ -1,10 +1,13 @@
 # Test Audit — executed report
 
-Result of running [`TEST_AUDIT.md`](TEST_AUDIT.md) over every committed test
-(excluding `e2e/`). The working tree changed mid-audit (a much larger codebase
-appeared), so this was executed in two waves: wave 1 over the original snapshot,
-wave 2 over the ~53 new Go and ~34 new Dart test files and the leftover `zz_`
-scratch artifacts. No production code was modified.
+Historical report from running [`TEST_AUDIT.md`](TEST_AUDIT.md) over the
+then-committed tests (excluding `e2e/`). The Dart/Flutter portions describe the
+retired POC (hard-deleted 2026-11-28); git history is the archive. Current gates
+and state live in `AGENTS.md`, `rider_app_plans/STATUS.md`, and
+`driver_app_plans/STATUS.md`. The working tree changed mid-audit (a much larger
+codebase appeared), so this was executed in two waves: wave 1 over the original
+snapshot, wave 2 over the ~53 new Go and ~34 new Dart test files and the leftover
+`zz_` scratch artifacts. No production code was modified.
 
 ## 1. Scope and method
 

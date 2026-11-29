@@ -1,5 +1,6 @@
 declare module '@poc/ui' {
   import type { ReactNode } from 'react';
+  import type { TextStyle } from 'react-native';
 
   export type TokenMode = 'rider' | 'driver';
   export type Density = 'compact' | 'default' | 'comfortable';
@@ -42,16 +43,8 @@ declare module '@poc/ui' {
   export function TokenProvider(props: TokenProviderProps): JSX.Element;
   export function useTheme(override?: TokenMode): UiTheme;
   export function themeFor(mode: TokenMode): UiTheme;
-  export function numericText(theme: UiTheme): {
-    fontWeight: number;
-    letterSpacing: string;
-    fontVariant?: readonly string[];
-  };
-  export function microLabelText(theme: UiTheme): {
-    fontSize: number;
-    fontWeight: number;
-    letterSpacing: string;
-  };
+  export function numericText(theme: UiTheme): TextStyle;
+  export function microLabelText(theme: UiTheme): TextStyle;
 
   export type ButtonVariant = 'primary' | 'secondary' | 'quiet';
   export interface ButtonProps {

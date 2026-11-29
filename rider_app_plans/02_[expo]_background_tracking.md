@@ -1,16 +1,17 @@
 ---
 tag: expo
-depends_on: ["[expo]_flutter_to_expo_ui_stack.md"]
+depends_on: ["landed [expo] core loop (rider_app_plans/STATUS.md)"]
 status: open
 ---
 
 # [expo] Background tracking for the Expo driver (stage 02)
 
-> **OPEN — stage 02 of the `[expo]` chain.** Canonical owner: `driver-planner` (the file lives in
-> `rider_app_plans/` because the chain head is there; `driver_app_plans/STATUS.md` references it).
-> Depends on the open `[expo]_flutter_to_expo_ui_stack.md`, hence the `02_` prefix (the head is
-> unnumbered). Verify: **Android host / emulator only** — `expo run:android`, then the on-device
-> checklist below. There is no web verification path for this capability.
+> **OPEN — owner-locked stage 02 of the `[expo]` chain.** Canonical owner: `driver-planner` (the file
+> lives in `rider_app_plans/` because the chain head was there; `driver_app_plans/STATUS.md`
+> references it). The chain head landed and its plan file was deleted on 2026-11-28; the `02_` label
+> is retained by owner decision with `depends_on` now pointing at the landed capability, not an open
+> file. Verify: **Android host / emulator only** — `expo run:android`, then the on-device checklist
+> below. There is no web verification path for this capability.
 >
 > Supersedes the Flutter WIP `driver_app_plans/[location]_background_tracking.md` (driver bug #18).
 > No Flutter code is ported verbatim; the mechanics are rewritten against Expo modules.
@@ -51,7 +52,8 @@ the Flutter tree could never verify on-device. Bundling it would make the core-l
 
 ## Landing
 
-On landing: delete this plan, delete `driver_app_plans/[location]_background_tracking.md`, close
-driver bug #18 in `driver_app_plans/STATUS.md`, and add a one-line Landed entry with `file:line`
-evidence. If the owner later cancels the port, flip this plan to `status: deferred` and record why —
-do not silently close bug #18.
+On landing: delete this plan, close driver bug #18 in `driver_app_plans/STATUS.md`, and add a one-line
+Landed entry with `file:line` evidence. The retired Flutter WIP plan
+`driver_app_plans/[location]_background_tracking.md` was already deleted with the Flutter tree, so
+there is no second plan to close. If the owner later cancels the port, flip this plan to
+`status: deferred` and record why — do not silently close bug #18.

@@ -1,11 +1,13 @@
 # Test Audit
 
 How this repo decides which tests earn their keep, covering **Go (stdlib
-`testing`) + Flutter/Dart (`melos`)**. Three modes, one value bar. The executed
-results of the current sweep are in [`AUDIT_REPORT.md`](AUDIT_REPORT.md).
+`testing`) plus the Expo/TypeScript gates**. The Dart/Flutter rows below are a
+historical record of the retired POC (hard-deleted 2026-11-28); git history is
+the archive. The executed historical sweep is in [`AUDIT_REPORT.md`](AUDIT_REPORT.md).
 
-Read `AGENTS.md` first. Go: `make test` + `make lint` must stay green. Dart:
-`melos run analyze` / `melos run test` must stay green.
+Read `AGENTS.md` first. Go: `go test -count=1 ./...` + `make lint` must stay green.
+Expo: `npm run verify`, `npm run test:unit`, `npm run lint`, and `npm run test:android`
+on the Windows host must stay green.
 
 ## Test surface map
 
@@ -15,8 +17,10 @@ Read `AGENTS.md` first. Go: `make test` + `make lint` must stay green. Dart:
 | Go service-level (mock HTTP server) | `tests/**/*_test.go` | `make test` | no |
 | Go integration | `*_integration_test.go` (`//go:build integration`) | `make test-integration` | yes |
 | Go benchmarks | `*_benchmark_test.go`, `Benchmark*` | `make benchmark` | routing / integration |
-| Dart | `shared/test`, `rider_app/test`, `driver_app/test` | `melos run test` | no |
-| E2E (out of scope) | `e2e/` (Playwright) | — | yes |
+| Dart (retired, historical) | `shared/test`, `rider_app/test`, `driver_app/test` | `melos run test` | no |
+| Expo unit | `apps/*/test`, `packages/*/test` | `npm run test:unit` | no |
+| Web E2E | `e2e/specs/*.spec.ts` | `npm test` / `npm run verify` | yes |
+| Android E2E | `e2e/maestro/*.yaml` | `npm run test:android` (Windows host) | yes |
 
 Rules:
 - `go test ./...` must never need Docker; DB tests carry `//go:build integration`.
@@ -119,6 +123,8 @@ go test -count=1 ./...                       # unit + service-level, no DB
 make lint                                    # golangci-lint v2, 0 issues
 go test -race ./tests/                       # race safety
 make test-integration                        # DB-backed
-# WSL: export PATH=~/fvm/default/bin:$PATH first. Native Windows: run from Git Bash.
-make flutter-analyze && make flutter-test    # all Dart packages
+npm run verify                               # tokens, lint, unit, visual, web E2E
+npm run lint && npm run test:unit            # fast static gate
+# Native Windows host only (WSL cannot close these):
+npm run test:android                         # Maestro on Pixel_6_API_33
 ```

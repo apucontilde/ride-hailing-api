@@ -6,32 +6,35 @@ Operating rules for agents working in this repo. Read before changing anything.
 
 - **Go API** at repo root: `cmd/{server,e2eserver,elevtool,openapi}` (entry `cmd/server`),
   `internal/{config,middleware,handler,repository,service,router,routing,websocket,model,database}`.
-- **Flutter monorepo (Melos 8 pub workspace)**: `pubspec.yaml` + three packages — `rider_app/` and
-  `driver_app/` (Riverpod + flutter_map 7 + Dio + go_router) and `shared/` (`ride_hailing_shared`)
-  with the code both apps use (models, ApiClient, AuthStorage, AppAuthController, WebSocketService,
-  AppTheme, Validators, LocationHelper) plus the shared UI core from the `[nav]` chain
-  (`AppSidebar`/`AppNav*`, `AppSettings*`, `AppProfile*`, `performAppSignOut`).
-- **Core-file re-export convention**: both apps keep their historical import paths
-  (`lib/core/api/api_client.dart`, ...) as thin shims that re-export from `shared/` or define the
-  app-local provider wiring shared classes to `ApiConfig.baseUrl` (`apiClientProvider`,
-  `webSocketServiceProvider`, `authProvider`, `driverProfileProvider`). Do **not** move files out, and
-  do not mint a shim for a new symbol: import it straight from the unfiltered barrel
-  `package:ride_hailing_shared/ride_hailing_shared.dart` (the barrel still gains one `export` line per
-  new shared file).
+- **Expo + TypeScript npm workspace**: `apps/rider/` and `apps/driver/` (Expo 54, React 19,
+  React Native 0.81) plus `packages/` — `api-client` (generated from `docs/swagger.json`), `core`
+  (API/WS/auth runtime), `tokens`, `theme`, `ui` (role-agnostic components + Storybook), `mapkit`
+  (shared MapLibre style contract), `test-kit`. `e2e/` holds Playwright (web) + Maestro (Android).
+  `design/specs/` and `design/wireframes/` are the approved design gate; `plugins/` holds the
+  Android cleartext dev plugin. Flutter was hard-deleted on 2026-11-28 (git history is the archive).
+- **Shared-code convention**: pure runtime and UI primitives live in `packages/`, never in an app.
+  Import new shared symbols straight from the package barrel; do **not** create app-local shims.
+  App-specific composition stays under `apps/*/src/features/`. The generated client is the only
+  HTTP boundary; regenerate with `npm run api:generate` and check with `npm run api:check` instead of
+  hand-editing it.
 - **Plans**: three domains — `api_plans/`, `rider_app_plans/`, `driver_app_plans/` — each with one
   **`STATUS.md`** (landed capabilities with `file:line` evidence, known bugs, open-plan index,
   invariants, verification). **Read the domain's `STATUS.md` before implementing or debugging a
   behavior.** Landed plans are condensed in and their files deleted (git history is the archive).
   Number a plan `<NN>_` **only** when its `depends_on` names another *open* plan (stage `NN` of a
-  chain); otherwise `[<tag>]_<slug>.md` (independent, including a chain head). Full convention:
+  chain); otherwise `[<tag>]_<slug>.md` (independent, including a chain head). The one exception is
+  an owner-locked stage label retained after its head lands: keep the `NN_` name, point `depends_on`
+  at the landed capability, and record the exception in `STATUS.md`. Full convention:
   `skills/plan-management/SKILL.md`. Domains are owned by `api-planner` / `rider-planner` /
   `driver-planner`; every landing claim is adversarially verified by `antagonistic-reviewer` first.
 - **Agent roles + skills**: `agents/` holds the four role definitions that own the domains above
   (`api-planner`, `rider-planner`, `driver-planner`, `antagonistic-reviewer`); `skills/` holds the
   reference docs they cite (`plan-management`, `rider-map`, `road-routing`). They are **plain repo
   markdown** — the plan workflow is described by the files themselves, not by any external tool.
-- **Docs**: `RIDER_API_GUIDE.md`, `RIDER_APP_API_PLAN.md`, `DRIVER_APP_PLAN.md`, `USER_STORIES.md`,
-  `data-population-plan.md`, `places_search.md`.
+- **Docs**: `RIDER_API_GUIDE.md` (API contract), `design/specs/` (approved design language, flows,
+  E2E selector contract), `USER_STORIES.md` (historical API story audit — its Flutter app-tier
+  columns are retired), `data-population-plan.md`, `places_search.md`. `RIDER_APP_API_PLAN.md` and
+  `DRIVER_APP_PLAN.md` were retired with the Flutter tree; git history is the archive.
 
 ## Quick commands
 
@@ -50,7 +53,9 @@ Operating rules for agents working in this repo. Read before changing anything.
 | Import road network | `make import-osm` (or `make import-osm-force`) |
 | Backfill elevation (after `import-osm`) | `make import-elevation` |
 | Download/extract SJ OSM | `make download-osm` |
-| Flutter bootstrap / analyze / test | `make flutter-bootstrap` / `make flutter-analyze` / `make flutter-test` (= `dart run melos …`; both platforms — see fact 1) |
+| Expo verify (tokens, lint, web E2E) | `npm run verify` (= `build:apps` + `verify` pipeline; see fact 1) |
+| Expo unit / visual / design gates | `npm run test:unit` / `npm run visual:baselines` / `npm run design:parity` |
+| Android emulator (Windows host) | `npm run test:android` (= Maestro flows against local release APKs; see fact 1) |
 
 Server config is env-driven (`internal/config/config.go`): `SERVER_PORT` (8080),
 `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME` (`ridehail`/`ridehail_pass`/`ridehailing` @
@@ -85,23 +90,21 @@ required per-region deploy step. Money is cents internally, major units on the r
 
 ## Environment facts agents MUST know
 
-1. **Flutter/Dart toolchain is per-platform; Melos 8 never needs installing.**
-   - **Native Windows** (run make from Git Bash — recipes are POSIX sh, `SHELL` is pinned to
-     `sh.exe`): `I:\flutter` (Flutter 3.47.7 / Dart 3.13.5) is the SDK and is on PATH —
-     `flutter`/`dart` work directly. New-machine prerequisite: `scoop install make`
-     (`winget install ezwinports.make` also works).
-   - **WSL**: `export PATH=~/fvm/default/bin:$PATH` (Flutter 3.47.3 / Dart 3.13.3). Never use
-     the Windows SDK from WSL — `/mnt/i/flutter` has CRLF shell scripts (`$'\r': command not
-     found`).
-   - **Melos**: `dart run melos <cmd>` from the repo root on both platforms — melos ^8.7.0 is a
-     root `dev_dependency` (resolves 8.9.0), so no activation is needed and the version is pinned
-     to the tree; `make flutter-bootstrap|analyze|test` wrap exactly that. Global activations
-     exist (`%LOCALAPPDATA%\Pub\Cache\bin\melos.bat` on Windows — dir not on PATH — and
-     `~/.pub-cache/bin/melos` in WSL) but lag the pin (8.7.0) — prefer `dart run melos`.
-   - **Windows GUI targets** (`flutter run -d windows` / `-d chrome`) run natively from Windows.
-     From WSL they need the UNC path mapped first:
-     `cmd.exe /c "pushd \\wsl.localhost\Ubuntu-22.04\home\ricardo\repos\ride-hailing-api && <cmd>"`.
-   - Keep `pubspec.lock` at repo root only.
+1. **Expo toolchain: npm workspaces on every host; Android gates need the Windows host.**
+   - Node ≥20 + npm at the repo root; `npm ci` installs both apps, all `packages/*` and `e2e/`.
+     Keep the single `package-lock.json` at the repo root (no per-app lockfiles).
+   - Web/static gates run anywhere: `npm run verify`, `npm run test:unit`, `npm run lint`,
+     `npm run design:parity`, `npm run visual:baselines`. Playwright uses rider `:8092`,
+     driver `:8091`, API `:8099` (the two app origins are intentional).
+   - **Android gates only on native Windows** with the `Pixel_6_API_33` emulator (`emulator-5554`)
+     and Maestro 2.13.0 on PATH. Build local release APKs in each app with
+     `npx expo run:android --variant release` after `npx expo prebuild --platform android` applied
+     `plugins/withCleartextTraffic.js`; delete the stale Metro bundle
+     (`android/app/build/generated/assets/createBundleReleaseJsAndAssets/index.android.bundle`)
+     before each rebuild. APKs inline `EXPO_PUBLIC_API_BASE_URL=http://10.0.2.2:8099`; Maestro's
+     `api.js` uses `http://127.0.0.1:8099`. No EAS, no store signing.
+   - A WSL harness can run the web gates but **cannot** close the emulator gates. From WSL, native
+     Windows commands need `cmd.exe /c "pushd \\wsl.localhost\Ubuntu-22.04\home\ricardo\repos\ride-hailing-api && <cmd>"`.
 2. **`golangci-lint` IS available** — v2.14.0 at `~/go/bin/golangci-lint` (WSL), so `make lint`
    works there; native Windows has **v1.64.8** (`%USERPROFILE%\go\bin\golangci-lint.exe`) which
    cannot read the v2 config — upgrade first with
@@ -147,7 +150,7 @@ required per-region deploy step. Money is cents internally, major units on the r
    `{"error":{"code":...,"message":...}}` via `internal/handler/respond.go`
    (`fail`/`respondRepo`/`bindJSON`). Repo errors → 404 `NOT_FOUND` / 409 `CONFLICT` / 500 `INTERNAL`;
    validation → 422 `VALIDATION_ERROR` with human field names; malformed bodies → 400 `BAD_REQUEST`.
-   `message` is public (Flutter renders it verbatim) — never put `err.Error()` there; attach it as the
+   `message` is public (the Expo apps render it verbatim) — never put `err.Error()` there; attach it as the
    cause. See `RIDER_API_GUIDE.md` `## Errors`.
 9. **Redis is not a dependency.** No `go-redis` in `go.mod`, no client, no import, no connection
    anywhere — `RedisHost`/`RedisPort` (`internal/config/config.go:20-21,300-301`) are set from env and
@@ -178,10 +181,9 @@ are **mandatory and validated** (missing/non-numeric → 422). Success (200):
 Polyline endpoints are pinned to the pickup/dropoff coords. Distance = A* edge costs (edge `cost` =
 road length in meters); duration = distance / 11 m/s. No route → 500.
 
-⚠️ The rider fallback is **not** 500-only:
-`rider_app/lib/features/home/presentation/home_screen.dart:157` is `error: (_, _) => Polyline(...)` — it
-draws a pickup→dropoff straight line on **every** error status and discards the exception. A
-misclassified 4xx silently renders a confident, road-less route. Never classify an outage as 4xx;
+⚠️ The Expo rider never draws its own fallback line: `apps/rider/src/features/map/route.ts`
+(`routeStateFromApi`) maps a failed request to `{status:'error'}` and **no** line; `is_estimate` keeps the
+API geometry behind an explicit banner. A misclassified 4xx must still not be read as a user error —
 answer 5xx, or 200 with `is_estimate: true`.
 
 Since `[routing]` stages 05–06, routing is **region-scoped** and **multi-city**: both pins must snap to
@@ -200,12 +202,11 @@ Same-DB regions (`datasource` NULL) behave as stage 05.
 - Go: `gofmt`; small focused packages; table-driven tests next to the code (e.g.
   `internal/routing/routing_test.go`). `make test` AND `make lint` must stay green. Do not `//nolint`
   or weaken `.golangci.yml`; handle the error (propagate, or log when best-effort/audit-only).
-- Dart: keep the re-export-shim structure intact (never move app files into `shared/`; only ADD).
-  Shared owns the pure core plus the `[nav]` sidebar/settings/profile UI; `shared/test/` has widget
-  suites and `shared/pubspec.yaml` sets `uses-material-design: true`. Shared classes are parametrized
-  (`ApiClient(baseUrl:)`, `WebSocketService(baseUrl:, wsPath:)`, `AppAuthController` takes endpoints +
-  subclass hooks); each app wires its own `ApiConfig`. `make flutter-analyze` / `make flutter-test`
-  must stay green.
+- TypeScript/Expo: shared primitives live in `packages/`; role-agnostic `packages/ui` has no
+  `if (role === 'driver')` — variation is theme + props only. `apps/*/src/features` owns app-specific
+  composition. No raw design values in screens (tokens only); no new shim layers. `npm run lint`,
+  `npm run test:unit`, `npm run design:parity` and `npm run verify` must stay green; dual rider/driver
+  Storybook stories and their baselines are part of the design gate, never optional.
 - Commits: short conventional messages (`feat:`/`fix:`/`docs:`). When behavior changes, update the
   domain's `STATUS.md` (condense the landed plan, record any new known bug) via the
   `plan-management` skill and the domain planner agent.

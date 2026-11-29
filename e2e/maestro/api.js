@@ -10,12 +10,14 @@
 
 var BASE = typeof API_BASE !== 'undefined' ? API_BASE : 'http://127.0.0.1:8099';
 var PASSWORD = 'SecurePass1';
-var ACTION = typeof ACTION !== 'undefined' ? ACTION : '';
-var ROLE = typeof ROLE !== 'undefined' ? ROLE : 'rider';
-var LAT = typeof LAT !== 'undefined' ? Number(LAT) : 40.7128;
-var LNG = typeof LNG !== 'undefined' ? Number(LNG) : -74.006;
-var DROP_LAT = typeof DROP_LAT !== 'undefined' ? Number(DROP_LAT) : 40.758;
-var DROP_LNG = typeof DROP_LNG !== 'undefined' ? Number(DROP_LNG) : -73.9855;
+// Maestro injects the flow/runScript env vars as globals. Do not redeclare a
+// `var` with those exact names: hoisting shadows the injected value.
+var action = typeof ACTION !== 'undefined' ? ACTION : '';
+var role = typeof ROLE !== 'undefined' ? ROLE : 'rider';
+var lat = typeof LAT !== 'undefined' ? Number(LAT) : 40.7128;
+var lng = typeof LNG !== 'undefined' ? Number(LNG) : -74.006;
+var dropLat = typeof DROP_LAT !== 'undefined' ? Number(DROP_LAT) : 40.758;
+var dropLng = typeof DROP_LNG !== 'undefined' ? Number(DROP_LNG) : -73.9855;
 
 function headers(token) {
   var h = { 'Content-Type': 'application/json' };
@@ -51,9 +53,9 @@ function login(email) {
   return parsed(post('/api/v1/auth/login', { email: email, password: PASSWORD }), 'login');
 }
 
-function createUser(role) {
+function createUser(whichRole) {
   var suffix = String(Date.now()).slice(-9) + String(Math.floor(Math.random() * 1000));
-  var email = role + '.' + suffix + '@test.com';
+  var email = whichRole + '.' + suffix + '@test.com';
   var phone = '+1' + String(Date.now()).slice(-10);
   requireOk(post('/api/v1/auth/register', {
     email: email,
@@ -82,19 +84,19 @@ function driverOnline() {
   var session = login(output.driverEmail);
   requireOk(put('/api/v1/driver/me/status', { status: 'online' }, session.access_token), 'driver online');
   requireOk(put('/api/v1/geo/driver/location', {
-    lat: LAT, lng: LNG, heading: 0, speed: 0
+    lat: lat, lng: lng, heading: 0, speed: 0
   }, session.access_token), 'driver location');
   output.driverOnline = 'true';
 }
 
 function createRide() {
   var session = login(output.riderEmail);
-  requireOk(put('/api/v1/geo/rider/location', { lat: LAT, lng: LNG }, session.access_token), 'rider location');
+  requireOk(put('/api/v1/geo/rider/location', { lat: lat, lng: lng }, session.access_token), 'rider location');
   var created = parsed(post('/api/v1/rides', {
-    pickup_lat: LAT,
-    pickup_lng: LNG,
-    dropoff_lat: DROP_LAT,
-    dropoff_lng: DROP_LNG,
+    pickup_lat: lat,
+    pickup_lng: lng,
+    dropoff_lat: dropLat,
+    dropoff_lng: dropLng,
     pickup_address: 'E2E Pickup',
     dropoff_address: 'E2E Destination Plaza',
     vehicle_type: 'sedan'
@@ -119,7 +121,7 @@ function advanceCurrent() {
 
   // Arrival is owned by the server location hot path, never by a UI button.
   requireOk(put('/api/v1/geo/driver/location', {
-    lat: LAT, lng: LNG, heading: 0, speed: 0
+    lat: lat, lng: lng, heading: 0, speed: 0
   }, driver.access_token), 'driver arrival fix');
   var arrived = parsed(get('/api/v1/driver/rides/current', driver.access_token), 'driver arrived ride');
   if (!arrived.ride || arrived.ride.status !== 'driver_arrived') {
@@ -137,10 +139,10 @@ function receipt() {
   output.receiptCurrency = String(result.receipt.currency || 'USD');
 }
 
-if (ACTION === 'create-user') createUser(ROLE);
-else if (ACTION === 'driver-online') driverOnline();
-else if (ACTION === 'create-ride') createRide();
-else if (ACTION === 'accept-current') acceptCurrent();
-else if (ACTION === 'advance-current') advanceCurrent();
-else if (ACTION === 'receipt') receipt();
-else throw new Error('unknown ACTION: ' + ACTION);
+if (action === 'create-user') createUser(role);
+else if (action === 'driver-online') driverOnline();
+else if (action === 'create-ride') createRide();
+else if (action === 'accept-current') acceptCurrent();
+else if (action === 'advance-current') advanceCurrent();
+else if (action === 'receipt') receipt();
+else throw new Error('unknown ACTION: ' + action);

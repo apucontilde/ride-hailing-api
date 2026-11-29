@@ -17,12 +17,38 @@ env:
     env:
       ACTION: create-user
       ROLE: driver
-- runScript:
-    file: api.js
-    env:
-      ACTION: driver-online
-      LAT: "40.713"
-      LNG: "-74.006"
+# Dispatch only offers to a driver with a live /ws registration. The driver
+# app is the companion here (the HTTP-only setup cannot hold a socket).
+- launchApp:
+    appId: com.ridehailing.poc.driver
+    clearState: true
+    permissions:
+      location: allow
+- setLocation:
+    latitude: 40.713
+    longitude: -74.006
+- extendedWaitUntil:
+    visible:
+      id: driver-login
+    timeout: 30000
+- tapOn:
+    id: driver-login-email
+- inputText: ${output.driverEmail}
+- tapOn:
+    id: driver-login-password
+- inputText: ${output.driverPassword}
+- hideKeyboard
+- tapOn:
+    id: driver-login-submit
+- extendedWaitUntil:
+    visible:
+      id: driver-online
+    timeout: 30000
+- tapOn:
+    id: driver-online-toggle
+- setLocation:
+    latitude: 40.71281
+    longitude: -74.00601
 
 - launchApp:
     clearState: true
@@ -41,6 +67,7 @@ env:
 - tapOn:
     id: rider-login-password
 - inputText: ${output.riderPassword}
+- hideKeyboard
 - tapOn:
     id: rider-login-submit
 - extendedWaitUntil:
@@ -50,7 +77,7 @@ env:
 - assertVisible:
     id: rider-home-map
 - assertVisible:
-    text: "MapLibre|OpenStreetMap"
+    text: ".*OpenStreetMap.*"
 - assertNotVisible: "300"
 
 # Pick a seeded e2eserver place without relying on a generated place ID.
@@ -59,18 +86,35 @@ env:
 - tapOn:
     id: rider-place-query
 - inputText: "E2E"
+- hideKeyboard
 - extendedWaitUntil:
     visible:
       id: "rider-place-result-.*"
     timeout: 20000
 - tapOn:
-    id: "rider-place-result-.*"
+    id: "rider-place-result-e2e-destination-plaza"
 - extendedWaitUntil:
     visible:
       id: rider-quote
     timeout: 30000
 - tapOn:
-    id: "rider-tier-.*"
+    id: "rider-tier-sedan"
+# The strict geo repo drops fixes older than 30s; the rider UI takes longer
+# than that to reach this point, so refresh the companion's position now.
+- runScript:
+    file: api.js
+    env:
+      ACTION: driver-online
+      LAT: "40.713"
+      LNG: "-74.006"
+- swipe:
+    start: 540,2200
+    end: 540,1500
+    duration: 500
+- extendedWaitUntil:
+    visible:
+      id: rider-request
+    timeout: 10000
 - tapOn:
     id: rider-request
 
@@ -86,6 +130,14 @@ env:
     file: api.js
     env:
       ACTION: accept-current
+# The backgrounded driver app stops publishing fixes; push one through the API
+# so the rider's map gets the `driver.location` event it renders as the marker.
+- runScript:
+    file: api.js
+    env:
+      ACTION: driver-online
+      LAT: "40.71281"
+      LNG: "-74.00601"
 - extendedWaitUntil:
     visible:
       id: rider-trip
@@ -109,6 +161,7 @@ env:
     timeout: 45000
 - assertVisible:
     id: rider-receipt-total
+- assertVisible:
     text: ".*[0-9]+\\.[0-9]{2}.*"
 - assertVisible:
     id: rider-receipt-rate

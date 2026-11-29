@@ -6,9 +6,8 @@ build/
 *.exe
 *.out
 *.bak
-# Root-anchored on purpose: a bare `data/` also matches the Flutter feature
-# layers `*/lib/features/*/data/`, which silently untracked
-# `driver_app/lib/features/rides/data/rides_repository.dart`.
+# Root-anchored on purpose: a bare `data/` would also ignore unrelated
+# feature-level `data/` folders.
 /data/
 
 # `elevtool` is the compiled `cmd/elevtool` binary (built at repo root by
@@ -23,7 +22,6 @@ apps/*/android/
 apps/*/ios/
 .expo/
 
-.dart_tool
 .idea
 .opencode
 .vscode
@@ -31,6 +29,8 @@ apps/*/ios/
 .zcode
 # Cygwin/MSYS crash artifacts (Git Bash on Windows drops these at cwd)
 *.stackdump
-# Widget Preview related
-.widget_preview/
-pubspeck.lock
+
+# Local E2E reports and Maestro artifacts.
+e2e/results-*.xml
+e2e/test-results/
+e2e/playwright-report/

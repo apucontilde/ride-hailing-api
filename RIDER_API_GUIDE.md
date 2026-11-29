@@ -574,14 +574,13 @@ client must therefore treat `is_estimate` as a per-response flag it checks, not 
 promise the API makes for every out-of-coverage pin — and must still handle a `5xx` as
 "no road route available".
 
-The reason for the 5xx-not-4xx rule is the clients: both apps treat *any* error status as a
-route failure, so a route outage misreported as a `4xx` is indistinguishable from a legitimate
-client error. The driver app draws a straight line dashed (`driver_app/lib/features/trip/presentation/trip_screen.dart:285-294`,
-for both a failed request and an `is_estimate` answer). The rider app now draws a grey dashed
-line and surfaces the message + a Retry (`rider_app/lib/features/home/presentation/home_screen.dart:179-195,440-474`),
-so an outage is no longer silent; the remaining honesty gap (the error branch still synthesizes
-a line instead of showing nothing, and `is_estimate` uses client geometry) is tracked by
-`rider_app_plans/[map]_route_failure_honesty.md`.
+The reason for the 5xx-not-4xx rule is the clients: a route outage misreported as a `4xx` is
+indistinguishable from a legitimate client error. The Expo apps render the API geometry only:
+`packages/mapkit/src/route.ts` (`routeStateFromResponse`) maps any failed request to
+`{status:'error'}` with **no** polyline; an `is_estimate` answer keeps the API polyline, dashed and
+behind a visible banner. `apps/rider/src/features/map/route.ts` and `apps/driver/src/features/trip/useDriverRoute.ts`
+adapt the generated client's response to that state machine. The old Flutter clients (which drew
+synthesized straight lines) were hard-deleted 2026-11-28; git history is the archive.
 
 ### Price estimates
 

@@ -1,3 +1,7 @@
+> Historical manual-review notes from the retired Flutter POC (2026-11-28). Kept only as a
+> reminder of behaviors to re-check; authoritative current state lives in `rider_app_plans/STATUS.md`,
+> `driver_app_plans/STATUS.md` and `design/specs/e2e-contract.md`.
+
 do not dismiss offer by clicking away, only by clicking reject/pass
 
 on login rider and driver app restore inprogress trip

@@ -15,11 +15,10 @@ status: deferred
 **This is the ONE canonical plan file for push delivery.** The rider and driver halves are
 owned in their own domains and are **referenced here by path, not duplicated**:
 
-- Rider registration half — `rider_app_plans/STATUS.md` → `### [push]`
-  (`rider_app/lib/core/push/`, `pushTokenSourceProvider` resolving `NoopPushTokenSource`).
-- Driver registration half — `driver_app_plans/STATUS.md` → `### [push]`
-  (`driver_app/lib/core/push/push_token_source.dart:59-72`). The driver STATUS already records
-  this as a deliberate seam-only deferral, not a defect.
+- Current client state — `rider_app_plans/STATUS.md` and `driver_app_plans/STATUS.md`: the Expo
+  apps do not register a device token at all; push is a server-side seam only.
+- The former Flutter `rider_app/lib/core/push/` and `driver_app/lib/core/push/` paths below are
+  historical references. That tree was hard-deleted 2026-11-28; git history is the archive.
 
 Those owners update their own STATUS when their half lands; this file tracks the **server**
 half plus the cross-domain acceptance.
@@ -40,12 +39,10 @@ half plus the cross-domain acceptance.
 - Device tokens are persisted for real: migration `018_push_pipeline.up.sql`,
   `internal/repository/device_token_repo.go:49,69,77`; handlers/repos
   `internal/handler/platform.go:164,198`.
-- Token **minting is inert** on both apps: no `firebase_messaging` (or any push SDK)
-  dependency is declared, so `pushTokenSourceProvider` resolves `NoopPushTokenSource`
-  (`driver_app/lib/core/push/push_token_source.dart:59-72`;
-  `rider_app/lib/core/push/push_token_source.dart:59-72`) and production registers nothing.
+- Token **minting is inert** on both Expo apps: no push SDK is declared in any workspace
+  `package.json`, and neither app calls `POST /devices`. Production registers nothing.
 - **No credentials/SDK in this harness**: no FCM service account, no APNs key, and no push
-  SDK in any `pubspec.yaml`. There is no way to verify real delivery here.
+  SDK in any workspace `package.json`. There is no way to verify real delivery here.
 
 ---
 
@@ -60,9 +57,9 @@ half plus the cross-domain acceptance.
    `PUSH_APNS_KEY`, …) parsed fail-closed like the elevation bools; absent credentials →
    `LogProvider` (current behaviour), present-but-broken → surface at boot, never per-send
    panics.
-3. **Token registration (cross-domain).** Replace `NoopPushTokenSource` with the real SDK
-   source in each app's `pushTokenSourceProvider`. The registration/unregistration service
-   and endpoints already exist and are unchanged:
+3. **Token registration (cross-domain).** Add a real SDK-backed token source in each Expo app
+   (currently neither registers a token). The registration/unregistration service and
+   endpoints already exist and are unchanged:
    `POST /devices` / `DELETE /devices/{token}` (`internal/router/router.go:271-276`).
 4. **Delivery contract.** Keep `NotifyUser` best-effort/void; never let a send failure change
    a ride status. A token that the provider rejects (unregistered/invalid) should be

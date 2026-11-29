@@ -98,6 +98,26 @@ export default function MapView({
           </Marker>
         ) : null}
       </Map>
+      {/* MapLibre renders <Marker> children into its own native layer, so their
+          testIDs never reach Android's view hierarchy. Keep the semantic marker
+          on the map and expose the same selector on a sibling accessibility
+          anchor for Maestro (web puts the testID on the GL marker DOM element). */}
+      {driver && driverMarkerTestID ? (
+        <View
+          testID={driverMarkerTestID}
+          accessible
+          accessibilityLabel="Driver"
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: theme.space[1],
+            left: theme.space[1],
+            width: theme.size.touchMin,
+            height: theme.size.touchMin,
+            opacity: 0.01,
+          }}
+        />
+      ) : null}
       <View
         pointerEvents="none"
         style={{

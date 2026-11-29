@@ -1,5 +1,11 @@
 # Ride-Hailing App User Stories — v4
 
+> **Historical audit (2026-11-28).** The API tier below is still useful; the app-tier columns and
+> `code state` notes were audited against the **retired Flutter** `rider_app/` and `driver_app/`
+> trees and must not be read as current app behavior. The replacement is the Expo POC at
+> `apps/rider/` and `apps/driver/` — see `rider_app_plans/STATUS.md`, `driver_app_plans/STATUS.md`,
+> `design/specs/flows.md` and `design/specs/e2e-contract.md` for current scope and evidence.
+
 Two companion apps — a **Rider app** (passenger) and a **Driver app** — both talk to the same backend (`ride-hailing-api`). This document walks the full journey of one rider booking a trip and one driver receiving and accepting that trip, expressed as concise user stories. Every API call references the OpenAPI spec at `docs/swagger.json` (browseable at `/docs`), which is the source of truth for request/response schemas.
 
 **Version 4** — re-audited against the working tree on top of commit `8a3a13f` (`feat: routing`, 2026-09-11) plus the uncommitted app work that landed since v3 (rider plans 01–11; driver_app_plans 01–03 landed, 04/06 partial, 05/07 design-only). Every story carries a status tag and a *code state* note that points at the exact implementation so the tag is verifiable and stays honest when the code moves. Each story states a **status on all three axes** — backend API, Rider app, and Driver app — per story and per endpoint (legend below; full per-endpoint matrix in the Appendix). App-tier facts were audited against `rider_app/` (build plans 01–11 landed since the v2 audit) and `driver_app/` (bootstrap scaffold + plans 01–03 landed since v3, 04/06 partial, 05/07 pending).

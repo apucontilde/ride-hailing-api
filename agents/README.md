@@ -10,8 +10,8 @@ tool — the workflow they describe is the one in `AGENTS.md` (`## Repo layout`)
 | Agent | Owns | Purpose |
 | --- | --- | --- |
 | [`api-planner.md`](api-planner.md) | `api_plans/` | Condense landed API plans into `api_plans/STATUS.md`, delete landed plan files, re-tag/number survivors, reconcile plan prose against the Go code |
-| [`rider-planner.md`](rider-planner.md) | `rider_app_plans/` | Same, for `rider_app/` + `shared/` |
-| [`driver-planner.md`](driver-planner.md) | `driver_app_plans/` | Same, for `driver_app/` + `shared/` |
+| [`rider-planner.md`](rider-planner.md) | `rider_app_plans/` | Same, for `apps/rider/` + `packages/` |
+| [`driver-planner.md`](driver-planner.md) | `driver_app_plans/` | Same, for `apps/driver/` + `packages/` |
 | [`antagonistic-reviewer.md`](antagonistic-reviewer.md) | nothing (read-only) | Adversarially verify a landing/bug claim against the code before it is recorded |
 
 Each planner is the **only** writer of its domain's `STATUS.md` and plan

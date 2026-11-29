@@ -6,12 +6,20 @@ const workspaceRoot = path.resolve(projectRoot, '../..');
 
 const config = getDefaultConfig(projectRoot);
 
+// `export:embed` (native release bundles) resolves its relative entry file
+// against Metro's unstable server root, which Expo defaults to the workspace
+// root. Web exports resolve the same entry against that workspace root, so the
+// override is scoped to the native embed step only.
+if (process.argv.includes('export:embed')) {
+  config.server = config.server || {};
+  config.server.unstable_serverRoot = projectRoot;
+}
+
 config.watchFolders = [workspaceRoot];
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
   path.resolve(workspaceRoot, 'node_modules'),
 ];
-config.resolver.disableHierarchicalLookup = true;
 
 // Workspace packages use NodeNext-style "./x.js" specifiers for their ".ts"
 // sources. Metro does not rewrite those, so resolve them locally to the real

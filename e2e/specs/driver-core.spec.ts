@@ -11,15 +11,11 @@
  * (keeping the socket live) from the packages/test-kit fixture value. No other
  * message or endpoint is modified.
  *
- * ASSUMPTIONS to confirm once the driver screen agent lands:
- * 1. `driver-online-toggle` is a switch-like control whose click reaches
- *    `PUT /driver/me/status` and triggers a location push.
- * 2. The offer sheet appears from WS `ride.offer` and `driver-offer-accept`
- *    sends `ride.accept` (or the equivalent HTTP accept).
- * 3. `driver-trip-stage` exposes enroute → arrived → in-progress text; the app
- *    never renders its own "arrived" button.
- * 4. After completion the receipt/earnings/rating controls are reachable from
- *    the same trip route (the contract has no extra navigation testIDs).
+ * These selectors are locked in design/specs/e2e-contract.md and exercised by
+ * this suite: online toggle, offer sheet/accept, trip stage/start/complete and
+ * the receipt/earnings/rate controls. The app never renders an "arrived"
+ * button — arrival is server-owned. A selector rename must update the contract
+ * first.
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';

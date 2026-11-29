@@ -6,7 +6,7 @@
 // not require editing this file. Relative imports are resolved back to their
 // workspace folder by path.
 //
-// Allowed dependency direction (see rider_app_plans/[expo]_...):
+// Allowed dependency direction (see AGENTS.md "Expo + TypeScript npm workspace"):
 //   apps/*     -> ui, theme, core, api-client, mapkit (+ tokens, test-kit)
 //   ui         -> theme, tokens only (never apps, never core)
 //   theme      -> tokens
@@ -161,9 +161,67 @@ const noAppLiterals = {
     return {
       Literal(node) {
         if (typeof node.value !== 'string') return;
-        if (/rider_app|driver_app|apps\/(rider|driver)/.test(node.value)) {
+        if (/apps\/(rider|driver)/.test(node.value)) {
           context.report({ node, message: 'No app literals in shared code: "{{value}}".', data: { value: node.value } });
         }
+      },
+    };
+  },
+};
+
+// CSS named colors that can plausibly appear in a RN style. Keeping the list
+// local avoids a dependency while closing the "named color" bypass.
+const RAW_CSS_COLOR_NAMES = new Set((
+  'aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown ' +
+  'burlywood cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan ' +
+  'darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid ' +
+  'darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet ' +
+  'deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ' +
+  'ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki ' +
+  'lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan lightgoldenrodyellow ' +
+  'lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray ' +
+  'lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine ' +
+  'mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen ' +
+  'mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin navajowhite navy oldlace ' +
+  'olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred ' +
+  'papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue ' +
+  'saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey ' +
+  'snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white whitesmoke yellow ' +
+  'yellowgreen transparent currentcolor').split(' '),
+);
+
+function isRawColor(value) {
+  if (typeof value !== 'string') return false;
+  const text = value.trim().toLowerCase();
+  if (RAW_CSS_COLOR_NAMES.has(text)) return true;
+  return /#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b/i.test(value) ||
+    /\b(?:rgba?|hsla?)\s*\(/i.test(value);
+}
+
+const noRawColors = {
+  meta: {
+    type: 'problem',
+    docs: { description: 'screens use design tokens, never raw color literals' },
+    schema: [],
+  },
+  create(context) {
+    const report = (node, value) => context.report({
+      node,
+      message: 'No raw color literal "{{value}}" in an app screen; use a token.',
+      data: { value },
+    });
+    return {
+      Literal(node) {
+        if (typeof node.value === 'number') {
+          const source = context.sourceCode?.getText(node) ?? '';
+          if (/^0x[0-9a-f]+$/i.test(source)) report(node, source);
+          return;
+        }
+        if (typeof node.value === 'string' && isRawColor(node.value)) report(node, node.value);
+      },
+      TemplateLiteral(node) {
+        const cooked = node.quasis.map((quasi) => quasi.value.cooked ?? '').join('');
+        if (isRawColor(cooked)) report(node, cooked);
       },
     };
   },
@@ -177,17 +235,11 @@ export default [
       '**/build/**',
       '**/coverage/**',
       '**/.expo/**',
-      // Generated/derived output: Metro/Flutter bundles, Storybook static
-      // builds and visual baselines are not Expo workspace source.
+      // Generated/derived output: Metro bundles, Storybook static builds and
+      // visual baselines are not Expo workspace source.
       '**/*.bundle.{js,mjs,cjs}',
       '**/storybook-static/**',
       '**/baselines/**',
-      '**/.dart_tool/**',
-      // Legacy Flutter tree: compiled Dart-to-JS output lives here; it is
-      // owned by the Flutter toolchain, not by this ESLint workspace.
-      'rider_app/**',
-      'driver_app/**',
-      'shared/**',
       'e2e/**', // retained as-is; its own harness owns its linting
     ],
   },
@@ -200,7 +252,7 @@ export default [
       sourceType: 'module',
       globals: { ...globals.browser, ...globals.node },
     },
-    plugins: { 'ride-hailing': { rules: { boundaries, 'no-app-literals': noAppLiterals } } },
+    plugins: { 'ride-hailing': { rules: { boundaries, 'no-app-literals': noAppLiterals, 'no-raw-colors': noRawColors } } },
     rules: {
       'ride-hailing/boundaries': 'error',
     },
@@ -215,6 +267,12 @@ export default [
     files: ['packages/**/*.{js,mjs,cjs,ts,tsx,jsx}'],
     rules: {
       'ride-hailing/no-app-literals': ['error', { folders: ['ui', 'theme', 'core', 'mapkit', 'tokens', 'api-client', 'test-kit'] }],
+    },
+  },
+  {
+    files: ['apps/*/src/**/*.{js,jsx,ts,tsx}'],
+    rules: {
+      'ride-hailing/no-raw-colors': 'error',
     },
   },
 ];

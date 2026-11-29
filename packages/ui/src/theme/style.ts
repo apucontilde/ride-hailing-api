@@ -1,11 +1,23 @@
-import type { TextStyle } from 'react-native';
+import { Platform, type TextStyle } from 'react-native';
 import type { UiTheme } from './tokens';
+
+/**
+ * Tracking tokens are `em` strings for the web baseline. Native Text needs a
+ * numeric dp value, so resolve the em against the matching font size there.
+ */
+function tracking(em: string, fontPx: number): string | number {
+  if (Platform.OS === 'web') return em;
+  const match = /^(-?\d+(?:\.\d+)?)em$/.exec(em.trim());
+  const raw = match?.[1];
+  if (raw === undefined) throw new Error(`Expected an em tracking token, got "${em}"`);
+  return Number(raw) * fontPx;
+}
 
 /** Signature #1: tabular figures for every fare, ETA, distance and countdown. */
 export function numericText(theme: UiTheme): TextStyle {
   return {
     fontWeight: theme.font.strong,
-    letterSpacing: theme.font.trackingNumeric,
+    letterSpacing: tracking(theme.font.trackingNumeric, theme.font.base),
     fontVariant: ['tabular-nums'],
   } as unknown as TextStyle;
 }
@@ -15,7 +27,7 @@ export function microLabelText(theme: UiTheme): TextStyle {
   return {
     fontSize: theme.font.micro,
     fontWeight: theme.font.strong,
-    letterSpacing: theme.font.trackingMicro,
+    letterSpacing: tracking(theme.font.trackingMicro, theme.font.micro),
     textTransform: 'uppercase',
   } as unknown as TextStyle;
 }

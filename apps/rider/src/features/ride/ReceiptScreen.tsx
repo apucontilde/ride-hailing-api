@@ -1,6 +1,6 @@
 import { Text, View } from 'react-native';
 import type { HandlerRideReceiptResponse } from '@ride-hailing/api-client';
-import { Button, ErrorRow, SectionHeader, useTheme } from '@poc/ui';
+import { Button, ErrorRow, SectionHeader, numericText, useTheme } from '@poc/ui';
 import { formatApiMoney } from './format';
 
 export interface ReceiptScreenProps {
@@ -27,7 +27,9 @@ export default function ReceiptScreen({
       <View style={{ gap: theme.space[1] }}>
         <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Final charge</Text>
         <View testID="rider-receipt-total">
-          <Text style={{ color: theme.color.fg, fontSize: theme.font.strong }}>{total}</Text>
+          <Text style={{ color: theme.color.fg, fontSize: theme.font.base, ...numericText(theme) }}>
+            {total}
+          </Text>
         </View>
       </View>
       {rateError ? <ErrorRow message={rateError} /> : null}
