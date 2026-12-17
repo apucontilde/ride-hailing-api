@@ -96,7 +96,7 @@ All line numbers verified against the tree at the time of writing (2026-10-06).
   with an attached cause, never a `401` — `internal/handler/auth.go:154` (refresh),
   `:111-116` (`login`), sentinels `internal/service/auth.go:36,42,48`. This is the landed
   `[errors]` policy: a login/refresh outage answers `500`, never `401`
-  (`api_plans/STATUS.md:140-144`).
+  (`api_plans/STATUS.md` → Landed `[errors]`).
 - **No idempotency on refresh** (`internal/router/router.go:180`): if the client sends a
   refresh, the server rotates and **the response is lost to a timeout**, the stored refresh
   token is now dead server-side. The client's next attempt with the old token is a genuine
@@ -157,7 +157,7 @@ The server half is complete; these are what the client must do (for `rider-plann
 
 - Keep Bearer auth on `POST /auth/refresh`/`login` working; do **not** require cookies.
 - Keep `401` reserved for a genuinely unusable token. An outage must stay `5xx` (never a
-  `4xx`), per the `[errors]` invariant and `api_plans/STATUS.md:519`.
+  `4xx`), per the `[errors]` invariant in `api_plans/STATUS.md`.
 - Keep rotation on every refresh and either keep `refresh_tokens.revoked` semantics or ship
   a client migration first; switching to non-rotating refresh tokens without one would be a
   silent contract change.

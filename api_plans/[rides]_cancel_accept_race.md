@@ -134,7 +134,7 @@ manual transition committed first) must:
 - be logged and swallowed by `EvaluateArrival` exactly as today
   (`internal/service/arrival.go:83-86`).
 
-This preserves the `[arrival]` invariant in `api_plans/STATUS.md:723-729`: the geofence never
+This preserves the `[arrival]` invariant in `api_plans/STATUS.md` → Invariants: the geofence never
 clobbers a terminal status and never fails the location update.
 
 ### 1.4 Mock and test-double obligations (lockstep)
@@ -671,7 +671,7 @@ production counterpart can (`parent/AGENTS.md` / STATUS Invariants).
   plan. This plan stays the unnumbered chain head; it gains no dependency from that one.
 - **Residual:** `ride_events.from_status` on a cancel can be approximate if the read raced another
   transition (the authoritative `status`/timestamps are still correct). Ancillary-row best-effort
-  rules in `api_plans/STATUS.md:694-696` apply.
+  rules in `api_plans/STATUS.md` → Invariants apply.
 
 ---
 
@@ -705,9 +705,12 @@ production counterpart can (`parent/AGENTS.md` / STATUS Invariants).
 
 **Drift to report (not fixed by this plan):**
 
-- `api_plans/STATUS.md:201-204` cites the zero-candidate `finishWithoutDriver` call at
-  `dispatch.go:112` and the helper at `:127-138`/`:135`/`:137`; the current tree has the call at
-  `:150`, the helper at `:167-180`, the early return at `:176`, and the push at `:178`.
+- **Resolved by the 2026-11-28 condensation:** `api_plans/STATUS.md` (Landed `[dispatch]`) used to
+  cite the zero-candidate `finishWithoutDriver` call at `dispatch.go:112` and the helper at
+  `:127-138`/`:135`/`:137`; the tree has the call at `:150`, the helper at `:167-180`, the early
+  return at `:176`, and the push at `:178`. STATUS.md now cites the functions
+  (`Dispatch`/`finishWithoutDriver`/`pushNoDriverAvailable`) instead of lines — **do not** use this
+  plan's copy of those numbers as current evidence.
 - `internal/handler/ride.go:680` documents `@Router /api/v1/rides/{id}/accept`, but the real route
   is `/api/v1/driver/rides/:id/accept` (`internal/router/router.go:253`); there is no
   `/api/v1/rides/{id}/accept`. The cancel annotation (`:552`) documents only the rider route even
