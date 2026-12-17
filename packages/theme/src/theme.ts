@@ -1,4 +1,10 @@
-import { tokensForRole, type BuiltTokens, type ThemeMode, type TokenRole } from './tokens.js';
+import {
+  tokensForRole,
+  type AppearancePreference,
+  type BuiltTokens,
+  type ThemeMode,
+  type TokenRole,
+} from './tokens.js';
 
 export class ThemeError extends Error {
   constructor(message: string) {
@@ -63,6 +69,7 @@ export interface SemanticColors {
 export interface Theme {
   readonly role: TokenRole;
   readonly mode: ThemeMode;
+  readonly appearancePreference: AppearancePreference;
   /** Built token set, passed through unchanged to @poc/mapkit. */
   readonly tokens: BuiltTokens;
   readonly color: SemanticColors;
@@ -93,10 +100,15 @@ export interface Theme {
 }
 
 /** Build a theme from a token set. Role is a prop, never derived from app identity. */
-export function createTheme(role: TokenRole, tokens: BuiltTokens = tokensForRole(role)): Theme {
+export function createTheme(
+  role: TokenRole,
+  tokens: BuiltTokens = tokensForRole(role),
+  appearancePreference: AppearancePreference = 'system',
+): Theme {
   return {
     role,
     mode: tokens.app.mode,
+    appearancePreference,
     tokens,
     color: {
       bg: tokens.color.bg,

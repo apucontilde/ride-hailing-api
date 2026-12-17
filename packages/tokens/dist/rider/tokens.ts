@@ -23,7 +23,8 @@ export const tokens = {
       "2": "#10240F"
     },
     "map": {
-      "darkBg": "#1B1C19"
+      "darkBg": "#1B1C19",
+      "lightBg": "#F1F2ED"
     }
   },
   "space": {

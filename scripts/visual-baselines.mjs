@@ -13,14 +13,13 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
-import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const STORYBOOK = join(ROOT, 'packages', 'ui', 'storybook-static');
 const BASELINES = join(ROOT, 'packages', 'ui', 'baselines');
 const MANIFEST = join(BASELINES, 'manifest.json');
-const MODES = ['rider', 'driver'];
+const MODES = ['rider-light', 'rider-dark', 'driver-light', 'driver-dark'];
 const VIEWPORT = { width: 520, height: 720 };
 const UPDATE = process.argv.includes('--update') || process.env.UPDATE_BASELINES === '1';
 const SKIP_BUILD = process.env.SKIP_STORYBOOK_BUILD === '1';
@@ -198,7 +197,7 @@ async function main() {
               return Boolean(root && root.childElementCount > 0);
             },
             null,
-            { timeout: 10_000 },
+            { timeout: 30_000 },
           );
           await page.addStyleTag({
             content:
@@ -215,9 +214,14 @@ async function main() {
           );
           const modeElement = page.locator('[data-token-mode]').first();
           await modeElement.waitFor({ state: 'attached' });
-          const observed = await modeElement.getAttribute('data-token-mode');
-          if (observed !== mode) {
-            throw new Error(`token mode switch failed: expected ${mode}, got ${String(observed)}`);
+          const observedMode = await modeElement.getAttribute('data-token-mode');
+          const observedAppearance = await modeElement.getAttribute('data-appearance');
+          const expectedMode = mode.startsWith('driver') ? 'driver' : 'rider';
+          const expectedAppearance = mode.endsWith('-dark') ? 'dark' : 'light';
+          if (observedMode !== expectedMode || observedAppearance !== expectedAppearance) {
+            throw new Error(
+              `token mode switch failed: expected ${expectedMode}/${expectedAppearance}, got ${String(observedMode)}/${String(observedAppearance)}`,
+            );
           }
           const screenshot = await page.screenshot({ animations: 'disabled' });
           const relativePath = join(baselinePath(story), `${mode}.png`);
@@ -237,9 +241,7 @@ async function main() {
               await writeFile(target, screenshot);
               changed.push(`${relativePath} (accepted)`);
             } else {
-              const actual = join(tmpdir(), `poc-visual-${slug(story.id)}-${mode}.png`);
-              await writeFile(actual, screenshot);
-              changed.push(`${relativePath} (actual: ${actual})`);
+              changed.push(relativePath);
             }
           }
         } catch (error) {

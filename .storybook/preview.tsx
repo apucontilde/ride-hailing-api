@@ -10,25 +10,29 @@ const preview: Preview = {
   globalTypes: {
     tokenMode: {
       description: 'Token set used to render the story',
-      defaultValue: 'rider',
+      defaultValue: 'rider-light',
       toolbar: {
         title: 'Token mode',
         icon: 'circle',
         items: [
-          { value: 'rider', title: 'Rider · light' },
-          { value: 'driver', title: 'Driver · dark' },
+          { value: 'rider-light', title: 'Rider · light' },
+          { value: 'rider-dark', title: 'Rider · dark' },
+          { value: 'driver-light', title: 'Driver · light' },
+          { value: 'driver-dark', title: 'Driver · dark' },
         ],
         dynamicTitle: true,
       },
     },
   },
-  initialGlobals: { tokenMode: 'rider' },
+  initialGlobals: { tokenMode: 'rider-light' },
   decorators: [
     (Story, context) => {
-      const mode: TokenMode = context.globals.tokenMode === 'driver' ? 'driver' : 'rider';
-      const t = themeFor(mode);
+      const selected = String(context.globals.tokenMode ?? 'rider-light');
+      const mode: TokenMode = selected.startsWith('driver') ? 'driver' : 'rider';
+      const appearance = selected.endsWith('-dark') ? 'dark' : 'light';
+      const t = themeFor(mode, appearance);
       return (
-        <TokenProvider mode={mode}>
+        <TokenProvider mode={mode} appearance={appearance}>
           <div
             style={{
               backgroundColor: t.color.bg,

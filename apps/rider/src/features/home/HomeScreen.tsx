@@ -5,12 +5,14 @@ import {
   Button,
   ErrorRow,
   MapOverlay,
+  AppearanceControl,
   SectionHeader,
   Sheet,
   StatusChip,
   TierRow,
   useTheme,
 } from '@poc/ui';
+import type { AppearancePreference } from '@poc/ui';
 import type { ApiPoint } from '../../services/api';
 import { formatApiMoney, tierIdFor, tierLabelFor } from '../ride/format';
 import { etaLabel, isUnknownEta } from '../ride/state';
@@ -28,6 +30,10 @@ export interface HomeScreenProps {
   readonly quoteError: string | undefined;
   readonly requestError: string | undefined;
   readonly requestBusy: boolean;
+  readonly appearancePreference: AppearancePreference;
+  readonly appearanceSettingsOpen: boolean;
+  readonly onAppearanceChange: (preference: AppearancePreference) => void;
+  readonly onAppearanceSettingsPress: () => void;
   readonly onPickupPress: () => void;
   readonly onDropoffPress: () => void;
   readonly onSelectTier: (tierId: string) => void;
@@ -47,6 +53,10 @@ export default function HomeScreen({
   quoteError,
   requestError,
   requestBusy,
+  appearancePreference,
+  appearanceSettingsOpen,
+  onAppearanceChange,
+  onAppearanceSettingsPress,
   onPickupPress,
   onDropoffPress,
   onSelectTier,
@@ -78,7 +88,22 @@ export default function HomeScreen({
 
       <View style={{ flex: 2, padding: theme.space[3], gap: theme.space[2] }}>
         <ScrollView contentContainerStyle={{ gap: theme.space[2] }}>
-          <SectionHeader title="Where to?" eyebrow="LIVE QUOTE" />
+          <SectionHeader
+            title="Where to?"
+            eyebrow="LIVE QUOTE"
+            trailing={
+              <Button
+                testID="rider-profile-settings"
+                label="Appearance"
+                variant="quiet"
+                density="compact"
+                onPress={onAppearanceSettingsPress}
+              />
+            }
+          />
+          {appearanceSettingsOpen ? (
+            <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
+          ) : null}
           <View testID="rider-pickup" style={{ gap: theme.space[1] }}>
             <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Pickup</Text>
             <Button label={pickup.label ?? 'Choose pickup'} variant="secondary" onPress={onPickupPress} />

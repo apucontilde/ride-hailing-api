@@ -7,10 +7,14 @@
  * objects (the current @poc/tokens config does), this bridge resolves the same
  * base + role sources directly so the library still renders from token truth.
  */
-import generatedDriver from '@poc/tokens/driver';
+import generatedDriverDark from '@poc/tokens/driver-dark';
+import generatedDriverLight from '@poc/tokens/driver-light';
+import generatedRiderDark from '@poc/tokens/rider-dark';
 import generatedRider from '@poc/tokens';
 import baseSource from '../../../tokens/src/base.json';
-import driverSource from '../../../tokens/src/driver.json';
+import driverDarkSource from '../../../tokens/src/driver-dark.json';
+import driverLightSource from '../../../tokens/src/driver-light.json';
+import riderDarkSource from '../../../tokens/src/rider-dark.json';
 import riderSource from '../../../tokens/src/rider.json';
 
 export type TokenMode = 'rider' | 'driver';
@@ -100,9 +104,15 @@ function populated(value: unknown): value is RawTokenSet {
   return typeof value === 'object' && value !== null && Object.keys(value).length > 0;
 }
 
-const RAW: Record<TokenMode, RawTokenSet> = {
-  rider: populated(generatedRider) ? generatedRider : sourceSet(riderSource as JsonObject),
-  driver: populated(generatedDriver) ? generatedDriver : sourceSet(driverSource as JsonObject),
+const RAW: Record<TokenMode, Record<'light' | 'dark', RawTokenSet>> = {
+  rider: {
+    light: populated(generatedRider) ? generatedRider : sourceSet(riderSource as JsonObject),
+    dark: populated(generatedRiderDark) ? generatedRiderDark : sourceSet(riderDarkSource as JsonObject),
+  },
+  driver: {
+    light: populated(generatedDriverLight) ? generatedDriverLight : sourceSet(driverLightSource as JsonObject),
+    dark: populated(generatedDriverDark) ? generatedDriverDark : sourceSet(driverDarkSource as JsonObject),
+  },
 };
 
 export interface UiTheme {
@@ -131,8 +141,8 @@ function px(value: string): number {
   return parsed;
 }
 
-function build(mode: TokenMode): UiTheme {
-  const raw = RAW[mode];
+function build(mode: TokenMode, appearance: 'light' | 'dark'): UiTheme {
+  const raw = RAW[mode][appearance];
   return {
     mode,
     appearance: raw.app.mode === 'dark' ? 'dark' : 'light',
@@ -164,13 +174,13 @@ function build(mode: TokenMode): UiTheme {
   };
 }
 
-const THEMES: Record<TokenMode, UiTheme> = {
-  rider: build('rider'),
-  driver: build('driver'),
+const THEMES: Record<TokenMode, Record<'light' | 'dark', UiTheme>> = {
+  rider: { light: build('rider', 'light'), dark: build('rider', 'dark') },
+  driver: { light: build('driver', 'light'), dark: build('driver', 'dark') },
 };
 
-export function themeFor(mode: TokenMode): UiTheme {
-  const theme = THEMES[mode];
+export function themeFor(mode: TokenMode, appearance: 'light' | 'dark' = (mode === 'driver' ? 'dark' : 'light')): UiTheme {
+  const theme = THEMES[mode]?.[appearance];
   if (!theme) throw new Error(`Unknown token mode: ${String(mode)}`);
   return theme;
 }

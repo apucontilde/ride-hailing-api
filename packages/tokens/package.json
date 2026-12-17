@@ -19,9 +19,16 @@
   "exports": {
     ".": "./dist/rider/tokens.ts",
     "./rider": "./dist/rider/tokens.ts",
+    "./rider-dark": "./dist/rider-dark/tokens.ts",
     "./driver": "./dist/driver/tokens.ts",
     "./rider.css": "./dist/rider/tokens.css",
-    "./driver.css": "./dist/driver/tokens.css"
+    "./driver.css": "./dist/driver/tokens.css",
+    "./driver-light": "./dist/driver-light/tokens.ts",
+    "./driver-dark": "./dist/driver-dark/tokens.ts",
+    "./driver/light": "./dist/driver-light/tokens.ts",
+    "./driver/dark": "./dist/driver-dark/tokens.ts",
+    "./driver-light.css": "./dist/driver-light/tokens.css",
+    "./driver-dark.css": "./dist/driver-dark/tokens.css"
   },
   "files": [
     "src",

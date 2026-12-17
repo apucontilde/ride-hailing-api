@@ -28,6 +28,7 @@
 | Trip | `rider-trip`, `rider-trip-status`, `rider-driver-marker` | Active trip, status, driver marker |
 | Trip | `rider-change-destination`, `rider-confirm-destination` | Destination change + confirmation |
 | Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-rate`, `rider-receipt-done` | Completion + receipt actions |
+| Appearance | `rider-profile-settings`, `rider-appearance-settings`, `rider-appearance-system`, `rider-appearance-light`, `rider-appearance-dark` | Home profile entry + appearance root + System/Light/Dark choices |
 
 ## Driver selectors
 
@@ -41,6 +42,8 @@
 | Trip | `driver-trip`, `driver-trip-stage`, `driver-trip-start`, `driver-trip-complete` | Enroute/arrived/in-progress/complete |
 | Receipt | `driver-receipt`, `driver-receipt-total` | Final fare breakdown |
 | Earnings | `driver-earnings`, `driver-rate-rider`, `driver-rate-submit` | Earnings ledger + rating |
+| Settings | `driver-settings`, `driver-appearance` | Driver settings surface + appearance control |
+| Appearance | `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark` | System/light/dark appearance choices |
 
 ## Shared rules for both apps
 

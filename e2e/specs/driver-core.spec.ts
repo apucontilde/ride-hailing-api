@@ -124,6 +124,30 @@ test.describe('driver core loop — Expo web', () => {
     }
   });
 
+  test('appearance supports system, manual override and persistence', async ({ browser, request }) => {
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      await openApp(page, DRIVER_URL, DRIVER_SPOT);
+      await page.emulateMedia({ colorScheme: 'light' });
+      await login(page, 'driver', await createAccount(request, uniqueCredentials('driver')));
+
+      await expect(tid(page, 'driver-settings')).toBeVisible();
+      await tid(page, 'driver-appearance-light').click();
+      await expect(tid(page, 'driver-app-root')).toHaveAttribute('data-appearance', 'light');
+
+      await page.reload();
+      await expect(tid(page, 'driver-settings')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-app-root')).toHaveAttribute('data-appearance', 'light');
+
+      await tid(page, 'driver-appearance-system').click();
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(tid(page, 'driver-app-root')).toHaveAttribute('data-appearance', 'dark');
+    } finally {
+      await context.close();
+    }
+  });
+
   test('an unknown ETA renders ETA unavailable, never 300', async ({ browser, request }) => {
     const rider = await createAccount(request, uniqueCredentials('rider'));
     const driver = await createAccount(request, uniqueCredentials('driver'));

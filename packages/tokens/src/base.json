@@ -21,7 +21,8 @@
       "2": { "$value": "#10240F", "$type": "color" }
     },
     "map": {
-      "darkBg": { "$value": "#1B1C19", "$type": "color" }
+      "darkBg": { "$value": "#1B1C19", "$type": "color" },
+      "lightBg": { "$value": "#F1F2ED", "$type": "color" }
     }
   },
   "space": {

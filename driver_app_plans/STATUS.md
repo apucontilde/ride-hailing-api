@@ -21,8 +21,8 @@
 - **One primitive truth + role deltas:** alias-only rider/driver token files, parity + contrast gates
   — `packages/tokens/scripts/check-parity.mjs:70-169`,
   `packages/tokens/scripts/check-contrast.mjs:2,75-91`.
-- **Dual-mode visual baseline:** every Storybook story is screenshotted in rider *and* driver modes;
-  44 approved PNGs under `packages/ui/baselines/` — `scripts/visual-baselines.mjs:23,222-225,275-288`.
+- **Dual-mode visual baseline:** every Storybook story is screenshotted in rider and driver light/dark modes;
+  96 approved PNGs under `packages/ui/baselines/` — `scripts/visual-baselines.mjs:22-23,215-225,227-247,271-280`, `packages/ui/baselines/manifest.json:8-13`.
 - **Shared-code boundaries enforced mechanically:** apps → packages only; `packages/ui` is
   role-agnostic; app screens reject raw color literals (hex, `rgb/hsl`, named, numeric); no app-local
   shims — `eslint.config.mjs:201-231,255,273-275`.
@@ -47,8 +47,8 @@
   `apps/driver/src/features/trip/RouteHonesty.tsx:21-37`,
   `apps/driver/src/features/trip/useDriverRoute.ts:59-83`,
   `packages/api-client/src/money.ts:15-20`.
-- **Web E2E green:** Playwright covers the core loop plus unknown-ETA honesty —
-  `e2e/specs/driver-core.spec.ts:78-139`; `npm run verify` last green with 5/5 Playwright tests.
+- **Web E2E green:** Playwright covers the core loop, appearance persistence/system fallback, and unknown-ETA honesty —
+  `e2e/specs/driver-core.spec.ts:78-149`; `npm run verify` last green with 7/7 Playwright tests.
 - **Android E2E green on `Pixel_6_API_33`:** release APK inlines `http://10.0.2.2:8099`, cleartext is
   provided by `plugins/withCleartextTraffic.js`, and Maestro reaches online → offer → accept → trip →
   earnings/rate — `e2e/maestro/driver-core.yaml:107-113`, `e2e/package.json:10`;
@@ -59,6 +59,23 @@
   `melos_ride_hailing.iml`, Flutter Makefile targets, and Flutter-era plans are gone; rollback tag
   `pre-expo-hard-delete` exists; git history is the archive — `Makefile`, `AGENTS.md:9-35`,
   `README.md`.
+
+### [theme]
+
+- **Driver System/Light/Dark appearance:** shared theme provider resolves and persists manual
+  overrides, follows the device under System, and applies the result across the driver root/status
+  bar — `packages/theme/src/provider.tsx:54-94`, `apps/driver/App.tsx:385-388,466-487`.
+- **Complete driver light/dark token sets + settings control:** alias-only role/appearance sources,
+  56 px touch targets, role-agnostic shared control, and stable driver selectors —
+  `packages/tokens/src/driver-light.json:1-25`, `packages/tokens/src/driver-dark.json:1-25`,
+  `packages/ui/src/components/AppearanceControl.tsx:18-54`,
+  `apps/driver/src/features/online/OnlineScreen.tsx:64-72`,
+  `design/specs/e2e-contract.md:42-46`.
+- **Theme gates:** light/dark contrast and parity plus four-mode visual baselines and Playwright
+  persistence/system tests — `packages/tokens/scripts/check-contrast.mjs:12-51,59-94`,
+  `packages/tokens/scripts/check-parity.mjs:14-43,94-121`,
+  `scripts/visual-baselines.mjs:22-23,215-225,227-247,271-280`,
+  `e2e/specs/driver-core.spec.ts:127-149`.
 
 ## Known bugs & issues
 

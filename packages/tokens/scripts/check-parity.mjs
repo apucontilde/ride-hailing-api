@@ -12,20 +12,35 @@
 import { ALIAS, flattenValues, readTokens, resolveAllValues, tokenLeaves } from './token-utils.mjs';
 
 const base = readTokens('base.json');
-const roles = { rider: readTokens('rider.json'), driver: readTokens('driver.json') };
+const roles = {
+  rider: readTokens('rider.json'),
+  'rider-dark': readTokens('rider-dark.json'),
+  driver: readTokens('driver.json'),
+  'driver-light': readTokens('driver-light.json'),
+  'driver-dark': readTokens('driver-dark.json'),
+};
 
 const ALLOWED_OVERRIDES = {
   'size.touchMin': {
     rider: { value: '48px', type: 'dimension' },
+    'rider-dark': { value: '48px', type: 'dimension' },
     driver: { value: '56px', type: 'dimension' },
+    'driver-light': { value: '56px', type: 'dimension' },
+    'driver-dark': { value: '56px', type: 'dimension' },
   },
   'font.size.base': {
     rider: { value: '16px', type: 'dimension' },
+    'rider-dark': { value: '16px', type: 'dimension' },
     driver: { value: '18px', type: 'dimension' },
+    'driver-light': { value: '18px', type: 'dimension' },
+    'driver-dark': { value: '18px', type: 'dimension' },
   },
   'app.mode': {
     rider: { value: 'light', type: 'string' },
+    'rider-dark': { value: 'dark', type: 'string' },
     driver: { value: 'dark', type: 'string' },
+    'driver-light': { value: 'light', type: 'string' },
+    'driver-dark': { value: 'dark', type: 'string' },
   },
 };
 
@@ -46,6 +61,21 @@ const EXPECTED_SEMANTICS = {
       Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values.rider.value]),
     ),
   },
+  'rider-dark': {
+    'color.bg': '#171816',
+    'color.surface': '#22231F',
+    'color.fg': '#F4F4EF',
+    'color.muted': '#A6A79F',
+    'color.action': '#7BC47F',
+    'color.actionInk': '#10240F',
+    'color.line': '#30322C',
+    'color.mapBg': '#1B1C19',
+    'color.mapGrid': '#30322C',
+    'color.route': '#7BC47F',
+    ...Object.fromEntries(
+      Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values['rider-dark'].value]),
+    ),
+  },
   driver: {
     'color.bg': '#171816',
     'color.surface': '#22231F',
@@ -59,6 +89,36 @@ const EXPECTED_SEMANTICS = {
     'color.route': '#7BC47F',
     ...Object.fromEntries(
       Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values.driver.value]),
+    ),
+  },
+  'driver-light': {
+    'color.bg': '#FAFAF8',
+    'color.surface': '#FFFFFF',
+    'color.fg': '#1C1C1A',
+    'color.muted': '#73736E',
+    'color.action': '#2F6F4F',
+    'color.actionInk': '#FFFFFF',
+    'color.line': '#E0E2D9',
+    'color.mapBg': '#F1F2ED',
+    'color.mapGrid': '#E0E2D9',
+    'color.route': '#2F6F4F',
+    ...Object.fromEntries(
+      Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values['driver-light'].value]),
+    ),
+  },
+  'driver-dark': {
+    'color.bg': '#171816',
+    'color.surface': '#22231F',
+    'color.fg': '#F4F4EF',
+    'color.muted': '#A6A79F',
+    'color.action': '#7BC47F',
+    'color.actionInk': '#10240F',
+    'color.line': '#30322C',
+    'color.mapBg': '#1B1C19',
+    'color.mapGrid': '#30322C',
+    'color.route': '#7BC47F',
+    ...Object.fromEntries(
+      Object.entries(ALLOWED_OVERRIDES).map(([path, values]) => [path, values['driver-dark'].value]),
     ),
   },
 };
@@ -128,41 +188,36 @@ for (const role of Object.keys(roles)) {
   console.log(`  ${aliasCount} primitive aliases, ${rawCount} locked overrides`);
 }
 
-for (const [a, b] of [
-  ['rider', 'driver'],
-  ['driver', 'rider'],
-]) {
-  for (const path of semanticPaths[a]) {
-    if (!semanticPaths[b].has(path)) fail(`semantic path "${path}" exists in ${a} but not ${b}`);
+const roleNames = Object.keys(roles);
+for (const a of roleNames) {
+  for (const b of roleNames) {
+    if (a === b) continue;
+    for (const path of semanticPaths[a]) {
+      if (!semanticPaths[b].has(path)) fail(`semantic path "${path}" exists in ${a} but not ${b}`);
+    }
   }
 }
 
 console.log('\n[primitive parity]');
 const baseValues = flattenValues(base);
-const roleValues = {
-  rider: flattenValues(roles.rider),
-  driver: flattenValues(roles.driver),
-};
+const roleValues = Object.fromEntries(
+  roleNames.map((role) => [role, flattenValues(roles[role])]),
+);
 let resolved;
 try {
-  resolved = {
-    rider: resolveAllValues({ ...baseValues, ...roleValues.rider }),
-    driver: resolveAllValues({ ...baseValues, ...roleValues.driver }),
-  };
+  resolved = Object.fromEntries(
+    roleNames.map((role) => [role, resolveAllValues({ ...baseValues, ...roleValues[role] })]),
+  );
 } catch (error) {
   fail(`token resolution: ${error.message}`);
 }
 if (resolved) {
   for (const { path, value } of primitiveLeaves) {
-    const riderValue = resolved.rider[path];
-    const driverValue = resolved.driver[path];
-    const same =
-      JSON.stringify(riderValue) === JSON.stringify(value) &&
-      JSON.stringify(driverValue) === JSON.stringify(value);
-    if (!same) {
-      fail(
-        `primitive drift at "${path}": base=${JSON.stringify(value)} rider=${JSON.stringify(riderValue)} driver=${JSON.stringify(driverValue)}`,
-      );
+    const mismatches = roleNames.filter((role) =>
+      JSON.stringify(resolved[role][path]) !== JSON.stringify(value),
+    );
+    if (mismatches.length > 0) {
+      fail(`primitive drift at "${path}": base=${JSON.stringify(value)}; mismatched sets=${mismatches.join(', ')}`);
     }
   }
   if (failures.length === 0) {

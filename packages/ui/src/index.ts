@@ -2,9 +2,11 @@ export { TokenProvider, useTheme } from './theme/TokenProvider';
 export type { TokenProviderProps } from './theme/TokenProvider';
 export { themeFor } from './theme/tokens';
 export type { TokenMode, UiTheme } from './theme/tokens';
-export type { Density } from './theme/types';
+export type { Density, AppearancePreference } from './theme/types';
 export { numericText, microLabelText } from './theme/style';
 
+export { AppearanceControl } from './components/AppearanceControl';
+export type { AppearanceControlProps } from './components/AppearanceControl';
 export { Button } from './components/Button';
 export type { ButtonProps, ButtonVariant } from './components/Button';
 export { TextField } from './components/TextField';

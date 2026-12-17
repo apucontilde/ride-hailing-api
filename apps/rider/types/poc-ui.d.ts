@@ -3,6 +3,7 @@ declare module '@poc/ui' {
   import type { TextStyle } from 'react-native';
 
   export type TokenMode = 'rider' | 'driver';
+  export type AppearancePreference = 'system' | 'light' | 'dark';
   export type Density = 'compact' | 'default' | 'comfortable';
 
   export interface UiTheme {
@@ -36,11 +37,17 @@ declare module '@poc/ui' {
     easing: string;
   }
 
-  export function TokenProvider(props: { mode?: TokenMode; children: ReactNode }): ReactElement;
+  export function TokenProvider(props: { mode?: TokenMode; appearance?: 'light' | 'dark'; children: ReactNode }): ReactElement;
   export function useTheme(override?: TokenMode): UiTheme;
   export function themeFor(mode: TokenMode): UiTheme;
   export function numericText(theme: UiTheme): TextStyle;
   export function microLabelText(theme: UiTheme): TextStyle;
+
+  export interface AppearanceControlProps {
+    value: AppearancePreference;
+    onChange: (value: AppearancePreference) => void;
+  }
+  export function AppearanceControl(props: AppearanceControlProps): ReactElement;
 
   export type ButtonVariant = 'primary' | 'secondary' | 'quiet';
   export interface ButtonProps {

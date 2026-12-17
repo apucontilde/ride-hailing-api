@@ -1,10 +1,15 @@
 import { tokens as riderTokens } from '@poc/tokens';
+import { tokens as riderDarkTokens } from '@poc/tokens/rider-dark';
 import { tokens as driverTokens } from '@poc/tokens/driver';
+import { tokens as driverLightTokens } from '@poc/tokens/driver-light';
+import { tokens as driverDarkTokens } from '@poc/tokens/driver-dark';
 
 /** Semantic roles only — app identity is never an input to this package. */
 export type TokenRole = 'rider' | 'driver';
 
-export type ThemeMode = 'light' | 'dark';
+export type Appearance = 'light' | 'dark';
+export type AppearancePreference = 'system' | Appearance;
+export type ThemeMode = Appearance;
 
 /** Structural view of the built dist/{role}/tokens.ts output. */
 export interface BuiltTokens {
@@ -35,12 +40,22 @@ export interface BuiltTokens {
   readonly app: { readonly mode: ThemeMode };
 }
 
-/** The two built sets; selection is explicit via prop/context. */
-export const TOKEN_SETS: Readonly<Record<TokenRole, BuiltTokens>> = {
-  rider: riderTokens,
-  driver: driverTokens,
+/** Built sets; selection is explicit via role and resolved appearance. */
+export const TOKEN_SETS: Readonly<Record<TokenRole, Readonly<Record<ThemeMode, BuiltTokens>>>> = {
+  rider: { light: riderTokens, dark: riderDarkTokens },
+  driver: { light: driverLightTokens, dark: driverDarkTokens },
 };
 
-export function tokensForRole(role: TokenRole): BuiltTokens {
-  return TOKEN_SETS[role];
+export const LEGACY_DRIVER_TOKENS: BuiltTokens = driverTokens;
+
+export function tokensForRole(role: TokenRole, mode: ThemeMode = (role === 'rider' ? 'light' : 'dark')): BuiltTokens {
+  return TOKEN_SETS[role][mode];
+}
+
+export function resolveAppearance(preference: AppearancePreference, device: Appearance): Appearance {
+  return preference === 'system' ? device : preference;
+}
+
+export function normalizeAppearancePreference(value: unknown): AppearancePreference {
+  return value === 'light' || value === 'dark' ? value : 'system';
 }

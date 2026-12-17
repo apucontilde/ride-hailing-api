@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { View } from 'react-native';
+import { useColorScheme, View } from 'react-native';
 import type {
   HandlerRideReceiptResponse,
   ModelRide,
 } from '@ride-hailing/api-client';
+import { getDefaultStorage } from '@poc/core';
+import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, useTheme } from '@poc/ui';
 import LoginScreen from './src/features/auth/LoginScreen';
 import HomeScreen from './src/features/home/HomeScreen';
@@ -40,8 +42,10 @@ type SearchMode = 'dropoff' | 'destination';
 
 function RiderApp() {
   const theme = useTheme();
+  const appearanceState = useAppearance();
   const [stage, setStage] = useState<RiderStage>('login');
   const [booting, setBooting] = useState(true);
+  const [appearanceSettingsOpen, setAppearanceSettingsOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | undefined>(undefined);
   const [loginBusy, setLoginBusy] = useState(false);
 
@@ -68,6 +72,13 @@ function RiderApp() {
   const [placeLoading, setPlaceLoading] = useState(false);
   const [placeVersion, setPlaceVersion] = useState(0);
   const [pendingDestination, setPendingDestination] = useState<PlaceResult | undefined>(undefined);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.documentElement.dataset.theme = appearanceState.appearance;
+    document.documentElement.style.colorScheme = appearanceState.appearance;
+    document.documentElement.style.backgroundColor = theme.color.bg;
+  }, [appearanceState.appearance, theme.color.bg]);
 
   const quote = useLiveQuote(pickup, dropoff, stage === 'home' && !booting);
   const etaSeconds = rideEta ?? quote.etaSeconds;
@@ -351,7 +362,13 @@ function RiderApp() {
   return (
     <View testID="rider-app-root" style={{ flex: 1, backgroundColor: theme.color.bg }}>
       {stage === 'login' ? (
-        <LoginScreen onLogin={handleLogin} error={loginError} busy={loginBusy || booting} />
+        <LoginScreen
+          onLogin={handleLogin}
+          error={loginError}
+          busy={loginBusy || booting}
+          appearancePreference={appearanceState.appearancePreference}
+          onAppearanceChange={appearanceState.setAppearancePreference}
+        />
       ) : null}
 
       {stage === 'home' ? (
@@ -367,6 +384,10 @@ function RiderApp() {
           quoteError={displayedRouteError}
           requestError={requestError}
           requestBusy={requestBusy}
+          appearancePreference={appearanceState.appearancePreference}
+          appearanceSettingsOpen={appearanceSettingsOpen}
+          onAppearanceChange={appearanceState.setAppearancePreference}
+          onAppearanceSettingsPress={() => setAppearanceSettingsOpen((open) => !open)}
           onPickupPress={() => {
             setSearchMode('dropoff');
             setPlaceQuery('');
@@ -443,15 +464,32 @@ function RiderApp() {
         />
       ) : null}
 
-      <StatusBar style="auto" />
+      <StatusBar style={appearanceState.appearance === 'dark' ? 'light' : 'dark'} />
     </View>
   );
 }
 
-export default function App() {
+function RiderUiProvider({ children }: { children: ReactNode }) {
+  const appearanceState = useAppearance();
   return (
-    <TokenProvider mode="rider">
-      <RiderApp />
+    <TokenProvider mode="rider" appearance={appearanceState.appearance}>
+      {children}
     </TokenProvider>
+  );
+}
+
+export default function App() {
+  const systemAppearance = useColorScheme() === 'dark' ? 'dark' : 'light';
+  return (
+    <ThemeProvider
+      role="rider"
+      systemAppearance={systemAppearance}
+      storage={getDefaultStorage()}
+      storageKey="ridehailing.rider.appearance"
+    >
+      <RiderUiProvider>
+        <RiderApp />
+      </RiderUiProvider>
+    </ThemeProvider>
   );
 }

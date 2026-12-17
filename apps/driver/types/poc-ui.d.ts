@@ -38,6 +38,7 @@ declare module '@poc/ui' {
 
   export interface TokenProviderProps {
     mode?: TokenMode;
+    appearance?: 'light' | 'dark';
     children: ReactNode;
   }
   export function TokenProvider(props: TokenProviderProps): JSX.Element;
@@ -45,6 +46,15 @@ declare module '@poc/ui' {
   export function themeFor(mode: TokenMode): UiTheme;
   export function numericText(theme: UiTheme): TextStyle;
   export function microLabelText(theme: UiTheme): TextStyle;
+
+  export type AppearancePreference = 'system' | 'light' | 'dark';
+  export interface AppearanceControlProps {
+    value: AppearancePreference;
+    onChange: (value: AppearancePreference) => void;
+    testID?: string;
+    choiceTestIDPrefix?: string;
+  }
+  export function AppearanceControl(props: AppearanceControlProps): JSX.Element;
 
   export type ButtonVariant = 'primary' | 'secondary' | 'quiet';
   export interface ButtonProps {

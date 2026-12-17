@@ -1,0 +1,25 @@
+{
+  "color": {
+    "bg": { "$value": "{palette.dark.0}", "$type": "color" },
+    "surface": { "$value": "{palette.dark.1}", "$type": "color" },
+    "fg": { "$value": "{palette.dark.4}", "$type": "color" },
+    "muted": { "$value": "{palette.dark.3}", "$type": "color" },
+    "action": { "$value": "{palette.green.1}", "$type": "color" },
+    "actionInk": { "$value": "{palette.green.2}", "$type": "color" },
+    "line": { "$value": "{palette.dark.2}", "$type": "color" },
+    "mapBg": { "$value": "{palette.map.darkBg}", "$type": "color" },
+    "mapGrid": { "$value": "{palette.dark.2}", "$type": "color" },
+    "route": { "$value": "{palette.green.1}", "$type": "color" }
+  },
+  "size": {
+    "touchMin": { "$value": "56px", "$type": "dimension" }
+  },
+  "font": {
+    "size": {
+      "base": { "$value": "18px", "$type": "dimension" }
+    }
+  },
+  "app": {
+    "mode": { "$value": "dark", "$type": "string" }
+  }
+}

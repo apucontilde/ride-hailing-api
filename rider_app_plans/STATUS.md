@@ -7,6 +7,10 @@
 
 ## Landed
 
+### [theme]
+
+- **Rider light/dark appearance:** shared appearance state resolves System/Light/Dark and persists manual override; complete rider dark tokens and shared AppearanceControl cover settings/profile UI; rider root, status bar, web root, login/home/search/matching/trip/receipt/error states consume the selected UI theme — `packages/theme/src/provider.tsx:54-94`, `packages/theme/src/tokens.ts:43-56`, `packages/tokens/src/rider-dark.json:1-25`, `packages/ui/src/components/AppearanceControl.tsx:18-62`, `apps/rider/App.tsx:351-490`, `design/specs/e2e-contract.md:31`, `e2e/specs/rider-core.spec.ts:75-99`; landed 2026-12-16.
+
 ### [expo]
 
 - **Expo workspace + toolchain:** npm workspaces, root verify/build/test scripts, Expo 54 + React
@@ -107,6 +111,9 @@ go test -count=1 ./...
 npx expo run:android --variant release
 npm run test:android
 ```
+
+Theme landing matrix (2026-12-16): `npm run verify` OK; `npm run lint`, `npm run test:unit`
+(68 tests), `npm run visual:baselines` (96 screenshots), and the Playwright E2E suite all pass.
 
 Last full matrix (2026-11-28): `npm run verify` OK (5/5 Playwright, 44 baselines unchanged),
 `npm run lint`, `npm run test:unit`, `npm run design:parity`, `npm run design:check`,

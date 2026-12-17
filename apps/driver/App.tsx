@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { Text, View } from 'react-native';
+import { Text, useColorScheme, View } from 'react-native';
 import type {
   DriverLocationMessage,
   RideOfferMessage,
   RideUpdatedMessage,
 } from '@ride-hailing/api-client';
+import { getDefaultStorage, type ConnectionStatus } from '@poc/core';
+import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, useTheme } from '@poc/ui';
-import type { ConnectionStatus } from '@poc/core';
 import { driverApi, session } from './src/api/client';
 import { rideSocket } from './src/api/socket';
 import { publicMessage } from './src/core/errors';
@@ -27,6 +28,7 @@ const LOCATION_POLL_MS = 2_500;
 
 function DriverApp() {
   const theme = useTheme();
+  const appearanceState = useAppearance();
   const [booted, setBooted] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [bootError, setBootError] = useState<string | undefined>(undefined);
@@ -380,9 +382,10 @@ function DriverApp() {
   return (
     <View
       testID="driver-app-root"
+      dataSet={{ appearance: appearanceState.appearance, tokenMode: 'driver' }}
       style={{ flex: 1, backgroundColor: theme.color.bg }}
     >
-      <StatusBar style="light" />
+      <StatusBar style={appearanceState.appearance === 'dark' ? 'light' : 'dark'} />
       {!booted ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>Loading…</Text>
@@ -409,6 +412,8 @@ function DriverApp() {
               nearPickup={nearPickup}
               onToggle={() => void toggleOnline()}
               onRetryRoute={routeInfo.retry}
+              appearancePreference={appearanceState.appearancePreference}
+              onAppearanceChange={appearanceState.setAppearancePreference}
             />
           ) : null}
           {offer && stage === 'none' ? (
@@ -458,10 +463,27 @@ function DriverApp() {
   );
 }
 
-export default function App() {
+function DriverUiProvider({ children }: { readonly children: ReactNode }) {
+  const appearanceState = useAppearance();
   return (
-    <TokenProvider mode="driver">
-      <DriverApp />
+    <TokenProvider mode="driver" appearance={appearanceState.appearance}>
+      {children}
     </TokenProvider>
+  );
+}
+
+export default function App() {
+  const systemAppearance = useColorScheme() === 'dark' ? 'dark' : 'light';
+  return (
+    <ThemeProvider
+      role="driver"
+      systemAppearance={systemAppearance}
+      storage={getDefaultStorage()}
+      storageKey="ridehailing.appearance"
+    >
+      <DriverUiProvider>
+        <DriverApp />
+      </DriverUiProvider>
+    </ThemeProvider>
   );
 }

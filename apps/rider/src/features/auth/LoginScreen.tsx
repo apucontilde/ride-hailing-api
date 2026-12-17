@@ -1,14 +1,23 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
-import { Button, ErrorRow, SectionHeader, TextField, useTheme } from '@poc/ui';
+import { AppearanceControl, Button, ErrorRow, SectionHeader, TextField, useTheme } from '@poc/ui';
+import type { AppearancePreference } from '@poc/ui';
 
 export interface LoginScreenProps {
   readonly onLogin: (email: string, password: string) => void;
   readonly error?: string;
   readonly busy?: boolean;
+  readonly appearancePreference: AppearancePreference;
+  readonly onAppearanceChange: (preference: AppearancePreference) => void;
 }
 
-export default function LoginScreen({ onLogin, error, busy = false }: LoginScreenProps) {
+export default function LoginScreen({
+  onLogin,
+  error,
+  busy = false,
+  appearancePreference,
+  onAppearanceChange,
+}: LoginScreenProps) {
   const theme = useTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -48,6 +57,7 @@ export default function LoginScreen({ onLogin, error, busy = false }: LoginScree
       <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>
         Same account, role chosen after sign-in
       </Text>
+      <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
     </View>
   );
 }

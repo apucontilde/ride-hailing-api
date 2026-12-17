@@ -72,6 +72,35 @@ async function prepareDriverCompanion(
 }
 
 test.describe('rider core loop — Expo web', () => {
+  test('appearance supports system, manual persistence, and manual precedence', async ({ browser }) => {
+    const context = await newRiderContext(browser);
+    try {
+      const page = await context.newPage();
+      await page.emulateMedia({ colorScheme: 'light' });
+      await openApp(page, RIDER_URL, PICKUP);
+      await expect(tid(page, 'rider-login')).toBeVisible({ timeout: 60_000 });
+
+      await tid(page, 'rider-appearance-dark').click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(tid(page, 'rider-login')).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+      await tid(page, 'rider-appearance-system').click();
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(tid(page, 'rider-login')).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+      await tid(page, 'rider-appearance-light').click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    } finally {
+      await context.close();
+    }
+  });
+
   test('login → quote/request → matching → trip → receipt', async ({ browser, request }) => {
     test.slow();
     const rider = await createAccount(request, uniqueCredentials('rider'));

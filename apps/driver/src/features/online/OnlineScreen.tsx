@@ -1,5 +1,6 @@
 import { View } from 'react-native';
-import { Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
+import { AppearanceControl, Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
+import type { AppearancePreference } from '@poc/theme';
 import type { RouteRenderState } from '@poc/mapkit';
 import type { LatLng } from '../../core/model';
 import MapView from '../trip/MapView';
@@ -18,6 +19,8 @@ interface OnlineScreenProps {
   readonly nearPickup: boolean;
   readonly onToggle: () => void;
   readonly onRetryRoute: () => void;
+  readonly appearancePreference: AppearancePreference;
+  readonly onAppearanceChange: (preference: AppearancePreference) => void;
 }
 
 export function OnlineScreen({
@@ -33,6 +36,8 @@ export function OnlineScreen({
   nearPickup,
   onToggle,
   onRetryRoute,
+  appearancePreference,
+  onAppearanceChange,
 }: OnlineScreenProps) {
   const theme = useTheme();
   const statusLabel = online ? 'Online' : 'Offline';
@@ -59,6 +64,12 @@ export function OnlineScreen({
             />
           </View>
         </View>
+        <AppearanceControl
+          value={appearancePreference}
+          onChange={onAppearanceChange}
+          testID="driver-settings"
+          choiceTestIDPrefix="driver-appearance"
+        />
         <RouteHonesty
           route={route}
           routeError={routeError}

@@ -1,10 +1,15 @@
 # Ride-Hailing App User Stories — v4
 
-> **Historical audit (2026-11-28).** The API tier below is still useful; the app-tier columns and
-> `code state` notes were audited against the **retired Flutter** `rider_app/` and `driver_app/`
-> trees and must not be read as current app behavior. The replacement is the Expo POC at
-> `apps/rider/` and `apps/driver/` — see `rider_app_plans/STATUS.md`, `driver_app_plans/STATUS.md`,
-> `design/specs/flows.md` and `design/specs/e2e-contract.md` for current scope and evidence.
+> **Historical audit (2026-11-28).** The API tier below remains useful; app-tier columns and
+> `code state` notes were audited against the **retired Flutter** trees and must not be read as
+> current app behavior. The Expo POC is at `apps/rider/` and `apps/driver/`; use
+> `rider_app_plans/STATUS.md`, `driver_app_plans/STATUS.md`, `design/specs/flows.md`, and
+> `design/specs/e2e-contract.md` for current app scope and evidence.
+>
+> **Current app scope:** both apps share an Expo/React Native/TypeScript workspace, generated HTTP
+> client, shared runtime/UI primitives, MapLibre map contract, and honest route/ETA/money states.
+> The rider thin loop is login → quote/search → matching → trip → receipt/rate; the driver thin loop
+> is login → online/location → offer → trip stages → receipt/earnings/rate.
 
 Two companion apps — a **Rider app** (passenger) and a **Driver app** — both talk to the same backend (`ride-hailing-api`). This document walks the full journey of one rider booking a trip and one driver receiving and accepting that trip, expressed as concise user stories. Every API call references the OpenAPI spec at `docs/swagger.json` (browseable at `/docs`), which is the source of truth for request/response schemas.
 
@@ -86,8 +91,8 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 
 ### Endpoint counts (whole API, from `internal/router/router.go`)
 
-- **81 HTTP routes** registered (incl. the `/docs` redirect + `/docs/*any`); WS at `/ws`. The push wave added the `/api/v1/device-tokens` alias pair for `POST`/`DELETE`. One emblem of the state: the single `StubPayment` handler still backs many of them.
-- Per-route status (push wave applied): **48 [IMPLEMENTED]** · **3 [PARTIAL]** (`auth/verify-email`, `auth/verify-phone`, `estimates/price`) · **28 [STUB]** — the 2 `/docs` routes just serve the spec. The push wave flipped `feedback`, `devices` POST/DELETE and `notify-arrival` from [STUB] to [IMPLEMENTED] and added the 2 aliases. *(Superseded since this snapshot: `notify-arrival` was removed by the `[arrival]` proximity geofence — arrival is now auto-advanced server-side from the geo driver-location hot path; see US-D8.)* `places/geocode` went real since v2 (reverse geocode); `estimates/price` picked up a [PARTIAL] flag because its `distance_rate`/`time_rate` response fields echo the fare totals instead of the rate card. (Rows outside the push scope were not re-audited on this pass.) *(Superseded since this snapshot: `estimates/price` is now `POST` with an ordered `stops` body and additive `is_estimate`/`legs`, and its rate-field [PARTIAL] caveat is fixed — see US-4.)*
+- Route inventory and implementation status change as the API lands. Treat `internal/router/router.go`, the OpenAPI document, and `api_plans/STATUS.md` as the current source for counts and backend behavior rather than maintaining a duplicated snapshot here.
+- Backend status is also an implementation tier, not an app-wiring tier: a real route may still have no client usage. Placeholder/stub routes remain explicitly marked in the backend tables below.
 - **6 [PARTIAL] stories** (US-3, US-4, US-13, US-D3, US-D6, US-D11): real endpoints with a stubbed sub-resource or a misreported field. **1 [STUB] story:** US-12 (SOS ack only). **21 [IMPLEMENTED]** (US-D8 moved to implemented with the real arrival push; `notify-arrival` was later removed and arrival is now auto-advanced by the proximity geofence).
 - **App tier:** the rider app now wires **13** endpoint targets (see Appendix) — auth (incl. auto-refresh), price, autocomplete, create/cancel rides, current-ride poll, and the server route polyline; the rest are declared-but-unused or fake screens. The driver app now wires **21 of the 31 declared** endpoints (20 HTTP + `/ws`) — auth (incl. auto-refresh), onboarding, profile read + `PUT /driver/me` edit, the online/location loop, the ride offer (WS + HTTP fallback accept, decline), the `driver_arrived → in_progress → completed` journey, driver cancel, the `GET /driver/rides/current` launch restore, the paged ride history, the post-trip rating, and the server route polyline. Nothing is code-referenced-but-unreachable any more. The vehicle/safety surface stays unused or feature-gated, and the earnings endpoints stay uncalled stubs. (⚠️ an earlier audit said "18 of 31" and was off by one — it omitted `GET /driver/rides/:id`, a function-style endpoint; the count before plan 05 was 19.)
 - Full per-route matrix (API + Rider app + Driver app) in the **Appendix**.
@@ -99,7 +104,7 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 - Base URL: `http://<host>:8080`; API routes live under `/api/v1`.
 - Auth: `Authorization: Bearer <access_token>` on every protected call.
 - Real-time: `GET /ws` (Bearer-token authenticated WebSocket). The backend pushes `ride.offer`, `ride.updated`, and `driver.location` events; the app replies with `ping` / `ride.accept` / `ride.decline`.
-- Booking safety: `POST /api/v1/rides` supports replay protection via the optional `Idempotency-Key` header. **Caveat (v3):** dedupe works (repeat key returns the stored status + an **empty body**), but there is a race window for concurrent same-key requests and no automated test covers it. See US-5.
+- Booking safety: `POST /api/v1/rides` supports replay protection via the optional `Idempotency-Key` header. Replay preserves the captured response bytes and content type; the middleware must keep ride creation and withdrawal replay semantics stable under concurrent requests. See US-5 and `api_plans/STATUS.md` (`[errors]`).
 - Role checks: rider endpoints require the `rider` role, driver endpoints the `driver` role (accounts are promoted via `POST /api/v1/driver/register`).
 - Trip state machine: `pending → accepted → driver_arrived → in_progress → completed`; `cancelled` is allowed from `pending`, `accepted`, and `driver_arrived`; `pending → no_driver_available` when dispatch fails. Every state change is echoed to both sides as a `ride.updated` event (`internal/service/ride.go:25-32`).
 
@@ -290,7 +295,7 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
   - `DELETE /api/v1/rider/me` — soft-deletes the account **[IMPLEMENTED]**
   - `POST /api/v1/devices` (alias `POST /api/v1/device-tokens`) — body `{token, platform}` — **[IMPLEMENTED]**: upserts `device_tokens`; `token` is globally unique, so a token that moves to another account is reassigned and stops delivering to the previous owner
   - `DELETE /api/v1/devices/:token` (alias `/api/v1/device-tokens/:token`) on app uninstall — **[IMPLEMENTED]**: deactivates the caller's own token; idempotent
-- **Notes:** The profile half is fully real. The API-side push pipeline is landed (`api_plans/STATUS.md` → Landed `[push]`): device persistence, an injectable FCM/APNs/web provider seam whose credential-free default is a log-and-continue no-op, and backgrounded ride notifications. What remains is **app-side**: neither Flutter app calls `POST /devices` yet, so no token is registered in practice.
+- **Notes:** The profile half is fully real. The API-side push pipeline is landed (`api_plans/STATUS.md` → Landed `[push]`): device persistence, an injectable FCM/APNs/web provider seam whose credential-free default is a log-and-continue no-op, and backgrounded ride notifications. What remains is **app-side**: neither Expo app calls `POST /devices` yet, so no token is registered in practice.
 - **Code state:** profiles `handler/rider.go`; devices `handler/platform.go` (`DeviceRegister`/`DeviceUnregister`), `repository/device_token_repo.go`, migration `018_push_pipeline.up.sql`; push `service/push/{provider,service}.go`.
 - **Acceptance:** profile renders `GET /rider/me` and persists edits via `PUT /rider/me` (AC-2); the device endpoints persist and reassign tokens; the apps still need to call them (follow-up).
 
@@ -410,9 +415,9 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
   - Primary (live): WebSocket message `ride.accept` → `{ride_id}`; wired to `DispatchService.HandleAccept` — but **requires an active offer**, and does **not verify the sender is the offered driver** (offer channels are keyed by ride ID only) — any authed user knowing a ride ID can accept.
   - Fallback/HTTP: `POST /api/v1/driver/rides/:id/accept` → `200 {message:"ride accepted"}` or `409` if another driver took it — **does not require an active offer**; assignment is guarded by `WHERE status='pending'`.
   - WebSocket: both driver and rider receive `ride.updated` → `status:"accepted"` with driver info + real `eta_seconds` (driver position → pickup).
-- **Notes:** Declining via WebSocket `ride.decline` → `{ride_id}` works (`HandleDecline`). The HTTP `POST /api/v1/driver/rides/:id/decline` is a [STUB]. Offers expire after 30 s (dispatch timeout).
-- **Code state:** hub routing `websocket/hub.go:95-110`; HTTP accept `service/dispatch.go:132-205` (conflict `handler/ride.go:305-319`); decline HTTP stub `router.go:146` → `handler/platform.go:497`.
-- **Acceptance:** accept via WS `ride.accept` with the HTTP fallback; decline is WS-only (done, plan `driver_app_plans/STATUS.md` `[offer]`).
+- **Notes:** Declining via WebSocket `ride.decline` → `{ride_id}` works (`HandleDecline`). The HTTP `POST /api/v1/driver/rides/:id/decline` is **[IMPLEMENTED]** and records the dispatch trace before re-arming/offering. Offers expire after 30 s (dispatch timeout).
+- **Code state:** hub routing `websocket/hub.go:95-110`; HTTP accept `service/dispatch.go:132-205` (conflict `handler/ride.go:305-319`); HTTP decline `handler/ride_decline.go` + `DispatchService.DeclineOffer`.
+- **Acceptance:** accept via WS `ride.accept` with the HTTP fallback; decline works over WS and HTTP.
 
 ## US-D7 Navigate to the pickup **[IMPLEMENTED]**
 - **App status:** Rider app — n/a · Driver app 🟢 implemented (`TripScreen` requests `GET /navigation/route` on mount and refetches when the driver's GPS fix moves >200 m (destination-anchored cache, real haversine), drawing the road polyline with pickup/dropoff/driver markers on a `flutter_map`; a failure or an `is_estimate` straight line renders as a dashed overlay. No turn-by-turn guidance — plan `driver_app_plans/STATUS.md` `[trip]` landed)
@@ -465,25 +470,25 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 - **App notes:** 1–5 stars + an optional 280-char comment; submit stays disabled while in flight (no double submit) and a failure keeps the sheet open with an inline error, because the driver has no server-side way to notice a rating was dropped. "Already rated" is seeded from the real paginated `GET /driver/ratings` read (`handler/ride.go:427`); the history rows carry no rated-by-driver flag, so the set comes from that endpoint rather than the ride rows.
 
 ## US-D11 View history & earnings **[PARTIAL]**
-- **App status:** Rider app — n/a · Driver app 🟢 wired for history + derived earnings (`RidesHistoryScreen` with the earnings header, infinite scroll and a rating action per completed trip; `GET /driver/rides/history`). The **earnings and withdraw endpoints remain `[STUB]`** and are deliberately not called — the app sums fares client-side instead. Done, plan `driver_app_plans/STATUS.md` `[history]`)
+- **App status:** Rider app — n/a · Driver app 🟢 wired for history + derived earnings (`RidesHistoryScreen` with the earnings header, infinite scroll and a rating action per completed trip; `GET /driver/rides/history`). App-side usage of the ledger earnings/withdraw endpoints is outside this backend audit. Done, plan `driver_app_plans/STATUS.md` `[history]`)
 **As a** driver, **I want** to see my ride history and earnings, **so that** I can track my income.
 
 - **Screen:** Earnings / History
 - **API:**
   - `GET /api/v1/driver/rides/history?page=1&per_page=20` → `{rides, total, page, per_page, total_pages}` — **[IMPLEMENTED]** (paginated)
   - `GET /api/v1/driver/rides/current` → `{ride|null}` — **[IMPLEMENTED]** (check active trip)
-  - `GET /api/v1/driver/me/earnings` — **[STUB]**
+  - `GET /api/v1/driver/me/earnings` — **[IMPLEMENTED]** (ledger-derived, integer cents)
   - `GET /api/v1/driver/rides/queue` — **[STUB]** (always `{queue:[]}`)
-  - `POST /api/v1/driver/earnings/withdraw` — **[STUB]**
+  - `POST /api/v1/driver/earnings/withdraw` — **[IMPLEMENTED]** (records a pending ledger debit; no external payout transfer)
 - **Notes:** `driver_app_plans/STATUS.md` `[history]` originally specified `limit`/`offset` pagination and was corrected: the handler takes 1-based `page` + `per_page` (clamped to 1..50, and out-of-range values are **silently rewritten**, so a bad one returns a valid-looking page rather than an error). Rows are `SELECT *` ordered `created_at DESC`, so each later page is strictly older and the fare columns are present. ⚠️ Because history is paginated, a **client-side** earnings sum only covers the pages loaded so far — the card says so rather than implying an all-time balance, and there is no withdraw affordance at all.
-- **Code state:** history/current `handler/ride.go:100-189`; stubs `handler/platform.go:497`, `router.go:211-213`.
+- **Code state:** history/current `handler/ride.go:100-189`; earnings/withdraw `handler/earnings.go`, `internal/repository/earnings_repo.go`; queue stub `handler/platform.go:497`.
 - **Acceptance:** history + client-side earnings derived from `GET /driver/rides/history`; withdraw hidden (M9, plan `driver_app_plans/STATUS.md` `[history]` — done).
 
 ---
 
 # Part C — Missing / stubbed work to build next
 
-Everything here was re-verified against the working tree (HEAD `8a3a13f`, 2026-09-11). API tier tags: **[STUB]** = endpoint exists but returns placeholders; **[PARTIAL]** = real with a stub/hardcoded sub-path; **[MISSING]** = no endpoint/route at all. App tier marks (Rider app / Driver app) use the legend at the top of this document. Cells repeat the Appendix matrix values so Part C is self-contained.
+Backend tier tags: **[STUB]** = endpoint exists but returns placeholders; **[PARTIAL]** = real with a stub/hardcoded sub-path; **[IMPLEMENTED]** = real persisted or service-backed behavior; **[MISSING]** = no endpoint/route exists. App-tier cells are retained for historical context and are not re-audited in this pass.
 - **How fares are quoted:** rates are region-scoped, versioned rows in `fare_rates` (migration `019_region_fares`; engine `service/fare.go`), selected by the resolved region and snapshotted onto the ride at booking (see US-4). Actual GPS-based completion fares remain deferred.
 
 ### Core booking trip (US-3 → US-12)
@@ -513,15 +518,15 @@ Everything here was re-verified against the working tree (HEAD `8a3a13f`, 2026-0
 |---|---|---|---|---|
 | `GET/PUT /api/v1/driver/me/vehicle` | [STUB] | — n/a | ⚪ feature-gated off (screen ships behind `vehicleFeatureEnabled=false`; reads the stub when the flag is on) | Vehicle CRUD; riders see the vehicle in `ride.updated`, and today the payload relies on a fabricated test vehicle. Must be real before launch |
 | `GET/POST /api/v1/driver/me/documents` | [STUB] | — n/a | ⚪ declared-but-unused (planned: feature-gated, M10) | Document upload + verification/approval workflow for onboarding |
-| `GET /api/v1/driver/me/earnings` | [STUB] | — n/a | ⚪ declared-but-unused (planned: derived client-side, M9) | Earnings dashboard |
-| `POST /api/v1/driver/earnings/withdraw` | [STUB] | — n/a | ⚪ declared-but-unused (planned: entry hidden, M9) | Payout requests |
+| `GET /api/v1/driver/me/earnings` | [IMPLEMENTED] | — n/a | App wiring is outside this backend audit | Ledger-derived earnings summary in integer cents |
+| `POST /api/v1/driver/earnings/withdraw` | [IMPLEMENTED] | — n/a | App wiring is outside this backend audit | Records a pending withdrawal debit; no external payout provider |
 | `GET /api/v1/driver/ratings` and `GET /api/v1/rider/ratings` | [IMPLEMENTED] | ⚪ | ⚪ | Rating reads are real: rater-scoped, newest-first, paginated (`handler/ride.go:427`); `rating_summary` is still never recalculated |
 
 ### Offers & dispatch UX
 
 | Endpoint | API | Rider app | Driver app | Needed for |
 |---|---|---|---|---|
-| `POST /api/v1/driver/rides/:id/decline` | [STUB] (WS `ride.decline` works) | — n/a | ⚪ (planned: WS-only, M5) | HTTP decline with an optional reason |
+| `POST /api/v1/driver/rides/:id/decline` | [IMPLEMENTED] | — n/a | App wiring is outside this backend audit | HTTP decline; it records the driver-declined dispatch trace and re-arms the offer flow |
 | `GET /api/v1/driver/rides/queue` | [STUB] | — n/a | ⚪ (no screen planned) | Offline/missed-offer queue for drivers |
 | Richer `ride.offer` payload | [MISSING] | — n/a | ⚪ (planned: offer → detail fetch, M4) | Include pickup/dropoff, fare, distance-to-pickup, and an expiry TTL so the driver can decide without a follow-up `GET /driver/rides/:id` (US-D5) |
 | Accept-payload `eta_seconds` fidelity | [PARTIAL] | ⚪ (no ETA rendered today) | ⚪ (ETA from accept payload / computed client-side, M6) | Real driver→pickup route ETA, but falls back to `300` when driver location/routing is unavailable (`service/dispatch.go:160-184`) |
@@ -647,7 +652,7 @@ Legend — API tier: ✅ `[IMPLEMENTED]` · 🟡 `[PARTIAL]` · ❌ `[STUB]`. Ap
 | POST | `/api/v1/driver/me/documents` | ❌ | — | ⚪ declared-but-unused | StubPayment | `handler/platform.go:497` |
 | GET | `/api/v1/driver/me/vehicle` | ❌ | — | ⚪ feature-gated off (`vehicleFeatureEnabled=false`) | StubPayment | `handler/platform.go:497` |
 | PUT | `/api/v1/driver/me/vehicle` | ❌ | — | ⚪ declared-but-unused | StubPayment | `handler/platform.go:497` |
-| GET | `/api/v1/driver/me/earnings` | ❌ | — | ⚪ declared-but-unused | StubPayment | `handler/platform.go:497` |
+| GET | `/api/v1/driver/me/earnings` | ✅ | — | App wiring outside this backend audit | Earnings.GetEarnings | `handler/earnings.go` |
 | GET | `/api/v1/driver/ratings` | ✅ | — | ⚪ | Ride.GetRatings (rater-scoped, paginated) | `handler/ride.go:427` |
 | GET | `/api/v1/driver/rides/current` | ✅ | — | ⚪ declared-but-unused | Ride.GetCurrentRide | `handler/ride.go:100` |
 | GET | `/api/v1/driver/rides/history` | ✅ | — | 🟢 paged `page`/`per_page` list + client-side earnings by month | Ride.GetRideHistory | `handler/ride.go:151` |
@@ -655,7 +660,7 @@ Legend — API tier: ✅ `[IMPLEMENTED]` · 🟡 `[PARTIAL]` · ❌ `[STUB]`. Ap
 | GET | `/api/v1/driver/rides/:id` | ✅ | — | 🟢 offer details (OfferSheet) | Ride.GetRideByID | `handler/ride.go:130` |
 | GET | `/api/v1/driver/rides/:id/rider` | ❌ | — | ⚪ declared-but-unused | Platform.DriverRiderInfo (hardcoded) | `handler/platform.go:460` |
 | POST | `/api/v1/driver/rides/:id/accept` | ✅ | — | 🟢 HTTP fallback accept (plan 03) | Ride.AcceptRide (409 conflict) | `handler/ride.go:305` |
-| POST | `/api/v1/driver/rides/:id/decline` | ❌ | — | ⚪ declared-but-unused (WS-only today) | StubPayment (WS decline works) | `handler/platform.go:497` |
+| POST | `/api/v1/driver/rides/:id/decline` | ✅ | — | App wiring outside this backend audit | Ride.DeclineRide (dispatch re-arm) | `handler/ride_decline.go` |
 | PUT | `/api/v1/driver/rides/:id/status` | ✅ | — | 🟢 trip journey (plan 04) | Ride.AdvanceStatus | `handler/ride.go:225` |
 | POST | `/api/v1/driver/rides/:id/cancel` | ✅ | — | ⚪ `TripNotifier.cancelTrip` exists; Cancel button is a no-op stub | Ride.CancelRide | `handler/ride.go:200` |
 | POST | `/api/v1/driver/rides/:id/rate` | ✅ | — | 🟢 `RateSheet` from the trip receipt / history list (`{score, comment}`) | Ride.RateRide | `handler/ride.go:258` |
@@ -691,7 +696,7 @@ Legend — API tier: ✅ `[IMPLEMENTED]` · 🟡 `[PARTIAL]` · ❌ `[STUB]`. Ap
 | DELETE | `/api/v1/device-tokens/:token` | ✅ | ⚪ | ⚪ | alias of Platform.DeviceUnregister | `handler/platform.go` |
 | GET | `/api/v1/heatmap` | ❌ | ⚪ | ⚪ | Platform.Heatmap (placeholder PNG) | `handler/platform.go:435` |
 | GET | `/api/v1/drivers/:id/location` | ✅ | ⚪ declared-but-unused | — | Geo.GetDriverLocation | `handler/geo.go:186` |
-| POST | `/api/v1/driver/earnings/withdraw` | ❌ | — | ⚪ declared-but-unused | StubPayment | `handler/platform.go:497` |
+| POST | `/api/v1/driver/earnings/withdraw` | ✅ | — | App wiring outside this backend audit | Earnings.Withdraw | `handler/earnings.go` |
 | GET | `/ws` | ✅ | 🟢 `ride.updated` + `driver.location` contract aligned | 🟢 offer/updated/location consumed; accept/decline/ping sent (plans 01, 03) | WebSocket hub (offer/updated/location; accept/decline/ping) | `websocket/hub.go` |
 | GET | `/docs`, `/docs/*any` | — | ⚪ | ⚪ | Swagger UI (spec source) | `router.go:220` |
 

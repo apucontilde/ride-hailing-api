@@ -9,7 +9,12 @@ import { flattenValues, readTokens, resolveAllValues } from './token-utils.mjs';
 const HEX = /^#[0-9a-f]{6}$/i;
 
 const base = readTokens('base.json');
-const roles = { rider: readTokens('rider.json'), driver: readTokens('driver.json') };
+const roles = {
+  'rider-light': readTokens('rider.json'),
+  'rider-dark': readTokens('rider-dark.json'),
+  'driver-light': readTokens('driver-light.json'),
+  'driver-dark': readTokens('driver-dark.json'),
+};
 
 function luminance(hex) {
   if (!HEX.test(hex)) throw new Error(`Expected 6-digit hex color, got ${JSON.stringify(hex)}`);
@@ -39,7 +44,12 @@ const PAIRS = [
   ['action / bg', 'color.action', 'color.bg', 3],
   ['action / surface', 'color.action', 'color.surface', 3],
 ];
-const MIN_TOUCH = { rider: 48, driver: 56 };
+const MIN_TOUCH = {
+  'rider-light': 48,
+  'rider-dark': 48,
+  'driver-light': 56,
+  'driver-dark': 56,
+};
 
 const failures = [];
 const check = (label, actual, minimum, suffix = ':1') => {

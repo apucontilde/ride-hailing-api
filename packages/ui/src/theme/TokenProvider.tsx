@@ -7,15 +7,16 @@ const ThemeContext = createContext<UiTheme>(themeFor('rider'));
 export interface TokenProviderProps {
   /** Name of the token set, not of an app. Identity enters only through tokens. */
   mode?: TokenMode;
+  appearance?: 'light' | 'dark';
   children: ReactNode;
 }
 
-export function TokenProvider({ mode = 'rider', children }: TokenProviderProps) {
-  const theme = useMemo(() => themeFor(mode), [mode]);
+export function TokenProvider({ mode = 'rider', appearance = 'light', children }: TokenProviderProps) {
+  const theme = useMemo(() => themeFor(mode, appearance), [mode, appearance]);
   return (
     <ThemeContext.Provider value={theme}>
       <View
-        dataSet={{ tokenMode: mode }}
+        dataSet={{ tokenMode: mode, appearance }}
         style={{ backgroundColor: theme.color.bg, minHeight: '100%' }}
       >
         {children}
