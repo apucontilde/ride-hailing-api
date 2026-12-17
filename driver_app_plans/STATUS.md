@@ -94,6 +94,9 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `rider_app_plans/02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (this `STATUS.md` and `rider_app_plans/STATUS.md`); owner-locked stage label retained after head landing | Android foreground service, `ACCESS_BACKGROUND_LOCATION` + foreground-service permissions, **runtime** `POST_NOTIFICATIONS`, first-run notice + settings deep-link, offline stop, resume re-publish, on-device screenshots/API log, adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
+| `[design]_driver_offer.md` | design | landed Expo driver core and shared theme/tokens packages | Implement the shared offer surface, 100/50/0 countdown states, explicit Accept/Pass actions, and offer accessibility. |
+| `[design]_driver_trip_states.md` | design | landed Expo driver core | Replace duplicate trip status chips with one state rail and one primary action without changing server-owned arrival. |
+| `[design]_driver_ledger_a11y.md` | design | landed Expo driver core and shared theme/tokens packages | Present receipts/earnings as ledgers and add composed 390x844/412x915, text-scaling, safe-area, and contrast gates. |
 
 ## Decisions & invariants
 

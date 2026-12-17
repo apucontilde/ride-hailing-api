@@ -71,6 +71,9 @@ rider defect. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisi
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | Driver-only foreground service, coupled permissions/runtime notification request, first-run notice, resume re-publish, and on-device checklist. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
+| `[design]_rider_shell_markers.md` | design | landed Expo rider core and shared theme/tokens packages | Implement the 58/42 rider shell, settle type roles, replace nested tier cards and letter markers, and add place-result hierarchy. |
+| `[design]_rider_trip_states.md` | design | landed Expo rider core | Define matching/trip/receipt copy and remove duplicate status hierarchy without changing route/ETA/money behavior. |
+| `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 
 ## Decisions & invariants
 
