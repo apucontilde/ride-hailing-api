@@ -1,5 +1,12 @@
-import { hasKnownEta, type ModelRideStop, type RideUpdatedMessage } from '@ride-hailing/api-client';
+import {
+  hasKnownEta,
+  type HandlerRideReceiptResponse,
+  type ModelRide,
+  type ModelRideStop,
+  type RideUpdatedMessage,
+} from '@ride-hailing/api-client';
 import type { MapPoint } from '../map/types';
+import type { PlaceResult } from './places';
 
 export type RiderStage =
   | 'login'
@@ -227,5 +234,370 @@ export function stageFromRide(status: string | undefined): RiderStage {
       return 'receipt';
     default:
       return 'home';
+  }
+}
+
+export type RiderTerminalStatus = 'cancelled' | 'no_driver_available' | 'completed';
+
+export function isTerminalRideStatus(status: string | undefined): status is RiderTerminalStatus {
+  return status === 'cancelled' || status === 'no_driver_available' || status === 'completed';
+}
+
+/**
+ * Single rider lifecycle snapshot. Keeping these fields together makes
+ * restoration and terminal convergence atomic: a ride reset never leaves a
+ * stale ETA, driver, route error, menu section, receipt or cancel error behind.
+ */
+export interface RiderLifecycleState {
+  readonly stage: RiderStage;
+  readonly menuSection: RiderMenuSection | null;
+  readonly ride: ModelRide | null;
+  readonly rideStops: readonly MapPoint[];
+  readonly rideStatus: string | undefined;
+  readonly rideEta: number | undefined;
+  readonly driver: MapPoint | undefined;
+  readonly tripRouteError: string | undefined;
+  readonly requestError: string | undefined;
+  readonly pendingDestination: PlaceResult | undefined;
+  readonly cancelBusy: boolean;
+  readonly cancelError: string | undefined;
+  readonly receipt: HandlerRideReceiptResponse | undefined;
+  readonly receiptError: string | undefined;
+  readonly ratingOpen: boolean;
+  readonly ratingBusy: boolean;
+  readonly ratingError: string | undefined;
+  readonly ratedScore: number | undefined;
+  readonly terminalRideId: string | undefined;
+  readonly terminalStatus: RiderTerminalStatus | undefined;
+}
+
+export function initialRiderLifecycleState(
+  stage: RiderStage = 'login',
+  menuSection: RiderMenuSection | null = null,
+): RiderLifecycleState {
+  return {
+    stage,
+    menuSection,
+    ride: null,
+    rideStops: [],
+    rideStatus: undefined,
+    rideEta: undefined,
+    driver: undefined,
+    tripRouteError: undefined,
+    requestError: undefined,
+    pendingDestination: undefined,
+    cancelBusy: false,
+    cancelError: undefined,
+    receipt: undefined,
+    receiptError: undefined,
+    ratingOpen: false,
+    ratingBusy: false,
+    ratingError: undefined,
+    ratedScore: undefined,
+    terminalRideId: undefined,
+    terminalStatus: undefined,
+  };
+}
+
+export type RiderLifecycleAction =
+  | { readonly type: 'stage'; readonly stage: RiderStage }
+  | { readonly type: 'signedIn' }
+  | { readonly type: 'setMenuSection'; readonly section: RiderMenuSection | null }
+  | {
+      readonly type: 'rideRestored';
+      readonly ride: ModelRide | null;
+      readonly stops: readonly ModelRideStop[] | undefined;
+      readonly cancelError?: string;
+    }
+  | {
+      readonly type: 'rideCreated';
+      readonly ride: ModelRide | null;
+      readonly stops: readonly ModelRideStop[] | undefined;
+    }
+  | { readonly type: 'rideUpdated'; readonly message: RideUpdatedMessage }
+  | { readonly type: 'driverLocation'; readonly point: MapPoint }
+  | { readonly type: 'setRouteError'; readonly message: string | undefined }
+  | { readonly type: 'setRideEta'; readonly eta: number | undefined }
+  | { readonly type: 'setRequestError'; readonly message: string | undefined }
+  | { readonly type: 'setPendingDestination'; readonly destination: PlaceResult | undefined }
+  | { readonly type: 'cancelStarted'; readonly rideId: string }
+  | { readonly type: 'cancelSucceeded'; readonly rideId: string }
+  | {
+      readonly type: 'cancelFailed';
+      readonly rideId: string;
+      readonly message: string;
+    }
+  | {
+      readonly type: 'receiptLoaded';
+      readonly rideId: string;
+      readonly receipt: HandlerRideReceiptResponse;
+    }
+  | {
+      readonly type: 'receiptError';
+      readonly rideId: string;
+      readonly message: string | undefined;
+    }
+  | { readonly type: 'ratingToggled'; readonly rideId: string }
+  | { readonly type: 'ratingStarted'; readonly rideId: string }
+  | { readonly type: 'ratingSucceeded'; readonly rideId: string; readonly score: number }
+  | { readonly type: 'ratingFailed'; readonly rideId: string; readonly message: string }
+  | { readonly type: 'rideDone' }
+  | { readonly type: 'signOut' };
+
+/** Clear every ride-local field; quote/pickup state intentionally lives outside this reducer. */
+function clearRideLocalFields(state: RiderLifecycleState): RiderLifecycleState {
+  return {
+    ...state,
+    ride: null,
+    rideStops: [],
+    rideStatus: undefined,
+    rideEta: undefined,
+    driver: undefined,
+    tripRouteError: undefined,
+    requestError: undefined,
+    pendingDestination: undefined,
+    cancelBusy: false,
+    cancelError: undefined,
+    receipt: undefined,
+    receiptError: undefined,
+    ratingOpen: false,
+    ratingBusy: false,
+    ratingError: undefined,
+    ratedScore: undefined,
+  };
+}
+
+function activeMenuSection(
+  menuSection: RiderMenuSection | null,
+  stage: RiderStage,
+): RiderMenuSection | null {
+  if (
+    menuSection === 'history'
+    && (stage === 'matching' || stage === 'trip' || stage === 'receipt')
+  ) {
+    return null;
+  }
+  return menuSection;
+}
+
+function reduceRideRestored(
+  state: RiderLifecycleState,
+  action: Extract<RiderLifecycleAction, { type: 'rideRestored' }>,
+): RiderLifecycleState {
+  if (!action.ride) {
+    const cleared = clearRideLocalFields(state);
+    return {
+      ...cleared,
+      stage: 'home',
+      menuSection: null,
+      // Remember the ride that vanished so a late WS event for it cannot
+      // reopen matching/trip after an authoritative null restore.
+      terminalRideId: state.ride?.id ?? state.terminalRideId,
+      terminalStatus: undefined,
+    };
+  }
+  const cleared = clearRideLocalFields(state);
+  const nextStage = stageFromRide(action.ride.status);
+  return {
+    ...cleared,
+    ride: action.ride,
+    rideStops: pointsFromStops(action.stops),
+    rideStatus: action.ride.status,
+    stage: nextStage,
+    menuSection: activeMenuSection(state.menuSection, nextStage),
+    cancelError: action.cancelError,
+    terminalRideId: undefined,
+    terminalStatus: undefined,
+  };
+}
+
+function reduceRideCreated(
+  state: RiderLifecycleState,
+  action: Extract<RiderLifecycleAction, { type: 'rideCreated' }>,
+): RiderLifecycleState {
+  if (!action.ride) {
+    return {
+      ...clearRideLocalFields(state),
+      stage: 'home',
+      menuSection: null,
+    };
+  }
+  const cleared = clearRideLocalFields(state);
+  const nextStage = stageFromRide(action.ride.status ?? 'pending');
+  return {
+    ...cleared,
+    ride: action.ride,
+    rideStops: pointsFromStops(action.stops),
+    rideStatus: action.ride.status ?? 'pending',
+    stage: nextStage,
+    menuSection: null,
+    terminalRideId: undefined,
+    terminalStatus: undefined,
+  };
+}
+
+function reduceRideUpdated(
+  state: RiderLifecycleState,
+  message: RideUpdatedMessage,
+): RiderLifecycleState {
+  const status = message.status;
+  const messageRideId = message.ride_id;
+
+  // An event for a different active ride is stale and must never overwrite the
+  // newer ride. With no active ride, all non-terminal events are late noise.
+  if (messageRideId !== undefined && state.ride !== null && messageRideId !== state.ride.id) {
+    return state;
+  }
+  if (messageRideId !== undefined && state.ride === null) return state;
+  if (state.ride === null) return state;
+
+  if (status === undefined) {
+    const nextEta = etaFromRideMessage(message);
+    const nextDriver = driverPointFromRideMessage(message);
+    if (nextEta === undefined && nextDriver === undefined) return state;
+    return {
+      ...state,
+      ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
+      ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
+    };
+  }
+
+  if (status === 'cancelled' || status === 'no_driver_available') {
+    const rideId = state.ride.id;
+    if (state.terminalStatus === status && state.terminalRideId === rideId) return state;
+    return {
+      ...clearRideLocalFields(state),
+      stage: 'home',
+      menuSection: null,
+      terminalRideId: rideId,
+      terminalStatus: status,
+    };
+  }
+
+  if (status === 'completed') {
+    const rideId = state.ride.id;
+    if (state.terminalStatus === 'completed' && state.terminalRideId === rideId) return state;
+    return {
+      ...state,
+      rideStatus: 'completed',
+      stage: 'receipt',
+      menuSection: null,
+      tripRouteError: undefined,
+      requestError: undefined,
+      pendingDestination: undefined,
+      cancelBusy: false,
+      cancelError: undefined,
+      receipt: undefined,
+      receiptError: undefined,
+      ratingOpen: false,
+      ratingBusy: false,
+      ratingError: undefined,
+      ratedScore: undefined,
+      terminalRideId: rideId,
+      terminalStatus: 'completed',
+    };
+  }
+
+  const nextEta = etaFromRideMessage(message);
+  const nextDriver = driverPointFromRideMessage(message);
+  const nextStage = stageForStatus(status, state.stage);
+  return {
+    ...state,
+    rideStatus: status,
+    stage: nextStage,
+    ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
+    ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
+  };
+}
+
+export function riderLifecycleReducer(
+  state: RiderLifecycleState,
+  action: RiderLifecycleAction,
+): RiderLifecycleState {
+  switch (action.type) {
+    case 'stage':
+      return { ...state, stage: action.stage };
+    case 'signedIn':
+      return state.stage === 'login' ? { ...state, stage: 'home' } : state;
+    case 'setMenuSection':
+      return { ...state, menuSection: action.section };
+    case 'rideRestored':
+      return reduceRideRestored(state, action);
+    case 'rideCreated':
+      return reduceRideCreated(state, action);
+    case 'rideUpdated':
+      return reduceRideUpdated(state, action.message);
+    case 'driverLocation':
+      if (state.ride === null) return state;
+      if (state.stage !== 'matching' && state.stage !== 'trip') return state;
+      return { ...state, driver: action.point };
+    case 'setRouteError':
+      return { ...state, tripRouteError: action.message };
+    case 'setRideEta':
+      return { ...state, rideEta: action.eta };
+    case 'setRequestError':
+      return { ...state, requestError: action.message };
+    case 'setPendingDestination':
+      return { ...state, pendingDestination: action.destination };
+    case 'cancelStarted':
+      if (state.ride?.id !== action.rideId) return state;
+      return { ...state, cancelBusy: true, cancelError: undefined };
+    case 'cancelSucceeded': {
+      if (state.ride !== null && state.ride.id !== action.rideId) return state;
+      if (
+        state.ride === null
+        && state.terminalRideId !== undefined
+        && state.terminalRideId !== action.rideId
+      ) {
+        return state;
+      }
+      return {
+        ...clearRideLocalFields(state),
+        stage: 'home',
+        menuSection: null,
+        terminalRideId: action.rideId,
+        terminalStatus: 'cancelled',
+      };
+    }
+    case 'cancelFailed':
+      if (state.ride?.id !== action.rideId) return state;
+      return { ...state, cancelBusy: false, cancelError: action.message };
+    case 'receiptLoaded':
+      if (state.ride?.id !== action.rideId || state.stage !== 'receipt') return state;
+      return { ...state, receipt: action.receipt, receiptError: undefined };
+    case 'receiptError':
+      if (state.ride?.id !== action.rideId || state.stage !== 'receipt') return state;
+      return { ...state, receiptError: action.message };
+    case 'ratingToggled':
+      if (state.ride?.id !== action.rideId) return state;
+      return {
+        ...state,
+        ratingOpen: !state.ratingOpen,
+        ratingError: undefined,
+      };
+    case 'ratingStarted':
+      if (state.ride?.id !== action.rideId) return state;
+      return { ...state, ratingBusy: true, ratingError: undefined };
+    case 'ratingSucceeded':
+      if (state.ride?.id !== action.rideId) return state;
+      return {
+        ...state,
+        ratingBusy: false,
+        ratingError: undefined,
+        ratedScore: action.score,
+      };
+    case 'ratingFailed':
+      if (state.ride?.id !== action.rideId) return state;
+      return { ...state, ratingBusy: false, ratingError: action.message };
+    case 'rideDone':
+      return {
+        ...clearRideLocalFields(state),
+        stage: 'home',
+        menuSection: null,
+        terminalRideId: undefined,
+        terminalStatus: undefined,
+      };
+    case 'signOut':
+      return initialRiderLifecycleState('login');
   }
 }

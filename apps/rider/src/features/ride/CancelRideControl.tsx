@@ -18,7 +18,11 @@ export function CancelRideControl({ status, busy, error, onCancel }: CancelRideC
   const theme = useTheme();
   const [confirming, setConfirming] = useState(false);
 
-  if (!canCancelRide(status)) return null;
+  if (!canCancelRide(status)) {
+    // A conflict refresh can move the ride out of the cancellable window; keep
+    // the public API error visible until the next authoritative ride change.
+    return error ? <ErrorRow testID="rider-cancel-error" message={error} variant="banner" /> : null;
+  }
 
   if (!confirming) {
     return (
