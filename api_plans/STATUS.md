@@ -41,12 +41,16 @@
 - Native A\* engine + uniform spatial-grid snap (grid ~77,000× faster than the linear scan: 163 ns
   vs 12.4 ms) — `internal/routing/routing.go:53` (`cells [][]int64`), `:93-210`
   (`buildGrid`/`gridNearest`); `make benchmark` (`Makefile:31`).
-- pgRouting is wired opt-in (`ROUTING_ENGINE=pgrouting`) — real `pgr_dijkstra`
-  (`internal/repository/pgrouting_repo.go:148`), factory `NewRoutingRepositoryWithPools`
-  (`pgrouting_repo.go:120`, called from `internal/router/router.go`); its extension is provisioned
-  separately and migrations work without it. Migration 012 removes only the legacy demo stub when
-  pgRouting is absent. With elevation on (the default) the factory logs a boot WARNING that the flag has no
-  effect on the pgRouting path (`internal/repository/pgrouting_repo.go:128`).
+- pgRouting is opt-in per region via the shared feature resolver (`FEATURE_PGROUTING_ENABLED`
+  default false + `region_features` override): `CompositeNavigationRepo` selects native or
+  pgRouting per region, probes the region datasource for the extension, caches availability, and
+  falls back to native with a warning; legacy `GetShortestPath` stays native —
+  `internal/repository/composite_routing_repo.go:119-214`,
+  `internal/repository/pgrouting_repo.go`, `internal/features/features.go`,
+  `internal/router/router.go:132-137`; tests `internal/repository/composite_routing_repo_test.go`,
+  `internal/repository/feature_flags_integration_test.go`. The old global `ROUTING_ENGINE` env
+  special-case is removed; migration 012 still removes only the legacy demo stub when pgRouting is
+  absent, and elevation remains inert for pgRouting-routed regions (warned at boot).
 - Elevation **on by default** for the native engine at the measured operating point
   `AscentW=12, DescentW=0.3, MaxGrade=0.15, DeadbandM=3.8` (each default carries its measured
   reason; `defaultElevationDeadbandM` is calibrated to the p95 `|Δz|` of relief-certified flat edges
@@ -157,6 +161,88 @@
   whole-itinerary straight-line estimate on the default card, one leg per consecutive pair —
   `internal/service/navigation.go:245-289,314`.
 
+### [features]
+- Shared default-off opt-in flags for **tips** and **pgRouting**: `FEATURE_TIPS_ENABLED=false` /
+  `FEATURE_PGROUTING_ENABLED=false` (fail-closed parse), per-region `region_features` rows
+  override the env default (`true` enables, `false` disables; absent uses default), and
+  `GET /api/v1/version` exposes the additive `features` payload (optional `region_id` /
+  `region_enabled`) — `internal/config/config.go:195-206,391-397,507-518`,
+  migration `032_region_features.up.sql`, `internal/features/features.go`,
+  `internal/handler/platform.go`/`responses.go` `VersionResponse`, `internal/router/router.go:132`;
+  tests `internal/config/config_test.go` (`TestFeatureFlagsConfigFromEnv`),
+  `internal/features/features_test.go`, `tests/feature_flags_test.go`. Tips are gated in the
+  handler (`404 NOT_FOUND` before any write when disabled) — `internal/handler/tip.go:81-91`.
+
+### [payments]
+- Durable payment attempts + CAS/idempotency/timeout: `payment_attempts` (migration `028`), claim
+  with ride row lock / active-attempt uniqueness / reuse of stable provider key, finalize
+  `processing → paid|failed` conditionally, provider call outside the transaction with context
+  timeout, and no fake `paid` on nil processor — `internal/repository/payment_attempt_repo.go`,
+  `internal/service/payment.go`, `internal/model/payment_attempt.go`; integration tests
+  `internal/repository/payment_integration_test.go`, `internal/service/payment_integration_test.go`.
+- Money-safety locks + recovery: method update locks the ride/method and rejects active attempts;
+  delete locks the method and blocks active rides or `pending`/`failed` references (including
+  completed); completed non-paid rides can attach/unlink a method and retry; open status allowlist
+  rejects `no_driver_available`/`cancelled` — `internal/repository/ride_repo.go:585-641`,
+  `internal/repository/payment_method_repo.go:65-126`, `internal/model/payment_attempt.go:58-63`,
+  `internal/service/payment.go:126-150`, `tests/payment_security_stage02_test.go`,
+  `internal/repository/payment_security_integration_test.go`.
+- Public failure codes + masking + expiry + tip replay: fixed public code set mapped from provider
+  errors with CHECK constraint (migration `031`), raw text server-only, debug logger masks
+  PAN/CVV/card fields, UTC month expiry validation, tip replay checks existing tip before method
+  validation and maps FK races — `internal/model/payment_failure.go`,
+  `internal/middleware/debug_logger.go`, `internal/handler/card_expiry.go`,
+  `internal/handler/rider_services.go:124-139`, `internal/repository/tip_repo.go:49-139`,
+  `internal/database/migrations/031_public_payment_failure_codes.up.sql`; tests
+  `internal/handler/card_expiry_test.go`, `internal/middleware/debug_logger_test.go`,
+  `internal/repository/tip_integration_test.go`.
+- Finalized contract/routes: `PUT /api/v1/rides/:id/payment` (UUID or `null` unlink),
+  `POST /api/v1/rides/:id/payment/attempts` (no body, `Idempotency-Key` honored), old
+  `/payment-method` and `/payment/retry` routes removed, tip `201` first create / `200` replay —
+  `internal/router/router.go:382-385`, `internal/handler/ride.go`, `internal/handler/tip.go:146-150`;
+  real Swagger annotations/DTOs, regenerated `docs/swagger.{json,yaml}`, overlays/generated client,
+  typed receipt `tip_amount` + WS `payment_status`, `PAYMENT_UNAVAILABLE` non-retryable in
+  `packages/api-client/src/client.ts:57-62`, and `RIDER_API_GUIDE.md` updated — tests
+  `packages/api-client/test/contract.test.ts`, `tests/ride_payment_test.go`,
+  `tests/payment_security_stage02_test.go`; `npm run api:check` green.
+- Rider-service persistence: rider-scoped payment-method metadata, opaque JSONB preferences
+  (`GET/PUT /rider/me/preferences`, empty object on missing row), and accounting-only one-tip-per-
+  ride records (opt-in gated) — migration `025_rider_services.up.sql`,
+  `internal/handler/rider_services.go`, `internal/handler/tip.go`,
+  `internal/repository/payment_method_repo.go`, `internal/repository/preferences_repo.go`,
+  `internal/repository/tip_repo.go`; integration test
+  `internal/repository/tip_integration_test.go`.
+
+### [favorites]
+- Persisted rider-scoped saved places: migration `033` evolves the existing `007` table with
+  `provider`/`place_id`/`updated_at` + partial unique `(rider_id, provider, place_id)`; list/create/
+  delete are rider-scoped, foreign/unknown delete is `404`, duplicate place is `409`, strict JSON
+  binding rejects unknown fields — `internal/repository/favorite_repo.go`,
+  `internal/handler/favorites.go`, `internal/router/router.go:326-328`, `tests/favorites_test.go`.
+  Remaining contract/client + DB-integration work lives in the open favorites plan below.
+
+### [auth]
+- Centralized actor/object policy foundation: immutable actors/roles/scopes, `CanReadRide`,
+  `CanReadReceipt`, payment/payment-method policies, `CanModifyRide` actions, driver-safe payment
+  status projection, and shared `failAuthz` envelope mapping — `internal/authz/**`,
+  `internal/handler/authz.go`. Wired into ride detail/receipt reads, payment-method/tip handlers,
+  and favorites; foreign callers get hidden `404`, assigned drivers get read-only receipts with
+  no payment method/tip leak — `internal/handler/ride.go:399-429,980-1030`,
+  `internal/handler/rider_services.go`, `internal/handler/tip.go`, `internal/handler/favorites.go`;
+  tests `internal/authz/policy_test.go`, `tests/ride_receipt_authz_test.go`,
+  `tests/authz_payment_test.go`. Remaining adoption/admin-support work stays in the open auth plan.
+
+### [tooling]
+- `cmd/ridetool` dev companion CLI (public API only): `status`, `step`, `drive`, `driver online`,
+  `ride request`, and `cancel`; `step`/`drive` advance the real state machine
+  (`pending → accepted → driver_arrived → in_progress → completed`) by calling the real endpoints,
+  pushing pickup location fixes for the server geofence (no fake arrival route), re-reading after
+  every transition, and exiting non-zero on failure; `driver online` holds the driver WebSocket
+  and refreshes its location fix so dispatch liveness stays fresh — `cmd/ridetool/main.go`,
+  `client.go`, `step.go`, `ws.go`, `README.md`; tests `cmd/ridetool/*_test.go`
+  (`go test -count=1 ./cmd/ridetool`). The optional `ENABLE_DEV_TOOLS` force endpoint and in-app
+  dev button were deliberately deferred.
+
 ### [tracking]
 - Actual trip distance + duration (migration 021): additive `rides.actual_duration_s` /
   `actual_distance_m` (SQL NULL, never a fabricated 0) + append-only `ride_track_points`. The geo
@@ -252,31 +338,16 @@
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
-| 27 | **Payment retry/completion are not idempotent or atomic.** Concurrent retries or completions can both call `Charge`; a successful charge followed by a failed DB write is retryable again; the processor gets no idempotency key/context/timeout, and an inline charge delays the completion response/driver credit. | `internal/service/ride.go:821-873`, `internal/service/ride.go:498-512`, `internal/repository/ride_repo.go:353-368`, `internal/repository/ride_repo.go:481-532`, `internal/router/router.go:333` | high | `[payments]_ride_payment_lifecycle.md` |
-| 28 | **Payment-method update/delete races with completion/charge.** State checks and updates are separate non-atomic steps; delete checks ownership/in-use without locking and can race a concurrent link; `ON DELETE SET NULL` can silently unlink an active ride. | `internal/service/ride.go:787-814`, `internal/repository/ride_repo.go:456-477`, `internal/repository/payment_method_repo.go:65-118` | high | `[payments]_ride_payment_lifecycle.md` |
-| 29 | **Completed `pending` rides are a dead end.** Production defaults to a nil processor, so completed rides stay `pending`; a completed no-method ride cannot attach a method or retry, and its payment method is not protected from deletion. | `internal/service/ride.go:795-799`, `internal/service/ride.go:835-837`, `internal/router/router.go:218-221`, `internal/repository/payment_method_repo.go:92-94` | high | `[payments]_ride_payment_lifecycle.md` |
-| 30 | **`UpdatePaymentMethod` allows terminal `no_driver_available` rides** because the allowlist only excludes `completed` and `cancelled` instead of using the open-ride status set. | `internal/service/ride.go:795-799`, `internal/service/ride.go:158`, `internal/service/ride.go:209-214` | medium | `[payments]_ride_payment_lifecycle.md` |
-| 31 | **`GetRideByID` and `GetRideReceipt` lack ownership checks** and now expose payment metadata and tip amounts to any authenticated caller with a ride UUID. | `internal/handler/ride.go:327-346`, `internal/handler/ride.go:844-885`, `internal/router/router.go:326-327` | high | `[payments]_ride_payment_lifecycle.md` |
-| 32 | **`payment_failure_reason` is not guaranteed public-safe.** Any provider text up to 64 chars is stored and returned; it needs a fixed allowlist/public-code mapping with raw errors logged only. | `internal/service/ride.go:875-883`, `internal/model/ride.go:62-68`, `internal/handler/ride.go:426-487` | medium | `[payments]_ride_payment_lifecycle.md` |
-| 33 | **Debug logging does not mask PAN/CVV fields.** `card_number`/`cvv`/`cvc`/`pan` in a rejected payment-method body can be logged verbatim when `DEBUG_LOGGING=true`. | `internal/middleware/debug_logger.go:25-32`, `internal/handler/rider_services.go:30-33` | medium | `[payments]_rider_payment_methods.md` |
-| 34 | **Card expiry accepts expired months in the current year.** Validation compares only `exp_year` against the current year, contradicting the comment/contract ("present/current or later"). | `internal/handler/rider_services.go:103-152` | medium | `[payments]_rider_payment_methods.md` |
-| 35 | **Tip replay validates the new `payment_method_id` before checking the existing tip.** A replay with a since-deleted method returns 404 instead of the stored tip, and the check/insert race can be misclassified as 409. | `internal/repository/tip_repo.go:68-96` | medium | `[tips]_rider_tips.md` |
-| 36 | **Swagger/generated client is incomplete for new rider-service endpoints.** Handlers lack real Swagger annotations, stale `StubPayment` annotations remain, `POST /rider/payment-methods` documents 200 instead of 201, and payment-method/preferences/tip operations are untyped or take no body. | `internal/handler/rider_services.go:154-291`, `internal/handler/tip.go:21-87`, `internal/handler/platform.go:661-670`, `docs/swagger.json:3529-3680`, `docs/swagger.json:4273-4300`, `packages/api-client/src/generated/operations.ts:140-149,425-438,779-782,838-839,956-957,1040-1043,1214-1219,1417-1418,1451-1454,1520-1521` | high | `[payments]` / `[preferences]` / `[tips]` plans |
-| 37 | **Schema/contract mismatches.** `handler.rideRequest.payment_method_id` is nullable in Go but not in generated schema; `handler.updateRidePaymentMethodRequest.payment_method_id` is optional in schema but required by the handler; `payment_status` has no enum; receipt `tip_amount` and WebSocket `payment_status` are untyped. | `packages/api-client/src/generation/overlays.mjs:92-109`, `docs/swagger.json:763-775,869-878,1088-1091`, `internal/handler/responses.go:134-151`, `internal/handler/ride.go:875-878`, `internal/websocket/messages.go:28-32`, `packages/api-client/src/ws.ts:20-31` | medium | `[payments]` / `[tips]` plans |
-| 38 | **`503 PAYMENT_UNAVAILABLE` conflicts with the shared retryability rule.** `ApiError.isRetryable` treats every 5xx as retryable, and the error code is missing from the documented error list. | `RIDER_API_GUIDE.md:21-36,269`, `packages/api-client/src/client.ts:56-59`, `rider_app_plans/STATUS.md:127` | medium | `[payments]_ride_payment_lifecycle.md` |
-| 39 | **`RIDER_API_GUIDE.md` remains stale for several implemented surfaces** (places geocode/details, social login, tips) and lacks the new payment/preferences/tip/receipt/WebSocket contract details. | `RIDER_API_GUIDE.md:65,123-130,266-269,409-424,531-532,758-782` | medium | `[payments]` / `[places]` / `[tips]` / `[auth]` |
-| 40 | **New payment/tip repositories and migration 027 lack DB-backed integration coverage.** Unit tests use mocks that duplicate production logic; `MockRideRepo.UpdateRidePaymentStatus` does not consume `SetFailNext`, so the completion persistence-failure branch is untested. | `internal/repository/payment_method_repo.go`, `internal/repository/tip_repo.go`, `internal/repository/ride_repo.go:456-532`, `tests/ride_payment_test.go`, `tests/testutil/mock_repos.go:791-858` | medium | `[payments]` / `[tips]` plans |
-| 41 | **Payment API cleanup/design debt:** shared `ErrPaymentMethodNotFound` is still in `tip_repo.go` with a tip-specific comment; validation returns redundant `(msg, cause)`; `PaymentProcessor` has no context/idempotency/result; route naming (`/payment-method` vs `/payment/retry`) and `POST /tip` 200-vs-201 need a final decision; several comments duplicate the plan or contradict behavior. | `internal/repository/tip_repo.go:14-18`, `internal/service/ride.go:85-97,818-820`, `internal/handler/rider_services.go:103-106,187`, `internal/handler/ride.go:887`, `internal/router/router.go:333-334` | low | cleanup before release |
-| 42 | **Plan/status drift:** implemented API payment/preferences/tips/places plans remain under Open plans while dependent app rows and landing claims still say stub/`StubPayment` or "Go API unchanged"; run the plan-management landing/cleanup pass before release. | `api_plans/STATUS.md` Open plans; `rider_app_plans/STATUS.md:105-111`; `driver_app_plans/STATUS.md` `[expo]` section | medium | plan hygiene |
+| 41 | **Payment API cleanup/design debt:** shared `ErrPaymentMethodNotFound` still lives in `tip_repo.go` with a tip-specific comment; validation returns redundant `(msg, cause)`; leftover compatibility comments/naming in `payment.go`/`ride.go` still need cleanup; confirm final comments and contract naming. | `internal/repository/tip_repo.go`, `internal/service/payment.go`, `internal/handler/rider_services.go`, `internal/handler/ride.go` | low | `04_[payments]_payment_cleanup_rollout.md` |
 
 **Decisions settled for implementation (2026-12-28):**
 - **Processing:** durable `payment_attempts` + CAS state machine, provider idempotency key, context timeout, persisted attempt result; production default stays nil processor until a provider is configured.
 - **Recovery/routes:** allow method attach + retry on completed non-paid rides; `PUT /api/v1/rides/:id/payment` with `payment_method_id: uuid | null` (unlink; no default method); explicit retry is `POST /api/v1/rides/:id/payment/attempts` returning `200` with the ride outcome; `POST /rides/:id/tip` returns `201` on first create and `200` on replay.
 - **Deletion:** block while referenced by an active ride or any `pending`/`failed` payment (including completed rides).
-- **Driver:** show read-only rider payment status on the driver receipt (`driver_app_plans/[payments]_driver_receipt_payment_status.md`).
+- **Driver:** show read-only rider payment status on the driver receipt (`driver_app_plans/STATUS.md [payments]`).
 - **WebSocket:** HTTP response only; no payment-method/retry broadcasts.
 - **Tips:** accounting-only, immutable one-tip-per-ride policy, `10000` cap, USD fallback; **opt-in default off** via `FEATURE_TIPS_ENABLED=false` with `region_features` overrides and `GET /api/v1/version` capabilities.
-- **pgRouting:** follows the same opt-in feature-flag pattern (`FEATURE_PGROUTING_ENABLED=false` + `region_features`), native remains the default/fallback. Shared plumbing: `[features]_opt_in_feature_flags.md`; engine selection: `01_[routing]_pgrouting_opt_in.md`.
+- **pgRouting:** follows the same opt-in feature-flag pattern (`FEATURE_PGROUTING_ENABLED=false` + `region_features`), native remains the default/fallback. Landed in `api_plans/STATUS.md` `[features]` / `[routing]`.
 
 ### Resolved issues
 
@@ -304,6 +375,21 @@ The index below keeps every used bug number resolvable for cross-file references
 | 24 | elevation ingest `0.98` vs runtime `0.99` | Landed [routing] shared gate |
 | 25 | `notify-arrival` stale companion docs | Landed [arrival] |
 | 26 | `no_driver_available` never persisted (SQL syntax error) | Landed [dispatch] |
+| 27 | payment retry/completion idempotency + atomicity + provider timeout/key | Landed [payments] (stage 01; migration 028) |
+| 28 | payment-method update/delete races + active-attempt/in-use locks | Landed [payments] (stage 01) |
+| 29 | completed non-paid rides can attach/unlink/retry; methods protected | Landed [payments] (stage 02) |
+| 30 | `no_driver_available`/closed status allowlist for payment-method changes | Landed [payments] (stage 02) |
+| 31 | ride/receipt ownership authorization + driver payment/tip projection | Landed [auth] / [payments] (stage 02) |
+| 32 | public-safe payment failure codes (fixed allowlist + CHECK migration 031) | Landed [payments] (stage 02) |
+| 33 | debug logging masks PAN/CVV/card fields | Landed [payments] (stage 02) |
+| 34 | card expiry compares UTC year/month | Landed [payments] (stage 02) |
+| 35 | tip replay checks stored tip before new payment method; FK race mapped | Landed [payments] (stage 02) |
+| 36 | Swagger/DTOs/generated client for rider services + 201 payment method/tip | Landed [payments] (stage 03) |
+| 37 | generated schema/overlay mismatches (nullable payment_method_id, enum, tip/WS fields) | Landed [payments] (stage 03) |
+| 38 | `503 PAYMENT_UNAVAILABLE` documented + non-retryable in client | Landed [payments] (stage 03) |
+| 39 | `RIDER_API_GUIDE.md` updated for payment/preferences/tip/receipt/WS contract | Landed [payments] (stage 03) |
+| 40 | DB-backed payment/attempt/tip integration coverage | Landed [payments] (stage 01–03 integration tests) |
+| 42 | API plan/status reconciliation after payment stages 01–03 + features/routing/favorites/tooling | Plan-hygiene pass 2026-12-28; remaining partial plans tracked below |
 
 **Open test-infra debt (not production bugs):**
 - The integration gate can be **green-by-skip** when Postgres is absent (`connectPG` calls
@@ -334,19 +420,14 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[rides]_cancel_accept_race.md` | rides | **Open** — atomic conditional status writes (`UpdateRideStatusFrom`; must preserve the bug-#26 no-timestamp-column form), identity-scoped cancel (`200` idempotent / `404` / `409`), withdraw the parked offer on cancel + re-read before every later offer, one WS+HTTP accept funnel with driver matching (closes the force-assign hole), exactly-once assignment, the canonical `ride.accept_failed`/`ride.offer_closed` frames, race tests + a DB-backed conditional-update test |
+| `[rides]_cancel_accept_race.md` | rides | **Open (cancel half landed)** — atomic conditional `UpdateRideStatusFrom` (bug-#26 no-timestamp-column form preserved), identity-scoped cancel (`200` idempotent / `404` / `409` / `422`) and fresh ride re-read are landed (`internal/service/ride.go`, `internal/repository/ride_repo.go`, `tests/cancel_contract_test.go`); **remaining:** withdraw the parked offer on cancel + re-read before every later offer, one WS+HTTP accept funnel with driver matching (closes the force-assign hole), exactly-once assignment, canonical `ride.accept_failed`/`ride.offer_closed` frames, accept race tests + DB-backed conditional-update coverage |
 | `01_[arrival]_accept_time_evaluation.md` | arrival | **Open (stage 01**, blocked on `[rides]_cancel_accept_race.md`) — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the rides plan; decision-complete (D1–D6 in the plan) |
 | `[cache]_immutable_read_caches.md` | cache | **Open** — in-process `atomic.Pointer` snapshots for the immutable read sets (routing registry + fare set). Measured: a 3-class `POST /estimates/price` costs ≈**24 DB round-trips**, only `CountNearbyDrivers` must be live. D1–D5 decided in the plan (rate-card entries expire at the row's own effective boundary; single-flighted refresh; no cache library; failures never cached) |
 | `[cache]_http_cache_semantics.md` | cache | **Open** — `no-store` by default via one after-response middleware, mandatory on `/auth/*` + the 429, opt-in `private, no-cache` + strong ETag on the larger per-user payloads, none on the polled realtime paths; expose via CORS. D1–D6 decided in the plan |
 | `[perf]_response_compression_and_pools.md` | perf | **Open (lowest priority — droppable)** — gzip ≥2 KiB, HTTP/2 deferred to TLS (not h2c), pool sizing measured before moving the aggregate. D1–D4 decided in the plan |
-| `[payments]_rider_payment_methods.md` | payments | **Open** — persisted rider-scoped non-sensitive payment-method metadata replaces the `StubPayment` routes; no charge provider; delete answers 409 when a method is in use |
-| `[payments]_ride_payment_lifecycle.md` | payments | **Open** — link a rider-owned `payment_method_id` on ride create, allow pre-completion/failed-payment method updates, record pending/paid/failed honestly, and expose an optional processor/retry seam (migration 027); under hardening by the 01–04 plan chain |
-| `01_[payments]_payment_money_safety.md` | payments | **Open** — **stage 01:** close #27/#28/#40 with `payment_attempts` + CAS state machine, provider idempotency/timeout, ride/method locks, and DB-backed integration tests |
-| `02_[payments]_payment_security_correctness.md` | payments | **Open** — **stage 02:** close #31/#33/#32/#29/#30/#35/#34 (ownership, PAN/CVV masking, public failure codes, completed-pending recovery, status allowlist, tip replay, expiry) |
-| `03_[payments]_payment_contract_sync.md` | payments | **Open** — **stage 03:** close #36/#37/#38/#39; finalize `/rides/:id/payment` + `/rides/:id/payment/attempts`, tip 201/200, Swagger annotations, generated client, `RIDER_API_GUIDE`, `PAYMENT_UNAVAILABLE` |
-| `04_[payments]_payment_cleanup_rollout.md` | payments | **Open** — **stage 04:** close #41/#42 cleanup + plan/status reconciliation after stages 01–03 land |
-| `05_[payments]_payment_domain_model.md` | payments | **Open** — payment domain/ledger: integer cents, provider webhooks/signature verification, refunds/chargebacks/disputes, reconciliation, failure policy, `/payments/:id` APIs and admin hooks |
-| `[auth]_object_authorization.md` | auth | **Open** — centralized actor/object policy (`CanReadRide`, `CanModifyRide`, payment/driver projections), admin/support scopes, cross-user tests |
+| `04_[payments]_payment_cleanup_rollout.md` | payments | **Open (owner-locked stage label retained after stages 01–03 landed)** — stage 04 depends on landed payment stages 01–03; remaining `#41` API/comment cleanup (`ErrPaymentMethodNotFound` location, validation return shape, naming/comments). #42 plan/status reconciliation completed 2026-12-28 |
+| `05_[payments]_payment_domain_model.md` | payments | **Open** — stage 05 depends on open stage 04: payment domain/ledger: integer cents, provider webhooks/signature verification, refunds/chargebacks/disputes, reconciliation, failure policy, `/payments/:id` APIs and admin hooks |
+| `[auth]_object_authorization.md` | auth | **Open (foundation + payment/ride wiring landed)** — remaining: migrate remaining ride mutations/admin-support endpoints, explicit admin/support permissions + audit, static route adoption guard; landed policy layer and cross-user tests in STATUS [auth] |
 | `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
 | `[ops]_multi_instance_state.md` | ops | **Open** — multi-replica rate limiting, shared locks/leases, cross-instance WS presence/push dedup; Postgres-first shared state (no hidden Redis dependency) |
@@ -354,16 +435,11 @@ The index below keeps every used bug number resolvable for cross-file references
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
 | `01_[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
 | `[promotions]_rider_promotions.md` | promotions | **Open** — persisted region-aware promotions/promo codes, idempotent redemption, fare/discount breakdown, admin management hook |
-| `01_[favorites]_rider_favorites.md` | favorites | **Open** — persisted rider-scoped saved places replacing the `StubPayment` favorites routes |
+| `01_[favorites]_rider_favorites.md` | favorites | **Partial** — backend persisted CRUD landed (STATUS [favorites]); remaining: real Swagger annotations/response DTOs, typed generated client (`getRiderFavorites` unknown / `postRiderFavorites` body), and a DB-backed favorites integration test |
 | `[fare]_tax_fees_currency.md` | fare | **Open** — versioned tax/fee rules, currency minor-unit precision/rounding, receipt reconciliation, fail-closed currency checks |
-| `[features]_opt_in_feature_flags.md` | features | **Open** — shared default-off opt-in flags for **tips** and pgRouting: env defaults, `region_features` overrides, `/api/v1/version` capabilities, tips route gating |
-| `01_[routing]_pgrouting_opt_in.md` | routing | **Open** — replace global `ROUTING_ENGINE=pgrouting` with the shared per-region `pgrouting` flag, region-aware native/pgRouting engine selection, extension fallback, and version capability (consumes `[features]_opt_in_feature_flags.md`) |
-| `[preferences]_rider_preferences.md` | preferences | **Open** — replace rider preferences `StubPayment` routes with persisted JSONB preferences |
-| `[tips]_rider_tips.md` | tips | **Open** — record an idempotent tip on a completed ride; no external payout provider in this stage |
 | `[places]_place_details.md` | places | **Open** — real place lookup by id replacing the `{"place":null}` stub |
 | `[auth]_verification_and_social.md` | auth | **Open** — single-use email/phone verification codes + provider-backed social login; first implementation landed but hardening findings remain (below); apps stay unexposed until harden + verification UI review |
 | `[auth]_social_provider_hardening.md` | auth | **Open** — replace HMAC-only social env config with validated OIDC/JWKS provider config (RS256/ES256, required audience, trimmed/deduplicated env parsing), prevent unverified-email account linking, decouple dev code issuance from `DEBUG_LOGGING`, add verification attempt throttling and env docs |
-| `[tooling]_ridetool_trip_stage_companion.md` | tooling | **Deferred** — dev-only `cmd/ridetool` companion that drives the real state machine over the public API (`driver online` → `ride request` → `step`/`drive` through accept → geofence arrival → in_progress → completed), plus optional `ENABLE_DEV_TOOLS`-gated `/api/v1/dev/rides/:id/status` force hook for unreachable edge states; revisit open questions Q1–Q8 first |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split
@@ -373,6 +449,9 @@ The index below keeps every used bug number resolvable for cross-file references
   driver location every 5 s as a silence fallback although the socket pushes both; deciding
   socket-first vs poll belongs to `rider_app_plans/` (owner: `rider-planner`). Do **not** add
   server-side caching for these paths (`[cache]_http_cache_semantics.md` D4).
+- **Optional ridetool force endpoint / in-app dev button** — the first `cmd/ridetool` landing is
+  public-API-only; an `ENABLE_DEV_TOOLS`-gated `/api/v1/dev/rides/:id/status` force hook for
+  unreachable edge states and an in-app dev control remain deliberately deferred.
 
 ## Decisions already taken — [routing] (do not re-litigate)
 
@@ -477,7 +556,7 @@ The index below keeps every used bug number resolvable for cross-file references
   interfaces (`r, ok := repo.(...)`).
 - Route cost stays **meters** (`AggCost == distance`); pgRouting runs over meter-cost edges — never
   "fix" `road_network_edges_pgr.cost`.
-- The native A\* engine stays alive as the fallback behind `ROUTING_ENGINE`; never delete it.
+- The native A\* engine stays alive as the per-region fallback behind the `pgrouting` feature flag; never delete it.
 - Migrations are **append-only**; the runner executes only `*.up.sql`, version = numeric prefix
   before the first `_`.
 - **No assumption that pgRouting is installed**: `pgr_*` is gated behind extension-present and

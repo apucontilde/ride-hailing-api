@@ -1,10 +1,14 @@
 ---
 tag: payments
 status: open
-depends_on: ["03_[payments]_payment_contract_sync.md"]
+depends_on: ["landed payment stages 01–03 (api_plans/STATUS.md)"]
 ---
 
 # API: Payment cleanup and plan hygiene (stage 04)
+
+> **Owner-locked stage label retained** after stages 01–03 landed (2026-12-28). The dependency is
+> now landed capability; remaining scope is `#41` API/comment cleanup (stage 04). `#42` plan/status
+> reconciliation was completed in the 2026-12-28 plan-hygiene pass.
 
 ## Goal
 
@@ -36,21 +40,18 @@ Close open API issues **#41, #42** and finish the pre-release cleanup after beha
      handlers, guide, and plans.
 
 2. **Plan/status reconciliation (#42)**
-   - After stages 01–03 pass adversarial verification, condense/land the relevant API plans per
-     `skills/plan-management/SKILL.md` (including `[payments]_ride_payment_lifecycle.md`,
-     `[payments]_rider_payment_methods.md`, `[preferences]_rider_preferences.md`,
-     `[tips]_rider_tips.md`, `[places]_place_details.md` as applicable).
-   - Update `api_plans/STATUS.md`, `rider_app_plans/STATUS.md`, `driver_app_plans/STATUS.md`,
-     `RIDER_API_GUIDE.md`, and `design/specs/flows.md` so no row claims `StubPayment`/backend stub
-     for implemented endpoints and no landed claim says "Go API unchanged" incorrectly.
-   - Update rider app plans for the final route/capability contract
+   - Landed 2026-12-28: stages 01–03 and the related API payment-method, preferences, tips,
+     features, routing and tooling plans were condensed into `api_plans/STATUS.md` and deleted;
+     the rider/driver/API statuses, `RIDER_API_GUIDE.md` and `design/specs/flows.md` were updated.
+     Remaining partial plans (`01_[favorites]_rider_favorites.md`, map locator, receipt) track
+     only their residual work.
+   - Keep rider app plans aligned to the final route/capability contract
      (`[payments]_ride_payment_failure_recovery.md`, `[payments]_rider_payment_methods.md`, tips
-     opt-in gating) and add the driver read-only payment-status plan as a linked app dependency.
+     opt-in gating); the driver read-only payment-status surface is landed in driver `STATUS.md`.
 
 3. **Rollout flags (linked decision)**
-   - The opt-in feature flag work for tips and pgRouting is tracked separately in
-     `[features]_opt_in_feature_flags.md`; this stage wires its plan/status references and confirms
-     no stale payment/plan copy remains.
+   - The opt-in feature flag work for tips and pgRouting landed 2026-12-28 and is condensed in
+     `api_plans/STATUS.md` `[features]` / `[routing]`; confirm no stale payment/plan copy remains.
 
 ## Acceptance criteria
 

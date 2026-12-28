@@ -115,8 +115,10 @@ All paths above are under `/api/v1`; `/ws` is the non-API socket path.
 
 ## Assumptions
 
-- The POC skip list is authoritative (no payment methods, tips, promos, place geocode/details,
-  isochrone, heatmap, social/verify, real device registration, driver queue or rider-info UI).
+- The POC skip list is authoritative for this screen pass (no promos UI, place geocode/details UI,
+  isochrone, heatmap, social/verify UI, driver queue or rider-info UI). Payment methods, favorites,
+  tips and preferences have explicit open app plans under `rider_app_plans/`; backend payment/tip/
+  preferences/favorites endpoints are landed and tracked in `api_plans/STATUS.md`.
 - Illustration amounts and ETA/countdown values are placeholders; the implementation renders the
   API's `currency`, tier totals and cents conversion. Driver dark variants of the honesty-state
   panels use the dark ramp from `design-language.md` and are not redrawn as new directions.

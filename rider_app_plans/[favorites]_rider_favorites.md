@@ -1,7 +1,7 @@
 ---
 tag: favorites
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[request]_rider_request_ride_screen.md", "api_plans 01_[favorites]_rider_favorites.md"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed rider request screen (STATUS.md)", "api_plans 01_[favorites]_rider_favorites.md (partial remainder)"]
 ---
 
 # Rider: Saved places (favorites)

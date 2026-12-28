@@ -1,11 +1,19 @@
 ---
 tag: map
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed Expo driver thin loop (driver_app_plans/STATUS.md)", "[request]_rider_request_ride_screen.md"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed Expo driver thin loop (driver_app_plans/STATUS.md)", "landed rider request screen (STATUS.md)"]
 ---
 
-# Shared: Map locator button (rider + driver)
+# Shared: Map locator button (rider + driver) — shared-primitive remainder
 
+> **Partial (2026-12-28):** the locator behavior and camera controls are landed in both apps
+> (`apps/rider/src/features/map/locator.ts`, `LocatorControl.tsx`,
+> `apps/driver/src/features/trip/*`, `driver-map-locator`, `rider-map-locator`, `locator.test.ts`
+> in both apps). **Remaining:**
+> extract the duplicated app-local locator state machine/control into one shared `packages/`
+> primitive (no app-local copies) and add Playwright coverage asserting the locator is present and
+> non-mutating in both maps.
+>
 > Canonical shared plan; lives in `rider_app_plans/` because the rider owns the shared map
 > primitive contract. The driver app consumes this plan by reference (see
 > `driver_app_plans/STATUS.md` → Open plans).

@@ -1,7 +1,7 @@
 ---
 tag: places
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[request]_rider_request_ride_screen.md"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed rider request screen (STATUS.md)"]
 ---
 
 # Rider: Place details and reverse geocode

@@ -1,7 +1,7 @@
 ---
 tag: tips
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[receipt]_rider_receipt_breakdown.md", "[payments]_rider_payment_methods.md", "api_plans [tips]_rider_tips.md", "api_plans [features]_opt_in_feature_flags.md"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "[receipt]_rider_receipt_breakdown.md", "[payments]_rider_payment_methods.md", "landed api tips + feature flags (api_plans/STATUS.md [payments]/[features])"]
 ---
 
 # Rider: Post-trip tipping
@@ -12,12 +12,12 @@ Let a rider add a tip after a completed ride without faking a payment.
 
 ## Backend prerequisite
 
-`POST /api/v1/rides/:id/tip` is persisted and idempotent per `api_plans/[tips]_rider_tips.md` and
-the contract sync in `03_[payments]_payment_contract_sync.md` (`201` first create, `200` replay;
-accounting record only, no external charge). **Tips are opt-in**: the app must read the capability
+`POST /api/v1/rides/:id/tip` is persisted and idempotent per `api_plans/STATUS.md [payments]`
+(`201` first create, `200` replay; accounting record only, no external charge). **Tips are opt-in**:
+the app must read the capability
 from `GET /api/v1/version` (`features.tips`, with the ride's fare region when available) and hide
 the entire tip entry point while disabled; the backend returns `404` when disabled. Feature-flag
-work is defined in `api_plans/[features]_opt_in_feature_flags.md`.
+work is defined in `api_plans/STATUS.md [features]`.
 
 ## Scope
 

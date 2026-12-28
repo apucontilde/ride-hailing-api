@@ -1,7 +1,7 @@
 ---
 tag: promotions
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[request]_rider_request_ride_screen.md", "api_plans [promotions]_rider_promotions.md"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed rider request screen (STATUS.md)", "api_plans [promotions]_rider_promotions.md"]
 ---
 
 # Rider: Promotions and promo codes

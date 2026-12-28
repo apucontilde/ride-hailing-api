@@ -1,7 +1,7 @@
 ---
 tag: preferences
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[profile]_rider_profile.md", "backend rider preferences endpoints (api_plans required; currently StubPayment)"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed rider profile screen (STATUS.md)", "landed api rider preferences (api_plans/STATUS.md [payments])"]
 ---
 
 # Rider: Preferences

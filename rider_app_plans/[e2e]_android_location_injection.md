@@ -11,7 +11,7 @@ status: open
 > depends only on landed capability (the Maestro flows, `cmd/e2eserver`, `e2e/maestro/api.js`,
 > and the committed testID contract), not on any open plan. Tag `e2e` is new.
 >
-> **Related but independent:** `api_plans/[tooling]_ridetool_trip_stage_companion.md` (deferred)
+> **Related but independent:** `api_plans/STATUS.md [tooling]` (deferred)
 > drives ride stages over HTTP; this plan drives device location and does not depend on it.
 
 ## Motivation

@@ -56,8 +56,10 @@
   provided by `plugins/withCleartextTraffic.js`, and Maestro reaches online → offer → accept → trip →
   earnings/rate — `e2e/maestro/driver-core.yaml:107-113`, `e2e/package.json:10`;
   `npm run test:android` last green with 2/2 flows.
-- **Go API unchanged:** only OpenAPI/client-generation tooling was touched;
-  `go test -count=1 ./...` last green across `cmd/`, `internal/`, and `tests/`.
+- **API contract synced:** the generated client boundary now carries the payment/tips/preferences/
+  favorites contract (typed ride payment fields, payment status, receipt `tip_amount`, WS
+  `payment_status`); `go test -count=1 ./...`, `npm run api:check`, lint, unit and visual gates
+  last green.
 - **Flutter hard-deleted:** `rider_app/`, `driver_app/`, `shared/`, `pubspec.yaml`, `pubspec.lock`,
   `melos_ride_hailing.iml`, Flutter Makefile targets, and Flutter-era plans are gone; rollback tag
   `pre-expo-hard-delete` exists; git history is the archive — `Makefile`, `AGENTS.md:9-35`,
@@ -75,6 +77,62 @@
 - **Driver offer surface:** shared `OfferCard` renders explicit 100/50/0 countdown states, polite milestone announcements, 56 px Accept/Pass/Dismiss targets, and an expiry Dismiss state — `packages/ui/src/components/OfferCard.tsx:73-95,112-150,168-185`, `packages/ui/src/components/OfferCountdown.ts:1-11`, `packages/tokens/src/driver.json:13-16`; the app also rejects stale Accept calls at the API expiry deadline — `apps/driver/App.tsx:223-227,293-300`, `apps/driver/src/features/offer/OfferSheet.tsx:35-77`.
 - **Honest offer fallback:** ID-only offers retain missing-detail copy; route estimate/error and missing/non-positive ETA stay honest; 4xx route errors have no Retry, while retryable 5xx/network errors do — `apps/driver/src/core/honesty.ts:8-26`, `apps/driver/src/features/trip/RouteHonesty.tsx:17-35`, `apps/driver/src/features/trip/useDriverRoute.ts:32-71`. A Pass/E2E 390x844/412x915 action-size gate proves explicit dismissal and on-screen actions — `e2e/specs/driver-core.spec.ts:151-179`, `design/specs/e2e-contract.md:33-41`; adversarially confirmed 2026-12-16.
 - **Trip state rail:** accepted/enroute, arrived/at-pickup, in-progress, and completed share one rail with state-specific primary copy and no repeated status chip/title — `packages/ui/src/components/TripStateRail.tsx:15-66`, `apps/driver/src/features/trip/TripScreen.tsx:86-157`, `apps/driver/src/features/payment/ReceiptScreen.tsx:47-139`. Server arrival and advisory `near_pickup` remain separate — `apps/driver/src/core/stage.ts:41-53`, `apps/driver/App.tsx:149-171`; route endpoints switch pickup/driver/dropoff honestly and receipt/earnings stay at their API boundaries — `apps/driver/App.tsx:56-61`, `apps/driver/src/features/payment/ReceiptScreen.tsx:27-32`. Stable state/testID coverage includes unit copy/transition checks, six composed Storybook states, and 390x844/412x915 E2E reachability — `apps/driver/test/stage-transitions.test.ts`, `packages/ui/src/components/DriverTripStates.stories.tsx`, `e2e/specs/driver-core.spec.ts:181-217`, `design/specs/e2e-contract.md:42-43`; adversarially confirmed 2026-12-16.
+
+### [earnings]
+
+- **Driver earnings screen:** `driver-menu-item-earnings` loads `GET /driver/me/earnings`, renders
+  Today/Available/This month from API integer cents with API currency, and offers conditional
+  withdraw with confirmation and per-confirmation `Idempotency-Key` — `apps/driver/src/features/earnings/EarningsScreen.tsx`,
+  `apps/driver/src/api/client.ts`, `apps/driver/test/earnings.test.ts`.
+
+### [history]
+
+- **Driver trip history:** `driver-menu-item-history` loads `GET /driver/rides/history`, shows
+  loading/error/retry/empty/rows and a read-only receipt detail sheet via `GET /rides/:id/receipt`;
+  uses API major-unit ride amounts (not cents) — `apps/driver/src/features/history/HistoryScreen.tsx`,
+  `apps/driver/src/core/history.ts`, `apps/driver/test/history.test.ts`.
+
+### [profile]
+
+- **Driver profile:** `driver-menu-item-profile` reads/updates `GET/PUT /driver/me` with editable
+  name, read-only email, phone/driver status, and honest saved/error states —
+  `apps/driver/src/features/profile/ProfileScreen.tsx`, `apps/driver/src/core/profile.ts`,
+  `apps/driver/test/profile.test.ts`.
+
+### [support]
+
+- **Driver feedback:** `driver-menu-item-feedback` submits `POST /platform/feedback` with type,
+  message, optional ride id, in-flight guard, error/retry, and sent state —
+  `apps/driver/src/features/support/FeedbackScreen.tsx`, `apps/driver/src/core/feedback.ts`,
+  `apps/driver/test/feedback.test.ts`.
+
+### [payments]
+
+- **Read-only rider payment status on completed receipt:** completion fetches ride detail
+  independently (non-blocking, parallel with receipt/earnings), parses only `pending`/`paid`/
+  `failed` + fixed public failure codes, and renders a read-only status/failure row with no
+  payment controls or earnings changes — `apps/driver/App.tsx`, `apps/driver/src/core/receipt.ts`,
+  `apps/driver/src/features/payment/ReceiptScreen.tsx`, `apps/driver/test/payment-status.test.ts`.
+
+### [map]
+
+- **Mid-trip route:** `routeEndpointsForStage` maps `in_progress` to real driver → dropoff and
+  `enroute`/`arrived` to driver → pickup, with no fabricated route when the fix/target is missing;
+  `useDriverRoute` serializes refreshes, keeps the existing route while pending, ignores <10 m
+  jitter, and web map updates route GeoJSON/paint in place without flicker —
+  `apps/driver/src/features/trip/routeTargets.ts`, `apps/driver/src/features/trip/useDriverRoute.ts`,
+  `apps/driver/src/features/trip/MapView.web.tsx`, `apps/driver/test/route-targets.test.ts`.
+- **Shared map markers/car icon:** driver web/native adapters consume the shared `@poc/mapkit`
+  marker contract and tokenized car glyph; letter blocks are removed; route/locator/attribution
+  behavior preserved — `packages/mapkit/src/markers.ts`, `packages/ui/src/icons/Icon.tsx`,
+  `apps/driver/src/features/trip/MapView.{web,native}.tsx`, `packages/mapkit/test/markers.test.ts`.
+
+### [offer]
+
+- **Honest offer-expiry copy:** no protocol-facing “awaiting API/waiting for server” strings; fixed
+  `Offer expiry unavailable` visible copy and accessible announcement, progress bar hidden when
+  expiry is absent, and Accept/Pass stay enabled — `packages/ui/src/components/OfferCountdown.ts`,
+  `packages/ui/src/components/OfferCard.tsx`, `apps/driver/test/offer-countdown.test.ts`.
 
 ### [theme]
 
@@ -115,8 +173,6 @@
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
 | 18 | **Online driver goes dark when backgrounded.** Foreground-only Expo loop publishes fixes while the app is active; the Android foreground service, coupled background/foreground-service permissions, runtime `POST_NOTIFICATIONS`, first-run notice, and resume re-publish remain open. Retired Flutter WIP code is not ported — git history is the archive. | `apps/driver/App.tsx:222-282` (foreground lifecycle); `rider_app_plans/02_[expo]_background_tracking.md` | medium | `02_[expo]_background_tracking.md` |
-| 19 | **Driver payment-status surface is an unresolved decision.** The driver receipt shows fare/earnings only and does not surface `payment_status`/`payment_failure_reason`; decide whether drivers should see a rider's failed-payment state and add a driver plan if so. | `apps/driver/src/features/payment/ReceiptScreen.tsx:19-119`, `apps/driver/src/core/receipt.ts:3-45`; `internal/model/ride.go:62-68`; `api_plans/[payments]_ride_payment_lifecycle.md` | low | `[payments]` / driver plan gap |
-| 20 | **Stale landed claim: "Go API unchanged".** The uncommitted payment lifecycle/API work changes Go handlers, routes, models, and migrations; this `[expo]` line is no longer true for the current tree. | `driver_app_plans/STATUS.md` (`[expo]` section); `internal/handler/ride.go`, `internal/router/router.go` | low | docs cleanup |
 
 Harness drift (not a product bug): HTTP accept answers the ride but not the WS offer channel —
 dispatch can log `offer_timeout` 30 s later; Maestro's companion driver is pushed through HTTP and the
@@ -129,14 +185,11 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `rider_app_plans/02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (this `STATUS.md` and `rider_app_plans/STATUS.md`); owner-locked stage label retained after head landing | Android foreground service, `ACCESS_BACKGROUND_LOCATION` + foreground-service permissions, **runtime** `POST_NOTIFICATIONS`, first-run notice + settings deep-link, offline stop, resume re-publish, on-device screenshots/API log, adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
-| `[earnings]_driver_earnings.md` | earnings | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-earnings`: full earnings ledger + conditional withdraw. |
-| `[history]_driver_trip_history.md` | history | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-history`: `GET /driver/rides/history` + receipt detail. |
-| `[profile]_driver_profile.md` | profile | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-profile`: `GET`/`PUT /driver/me` profile view + edit. |
-| `[support]_driver_feedback.md` | support | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-feedback`: `POST /platform/feedback` form. |
-| `rider_app_plans/[map]_map_locator_button.md` | map | landed rider + driver thin loops | Shared bottom-right map locator button for both apps: first press focuses current location, next press (when current-focused and an itinerary exists) frames the whole trip; consumed by reference from the rider plan. |
+| `rider_app_plans/[map]_map_locator_button.md` | map | landed rider + driver thin loops | **Partial** — locator behavior/camera controls landed in both apps; remaining: extract duplicated app-local locator state machine/control into one shared `packages/` primitive and add Playwright coverage for both maps; consumed by reference from the rider plan. |
 | `rider_app_plans/[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness | Automated adb emulator location injection for the Android suite; the driver-side emulator/companion half is covered by reference from the rider-owned plan. |
 | `rider_app_plans/[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers | Automated browser geolocation for both Expo web apps; driver web spec/helper half consumed by reference from the rider-owned plan. |
-| `[payments]_driver_receipt_payment_status.md` | payments | landed Expo driver thin loop; ride API `payment_status` field | Read-only rider payment status/failure row on the driver receipt; no driver payment controls or earnings changes. |
+| `[trip]_driver_completed_trip_exit.md` | trip | landed Expo driver thin loop (`STATUS.md`) | Add an explicit Done/exit action on the completed trip receipt that clears local completed state, preserves online/socket state, returns to online/offers, and ignores stale completed events. |
+| `rider_app_plans/[rating]_shared_rating_ui.md` | rating | landed rider + driver thin loops; landed rider rating surface | Shared role-agnostic rating UI parity for both receipts: same sheet, stars, optional comment, errors, single-flight submit, and submitted state; role copy/API endpoints stay app-specific; consumed by reference from the rider-owned plan. |
 
 ## Decisions & invariants
 

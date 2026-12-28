@@ -12,7 +12,7 @@ status: open
 > `cmd/e2eserver`), not on any open plan. Tag `e2e` (sibling of
 > `[e2e]_android_location_injection.md`; independent of it).
 >
-> **Related but independent:** `api_plans/[tooling]_ridetool_trip_stage_companion.md`
+> **Related but independent:** `api_plans/STATUS.md [tooling]`
 > (deferred, HTTP ride stepping) and `[e2e]_android_location_injection.md` (adb/emulator
 > location); this plan covers browser geolocation only.
 

@@ -1,7 +1,7 @@
 ---
 tag: payments
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[profile]_rider_profile.md", "[request]_rider_request_ride_screen.md", "api_plans [payments]_rider_payment_methods.md"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed rider profile + request screens (STATUS.md)", "landed api payment methods (api_plans/STATUS.md [payments])"]
 ---
 
 # Rider: Payment methods
@@ -15,8 +15,8 @@ of the backend's current payment stub.
 
 `GET /api/v1/rider/payment-methods`, `POST /api/v1/rider/payment-methods`, and
 `DELETE /api/v1/rider/payment-methods/:id` are persisted rider-scoped endpoints
-(`api_plans/[payments]_rider_payment_methods.md`). Ride linkage, pre-completion updates, and failed
-payment recovery are defined in `api_plans/[payments]_ride_payment_lifecycle.md` and tracked for the
+(`api_plans/STATUS.md [payments]`). Ride linkage, pre-completion updates, and failed
+payment recovery are defined in `api_plans/STATUS.md [payments]` and tracked for the
 app in `[payments]_ride_payment_failure_recovery.md`. The app must not render fake card data or
 pretend a ride was charged.
 

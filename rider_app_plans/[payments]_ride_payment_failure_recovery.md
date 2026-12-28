@@ -1,7 +1,7 @@
 ---
 tag: payments
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[payments]_rider_payment_methods.md", "api_plans [payments]_ride_payment_lifecycle.md", "api_plans 03_[payments]_payment_contract_sync.md"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "[payments]_rider_payment_methods.md", "landed api payment lifecycle + contract (api_plans/STATUS.md [payments])"]
 ---
 
 # Rider: Ride payment selection and failed-payment recovery

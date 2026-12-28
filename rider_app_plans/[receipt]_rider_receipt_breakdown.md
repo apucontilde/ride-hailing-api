@@ -6,6 +6,12 @@ depends_on: ["landed Expo rider thin loop (STATUS.md)"]
 
 # Rider: Receipt breakdown
 
+> **Partial (2026-12-28):** the receipt breakdown rows/context, history-detail sharing, selectors
+> and tests are landed (`apps/rider/src/features/ride/ReceiptScreen.tsx`, `receiptBreakdown.ts`,
+> `apps/rider/src/features/history/HistoryScreen.tsx`, `apps/rider/test/receipt.test.ts`).
+> **Remaining:** add a Retry action for the completion receipt's error row (history receipt already
+> has one) so the invariant matches the error path.
+
 ## Goal
 
 Render the complete final-charge receipt returned by `GET /api/v1/rides/:id/receipt`, not only the
