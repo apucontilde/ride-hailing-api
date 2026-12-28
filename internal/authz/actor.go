@@ -39,6 +39,30 @@ const (
 	// restricted to admin/support actors by CanReadAuditLogs and is granted by
 	// default to both read-only support and admin actors.
 	ScopeAuditRead Scope = "audit:read"
+	// ScopeUsersRead allows admin/support lookup of masked user/account
+	// projections and verification/status state (never secrets).
+	ScopeUsersRead Scope = "users:read"
+	// ScopeUsersWrite allows an admin to change user status/verification with
+	// reason + idempotency + audit. Support is read-only by construction.
+	ScopeUsersWrite Scope = "users:write"
+	// ScopeFeaturesRead allows admin/support inspection of feature-flag
+	// configuration (env defaults + region_features overrides).
+	ScopeFeaturesRead Scope = "features:read"
+	// ScopeFeaturesWrite allows an admin to set/clear region feature overrides
+	// with reason + idempotency + audit.
+	ScopeFeaturesWrite Scope = "features:write"
+	// ScopePromotionsRead allows admin/support inspection of promotion catalog
+	// rows, including inactive/archived promotions.
+	ScopePromotionsRead Scope = "promotions:read"
+	// ScopePromotionsWrite allows an admin to author/update/archive promotions
+	// with reason + idempotency + audit.
+	ScopePromotionsWrite Scope = "promotions:write"
+	// ScopeCancellationsRead allows admin/support inspection of the cancellation
+	// reason catalog and fee policies.
+	ScopeCancellationsRead Scope = "cancellations:read"
+	// ScopeCancellationsWrite allows an admin to author/version/archive
+	// cancellation reasons and fee policies with reason + idempotency + audit.
+	ScopeCancellationsWrite Scope = "cancellations:write"
 )
 
 // Actor is the immutable authenticated caller snapshot passed to policy
@@ -81,6 +105,10 @@ func NewSupportActor(userID string) Actor {
 		ScopeReceiptsRead,
 		ScopePaymentsRead,
 		ScopeAuditRead,
+		ScopeUsersRead,
+		ScopeFeaturesRead,
+		ScopePromotionsRead,
+		ScopeCancellationsRead,
 	)
 }
 
@@ -95,6 +123,14 @@ func NewAdminActor(userID string) Actor {
 		ScopePaymentsRead,
 		ScopePaymentsWrite,
 		ScopeAuditRead,
+		ScopeUsersRead,
+		ScopeUsersWrite,
+		ScopeFeaturesRead,
+		ScopeFeaturesWrite,
+		ScopePromotionsRead,
+		ScopePromotionsWrite,
+		ScopeCancellationsRead,
+		ScopeCancellationsWrite,
 	)
 }
 

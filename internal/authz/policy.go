@@ -93,6 +93,38 @@ func rideDriverID(ride model.Ride) string {
 	return *ride.DriverID
 }
 
+func hasUsersRead(actor Actor) bool {
+	return hasScopedRead(actor, ScopeUsersRead) || hasScopedWrite(actor, ScopeUsersWrite)
+}
+
+func hasUsersWrite(actor Actor) bool {
+	return hasScopedWrite(actor, ScopeUsersWrite)
+}
+
+func hasFeaturesRead(actor Actor) bool {
+	return hasScopedRead(actor, ScopeFeaturesRead) || hasScopedWrite(actor, ScopeFeaturesWrite)
+}
+
+func hasFeaturesWrite(actor Actor) bool {
+	return hasScopedWrite(actor, ScopeFeaturesWrite)
+}
+
+func hasPromotionsRead(actor Actor) bool {
+	return hasScopedRead(actor, ScopePromotionsRead) || hasScopedWrite(actor, ScopePromotionsWrite)
+}
+
+func hasPromotionsWrite(actor Actor) bool {
+	return hasScopedWrite(actor, ScopePromotionsWrite)
+}
+
+func hasCancellationsRead(actor Actor) bool {
+	return hasScopedRead(actor, ScopeCancellationsRead) || hasScopedWrite(actor, ScopeCancellationsWrite)
+}
+
+func hasCancellationsWrite(actor Actor) bool {
+	return hasScopedWrite(actor, ScopeCancellationsWrite)
+}
+
 // canSeeRide reports whether the caller has any read relationship to the ride,
 // used only to choose between ReasonHidden and ReasonForbidden. It is NOT an
 // authorization grant.
@@ -423,6 +455,132 @@ func CanManageAdminPayments(actor Actor) Decision {
 		return Deny(ReasonUnauthenticated)
 	}
 	if hasPaymentWrite(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// Admin operations endpoint-level policy gates. These are role-and-scope gates
+// for /api/v1/admin/* endpoints: authenticated callers without the required
+// explicit admin/support scope get ReasonForbidden (403), never hidden 404.
+// Riders/drivers cannot pass because hasScopedRead/Write require admin/support
+// roles even if a stray scope were attached. Support is always read-only.
+
+// CanReadAdminRides reports whether actor may list/inspect any ride through the
+// admin ride API (rides:read or rides:write for admin/support).
+func CanReadAdminRides(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasRideRead(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanManageAdminRides reports whether actor may perform audited admin ride
+// interventions (cancel / status advance): admin with rides:write only.
+func CanManageAdminRides(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasScopedWrite(actor, ScopeRidesWrite) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanReadAdminUsers reports whether actor may inspect masked user/account
+// projections through the admin users API.
+func CanReadAdminUsers(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasUsersRead(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanManageAdminUsers reports whether actor may change user status or
+// verification flags: admin with users:write only.
+func CanManageAdminUsers(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasUsersWrite(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanReadAdminFeatures reports whether actor may inspect feature-flag defaults
+// and region overrides.
+func CanReadAdminFeatures(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasFeaturesRead(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanManageAdminFeatures reports whether actor may set/clear region feature
+// overrides: admin with features:write only.
+func CanManageAdminFeatures(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasFeaturesWrite(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanReadAdminPromotions reports whether actor may inspect promotion catalog
+// rows including inactive/archived promotions.
+func CanReadAdminPromotions(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasPromotionsRead(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanManageAdminPromotions reports whether actor may create/update/archive
+// promotions: admin with promotions:write only.
+func CanManageAdminPromotions(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasPromotionsWrite(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanReadCancellationCatalog reports whether actor may inspect the cancellation
+// reason catalog and fee policies.
+func CanReadCancellationCatalog(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasCancellationsRead(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanManageCancellationCatalog reports whether actor may author/version/archive
+// cancellation reasons or fee policies: admin with cancellations:write only.
+func CanManageCancellationCatalog(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasCancellationsWrite(actor) {
 		return Allow()
 	}
 	return Deny(ReasonForbidden)

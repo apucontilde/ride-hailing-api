@@ -61,6 +61,9 @@ type wiring struct {
 	// audit is the append-only audit-log repository (db-less harnesses may
 	// inject an in-memory implementation through WithAuditRepository).
 	audit repository.AuditRepository
+	// adminFeatures is the region_features admin configuration store
+	// (01_[admin]_admin_ops_apis.md); production builds it from the pool.
+	adminFeatures repository.AdminFeatureRepository
 	// observabilityRuntime overrides the process observability runtime
 	// (structured logger/tracer/metrics); production builds one from cfg.
 	observabilityRuntime *observability.Runtime
@@ -194,6 +197,12 @@ func WithObservabilityRuntime(rt *observability.Runtime) Option {
 	return func(w *wiring) { w.observabilityRuntime = rt }
 }
 
+// WithAdminFeatureRepository injects the region_features operator config store
+// used by the scoped admin feature-flag endpoints (01_[admin]_admin_ops_apis.md).
+func WithAdminFeatureRepository(r repository.AdminFeatureRepository) Option {
+	return func(w *wiring) { w.adminFeatures = r }
+}
+
 func Setup(cfg *config.Config, db *sqlx.DB, opts ...Option) *gin.Engine {
 	// Shared feature-flag resolver (api_plans/STATUS.md [features]):
 	// one instance is shared by the routing engine selector, the tips guard, and
@@ -311,6 +320,11 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		auditRepo = repository.NewAuditRepo(db)
 	}
 	auditService := service.NewAuditService(auditRepo)
+
+	adminFeatureRepo := configured.adminFeatures
+	if adminFeatureRepo == nil && db != nil {
+		adminFeatureRepo = repository.NewAdminFeatureRepo(db)
+	}
 
 	// Observability runtime: structured logging (text default, JSON when
 	// LOG_FORMAT=json), W3C trace-context tracing and in-process metrics.
@@ -490,6 +504,19 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	auditHandler := handler.NewAuditHandler(auditRepo, auditService)
 	favoritesHandler := handler.NewFavoritesHandler(favoriteRepo)
 	earningsHandler := handler.NewEarningsHandler(earningsRepo, cfg.Payout.MinWithdrawCents)
+	cancellationService := service.NewCancellationService(cancellationRepo, fareRepo)
+	adminHandler := handler.NewAdminHandler()
+	adminHandler.SetAuditor(auditService)
+	adminHandler.SetRideRepository(rideRepo)
+	adminHandler.SetRideService(rideService)
+	adminHandler.SetUserRepository(userRepo)
+	adminHandler.SetPaymentDomainRepository(paymentDomainRepo)
+	adminHandler.SetPaymentAttemptRepository(paymentAttemptRepo)
+	adminHandler.SetFeatureFlags(featureFlags)
+	adminHandler.SetAdminFeatureRepository(adminFeatureRepo)
+	adminHandler.SetPromotionService(promotionService)
+	adminHandler.SetPromotionRepository(promotionRepo)
+	adminHandler.SetCancellationService(cancellationService)
 
 	// Middleware
 	authMw := middleware.AuthRequired(authService)
@@ -549,8 +576,8 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rider.POST("/favorites", favoritesHandler.CreateFavorite)
 	rider.DELETE("/favorites/:id", favoritesHandler.DeleteFavorite)
 	rider.GET("/payment-methods", platformHandler.ListPaymentMethods)
-	rider.POST("/payment-methods", platformHandler.CreatePaymentMethod)
-	rider.DELETE("/payment-methods/:id", platformHandler.DeletePaymentMethod)
+	rider.POST("/payment-methods", idempotencyMw, platformHandler.CreatePaymentMethod)
+	rider.DELETE("/payment-methods/:id", idempotencyMw, platformHandler.DeletePaymentMethod)
 
 	// Driver register (no role check — user must register first)
 	r.POST("/api/v1/driver/register", authMw, driverHandler.Register)
@@ -576,11 +603,11 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	driverRides.GET("/queue", platformHandler.DriverRideQueue)
 	driverRides.GET("/:id", rideHandler.GetRideByID)
 	driverRides.GET("/:id/rider", platformHandler.DriverRiderInfo)
-	driverRides.POST("/:id/accept", rideHandler.AcceptRide)
-	driverRides.POST("/:id/decline", rideHandler.DeclineRide)
-	driverRides.PUT("/:id/status", rideHandler.AdvanceStatus)
-	driverRides.POST("/:id/cancel", rideHandler.CancelRide)
-	driverRides.POST("/:id/rate", rideHandler.RateRide)
+	driverRides.POST("/:id/accept", idempotencyMw, rideHandler.AcceptRide)
+	driverRides.POST("/:id/decline", idempotencyMw, rideHandler.DeclineRide)
+	driverRides.PUT("/:id/status", idempotencyMw, rideHandler.AdvanceStatus)
+	driverRides.POST("/:id/cancel", idempotencyMw, rideHandler.CancelRide)
+	driverRides.POST("/:id/rate", idempotencyMw, rideHandler.RateRide)
 
 	// Geo
 	geo := r.Group("/api/v1/geo")
@@ -599,10 +626,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rides.GET("/history", rideHandler.GetRideHistory)
 	rides.GET("/:id", rideHandler.GetRideByID)
 	rides.GET("/:id/receipt", rideHandler.GetRideReceipt)
-	rides.POST("/:id/cancel", middleware.RequireRole("rider"), rideHandler.CancelRide)
-	rides.POST("/:id/rate", rideHandler.RateRide)
+	rides.POST("/:id/cancel", middleware.RequireRole("rider"), idempotencyMw, rideHandler.CancelRide)
+	rides.POST("/:id/rate", idempotencyMw, rideHandler.RateRide)
 	rides.POST("/:id/tip", middleware.RequireRole("rider"), idempotencyMw, rideHandler.TipDriver)
-	rides.PUT("/:id/destination", middleware.RequireRole("rider"), rideHandler.UpdateDestination)
+	rides.PUT("/:id/destination", middleware.RequireRole("rider"), idempotencyMw, rideHandler.UpdateDestination)
 	rides.PUT("/:id/payment", middleware.RequireRole("rider"), idempotencyMw, rideHandler.UpdatePaymentMethod)
 	rides.GET("/:id/payment", paymentHandler.GetRidePayment)
 	rides.POST("/:id/payment/attempts", middleware.RequireRole("rider"), idempotencyMw, rideHandler.CreatePaymentAttempt)
@@ -618,17 +645,52 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// ops-report is admin/support read-only.
 	adminPayments := r.Group("/api/v1/admin/payments")
 	adminPayments.Use(authMw)
+	adminPayments.GET("", adminHandler.AdminListPayments)
 	adminPayments.GET("/ops-report", paymentHandler.AdminPaymentOpsReport)
+	adminPayments.GET("/:id", adminHandler.AdminGetPayment)
 	adminPayments.POST("/reconciliation", paymentHandler.AdminReconcile)
 	adminPayments.POST("/:id/refunds", idempotencyMw, paymentHandler.AdminCreateRefund)
 	adminPayments.POST("/:id/disputes", idempotencyMw, paymentHandler.AdminCreateDispute)
 	adminPayments.PATCH("/:id/disputes/:disputeId", paymentHandler.AdminResolveDispute)
 
-	// Admin/support audit query API (strict audit:read policy, cursor
-	// pagination); the query itself is audited.
+	// Admin/support audit query/export API (strict audit:read policy, cursor
+	// pagination); the query/export itself is audited.
 	adminAudit := r.Group("/api/v1/admin/audit-logs")
 	adminAudit.Use(authMw)
 	adminAudit.GET("", auditHandler.ListAuditLogs)
+	adminAudit.GET("/export", auditHandler.ExportAuditLogs)
+
+	// Scoped admin/support operations APIs (01_[admin]_admin_ops_apis.md).
+	// Every handler enforces explicit authz scopes (support read-only, admin
+	// writes) and records audit rows; high-risk mutations require a reason and
+	// Idempotency-Key (header or body) and are wired through idempotencyMw.
+	admin := r.Group("/api/v1/admin")
+	admin.Use(authMw)
+	admin.GET("/rides", adminHandler.AdminListRides)
+	admin.GET("/rides/:id", adminHandler.AdminGetRide)
+	admin.POST("/rides/:id/cancel", idempotencyMw, adminHandler.AdminCancelRide)
+	admin.POST("/rides/:id/status", idempotencyMw, adminHandler.AdminAdvanceRideStatus)
+	admin.GET("/payment-webhooks", adminHandler.AdminListPaymentWebhooks)
+	admin.GET("/payment-reconciliations", adminHandler.AdminListPaymentReconciliations)
+	admin.GET("/users", adminHandler.AdminListUsers)
+	admin.GET("/users/:id", adminHandler.AdminGetUser)
+	admin.PATCH("/users/:id/status", idempotencyMw, adminHandler.AdminUpdateUserStatus)
+	admin.PATCH("/users/:id/verification", idempotencyMw, adminHandler.AdminUpdateUserVerification)
+	admin.GET("/features", adminHandler.AdminListFeatures)
+	admin.PUT("/features/:feature/regions/:regionId", idempotencyMw, adminHandler.AdminSetFeatureOverride)
+	admin.DELETE("/features/:feature/regions/:regionId", idempotencyMw, adminHandler.AdminDeleteFeatureOverride)
+	admin.GET("/promotions", adminHandler.AdminListPromotions)
+	admin.GET("/promotions/:id", adminHandler.AdminGetPromotion)
+	admin.POST("/promotions", idempotencyMw, adminHandler.AdminCreatePromotion)
+	admin.PUT("/promotions/:id", idempotencyMw, adminHandler.AdminUpdatePromotion)
+	admin.POST("/promotions/:id/archive", idempotencyMw, adminHandler.AdminArchivePromotion)
+	admin.GET("/cancellation-reasons", adminHandler.AdminListCancellationReasons)
+	admin.POST("/cancellation-reasons", idempotencyMw, adminHandler.AdminCreateCancellationReason)
+	admin.POST("/cancellation-reasons/versions", idempotencyMw, adminHandler.AdminVersionCancellationReason)
+	admin.POST("/cancellation-reasons/:id/archive", idempotencyMw, adminHandler.AdminArchiveCancellationReason)
+	admin.GET("/cancellation-fee-policies", adminHandler.AdminListCancellationFeePolicies)
+	admin.POST("/cancellation-fee-policies", idempotencyMw, adminHandler.AdminCreateCancellationFeePolicy)
+	admin.POST("/cancellation-fee-policies/:id/archive", idempotencyMw, adminHandler.AdminArchiveCancellationFeePolicy)
 
 	// Navigation
 	nav := r.Group("/api/v1/navigation")

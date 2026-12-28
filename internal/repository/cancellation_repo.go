@@ -48,6 +48,11 @@ type CancelRideRequest struct {
 	ExpectedFrom []string
 	Now          time.Time
 	OutboxEvents []model.OutboxEvent
+	// AdminOverride marks an explicitly authorized, audited admin/support-ops
+	// cancellation: the reason must still exist, be active and effective, but
+	// its rider/driver actor applicability restriction is bypassed. Only the
+	// admin policy-guarded layer may set this.
+	AdminOverride bool
 }
 
 // CancelRideResult is the committed cancellation outcome. AlreadyCancelled is
@@ -411,7 +416,11 @@ func (r *CancellationRepo) CancelRideAtomic(ctx context.Context, req CancelRideR
 	if reason == nil {
 		return nil, fmt.Errorf("cancel ride atomic: reason %q: %w", reasonCode, model.ErrCancellationReasonUnknown)
 	}
-	if verr := model.ValidateCancellationReasonForCancel(reason, req.Actor, ride.Status, req.Now, true); verr != nil {
+	if req.AdminOverride {
+		if verr := model.ValidateCancellationReasonForCancel(reason, "", ride.Status, req.Now, false); verr != nil {
+			return nil, verr
+		}
+	} else if verr := model.ValidateCancellationReasonForCancel(reason, req.Actor, ride.Status, req.Now, true); verr != nil {
 		return nil, verr
 	}
 
