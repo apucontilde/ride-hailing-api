@@ -1,10 +1,19 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiClientBase, ApiError, defineOperation } from '../src/client.js';
+import {
+  ERROR_REGISTRY,
+  ERROR_REGISTRY_VERSION,
+  isRegisteredErrorCode,
+  isRetryableErrorCode,
+} from '../src/generated/errors.js';
+import { OPERATIONS } from '../src/generated/operations.js';
 import { formatCents } from '../src/money.js';
 import { hasKnownEta } from '../src/ws.js';
 import {
   errorResponseSchema,
   handlerAuditLogEntrySchema,
+  handlerCancelRideRequestSchema,
+  handlerRideReceiptCancellationSchema,
   handlerAuditLogListResponseSchema,
   handlerEstimateSchema,
   handlerFavoriteListResponseSchema,
@@ -30,6 +39,50 @@ describe('generated contract', () => {
     expect(errorResponseSchema.parse({ error: { code: 'INTERNAL', message: 'failed to calculate route' } }))
       .toEqual({ error: { code: 'INTERNAL', message: 'failed to calculate route' } });
     expect(errorResponseSchema.safeParse({ message: 'nope' }).success).toBe(false);
+    expect(errorResponseSchema.safeParse({ error: { code: 'NOT_A_CODE', message: 'x' } }).success).toBe(false);
+  });
+
+  it('exposes the versioned error registry shared with Go/OpenAPI', () => {
+    expect(ERROR_REGISTRY_VERSION).toBe('1.0');
+    for (const code of ['BAD_REQUEST', 'VALIDATION_ERROR', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'IDEMPOTENCY_KEY_REUSED', 'RATE_LIMITED', 'RATE_LIMIT_UNAVAILABLE', 'PAYMENT_UNAVAILABLE', 'INTERNAL']) {
+      expect(isRegisteredErrorCode(code)).toBe(true);
+      expect(ERROR_REGISTRY[code as keyof typeof ERROR_REGISTRY].httpStatus).toBeGreaterThanOrEqual(400);
+    }
+    expect(isRegisteredErrorCode('NOT_A_CODE')).toBe(false);
+    expect(ERROR_REGISTRY.PAYMENT_UNAVAILABLE.retryable).toBe(false);
+    expect(ERROR_REGISTRY.INTERNAL.retryable).toBe(true);
+    expect(ERROR_REGISTRY.RATE_LIMITED.retryable).toBe(true);
+    expect(isRetryableErrorCode('PAYMENT_UNAVAILABLE')).toBe(false);
+    expect(isRetryableErrorCode('NOT_A_CODE')).toBeUndefined();
+  });
+
+  it('defines optional cancellation request and receipt cancellation shapes', () => {
+    expect(handlerCancelRideRequestSchema.parse({})).toEqual({});
+    expect(handlerCancelRideRequestSchema.parse({ reason_code: 'rider_changed_plan', note: 'plans changed' }).note).toBe('plans changed');
+    expect(handlerCancelRideRequestSchema.parse({ reason_code: 'safety', detail: 'alias' }).detail).toBe('alias');
+    const cancellation = handlerRideReceiptCancellationSchema.parse({
+      cancelled_by: 'rider',
+      reason_code: 'rider_changed_plan',
+      fee_cents: 350,
+      currency: 'USD',
+    });
+    expect(cancellation.fee_cents).toBe(350);
+    expect(handlerRideReceiptCancellationSchema.safeParse({ reason_code: 'x' }).success).toBe(false);
+    const receipt = handlerRideReceiptResponseSchema.parse({
+      receipt: { total: 12.5, cancellation: { cancelled_by: 'driver', fee_cents: 0, currency: 'USD', waiver_reason: 'no_policy' } },
+    });
+    expect(receipt.receipt?.cancellation?.waiver_reason).toBe('no_policy');
+  });
+
+  it('marks required Idempotency-Key mutations in the generated operation descriptors', () => {
+    expect(OPERATIONS.postRides.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.postRidesByIdCancel.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.postDriverRidesByIdAccept.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.postRiderPaymentMethods.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.deleteRiderPaymentMethodsById.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.postDriverEarningsWithdraw.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.postPromotionsApply.idempotencyKeyRequired).toBeUndefined();
+    expect(OPERATIONS.getRidesHistory.idempotencyKeyRequired).toBeUndefined();
   });
 
   it('preserves additive estimate fields (is_estimate, legs, currency)', () => {
@@ -269,9 +322,14 @@ describe('transport', () => {
     expect(new ApiError(422, 'VALIDATION_ERROR', 'pickup_lat is required').isRetryable).toBe(false);
   });
 
-  it('treats 503 PAYMENT_UNAVAILABLE as non-retryable while other 503s stay retryable', () => {
+  it('drives retryability from the generated error registry', () => {
     expect(new ApiError(503, 'PAYMENT_UNAVAILABLE', 'payment processing is unavailable').isRetryable).toBe(false);
     expect(new ApiError(503, 'INTERNAL', 'failed to retry payment').isRetryable).toBe(true);
+    expect(new ApiError(503, 'RATE_LIMIT_UNAVAILABLE', 'rate limiter temporarily unavailable').isRetryable).toBe(true);
+    expect(new ApiError(429, 'RATE_LIMITED', 'too many requests').isRetryable).toBe(true);
+    expect(new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'idempotency key was already used').isRetryable).toBe(false);
+    // Unregistered future codes keep the historical status-based fallback.
+    expect(new ApiError(503, 'FUTURE_UNAVAILABLE', 'x').isRetryable).toBe(true);
   });
 
   it('appends query params and sends the bearer token only on protected operations', async () => {

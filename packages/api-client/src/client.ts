@@ -2,6 +2,7 @@
 // Go API: every non-2xx body is {"error":{"code","message"}}, and message is
 // public text safe to render verbatim.
 import { z } from 'zod';
+import { isRetryableErrorCode } from './generated/errors.js';
 import { errorResponseSchema } from './generated/schemas.js';
 
 export interface ApiClientConfig {
@@ -25,6 +26,8 @@ export interface OperationDescriptor<T> {
   readonly successStatuses: readonly number[];
   readonly errorStatuses: readonly number[];
   readonly auth: boolean;
+  /** True when the API requires an Idempotency-Key header for this mutation. */
+  readonly idempotencyKeyRequired?: boolean;
   readonly requestBodySchema?: z.ZodTypeAny;
   readonly response: z.ZodType<T>;
 }
@@ -53,12 +56,16 @@ export class ApiError extends Error {
     this.body = body;
   }
 
-  /** 5xx (and 429) are outages or throttling; 4xx are caller-fixable. */
+  /**
+   * Retryability follows the generated error registry (x-error-registry in
+   * docs/swagger.json), not a blanket "every 5xx is retryable" rule. Registered
+   * codes use their canonical flag (e.g. PAYMENT_UNAVAILABLE is 503 but
+   * non-retryable; RATE_LIMITED and INTERNAL are retryable). Unregistered
+   * future codes fall back to status >= 500 || 429.
+   */
   get isRetryable(): boolean {
-    // PAYMENT_UNAVAILABLE is a 503 configuration gap (no charge processor
-    // configured), not a transient outage: retrying the same request cannot
-    // fix it, so the shared client treats it as non-retryable.
-    if (this.code === 'PAYMENT_UNAVAILABLE') return false;
+    const registered = isRetryableErrorCode(this.code);
+    if (registered !== undefined) return registered;
     return this.status >= 500 || this.status === 429;
   }
 }

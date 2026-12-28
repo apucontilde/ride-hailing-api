@@ -14,7 +14,7 @@ func TestCancelRideReasonContractValidation(t *testing.T) {
 
 	t.Run("malformed json body is 400", func(t *testing.T) {
 		rideID := cancelSeedRide(t, srv, riderID)
-		resp := doRawRequest(t, srv, http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, "{", nil)
+		resp := doRawRequest(t, srv, http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, "{", map[string]string{"Idempotency-Key": "cancel-malformed-body-1"})
 		resp.AssertStatus(t, http.StatusBadRequest)
 		resp.AssertJSONHas(t, "error.code", "BAD_REQUEST")
 		resp.AssertJSONHas(t, "error.message", "Malformed request body")

@@ -893,17 +893,19 @@ func (h *RideHandler) GetRatings(c *gin.Context) {
 // CancelRide godoc
 //
 //	@Summary	Cancel a ride
-//	@Description	Cancels the caller's ride (rider owner or assigned driver). Repeat
-//	@Description	cancels of an already-cancelled ride return 200 with the current ride.
+//	@Description	Cancels the caller's ride (rider owner or assigned driver). The request body is optional; when supplied, reason_code is validated against the persisted cancellation-reason catalog (unknown/actor-mismatched/inactive reason -> 422 VALIDATION_ERROR) and note/detail is recorded (max 500 characters). The response ride carries the cancellation reason/fee snapshot fields (cancelled_by, cancellation_reason_code, cancellation_reason_label, cancellation_note, cancellation_fee_cents, cancellation_currency, cancellation_fee_policy_id, cancellation_fee_waiver_reason, cancellation_assessed_at). Repeat cancels of an already-cancelled ride return 200 with the current ride.
 //	@Tags		rides
+//	@Accept		json
 //	@Produce	json
 //	@Security	BearerAuth
-//	@Param		id	path		string	true	"Ride ID"
-//	@Success	200	{object}	RideResponse
-//	@Failure	404	{object}	ErrorResponse	"Ride not found"
-//	@Failure	409	{object}	ErrorResponse	"Ride can no longer be cancelled"
-//	@Failure	422	{object}	ErrorResponse	"Validation error"
-//	@Failure	500	{object}	ErrorResponse	"Failed to cancel ride"
+//	@Param		id		path		string				true	"Ride ID"
+//	@Param		body	body		cancelRideRequest	false	"Optional cancellation reason_code, note (or detail alias)"
+//	@Success	200		{object}	RideResponse
+//	@Failure	400		{object}	ErrorResponse	"Malformed request body"
+//	@Failure	404		{object}	ErrorResponse	"Ride not found"
+//	@Failure	409		{object}	ErrorResponse	"Ride can no longer be cancelled"
+//	@Failure	422		{object}	ErrorResponse	"Validation error (invalid ride id, invalid cancellation reason, note too long or malformed body)"
+//	@Failure	500		{object}	ErrorResponse	"Failed to cancel ride"
 //	@Router		/api/v1/rides/{id}/cancel [post]
 //	@Router		/api/v1/driver/rides/{id}/cancel [post]
 func (h *RideHandler) CancelRide(c *gin.Context) {

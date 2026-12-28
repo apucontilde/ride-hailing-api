@@ -263,7 +263,11 @@ function applyOverlays(spec) {
     for (const item of Object.values(spec.paths ?? {})) {
       for (const operation of Object.values(item)) {
         if (!operation || typeof operation !== 'object' || operation.operationId !== operationId) continue;
-        Object.assign(operation, structuredClone(patch));
+        const { responses: responsePatch, ...rest } = structuredClone(patch);
+        Object.assign(operation, rest);
+        if (responsePatch && typeof responsePatch === 'object') {
+          operation.responses = { ...(operation.responses ?? {}), ...responsePatch };
+        }
         found = true;
         patched += 1;
       }
@@ -420,6 +424,52 @@ function renderTypes(order) {
   return lines.join('\n');
 }
 
+function renderErrors(spec, specHash) {
+  const registry = spec['x-error-registry'];
+  if (!registry || !Array.isArray(registry.codes) || registry.codes.length === 0) {
+    throw new Error('docs/swagger.json is missing x-error-registry.codes (run: go run ./cmd/openapi docs/swagger.json)');
+  }
+  const entries = [...registry.codes].sort((a, b) => String(a.code).localeCompare(String(b.code)));
+  const lines = [
+    '// GENERATED FILE — DO NOT EDIT.',
+    `// Source: docs/swagger.json x-error-registry (version ${registry.version}, sha256 ${specHash.slice(0, 16)}…).`,
+    '// Regenerate with: npm run api:generate. Verified by: npm run api:check.',
+    '',
+    `export const ERROR_REGISTRY_VERSION = ${str(registry.version)};`,
+    '',
+    'export const ERROR_REGISTRY = {',
+  ];
+  for (const entry of entries) {
+    lines.push(`  ${str(entry.code)}: {`);
+    lines.push(`    httpStatus: ${Number(entry.http_status)},`);
+    lines.push(`    retryable: ${entry.retryable ? 'true' : 'false'},`);
+    lines.push(`    messageShape: ${str(entry.message_shape)},`);
+    lines.push(`    description: ${str(entry.description)},`);
+    lines.push(`    metadataSchema: ${JSON.stringify(entry.metadata_schema ?? { type: 'object', additionalProperties: false })},`);
+    lines.push('  },');
+  }
+  lines.push('} as const;');
+  lines.push('');
+  lines.push('export type ErrorCode = keyof typeof ERROR_REGISTRY;');
+  lines.push('');
+  lines.push('export function isRegisteredErrorCode(code: string): code is ErrorCode {');
+  lines.push('  return Object.prototype.hasOwnProperty.call(ERROR_REGISTRY, code);');
+  lines.push('}');
+  lines.push('');
+  lines.push('/** Registry-driven retryability; undefined means the code is not registered (caller may fall back to status). */');
+  lines.push('export function isRetryableErrorCode(code: string): boolean | undefined {');
+  lines.push('  if (!isRegisteredErrorCode(code)) return undefined;');
+  lines.push('  return ERROR_REGISTRY[code].retryable;');
+  lines.push('}');
+  lines.push('');
+  return lines.join('\n');
+}
+
+function idempotencyKeyRequired(operation) {
+  const params = Array.isArray(operation.parameters) ? operation.parameters : [];
+  return params.some((param) => param && param.in === 'header' && param.name === 'Idempotency-Key' && param.required === true);
+}
+
 function renderOperations(spec, ops, ctx) {
   const opCtx = { ...ctx, refPrefix: 'schemas.' };
   const lines = [
@@ -457,6 +507,7 @@ function renderOperations(spec, ops, ctx) {
     lines.push(`    successStatuses: [${success.statuses.join(', ')}],`);
     lines.push(`    errorStatuses: [${errorCodes.join(', ')}],`);
     lines.push(`    auth: ${auth},`);
+    if (idempotencyKeyRequired(op.operation)) lines.push('    idempotencyKeyRequired: true,');
     if (request) lines.push(`    requestBodySchema: ${request},`);
     lines.push(`    response: ${response},`);
     lines.push('  }),');
@@ -530,8 +581,11 @@ export function generate(specText = readFileSync(SPEC_PATH, 'utf8')) {
   const order = definitionOrder(definitions);
   assertNoEagerForwardRefs(definitions, order, ctx.cyclic);
   const ops = operationsFrom(spec);
+  const errorRegistry = spec['x-error-registry'] ?? {};
+  const idempotencyRequiredOps = ops.filter((op) => idempotencyKeyRequired(op.operation)).map((op) => op.name);
 
   const files = {
+    'errors.ts': renderErrors(spec, specHash),
     'schemas.ts': renderSchemas(order, ctx, specHash),
     'types.ts': renderTypes(order),
     'operations.ts': renderOperations(spec, ops, ctx),
@@ -543,11 +597,14 @@ export function generate(specText = readFileSync(SPEC_PATH, 'utf8')) {
       specVersion: '2.0',
       definitionCount: Object.keys(definitions).length,
       operationCount: ops.length,
+      errorRegistryVersion: errorRegistry.version ?? null,
+      errorCodeCount: Array.isArray(errorRegistry.codes) ? errorRegistry.codes.length : 0,
+      idempotencyRequiredOperations: idempotencyRequiredOps,
       overlayPatches: patched,
       injectedErrorDefaults: errorDefaults,
       cyclicDefinitionRefs: [...ctx.cyclic],
       knownGaps: KNOWN_SPEC_GAPS,
-      generatedFiles: ['schemas.ts', 'types.ts', 'operations.ts'],
+      generatedFiles: ['errors.ts', 'schemas.ts', 'types.ts', 'operations.ts'],
     }, null, 2)}\n`,
   };
 
@@ -564,7 +621,7 @@ function main() {
     console.log(`generated packages/api-client/src/generated/${name}`);
   }
   const manifest = JSON.parse(files['manifest.json']);
-  console.log(`openapi: ${manifest.operationCount} operations, ${manifest.definitionCount} definitions, ${manifest.overlayPatches} overlays, ${manifest.injectedErrorDefaults} error defaults`);
+  console.log(`openapi: ${manifest.operationCount} operations, ${manifest.definitionCount} definitions, ${manifest.errorCodeCount} error codes, ${manifest.idempotencyRequiredOperations.length} required-idempotency ops, ${manifest.overlayPatches} overlays, ${manifest.injectedErrorDefaults} error defaults`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

@@ -299,7 +299,7 @@ func TestPaymentMethodsEndpoints(t *testing.T) {
 			}
 		})
 	}
-	malformed := doRawRequest(t, srv.TestServer, http.MethodPost, "/api/v1/rider/payment-methods", token, "{bad json", nil)
+	malformed := doRawRequest(t, srv.TestServer, http.MethodPost, "/api/v1/rider/payment-methods", token, "{bad json", map[string]string{"Idempotency-Key": "pm-malformed-body-1"})
 	assertErrorCode(t, malformed, http.StatusBadRequest, "BAD_REQUEST")
 
 	// Delete ownership: another rider's id and an unknown id are both 404.
@@ -538,7 +538,7 @@ func TestTipsEndpoints(t *testing.T) {
 			assertErrorCode(t, r, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
 		})
 	}
-	malformed := doRawRequest(t, srv.TestServer, http.MethodPost, "/api/v1/rides/"+ride.ID+"/tip", riderToken, "{bad", nil)
+	malformed := doRawRequest(t, srv.TestServer, http.MethodPost, "/api/v1/rides/"+ride.ID+"/tip", riderToken, "{bad", map[string]string{"Idempotency-Key": "tip-malformed-body-1"})
 	assertErrorCode(t, malformed, http.StatusBadRequest, "BAD_REQUEST")
 
 	// Status and ownership rules.

@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 cf37be7968d0e1e3…).
+// Source: docs/swagger.json (sha256 9d04b365b499670d…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -10,6 +10,272 @@ export const FeaturesFeatureStateSchema = z.object({
   "region_enabled": z.boolean().optional(),
   "region_id": z.string().optional(),
   "regions": z.record(z.string(), z.boolean()).optional(),
+}).catchall(z.unknown());
+
+
+export const ModelCancellationFeePolicySchema = z.object({
+  "charge_on_statuses": z.array(z.string()).optional(),
+  "code": z.string().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "driver_arrived_wait_s": z.number().int().optional(),
+  "effective_from": z.string().optional(),
+  "effective_to": z.string().optional(),
+  "fee_type": z.string().optional(),
+  "fixed_minor": z.number().int().optional(),
+  "free_window_s": z.number().int().optional(),
+  "id": z.string().optional(),
+  "liable_party": z.string().optional(),
+  "max_fee_minor": z.number().int().optional(),
+  "min_fare_minor": z.number().int().optional(),
+  "name": z.string().optional(),
+  "rate_bps": z.number().int().optional(),
+  "reason_code": z.string().optional(),
+  "region_id": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminCancellationFeePolicyListResponseSchema = z.object({
+  "fee_policies": z.array(ModelCancellationFeePolicySchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminCancellationFeePolicyResponseSchema = z.object({
+  "cancellation_fee_policy": ModelCancellationFeePolicySchema.optional(),
+}).catchall(z.unknown());
+
+
+export const ModelCancellationReasonSchema = z.object({
+  "active": z.boolean().optional(),
+  "actor": z.string().optional(),
+  "applies_to_statuses": z.array(z.string()).optional(),
+  "code": z.string().optional(),
+  "created_at": z.string().optional(),
+  "effective_from": z.string().optional(),
+  "effective_to": z.string().optional(),
+  "fault_party": z.string().optional(),
+  "id": z.string().optional(),
+  "label": z.string().optional(),
+  "region_id": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminCancellationReasonListResponseSchema = z.object({
+  "reasons": z.array(ModelCancellationReasonSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminCancellationReasonResponseSchema = z.object({
+  "cancellation_reason": ModelCancellationReasonSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminFeaturesResponseSchema = z.object({
+  "features": z.record(z.string(), FeaturesFeatureStateSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminPartySummarySchema = z.object({
+  "first_name": z.string().optional(),
+  "last_name": z.string().optional(),
+  "onboarding_status": z.string().optional(),
+  "rating_summary": z.string().optional(),
+  "role": z.string().optional(),
+  "status": z.string().optional(),
+  "user_id": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentMethodSnapshotViewSchema = z.object({
+  "brand": z.string().optional(),
+  "last4": z.string().optional(),
+  "method_type": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentPublicViewSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "failed_at": z.string().nullable().optional(),
+  "failure_reason": z.string().optional(),
+  "id": z.string().optional(),
+  "kind": z.string().optional(),
+  "method": HandlerPaymentMethodSnapshotViewSchema.nullable().optional(),
+  "paid_at": z.string().nullable().optional(),
+  "ride_id": z.string().optional(),
+  "status": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminPaymentListResponseSchema = z.object({
+  "next_cursor": z.string().optional(),
+  "payments": z.array(HandlerPaymentPublicViewSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminPromotionViewSchema = z.object({
+  "active": z.boolean().optional(),
+  "archived_at": z.string().optional(),
+  "code": z.string().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "current_uses": z.number().int().optional(),
+  "description": z.string().optional(),
+  "discount_bps": z.number().int().optional(),
+  "discount_cents": z.number().int().optional(),
+  "discount_type": z.enum(["fixed_cents", "percentage_bps"]).optional(),
+  "effective_from": z.string().optional(),
+  "effective_to": z.string().optional(),
+  "eligible_vehicle_types": z.array(z.string()).optional(),
+  "id": z.string().optional(),
+  "max_discount_cents": z.number().int().optional(),
+  "max_redemptions": z.number().int().optional(),
+  "min_fare_cents": z.number().int().optional(),
+  "name": z.string().optional(),
+  "new_riders_only": z.boolean().optional(),
+  "per_rider_limit": z.number().int().optional(),
+  "region_id": z.string().optional(),
+  "slug": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminPromotionListResponseSchema = z.object({
+  "next_cursor": z.string().optional(),
+  "promotions": z.array(HandlerAdminPromotionViewSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminPromotionResponseSchema = z.object({
+  "promotion": HandlerAdminPromotionViewSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminReconciliationViewSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "attempt_id": z.string().optional(),
+  "batch_id": z.string().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "expected_amount_cents": z.number().int().optional(),
+  "id": z.string().optional(),
+  "line_id": z.string().optional(),
+  "outcome": z.string().optional(),
+  "payment_id": z.string().optional(),
+  "provider": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminReconciliationListResponseSchema = z.object({
+  "next_cursor": z.string().optional(),
+  "records": z.array(HandlerAdminReconciliationViewSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminRideListItemSchema = z.object({
+  "accepted_at": z.string().optional(),
+  "cancellation_fee_cents": z.number().int().optional(),
+  "cancellation_reason_code": z.string().optional(),
+  "cancellation_reason_label": z.string().optional(),
+  "cancelled_at": z.string().optional(),
+  "completed_at": z.string().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "driver_arrived_at": z.string().optional(),
+  "driver_id": z.string().optional(),
+  "dropoff_address": z.string().optional(),
+  "id": z.string().optional(),
+  "payment_status": z.string().optional(),
+  "pickup_address": z.string().optional(),
+  "region_id": z.string().optional(),
+  "requested_at": z.string().optional(),
+  "rider_id": z.string().optional(),
+  "started_at": z.string().optional(),
+  "status": z.string().optional(),
+  "total_fare": z.number().optional(),
+  "updated_at": z.string().optional(),
+  "vehicle_type": z.string().optional(),
+  "version": z.number().int().optional(),
+}).catchall(z.unknown());
+
+
+export const ModelRideStopSchema = z.object({
+  "address": z.string().optional(),
+  "created_at": z.string().optional(),
+  "id": z.string().optional(),
+  "kind": z.string().optional(),
+  "lat": z.number().optional(),
+  "lng": z.number().optional(),
+  "ride_id": z.string().optional(),
+  "sequence": z.number().int().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminRideDetailResponseSchema = z.object({
+  "driver": HandlerAdminPartySummarySchema.optional(),
+  "ride": HandlerAdminRideListItemSchema.optional(),
+  "rider": HandlerAdminPartySummarySchema.optional(),
+  "stops": z.array(ModelRideStopSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminRideListResponseSchema = z.object({
+  "next_cursor": z.string().optional(),
+  "rides": z.array(HandlerAdminRideListItemSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminRideResponseSchema = z.object({
+  "ride": HandlerAdminRideListItemSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminUserViewSchema = z.object({
+  "created_at": z.string().optional(),
+  "email_masked": z.string().optional(),
+  "email_verified": z.boolean().optional(),
+  "id": z.string().optional(),
+  "phone_masked": z.string().optional(),
+  "phone_verified": z.boolean().optional(),
+  "role": z.string().optional(),
+  "status": z.string().optional(),
+  "updated_at": z.string().optional(),
+  "version": z.number().int().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminUserListResponseSchema = z.object({
+  "next_cursor": z.string().optional(),
+  "users": z.array(HandlerAdminUserViewSchema).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminUserResponseSchema = z.object({
+  "user": HandlerAdminUserViewSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminWebhookEventViewSchema = z.object({
+  "attempts": z.number().int().optional(),
+  "event_type": z.string().optional(),
+  "id": z.string().optional(),
+  "payload_hash": z.string().optional(),
+  "processed_at": z.string().optional(),
+  "provider": z.string().optional(),
+  "provider_event_id": z.string().optional(),
+  "received_at": z.string().optional(),
+  "status": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminWebhookListResponseSchema = z.object({
+  "events": z.array(HandlerAdminWebhookEventViewSchema).optional(),
+  "next_cursor": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -136,7 +402,7 @@ export const HandlerDriverRiderInfoResponseSchema = z.object({
 
 
 export const HandlerErrorDetailSchema = z.object({
-  "code": z.string(),
+  "code": z.enum(["BAD_REQUEST", "CONFLICT", "FORBIDDEN", "IDEMPOTENCY_KEY_REUSED", "INTERNAL", "NOT_FOUND", "PAYMENT_UNAVAILABLE", "RATE_LIMITED", "RATE_LIMIT_UNAVAILABLE", "UNAUTHORIZED", "VALIDATION_ERROR"]),
   "message": z.string(),
 }).catchall(z.unknown());
 
@@ -283,13 +549,6 @@ export const HandlerNearbyDriversResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
-export const HandlerPaymentMethodSnapshotViewSchema = z.object({
-  "brand": z.string().optional(),
-  "last4": z.string().optional(),
-  "method_type": z.string().optional(),
-}).catchall(z.unknown());
-
-
 export const HandlerPaymentAttemptPublicViewSchema = z.object({
   "amount_cents": z.number().int().optional(),
   "created_at": z.string().optional(),
@@ -308,8 +567,17 @@ export const ModelRideSchema = z.object({
   "actual_distance_m": z.number().nullable().optional(),
   "actual_duration_s": z.number().int().nullable().optional(),
   "base_fare": z.number().optional(),
+  "cancellation_assessed_at": z.string().nullable().optional(),
+  "cancellation_currency": z.string().optional(),
   "cancellation_fee": z.number().optional(),
+  "cancellation_fee_cents": z.number().int().optional(),
+  "cancellation_fee_policy_id": z.string().nullable().optional(),
+  "cancellation_fee_waiver_reason": z.string().optional(),
+  "cancellation_note": z.string().optional(),
+  "cancellation_reason_code": z.string().optional(),
+  "cancellation_reason_label": z.string().optional(),
   "cancelled_at": z.string().nullable().optional(),
+  "cancelled_by": z.string().optional(),
   "completed_at": z.string().nullable().optional(),
   "created_at": z.string().optional(),
   "distance_fare": z.number().optional(),
@@ -369,22 +637,6 @@ export const HandlerPaymentLedgerPublicViewSchema = z.object({
   "currency": z.string().optional(),
   "entry_type": z.string().optional(),
   "id": z.string().optional(),
-}).catchall(z.unknown());
-
-
-export const HandlerPaymentPublicViewSchema = z.object({
-  "amount_cents": z.number().int().optional(),
-  "created_at": z.string().optional(),
-  "currency": z.string().optional(),
-  "failed_at": z.string().nullable().optional(),
-  "failure_reason": z.string().optional(),
-  "id": z.string().optional(),
-  "kind": z.string().optional(),
-  "method": HandlerPaymentMethodSnapshotViewSchema.nullable().optional(),
-  "paid_at": z.string().nullable().optional(),
-  "ride_id": z.string().optional(),
-  "status": z.string().optional(),
-  "updated_at": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -620,19 +872,6 @@ export const HandlerResolvePaymentDisputeRequestSchema = z.object({
 }).catchall(z.unknown());
 
 
-export const ModelRideStopSchema = z.object({
-  "address": z.string().optional(),
-  "created_at": z.string().optional(),
-  "id": z.string().optional(),
-  "kind": z.string().optional(),
-  "lat": z.number().optional(),
-  "lng": z.number().optional(),
-  "ride_id": z.string().optional(),
-  "sequence": z.number().int().optional(),
-  "updated_at": z.string().optional(),
-}).catchall(z.unknown());
-
-
 export const HandlerRideListResponseSchema = z.object({
   "page": z.number().int().optional(),
   "per_page": z.number().int().optional(),
@@ -692,10 +931,23 @@ export const HandlerRideReceiptPaymentSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerRideReceiptCancellationSchema = z.object({
+  "cancelled_by": z.string().optional(),
+  "currency": z.string(),
+  "fee_cents": z.number().int(),
+  "note": z.string().optional(),
+  "payment": HandlerRideReceiptPaymentSchema.optional(),
+  "reason_code": z.string().optional(),
+  "reason_label": z.string().optional(),
+  "waiver_reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
 export const HandlerRideReceiptResponseSchema = z.object({
   "receipt": z.object({
   "base_fare": z.number().optional(),
   "breakdown": HandlerRideReceiptBreakdownSchema.optional(),
+  "cancellation": HandlerRideReceiptCancellationSchema.optional(),
   "currency": z.string().optional(),
   "distance_fare": z.number().optional(),
   "grade_uplift_pct": z.number().optional(),
@@ -783,6 +1035,121 @@ export const HandlerVersionResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerAdminArchiveRequestSchema = z.object({
+  "idempotency_key": z.string().optional(),
+  "reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminCancellationFeePolicyRequestSchema = z.object({
+  "charge_on_statuses": z.array(z.string()).optional(),
+  "code": z.string().optional(),
+  "currency": z.string().optional(),
+  "driver_arrived_wait_s": z.number().int().optional(),
+  "effective_from": z.string().optional(),
+  "effective_to": z.string().optional(),
+  "fee_type": z.string().optional(),
+  "fixed_minor": z.number().int().optional(),
+  "free_window_s": z.number().int().optional(),
+  "idempotency_key": z.string().optional(),
+  "liable_party": z.string().optional(),
+  "max_fee_minor": z.number().int().optional(),
+  "min_fare_minor": z.number().int().optional(),
+  "name": z.string().optional(),
+  "rate_bps": z.number().int().optional(),
+  "reason": z.string().optional(),
+  "reason_code": z.string().optional(),
+  "region_id": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminCancellationReasonRequestSchema = z.object({
+  "active": z.boolean().optional(),
+  "actor": z.string().optional(),
+  "applies_to_statuses": z.array(z.string()).optional(),
+  "code": z.string().optional(),
+  "effective_from": z.string().optional(),
+  "effective_to": z.string().optional(),
+  "fault_party": z.string().optional(),
+  "idempotency_key": z.string().optional(),
+  "label": z.string().optional(),
+  "reason": z.string().optional(),
+  "region_id": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminFeatureOverrideRequestSchema = z.object({
+  "enabled": z.boolean().optional(),
+  "idempotency_key": z.string().optional(),
+  "reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminFeatureOverrideResponseSchema = z.object({
+  "cleared": z.boolean().optional(),
+  "effective": z.boolean().optional(),
+  "enabled": z.boolean().optional(),
+  "feature_key": z.string().optional(),
+  "region_id": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminPromotionRequestSchema = z.object({
+  "active": z.boolean().optional(),
+  "code": z.string().optional(),
+  "currency": z.string().optional(),
+  "description": z.string().optional(),
+  "discount_bps": z.number().int().optional(),
+  "discount_cents": z.number().int().optional(),
+  "discount_type": z.string().optional(),
+  "effective_from": z.string().optional(),
+  "effective_to": z.string().optional(),
+  "eligible_vehicle_types": z.array(z.string()).optional(),
+  "idempotency_key": z.string().optional(),
+  "max_discount_cents": z.number().int().optional(),
+  "max_redemptions": z.number().int().optional(),
+  "min_fare_cents": z.number().int().optional(),
+  "name": z.string().optional(),
+  "new_riders_only": z.boolean().optional(),
+  "per_rider_limit": z.number().int().optional(),
+  "reason": z.string().optional(),
+  "region_id": z.string().optional(),
+  "slug": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminRideCancelRequestSchema = z.object({
+  "idempotency_key": z.string().optional(),
+  "note": z.string().optional(),
+  "reason": z.string().optional(),
+  "reason_code": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminRideStatusRequestSchema = z.object({
+  "idempotency_key": z.string().optional(),
+  "reason": z.string().optional(),
+  "status": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminUserStatusRequestSchema = z.object({
+  "expected_version": z.number().int().optional(),
+  "idempotency_key": z.string().optional(),
+  "reason": z.string().optional(),
+  "status": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAdminUserVerificationRequestSchema = z.object({
+  "email_verified": z.boolean().optional(),
+  "expected_version": z.number().int().optional(),
+  "idempotency_key": z.string().optional(),
+  "phone_verified": z.boolean().optional(),
+  "reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
 export const HandlerApplyPromotionRequestSchema = z.object({
   "code": z.string(),
   "currency": z.string().optional(),
@@ -790,6 +1157,13 @@ export const HandlerApplyPromotionRequestSchema = z.object({
   "region_id": z.string().optional(),
   "ride_id": z.string().optional(),
   "vehicle_type": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerCancelRideRequestSchema = z.object({
+  "detail": z.string().optional(),
+  "note": z.string().optional(),
+  "reason_code": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -1007,6 +1381,32 @@ export const ClientWithdrawalResponseSchema = z.object({
 }).catchall(z.unknown());
 
 export const featuresFeatureStateSchema = FeaturesFeatureStateSchema;
+export const modelCancellationFeePolicySchema = ModelCancellationFeePolicySchema;
+export const handlerAdminCancellationFeePolicyListResponseSchema = HandlerAdminCancellationFeePolicyListResponseSchema;
+export const handlerAdminCancellationFeePolicyResponseSchema = HandlerAdminCancellationFeePolicyResponseSchema;
+export const modelCancellationReasonSchema = ModelCancellationReasonSchema;
+export const handlerAdminCancellationReasonListResponseSchema = HandlerAdminCancellationReasonListResponseSchema;
+export const handlerAdminCancellationReasonResponseSchema = HandlerAdminCancellationReasonResponseSchema;
+export const handlerAdminFeaturesResponseSchema = HandlerAdminFeaturesResponseSchema;
+export const handlerAdminPartySummarySchema = HandlerAdminPartySummarySchema;
+export const handlerPaymentMethodSnapshotViewSchema = HandlerPaymentMethodSnapshotViewSchema;
+export const handlerPaymentPublicViewSchema = HandlerPaymentPublicViewSchema;
+export const handlerAdminPaymentListResponseSchema = HandlerAdminPaymentListResponseSchema;
+export const handlerAdminPromotionViewSchema = HandlerAdminPromotionViewSchema;
+export const handlerAdminPromotionListResponseSchema = HandlerAdminPromotionListResponseSchema;
+export const handlerAdminPromotionResponseSchema = HandlerAdminPromotionResponseSchema;
+export const handlerAdminReconciliationViewSchema = HandlerAdminReconciliationViewSchema;
+export const handlerAdminReconciliationListResponseSchema = HandlerAdminReconciliationListResponseSchema;
+export const handlerAdminRideListItemSchema = HandlerAdminRideListItemSchema;
+export const modelRideStopSchema = ModelRideStopSchema;
+export const handlerAdminRideDetailResponseSchema = HandlerAdminRideDetailResponseSchema;
+export const handlerAdminRideListResponseSchema = HandlerAdminRideListResponseSchema;
+export const handlerAdminRideResponseSchema = HandlerAdminRideResponseSchema;
+export const handlerAdminUserViewSchema = HandlerAdminUserViewSchema;
+export const handlerAdminUserListResponseSchema = HandlerAdminUserListResponseSchema;
+export const handlerAdminUserResponseSchema = HandlerAdminUserResponseSchema;
+export const handlerAdminWebhookEventViewSchema = HandlerAdminWebhookEventViewSchema;
+export const handlerAdminWebhookListResponseSchema = HandlerAdminWebhookListResponseSchema;
 export const handlerPromotionViewSchema = HandlerPromotionViewSchema;
 export const handlerPromotionRedemptionViewSchema = HandlerPromotionRedemptionViewSchema;
 export const handlerApplyPromotionResponseSchema = HandlerApplyPromotionResponseSchema;
@@ -1038,13 +1438,11 @@ export const handlerMessageResponseSchema = HandlerMessageResponseSchema;
 export const handlerPolylinePointSchema = HandlerPolylinePointSchema;
 export const handlerNavigationRouteResponseSchema = HandlerNavigationRouteResponseSchema;
 export const handlerNearbyDriversResponseSchema = HandlerNearbyDriversResponseSchema;
-export const handlerPaymentMethodSnapshotViewSchema = HandlerPaymentMethodSnapshotViewSchema;
 export const handlerPaymentAttemptPublicViewSchema = HandlerPaymentAttemptPublicViewSchema;
 export const modelRideSchema = ModelRideSchema;
 export const handlerPaymentAttemptResponseSchema = HandlerPaymentAttemptResponseSchema;
 export const handlerPaymentDisputePublicViewSchema = HandlerPaymentDisputePublicViewSchema;
 export const handlerPaymentLedgerPublicViewSchema = HandlerPaymentLedgerPublicViewSchema;
-export const handlerPaymentPublicViewSchema = HandlerPaymentPublicViewSchema;
 export const handlerPaymentRefundPublicViewSchema = HandlerPaymentRefundPublicViewSchema;
 export const modelPaymentTotalsSchema = ModelPaymentTotalsSchema;
 export const handlerPaymentDetailResponseSchema = HandlerPaymentDetailResponseSchema;
@@ -1073,11 +1471,11 @@ export const handlerRatingListResponseSchema = HandlerRatingListResponseSchema;
 export const handlerReadinessResponseSchema = HandlerReadinessResponseSchema;
 export const handlerRegisterResponseSchema = HandlerRegisterResponseSchema;
 export const handlerResolvePaymentDisputeRequestSchema = HandlerResolvePaymentDisputeRequestSchema;
-export const modelRideStopSchema = ModelRideStopSchema;
 export const handlerRideListResponseSchema = HandlerRideListResponseSchema;
 export const handlerRideReceiptChargeLineSchema = HandlerRideReceiptChargeLineSchema;
 export const handlerRideReceiptBreakdownSchema = HandlerRideReceiptBreakdownSchema;
 export const handlerRideReceiptPaymentSchema = HandlerRideReceiptPaymentSchema;
+export const handlerRideReceiptCancellationSchema = HandlerRideReceiptCancellationSchema;
 export const handlerRideReceiptResponseSchema = HandlerRideReceiptResponseSchema;
 export const handlerRideResponseSchema = HandlerRideResponseSchema;
 export const handlerRideWithStopsResponseSchema = HandlerRideWithStopsResponseSchema;
@@ -1089,7 +1487,18 @@ export const modelRideTipSchema = ModelRideTipSchema;
 export const handlerTipResponseSchema = HandlerTipResponseSchema;
 export const handlerTokenPairSchema = HandlerTokenPairSchema;
 export const handlerVersionResponseSchema = HandlerVersionResponseSchema;
+export const handlerAdminArchiveRequestSchema = HandlerAdminArchiveRequestSchema;
+export const handlerAdminCancellationFeePolicyRequestSchema = HandlerAdminCancellationFeePolicyRequestSchema;
+export const handlerAdminCancellationReasonRequestSchema = HandlerAdminCancellationReasonRequestSchema;
+export const handlerAdminFeatureOverrideRequestSchema = HandlerAdminFeatureOverrideRequestSchema;
+export const handlerAdminFeatureOverrideResponseSchema = HandlerAdminFeatureOverrideResponseSchema;
+export const handlerAdminPromotionRequestSchema = HandlerAdminPromotionRequestSchema;
+export const handlerAdminRideCancelRequestSchema = HandlerAdminRideCancelRequestSchema;
+export const handlerAdminRideStatusRequestSchema = HandlerAdminRideStatusRequestSchema;
+export const handlerAdminUserStatusRequestSchema = HandlerAdminUserStatusRequestSchema;
+export const handlerAdminUserVerificationRequestSchema = HandlerAdminUserVerificationRequestSchema;
 export const handlerApplyPromotionRequestSchema = HandlerApplyPromotionRequestSchema;
+export const handlerCancelRideRequestSchema = HandlerCancelRideRequestSchema;
 export const handlerChangeDestinationRequestSchema = HandlerChangeDestinationRequestSchema;
 export const handlerDeviceRegisterRequestSchema = HandlerDeviceRegisterRequestSchema;
 export const handlerStopRequestSchema = HandlerStopRequestSchema;

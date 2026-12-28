@@ -125,6 +125,27 @@ export const definitionPatches = {
     started_at: { 'x-nullable': true },
     completed_at: { 'x-nullable': true },
     cancelled_at: { 'x-nullable': true },
+    // Additive cancellation snapshot pointers (migration 046).
+    cancellation_fee_policy_id: { 'x-nullable': true },
+    cancellation_assessed_at: { 'x-nullable': true },
+  }),
+  // Optional cancellation reason/note body on POST /rides/:id/cancel and the
+  // driver cancel route. All fields are optional; an absent/empty body is valid.
+  'handler.cancelRideRequest': (definition) => ({
+    ...definition,
+    properties: {
+      ...(definition.properties ?? {}),
+      reason_code: { ...(definition.properties?.reason_code ?? {}), type: 'string' },
+      note: { ...(definition.properties?.note ?? {}), type: 'string' },
+      detail: { ...(definition.properties?.detail ?? {}), type: 'string' },
+    },
+  }),
+  // Receipt cancellation section (additive, omitempty): fee_cents/currency are
+  // always serialized when the section is present; payment is rider-only and
+  // omitted for drivers/free cancellations.
+  'handler.RideReceiptCancellation': (definition) => ({
+    ...definition,
+    required: ['fee_cents', 'currency'],
   }),
   // POST /rides accepts an optional payment_method_id (and null/omitted means
   // no linked method).
@@ -386,11 +407,11 @@ export const operations = {
 export const KNOWN_SPEC_GAPS = [
   {
     id: 'swagger-2',
-    detail: 'docs/swagger.json is Swagger 2.0, not OpenAPI 3.x. The generator reads Swagger 2 directly; no server change was needed.',
+    detail: 'docs/swagger.json remains Swagger 2.0 because swag emits 2.0 and the zero-dependency generator consumes it directly; the contract extensions x-error-registry, x-idempotency-registry and x-cursor-pagination plus required/nullable/enum metadata are already OpenAPI-3.1-shaped and the 3.1 document migration is phased until generator parity.',
   },
   {
     id: 'synthesized-operations',
-    detail: 'cmd/openapi fills routes swag could not annotate with "200 OK" and no response schema (e.g. driver accept/cancel, location writes, feedback). Those client methods deliberately resolve to unknown; see RIDER_API_GUIDE.md before consuming their bodies in UI.',
+    detail: 'cmd/openapi completes the legacy unannotated routes through explicit contractOverrides with typed response schemas (StubResponse/RideWithStopsResponse/RideListResponse/MessageResponse and the WebSocket 101 upgrade); no synthesized "200 OK without schema" operation remains.',
   },
   {
     id: 'error-responses',
@@ -418,6 +439,6 @@ export const KNOWN_SPEC_GAPS = [
   },
   {
     id: 'required-error-envelope',
-    detail: 'Swagger 2.0 marks the error envelope fields optional. The generator marks error, code and message required in memory to match the Go error contract; no server change was needed.',
+    detail: 'handler.ErrorResponse/ErrorDetail required fields, code enum and the x-error-registry are generated into docs/swagger.json by cmd/openapi; the overlay keeps the envelope required in memory as a defense against stale specs.',
   },
 ];

@@ -9,13 +9,28 @@ import type * as types from './types.js';
 
 /** Exact registered paths, keyed by generated method name. Intended for MSW handlers. */
 export const API_PATHS = {
+  deleteAdminFeaturesByIdRegionsById: "/api/v1/admin/features/:feature/regions/:regionId",
   deleteDevicesById: "/api/v1/devices/:token",
   deleteDeviceTokensById: "/api/v1/device-tokens/:token",
   deleteRiderFavoritesById: "/api/v1/rider/favorites/:id",
   deleteRiderMe: "/api/v1/rider/me",
   deleteRiderPaymentMethodsById: "/api/v1/rider/payment-methods/:id",
   getAdminAuditLogs: "/api/v1/admin/audit-logs",
+  getAdminAuditLogsExport: "/api/v1/admin/audit-logs/export",
+  getAdminCancellationFeePolicies: "/api/v1/admin/cancellation-fee-policies",
+  getAdminCancellationReasons: "/api/v1/admin/cancellation-reasons",
+  getAdminFeatures: "/api/v1/admin/features",
+  getAdminPaymentReconciliations: "/api/v1/admin/payment-reconciliations",
+  getAdminPayments: "/api/v1/admin/payments",
+  getAdminPaymentsById: "/api/v1/admin/payments/:id",
   getAdminPaymentsOpsReport: "/api/v1/admin/payments/ops-report",
+  getAdminPaymentWebhooks: "/api/v1/admin/payment-webhooks",
+  getAdminPromotions: "/api/v1/admin/promotions",
+  getAdminPromotionsById: "/api/v1/admin/promotions/:id",
+  getAdminRides: "/api/v1/admin/rides",
+  getAdminRidesById: "/api/v1/admin/rides/:id",
+  getAdminUsers: "/api/v1/admin/users",
+  getAdminUsersById: "/api/v1/admin/users/:id",
   getDriverMe: "/api/v1/driver/me",
   getDriverMeDocuments: "/api/v1/driver/me/documents",
   getDriverMeEarnings: "/api/v1/driver/me/earnings",
@@ -53,9 +68,20 @@ export const API_PATHS = {
   getVersion: "/api/v1/version",
   getWs: "/ws",
   patchAdminPaymentsByIdDisputesById: "/api/v1/admin/payments/:id/disputes/:disputeId",
+  patchAdminUsersByIdStatus: "/api/v1/admin/users/:id/status",
+  patchAdminUsersByIdVerification: "/api/v1/admin/users/:id/verification",
+  postAdminCancellationFeePolicies: "/api/v1/admin/cancellation-fee-policies",
+  postAdminCancellationFeePoliciesByIdArchive: "/api/v1/admin/cancellation-fee-policies/:id/archive",
+  postAdminCancellationReasons: "/api/v1/admin/cancellation-reasons",
+  postAdminCancellationReasonsByIdArchive: "/api/v1/admin/cancellation-reasons/:id/archive",
+  postAdminCancellationReasonsVersions: "/api/v1/admin/cancellation-reasons/versions",
   postAdminPaymentsByIdDisputes: "/api/v1/admin/payments/:id/disputes",
   postAdminPaymentsByIdRefunds: "/api/v1/admin/payments/:id/refunds",
   postAdminPaymentsReconciliation: "/api/v1/admin/payments/reconciliation",
+  postAdminPromotions: "/api/v1/admin/promotions",
+  postAdminPromotionsByIdArchive: "/api/v1/admin/promotions/:id/archive",
+  postAdminRidesByIdCancel: "/api/v1/admin/rides/:id/cancel",
+  postAdminRidesByIdStatus: "/api/v1/admin/rides/:id/status",
   postAuthForgotPassword: "/api/v1/auth/forgot-password",
   postAuthLogin: "/api/v1/auth/login",
   postAuthLogout: "/api/v1/auth/logout",
@@ -86,6 +112,8 @@ export const API_PATHS = {
   postRidesByIdRate: "/api/v1/rides/:id/rate",
   postRidesByIdTip: "/api/v1/rides/:id/tip",
   postSos: "/api/v1/sos",
+  putAdminFeaturesByIdRegionsById: "/api/v1/admin/features/:feature/regions/:regionId",
+  putAdminPromotionsById: "/api/v1/admin/promotions/:id",
   putDriverMe: "/api/v1/driver/me",
   putDriverMeStatus: "/api/v1/driver/me/status",
   putDriverMeVehicle: "/api/v1/driver/me/vehicle",
@@ -101,6 +129,17 @@ export const API_PATHS = {
 } as const;
 
 export const OPERATIONS = {
+  /** DELETE /api/v1/admin/features/{feature}/regions/{regionId} — spec operationId: deleteAdmin-features-ByID-regions-ByID */
+  deleteAdminFeaturesByIdRegionsById: defineOperation({
+    id: "deleteAdminFeaturesByIdRegionsById",
+    specOperationId: "deleteAdmin-features-ByID-regions-ByID",
+    method: "DELETE",
+    path: "/api/v1/admin/features/:feature/regions/:regionId",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminFeatureOverrideResponseSchema,
+  }),
   /** DELETE /api/v1/devices/{token} — spec operationId: deleteDevices-ByID */
   deleteDevicesById: defineOperation({
     id: "deleteDevicesById",
@@ -108,7 +147,7 @@ export const OPERATIONS = {
     method: "DELETE",
     path: "/api/v1/devices/:token",
     successStatuses: [204],
-    errorStatuses: [500],
+    errorStatuses: [401, 500],
     auth: true,
     response: z.unknown(),
   }),
@@ -119,7 +158,7 @@ export const OPERATIONS = {
     method: "DELETE",
     path: "/api/v1/device-tokens/:token",
     successStatuses: [204],
-    errorStatuses: [500],
+    errorStatuses: [401, 500],
     auth: true,
     response: z.unknown(),
   }),
@@ -141,7 +180,7 @@ export const OPERATIONS = {
     method: "DELETE",
     path: "/api/v1/rider/me",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerMessageResponseSchema,
   }),
@@ -154,6 +193,7 @@ export const OPERATIONS = {
     successStatuses: [200],
     errorStatuses: [401, 403, 404, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     response: schemas.HandlerMessageResponseSchema,
   }),
   /** GET /api/v1/admin/audit-logs — spec operationId: getAdmin-audit-logs */
@@ -167,6 +207,83 @@ export const OPERATIONS = {
     auth: true,
     response: schemas.HandlerAuditLogListResponseSchema,
   }),
+  /** GET /api/v1/admin/audit-logs/export — spec operationId: getAdmin-audit-logs-export */
+  getAdminAuditLogsExport: defineOperation({
+    id: "getAdminAuditLogsExport",
+    specOperationId: "getAdmin-audit-logs-export",
+    method: "GET",
+    path: "/api/v1/admin/audit-logs/export",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: z.unknown(),
+  }),
+  /** GET /api/v1/admin/cancellation-fee-policies — spec operationId: getAdmin-cancellation-fee-policies */
+  getAdminCancellationFeePolicies: defineOperation({
+    id: "getAdminCancellationFeePolicies",
+    specOperationId: "getAdmin-cancellation-fee-policies",
+    method: "GET",
+    path: "/api/v1/admin/cancellation-fee-policies",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminCancellationFeePolicyListResponseSchema,
+  }),
+  /** GET /api/v1/admin/cancellation-reasons — spec operationId: getAdmin-cancellation-reasons */
+  getAdminCancellationReasons: defineOperation({
+    id: "getAdminCancellationReasons",
+    specOperationId: "getAdmin-cancellation-reasons",
+    method: "GET",
+    path: "/api/v1/admin/cancellation-reasons",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminCancellationReasonListResponseSchema,
+  }),
+  /** GET /api/v1/admin/features — spec operationId: getAdmin-features */
+  getAdminFeatures: defineOperation({
+    id: "getAdminFeatures",
+    specOperationId: "getAdmin-features",
+    method: "GET",
+    path: "/api/v1/admin/features",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 500],
+    auth: true,
+    response: schemas.HandlerAdminFeaturesResponseSchema,
+  }),
+  /** GET /api/v1/admin/payment-reconciliations — spec operationId: getAdmin-payment-reconciliations */
+  getAdminPaymentReconciliations: defineOperation({
+    id: "getAdminPaymentReconciliations",
+    specOperationId: "getAdmin-payment-reconciliations",
+    method: "GET",
+    path: "/api/v1/admin/payment-reconciliations",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminReconciliationListResponseSchema,
+  }),
+  /** GET /api/v1/admin/payments — spec operationId: getAdmin-payments */
+  getAdminPayments: defineOperation({
+    id: "getAdminPayments",
+    specOperationId: "getAdmin-payments",
+    method: "GET",
+    path: "/api/v1/admin/payments",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminPaymentListResponseSchema,
+  }),
+  /** GET /api/v1/admin/payments/{id} — spec operationId: getAdmin-payments-ByID */
+  getAdminPaymentsById: defineOperation({
+    id: "getAdminPaymentsById",
+    specOperationId: "getAdmin-payments-ByID",
+    method: "GET",
+    path: "/api/v1/admin/payments/:id",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerPaymentDetailResponseSchema,
+  }),
   /** GET /api/v1/admin/payments/ops-report — spec operationId: getAdmin-payments-ops-report */
   getAdminPaymentsOpsReport: defineOperation({
     id: "getAdminPaymentsOpsReport",
@@ -178,6 +295,83 @@ export const OPERATIONS = {
     auth: true,
     response: schemas.HandlerPaymentOpsReportResponseSchema,
   }),
+  /** GET /api/v1/admin/payment-webhooks — spec operationId: getAdmin-payment-webhooks */
+  getAdminPaymentWebhooks: defineOperation({
+    id: "getAdminPaymentWebhooks",
+    specOperationId: "getAdmin-payment-webhooks",
+    method: "GET",
+    path: "/api/v1/admin/payment-webhooks",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminWebhookListResponseSchema,
+  }),
+  /** GET /api/v1/admin/promotions — spec operationId: getAdmin-promotions */
+  getAdminPromotions: defineOperation({
+    id: "getAdminPromotions",
+    specOperationId: "getAdmin-promotions",
+    method: "GET",
+    path: "/api/v1/admin/promotions",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminPromotionListResponseSchema,
+  }),
+  /** GET /api/v1/admin/promotions/{id} — spec operationId: getAdmin-promotions-ByID */
+  getAdminPromotionsById: defineOperation({
+    id: "getAdminPromotionsById",
+    specOperationId: "getAdmin-promotions-ByID",
+    method: "GET",
+    path: "/api/v1/admin/promotions/:id",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminPromotionResponseSchema,
+  }),
+  /** GET /api/v1/admin/rides — spec operationId: getAdmin-rides */
+  getAdminRides: defineOperation({
+    id: "getAdminRides",
+    specOperationId: "getAdmin-rides",
+    method: "GET",
+    path: "/api/v1/admin/rides",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminRideListResponseSchema,
+  }),
+  /** GET /api/v1/admin/rides/{id} — spec operationId: getAdmin-rides-ByID */
+  getAdminRidesById: defineOperation({
+    id: "getAdminRidesById",
+    specOperationId: "getAdmin-rides-ByID",
+    method: "GET",
+    path: "/api/v1/admin/rides/:id",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminRideDetailResponseSchema,
+  }),
+  /** GET /api/v1/admin/users — spec operationId: getAdmin-users */
+  getAdminUsers: defineOperation({
+    id: "getAdminUsers",
+    specOperationId: "getAdmin-users",
+    method: "GET",
+    path: "/api/v1/admin/users",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminUserListResponseSchema,
+  }),
+  /** GET /api/v1/admin/users/{id} — spec operationId: getAdmin-users-ByID */
+  getAdminUsersById: defineOperation({
+    id: "getAdminUsersById",
+    specOperationId: "getAdmin-users-ByID",
+    method: "GET",
+    path: "/api/v1/admin/users/:id",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerAdminUserResponseSchema,
+  }),
   /** GET /api/v1/driver/me — spec operationId: getDriver-me */
   getDriverMe: defineOperation({
     id: "getDriverMe",
@@ -185,7 +379,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/me",
     successStatuses: [200],
-    errorStatuses: [404],
+    errorStatuses: [401, 404],
     auth: true,
     response: schemas.HandlerDriverResponseSchema,
   }),
@@ -196,9 +390,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/me/documents",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerStubResponseSchema,
   }),
   /** GET /api/v1/driver/me/earnings — spec operationId: getDriver-me-earnings */
   getDriverMeEarnings: defineOperation({
@@ -207,7 +401,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/me/earnings",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.ClientEarningsSummarySchema,
   }),
@@ -218,9 +412,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/me/vehicle",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerStubResponseSchema,
   }),
   /** GET /api/v1/driver/ratings — spec operationId: getDriver-ratings */
   getDriverRatings: defineOperation({
@@ -229,7 +423,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/ratings",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerRatingListResponseSchema,
   }),
@@ -240,9 +434,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/rides/:id",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerRideWithStopsResponseSchema,
   }),
   /** GET /api/v1/driver/rides/{id}/rider — spec operationId: getDriver-rides-ByID-rider */
   getDriverRidesByIdRider: defineOperation({
@@ -251,7 +445,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/rides/:id/rider",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerDriverRiderInfoResponseSchema,
   }),
@@ -262,9 +456,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/rides/current",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerRideWithStopsResponseSchema,
   }),
   /** GET /api/v1/driver/rides/history — spec operationId: getDriver-rides-history */
   getDriverRidesHistory: defineOperation({
@@ -273,9 +467,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/rides/history",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerRideListResponseSchema,
   }),
   /** GET /api/v1/driver/rides/queue — spec operationId: getDriver-rides-queue */
   getDriverRidesQueue: defineOperation({
@@ -284,7 +478,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/rides/queue",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerQueueResponseSchema,
   }),
@@ -295,7 +489,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/drivers/:id/location",
     successStatuses: [200],
-    errorStatuses: [404],
+    errorStatuses: [401, 404],
     auth: true,
     response: schemas.HandlerDriverLocationResponseSchema,
   }),
@@ -306,7 +500,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/estimates/eta",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerEstimatesETAResponseSchema,
   }),
@@ -317,7 +511,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/geo/eta",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerEstimatesETAResponseSchema,
   }),
@@ -328,9 +522,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/geo/isochrone",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerStubResponseSchema,
   }),
   /** GET /api/v1/geo/nearby-drivers — spec operationId: getGeo-nearby-drivers */
   getGeoNearbyDrivers: defineOperation({
@@ -339,7 +533,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/geo/nearby-drivers",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerNearbyDriversResponseSchema,
   }),
@@ -372,7 +566,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/heatmap",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerHeatmapResponseSchema,
   }),
@@ -383,7 +577,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/navigation/route",
     successStatuses: [200],
-    errorStatuses: [500],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerNavigationRouteResponseSchema,
   }),
@@ -405,7 +599,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/places/autocomplete",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerPlacesResponseSchema,
   }),
@@ -416,7 +610,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/places/details",
     successStatuses: [200],
-    errorStatuses: [404, 422, 500],
+    errorStatuses: [401, 404, 422, 500],
     auth: true,
     response: schemas.HandlerGeocodeResponseSchema,
   }),
@@ -427,7 +621,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/places/geocode",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerGeocodeResponseSchema,
   }),
@@ -460,7 +654,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rider/me",
     successStatuses: [200],
-    errorStatuses: [404],
+    errorStatuses: [401, 404],
     auth: true,
     response: schemas.HandlerRiderProfileResponseSchema,
   }),
@@ -471,7 +665,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rider/me/preferences",
     successStatuses: [200],
-    errorStatuses: [500],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerPreferencesResponseSchema,
   }),
@@ -493,7 +687,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rider/ratings",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerRatingListResponseSchema,
   }),
@@ -504,7 +698,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rides/:id",
     successStatuses: [200],
-    errorStatuses: [404],
+    errorStatuses: [401, 404],
     auth: true,
     response: schemas.HandlerRideWithStopsResponseSchema,
   }),
@@ -526,7 +720,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rides/:id/receipt",
     successStatuses: [200],
-    errorStatuses: [404, 500],
+    errorStatuses: [401, 404, 500],
     auth: true,
     response: schemas.HandlerRideReceiptResponseSchema,
   }),
@@ -537,7 +731,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rides/current",
     successStatuses: [200],
-    errorStatuses: [500],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerRideWithStopsResponseSchema,
   }),
@@ -548,7 +742,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rides/history",
     successStatuses: [200],
-    errorStatuses: [500],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerRideListResponseSchema,
   }),
@@ -559,7 +753,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/version",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [500],
     auth: false,
     response: schemas.HandlerVersionResponseSchema,
   }),
@@ -569,7 +763,7 @@ export const OPERATIONS = {
     specOperationId: "getWs",
     method: "GET",
     path: "/ws",
-    successStatuses: [200],
+    successStatuses: [],
     errorStatuses: [],
     auth: true,
     response: z.unknown(),
@@ -585,6 +779,90 @@ export const OPERATIONS = {
     auth: true,
     requestBodySchema: schemas.HandlerResolvePaymentDisputeRequestSchema,
     response: schemas.HandlerPaymentDisputeResponseSchema,
+  }),
+  /** PATCH /api/v1/admin/users/{id}/status — spec operationId: patchAdmin-users-ByID-status */
+  patchAdminUsersByIdStatus: defineOperation({
+    id: "patchAdminUsersByIdStatus",
+    specOperationId: "patchAdmin-users-ByID-status",
+    method: "PATCH",
+    path: "/api/v1/admin/users/:id/status",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminUserStatusRequestSchema,
+    response: schemas.HandlerAdminUserResponseSchema,
+  }),
+  /** PATCH /api/v1/admin/users/{id}/verification — spec operationId: patchAdmin-users-ByID-verification */
+  patchAdminUsersByIdVerification: defineOperation({
+    id: "patchAdminUsersByIdVerification",
+    specOperationId: "patchAdmin-users-ByID-verification",
+    method: "PATCH",
+    path: "/api/v1/admin/users/:id/verification",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminUserVerificationRequestSchema,
+    response: schemas.HandlerAdminUserResponseSchema,
+  }),
+  /** POST /api/v1/admin/cancellation-fee-policies — spec operationId: postAdmin-cancellation-fee-policies */
+  postAdminCancellationFeePolicies: defineOperation({
+    id: "postAdminCancellationFeePolicies",
+    specOperationId: "postAdmin-cancellation-fee-policies",
+    method: "POST",
+    path: "/api/v1/admin/cancellation-fee-policies",
+    successStatuses: [201],
+    errorStatuses: [400, 401, 403, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminCancellationFeePolicyRequestSchema,
+    response: schemas.HandlerAdminCancellationFeePolicyResponseSchema,
+  }),
+  /** POST /api/v1/admin/cancellation-fee-policies/{id}/archive — spec operationId: postAdmin-cancellation-fee-policies-ByID-archive */
+  postAdminCancellationFeePoliciesByIdArchive: defineOperation({
+    id: "postAdminCancellationFeePoliciesByIdArchive",
+    specOperationId: "postAdmin-cancellation-fee-policies-ByID-archive",
+    method: "POST",
+    path: "/api/v1/admin/cancellation-fee-policies/:id/archive",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminArchiveRequestSchema,
+    response: schemas.HandlerAdminCancellationFeePolicyResponseSchema,
+  }),
+  /** POST /api/v1/admin/cancellation-reasons — spec operationId: postAdmin-cancellation-reasons */
+  postAdminCancellationReasons: defineOperation({
+    id: "postAdminCancellationReasons",
+    specOperationId: "postAdmin-cancellation-reasons",
+    method: "POST",
+    path: "/api/v1/admin/cancellation-reasons",
+    successStatuses: [201],
+    errorStatuses: [400, 401, 403, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminCancellationReasonRequestSchema,
+    response: schemas.HandlerAdminCancellationReasonResponseSchema,
+  }),
+  /** POST /api/v1/admin/cancellation-reasons/{id}/archive — spec operationId: postAdmin-cancellation-reasons-ByID-archive */
+  postAdminCancellationReasonsByIdArchive: defineOperation({
+    id: "postAdminCancellationReasonsByIdArchive",
+    specOperationId: "postAdmin-cancellation-reasons-ByID-archive",
+    method: "POST",
+    path: "/api/v1/admin/cancellation-reasons/:id/archive",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminArchiveRequestSchema,
+    response: schemas.HandlerAdminCancellationReasonResponseSchema,
+  }),
+  /** POST /api/v1/admin/cancellation-reasons/versions — spec operationId: postAdmin-cancellation-reasons-versions */
+  postAdminCancellationReasonsVersions: defineOperation({
+    id: "postAdminCancellationReasonsVersions",
+    specOperationId: "postAdmin-cancellation-reasons-versions",
+    method: "POST",
+    path: "/api/v1/admin/cancellation-reasons/versions",
+    successStatuses: [201],
+    errorStatuses: [400, 401, 403, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminCancellationReasonRequestSchema,
+    response: schemas.HandlerAdminCancellationReasonResponseSchema,
   }),
   /** POST /api/v1/admin/payments/{id}/disputes — spec operationId: postAdmin-payments-ByID-disputes */
   postAdminPaymentsByIdDisputes: defineOperation({
@@ -622,6 +900,54 @@ export const OPERATIONS = {
     requestBodySchema: schemas.HandlerPaymentReconcileRequestSchema,
     response: schemas.HandlerPaymentReconcileResponseSchema,
   }),
+  /** POST /api/v1/admin/promotions — spec operationId: postAdmin-promotions */
+  postAdminPromotions: defineOperation({
+    id: "postAdminPromotions",
+    specOperationId: "postAdmin-promotions",
+    method: "POST",
+    path: "/api/v1/admin/promotions",
+    successStatuses: [201],
+    errorStatuses: [400, 401, 403, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminPromotionRequestSchema,
+    response: schemas.HandlerAdminPromotionResponseSchema,
+  }),
+  /** POST /api/v1/admin/promotions/{id}/archive — spec operationId: postAdmin-promotions-ByID-archive */
+  postAdminPromotionsByIdArchive: defineOperation({
+    id: "postAdminPromotionsByIdArchive",
+    specOperationId: "postAdmin-promotions-ByID-archive",
+    method: "POST",
+    path: "/api/v1/admin/promotions/:id/archive",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminArchiveRequestSchema,
+    response: schemas.HandlerAdminPromotionResponseSchema,
+  }),
+  /** POST /api/v1/admin/rides/{id}/cancel — spec operationId: postAdmin-rides-ByID-cancel */
+  postAdminRidesByIdCancel: defineOperation({
+    id: "postAdminRidesByIdCancel",
+    specOperationId: "postAdmin-rides-ByID-cancel",
+    method: "POST",
+    path: "/api/v1/admin/rides/:id/cancel",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminRideCancelRequestSchema,
+    response: schemas.HandlerAdminRideResponseSchema,
+  }),
+  /** POST /api/v1/admin/rides/{id}/status — spec operationId: postAdmin-rides-ByID-status */
+  postAdminRidesByIdStatus: defineOperation({
+    id: "postAdminRidesByIdStatus",
+    specOperationId: "postAdmin-rides-ByID-status",
+    method: "POST",
+    path: "/api/v1/admin/rides/:id/status",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminRideStatusRequestSchema,
+    response: schemas.HandlerAdminRideResponseSchema,
+  }),
   /** POST /api/v1/auth/forgot-password — spec operationId: postAuth-forgot-password */
   postAuthForgotPassword: defineOperation({
     id: "postAuthForgotPassword",
@@ -653,7 +979,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/auth/logout",
     successStatuses: [200],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     requestBodySchema: schemas.HandlerLogoutRequestSchema,
     response: schemas.HandlerMessageResponseSchema,
@@ -713,7 +1039,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/auth/verify-email",
     successStatuses: [200],
-    errorStatuses: [400, 422],
+    errorStatuses: [400, 401, 422],
     auth: true,
     requestBodySchema: schemas.HandlerVerifyCodeRequestSchema,
     response: schemas.HandlerMessageResponseSchema,
@@ -725,7 +1051,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/auth/verify-phone",
     successStatuses: [200],
-    errorStatuses: [400, 422],
+    errorStatuses: [400, 401, 422],
     auth: true,
     requestBodySchema: schemas.HandlerVerifyCodeRequestSchema,
     response: schemas.HandlerMessageResponseSchema,
@@ -737,7 +1063,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/devices",
     successStatuses: [201],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     requestBodySchema: schemas.HandlerDeviceRegisterRequestSchema,
     response: schemas.HandlerDeviceResponseSchema,
@@ -749,7 +1075,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/device-tokens",
     successStatuses: [201],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     requestBodySchema: schemas.HandlerDeviceRegisterRequestSchema,
     response: schemas.HandlerDeviceResponseSchema,
@@ -761,8 +1087,9 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/earnings/withdraw",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [400, 401, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: z.record(z.string(), z.unknown()),
     response: schemas.ClientWithdrawalResponseSchema,
   }),
@@ -773,9 +1100,9 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/me/documents",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerStubResponseSchema,
   }),
   /** POST /api/v1/driver/register — spec operationId: postDriver-register */
   postDriverRegister: defineOperation({
@@ -784,7 +1111,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/register",
     successStatuses: [201],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
     response: schemas.HandlerDriverResponseSchema,
   }),
@@ -795,8 +1122,9 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/rides/:id/accept",
     successStatuses: [200],
-    errorStatuses: [404, 409, 422, 500],
+    errorStatuses: [401, 404, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     response: schemas.HandlerMessageResponseSchema,
   }),
   /** POST /api/v1/driver/rides/{id}/cancel — spec operationId: postDriver-rides-ByID-cancel */
@@ -806,8 +1134,10 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/rides/:id/cancel",
     successStatuses: [200],
-    errorStatuses: [404, 409, 422, 500],
+    errorStatuses: [400, 401, 404, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
+    requestBodySchema: schemas.HandlerCancelRideRequestSchema,
     response: schemas.HandlerRideResponseSchema,
   }),
   /** POST /api/v1/driver/rides/{id}/decline — spec operationId: postDriver-rides-ByID-decline */
@@ -817,8 +1147,9 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/rides/:id/decline",
     successStatuses: [200],
-    errorStatuses: [400, 404, 422],
+    errorStatuses: [400, 401, 404, 422],
     auth: true,
+    idempotencyKeyRequired: true,
     response: schemas.HandlerMessageResponseSchema,
   }),
   /** POST /api/v1/driver/rides/{id}/rate — spec operationId: postDriver-rides-ByID-rate */
@@ -828,9 +1159,10 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/rides/:id/rate",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 422, 500],
     auth: true,
-    response: z.unknown(),
+    idempotencyKeyRequired: true,
+    response: schemas.HandlerMessageResponseSchema,
   }),
   /** POST /api/v1/estimates/price — spec operationId: postEstimates-price */
   postEstimatesPrice: defineOperation({
@@ -839,7 +1171,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/estimates/price",
     successStatuses: [200],
-    errorStatuses: [400, 422, 500],
+    errorStatuses: [400, 401, 422, 500],
     auth: true,
     requestBodySchema: schemas.HandlerEstimatePriceRequestSchema,
     response: schemas.HandlerEstimatesPriceResponseSchema,
@@ -851,7 +1183,7 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/feedback",
     successStatuses: [201],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     requestBodySchema: schemas.HandlerFeedbackRequestSchema,
     response: schemas.HandlerFeedbackResponseSchema,
@@ -900,6 +1232,7 @@ export const OPERATIONS = {
     successStatuses: [201],
     errorStatuses: [400, 401, 403, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: schemas.HandlerPaymentMethodRequestSchema,
     response: schemas.HandlerPaymentMethodResponseSchema,
   }),
@@ -910,8 +1243,9 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/rides",
     successStatuses: [201],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: schemas.HandlerRideRequestSchema,
     response: schemas.HandlerRideWithStopsResponseSchema,
   }),
@@ -922,8 +1256,10 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/rides/:id/cancel",
     successStatuses: [200],
-    errorStatuses: [404, 409, 422, 500],
+    errorStatuses: [400, 401, 404, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
+    requestBodySchema: schemas.HandlerCancelRideRequestSchema,
     response: schemas.HandlerRideResponseSchema,
   }),
   /** POST /api/v1/rides/{id}/payment/attempts — spec operationId: postRides-ByID-payment-attempts */
@@ -935,6 +1271,7 @@ export const OPERATIONS = {
     successStatuses: [200],
     errorStatuses: [401, 403, 404, 409, 422, 500, 503],
     auth: true,
+    idempotencyKeyRequired: true,
     response: schemas.HandlerPaymentAttemptResponseSchema,
   }),
   /** POST /api/v1/rides/{id}/rate — spec operationId: postRides-ByID-rate */
@@ -944,8 +1281,9 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/rides/:id/rate",
     successStatuses: [200],
-    errorStatuses: [400, 404, 422],
+    errorStatuses: [400, 401, 404, 422],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: schemas.HandlerRateRideRequestSchema,
     response: schemas.HandlerMessageResponseSchema,
   }),
@@ -958,6 +1296,7 @@ export const OPERATIONS = {
     successStatuses: [200, 201],
     errorStatuses: [400, 401, 403, 404, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: schemas.HandlerTipRequestSchema,
     response: schemas.HandlerTipResponseSchema,
   }),
@@ -968,10 +1307,34 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/sos",
     successStatuses: [201],
-    errorStatuses: [422],
+    errorStatuses: [401, 422],
     auth: true,
     requestBodySchema: schemas.HandlerSosRequestSchema,
     response: schemas.HandlerSOSResponseSchema,
+  }),
+  /** PUT /api/v1/admin/features/{feature}/regions/{regionId} — spec operationId: putAdmin-features-ByID-regions-ByID */
+  putAdminFeaturesByIdRegionsById: defineOperation({
+    id: "putAdminFeaturesByIdRegionsById",
+    specOperationId: "putAdmin-features-ByID-regions-ByID",
+    method: "PUT",
+    path: "/api/v1/admin/features/:feature/regions/:regionId",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminFeatureOverrideRequestSchema,
+    response: schemas.HandlerAdminFeatureOverrideResponseSchema,
+  }),
+  /** PUT /api/v1/admin/promotions/{id} — spec operationId: putAdmin-promotions-ByID */
+  putAdminPromotionsById: defineOperation({
+    id: "putAdminPromotionsById",
+    specOperationId: "putAdmin-promotions-ByID",
+    method: "PUT",
+    path: "/api/v1/admin/promotions/:id",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerAdminPromotionRequestSchema,
+    response: schemas.HandlerAdminPromotionResponseSchema,
   }),
   /** PUT /api/v1/driver/me — spec operationId: putDriver-me */
   putDriverMe: defineOperation({
@@ -980,7 +1343,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/driver/me",
     successStatuses: [200],
-    errorStatuses: [409, 422],
+    errorStatuses: [401, 409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateDriverRequestSchema,
     response: schemas.HandlerDriverResponseSchema,
@@ -992,7 +1355,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/driver/me/status",
     successStatuses: [200],
-    errorStatuses: [409, 422],
+    errorStatuses: [401, 409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateStatusRequestSchema,
     response: schemas.HandlerDriverResponseSchema,
@@ -1004,9 +1367,9 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/driver/me/vehicle",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerStubResponseSchema,
   }),
   /** PUT /api/v1/driver/rides/{id}/status — spec operationId: putDriver-rides-ByID-status */
   putDriverRidesByIdStatus: defineOperation({
@@ -1015,8 +1378,9 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/driver/rides/:id/status",
     successStatuses: [200],
-    errorStatuses: [400, 404, 422, 500],
+    errorStatuses: [400, 401, 404, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: schemas.HandlerUpdateRideStatusRequestSchema,
     response: schemas.HandlerRideResponseSchema,
   }),
@@ -1027,7 +1391,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/geo/driver/location",
     successStatuses: [204],
-    errorStatuses: [422, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     requestBodySchema: schemas.HandlerLocationUpdateSchema,
     response: z.unknown(),
@@ -1039,7 +1403,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/geo/driver/location/batch",
     successStatuses: [204],
-    errorStatuses: [422],
+    errorStatuses: [401, 422],
     auth: true,
     requestBodySchema: z.array(schemas.HandlerLocationUpdateSchema),
     response: z.unknown(),
@@ -1051,7 +1415,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/geo/rider/location",
     successStatuses: [204],
-    errorStatuses: [422],
+    errorStatuses: [401, 422],
     auth: true,
     requestBodySchema: schemas.HandlerLocationUpdateSchema,
     response: z.unknown(),
@@ -1063,7 +1427,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/rider/me",
     successStatuses: [200],
-    errorStatuses: [409, 422],
+    errorStatuses: [401, 409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateRiderRequestSchema,
     response: schemas.HandlerRiderResponseSchema,
@@ -1075,7 +1439,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/rider/me/preferences",
     successStatuses: [200],
-    errorStatuses: [400, 409, 422, 500],
+    errorStatuses: [400, 401, 409, 422, 500],
     auth: true,
     requestBodySchema: z.record(z.string(), z.unknown()),
     response: schemas.HandlerPreferencesResponseSchema,
@@ -1087,7 +1451,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/rider/me/status",
     successStatuses: [200],
-    errorStatuses: [409, 422],
+    errorStatuses: [401, 409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateStatusRequestSchema,
     response: schemas.HandlerRiderResponseSchema,
@@ -1099,8 +1463,9 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/rides/:id/destination",
     successStatuses: [200],
-    errorStatuses: [400, 404, 409, 422, 500],
+    errorStatuses: [400, 401, 404, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: schemas.HandlerChangeDestinationRequestSchema,
     response: schemas.HandlerRideWithStopsResponseSchema,
   }),
@@ -1113,6 +1478,7 @@ export const OPERATIONS = {
     successStatuses: [200],
     errorStatuses: [400, 401, 403, 404, 409, 422, 500],
     auth: true,
+    idempotencyKeyRequired: true,
     requestBodySchema: schemas.HandlerUpdateRidePaymentMethodRequestSchema,
     response: schemas.HandlerRideResponseSchema,
   }),
@@ -1125,6 +1491,16 @@ export class ApiClient {
 
   constructor(config: ApiClientConfig) {
     this.base = new ApiClientBase(config);
+  }
+
+  /** DELETE /api/v1/admin/features/{feature}/regions/{regionId} */
+  deleteAdminFeaturesByIdRegionsById(args: {
+    "feature": string,
+    "regionId": string,
+    "reason": string,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminFeatureOverrideResponse> {
+    return this.call(OPERATIONS.deleteAdminFeaturesByIdRegionsById, { path: { "feature": String(args.feature), "regionId": String(args.regionId) }, query: { "reason": args.reason }, headers: args.headers }, init);
   }
 
   /** DELETE /api/v1/devices/{token} */
@@ -1156,8 +1532,9 @@ export class ApiClient {
   /** DELETE /api/v1/rider/payment-methods/{id} */
   deleteRiderPaymentMethodsById(args: {
     "id": string,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
-    return this.call(OPERATIONS.deleteRiderPaymentMethodsById, { path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.deleteRiderPaymentMethodsById, { path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** GET /api/v1/admin/audit-logs */
@@ -1176,9 +1553,147 @@ export class ApiClient {
     return this.call(OPERATIONS.getAdminAuditLogs, { query: { "actor_id": args.actor_id, "action": args.action, "resource_type": args.resource_type, "resource_id": args.resource_id, "request_id": args.request_id, "outcome": args.outcome, "from": args.from, "to": args.to, "cursor": args.cursor, "limit": args.limit } }, init);
   }
 
+  /** GET /api/v1/admin/audit-logs/export */
+  getAdminAuditLogsExport(args: {
+    "actor_id"?: string,
+    "action"?: string,
+    "resource_type"?: string,
+    "resource_id"?: string,
+    "request_id"?: string,
+    "outcome"?: string,
+    "from"?: string,
+    "to"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<unknown> {
+    return this.call(OPERATIONS.getAdminAuditLogsExport, { query: { "actor_id": args.actor_id, "action": args.action, "resource_type": args.resource_type, "resource_id": args.resource_id, "request_id": args.request_id, "outcome": args.outcome, "from": args.from, "to": args.to, "cursor": args.cursor, "limit": args.limit } }, init);
+  }
+
+  /** GET /api/v1/admin/cancellation-fee-policies */
+  getAdminCancellationFeePolicies(args: {
+    "region_id"?: string,
+    "at"?: string,
+  }, init?: RequestInit): Promise<types.HandlerAdminCancellationFeePolicyListResponse> {
+    return this.call(OPERATIONS.getAdminCancellationFeePolicies, { query: { "region_id": args.region_id, "at": args.at } }, init);
+  }
+
+  /** GET /api/v1/admin/cancellation-reasons */
+  getAdminCancellationReasons(args: {
+    "region_id"?: string,
+    "at"?: string,
+  }, init?: RequestInit): Promise<types.HandlerAdminCancellationReasonListResponse> {
+    return this.call(OPERATIONS.getAdminCancellationReasons, { query: { "region_id": args.region_id, "at": args.at } }, init);
+  }
+
+  /** GET /api/v1/admin/features */
+  getAdminFeatures(init?: RequestInit): Promise<types.HandlerAdminFeaturesResponse> {
+    return this.call(OPERATIONS.getAdminFeatures, {  }, init);
+  }
+
+  /** GET /api/v1/admin/payment-reconciliations */
+  getAdminPaymentReconciliations(args: {
+    "provider"?: string,
+    "batch_id"?: string,
+    "outcome"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerAdminReconciliationListResponse> {
+    return this.call(OPERATIONS.getAdminPaymentReconciliations, { query: { "provider": args.provider, "batch_id": args.batch_id, "outcome": args.outcome, "cursor": args.cursor, "limit": args.limit } }, init);
+  }
+
+  /** GET /api/v1/admin/payments */
+  getAdminPayments(args: {
+    "status"?: string,
+    "kind"?: string,
+    "ride_id"?: string,
+    "rider_id"?: string,
+    "from"?: string,
+    "to"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerAdminPaymentListResponse> {
+    return this.call(OPERATIONS.getAdminPayments, { query: { "status": args.status, "kind": args.kind, "ride_id": args.ride_id, "rider_id": args.rider_id, "from": args.from, "to": args.to, "cursor": args.cursor, "limit": args.limit } }, init);
+  }
+
+  /** GET /api/v1/admin/payments/{id} */
+  getAdminPaymentsById(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerPaymentDetailResponse> {
+    return this.call(OPERATIONS.getAdminPaymentsById, { path: { "id": String(args.id) } }, init);
+  }
+
   /** GET /api/v1/admin/payments/ops-report */
   getAdminPaymentsOpsReport(init?: RequestInit): Promise<types.HandlerPaymentOpsReportResponse> {
     return this.call(OPERATIONS.getAdminPaymentsOpsReport, {  }, init);
+  }
+
+  /** GET /api/v1/admin/payment-webhooks */
+  getAdminPaymentWebhooks(args: {
+    "provider"?: string,
+    "status"?: string,
+    "from"?: string,
+    "to"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerAdminWebhookListResponse> {
+    return this.call(OPERATIONS.getAdminPaymentWebhooks, { query: { "provider": args.provider, "status": args.status, "from": args.from, "to": args.to, "cursor": args.cursor, "limit": args.limit } }, init);
+  }
+
+  /** GET /api/v1/admin/promotions */
+  getAdminPromotions(args: {
+    "region_id"?: string,
+    "code"?: string,
+    "active"?: boolean,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerAdminPromotionListResponse> {
+    return this.call(OPERATIONS.getAdminPromotions, { query: { "region_id": args.region_id, "code": args.code, "active": args.active, "cursor": args.cursor, "limit": args.limit } }, init);
+  }
+
+  /** GET /api/v1/admin/promotions/{id} */
+  getAdminPromotionsById(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerAdminPromotionResponse> {
+    return this.call(OPERATIONS.getAdminPromotionsById, { path: { "id": String(args.id) } }, init);
+  }
+
+  /** GET /api/v1/admin/rides */
+  getAdminRides(args: {
+    "status"?: string,
+    "region_id"?: string,
+    "rider_id"?: string,
+    "driver_id"?: string,
+    "from"?: string,
+    "to"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerAdminRideListResponse> {
+    return this.call(OPERATIONS.getAdminRides, { query: { "status": args.status, "region_id": args.region_id, "rider_id": args.rider_id, "driver_id": args.driver_id, "from": args.from, "to": args.to, "cursor": args.cursor, "limit": args.limit } }, init);
+  }
+
+  /** GET /api/v1/admin/rides/{id} */
+  getAdminRidesById(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerAdminRideDetailResponse> {
+    return this.call(OPERATIONS.getAdminRidesById, { path: { "id": String(args.id) } }, init);
+  }
+
+  /** GET /api/v1/admin/users */
+  getAdminUsers(args: {
+    "role"?: string,
+    "status"?: string,
+    "email"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerAdminUserListResponse> {
+    return this.call(OPERATIONS.getAdminUsers, { query: { "role": args.role, "status": args.status, "email": args.email, "cursor": args.cursor, "limit": args.limit } }, init);
+  }
+
+  /** GET /api/v1/admin/users/{id} */
+  getAdminUsersById(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerAdminUserResponse> {
+    return this.call(OPERATIONS.getAdminUsersById, { path: { "id": String(args.id) } }, init);
   }
 
   /** GET /api/v1/driver/me */
@@ -1187,7 +1702,7 @@ export class ApiClient {
   }
 
   /** GET /api/v1/driver/me/documents */
-  getDriverMeDocuments(init?: RequestInit): Promise<unknown> {
+  getDriverMeDocuments(init?: RequestInit): Promise<types.HandlerStubResponse> {
     return this.call(OPERATIONS.getDriverMeDocuments, {  }, init);
   }
 
@@ -1197,7 +1712,7 @@ export class ApiClient {
   }
 
   /** GET /api/v1/driver/me/vehicle */
-  getDriverMeVehicle(init?: RequestInit): Promise<unknown> {
+  getDriverMeVehicle(init?: RequestInit): Promise<types.HandlerStubResponse> {
     return this.call(OPERATIONS.getDriverMeVehicle, {  }, init);
   }
 
@@ -1213,7 +1728,7 @@ export class ApiClient {
   /** GET /api/v1/driver/rides/{id} */
   getDriverRidesById(args: {
     "id": string,
-  }, init?: RequestInit): Promise<unknown> {
+  }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.getDriverRidesById, { path: { "id": String(args.id) } }, init);
   }
 
@@ -1225,12 +1740,12 @@ export class ApiClient {
   }
 
   /** GET /api/v1/driver/rides/current */
-  getDriverRidesCurrent(init?: RequestInit): Promise<unknown> {
+  getDriverRidesCurrent(init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.getDriverRidesCurrent, {  }, init);
   }
 
   /** GET /api/v1/driver/rides/history */
-  getDriverRidesHistory(init?: RequestInit): Promise<unknown> {
+  getDriverRidesHistory(init?: RequestInit): Promise<types.HandlerRideListResponse> {
     return this.call(OPERATIONS.getDriverRidesHistory, {  }, init);
   }
 
@@ -1267,7 +1782,7 @@ export class ApiClient {
   }
 
   /** GET /api/v1/geo/isochrone */
-  getGeoIsochrone(init?: RequestInit): Promise<unknown> {
+  getGeoIsochrone(init?: RequestInit): Promise<types.HandlerStubResponse> {
     return this.call(OPERATIONS.getGeoIsochrone, {  }, init);
   }
 
@@ -1430,31 +1945,130 @@ export class ApiClient {
     "id": string,
     "disputeId": string,
     body: types.HandlerResolvePaymentDisputeRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPaymentDisputeResponse> {
-    return this.call(OPERATIONS.patchAdminPaymentsByIdDisputesById, { body: args.body, path: { "id": String(args.id), "disputeId": String(args.disputeId) } }, init);
+    return this.call(OPERATIONS.patchAdminPaymentsByIdDisputesById, { body: args.body, path: { "id": String(args.id), "disputeId": String(args.disputeId) }, headers: args.headers }, init);
+  }
+
+  /** PATCH /api/v1/admin/users/{id}/status */
+  patchAdminUsersByIdStatus(args: {
+    "id": string,
+    body: types.HandlerAdminUserStatusRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminUserResponse> {
+    return this.call(OPERATIONS.patchAdminUsersByIdStatus, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** PATCH /api/v1/admin/users/{id}/verification */
+  patchAdminUsersByIdVerification(args: {
+    "id": string,
+    body: types.HandlerAdminUserVerificationRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminUserResponse> {
+    return this.call(OPERATIONS.patchAdminUsersByIdVerification, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/cancellation-fee-policies */
+  postAdminCancellationFeePolicies(args: {
+    body: types.HandlerAdminCancellationFeePolicyRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminCancellationFeePolicyResponse> {
+    return this.call(OPERATIONS.postAdminCancellationFeePolicies, { body: args.body, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/cancellation-fee-policies/{id}/archive */
+  postAdminCancellationFeePoliciesByIdArchive(args: {
+    "id": string,
+    body: types.HandlerAdminArchiveRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminCancellationFeePolicyResponse> {
+    return this.call(OPERATIONS.postAdminCancellationFeePoliciesByIdArchive, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/cancellation-reasons */
+  postAdminCancellationReasons(args: {
+    body: types.HandlerAdminCancellationReasonRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminCancellationReasonResponse> {
+    return this.call(OPERATIONS.postAdminCancellationReasons, { body: args.body, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/cancellation-reasons/{id}/archive */
+  postAdminCancellationReasonsByIdArchive(args: {
+    "id": string,
+    body: types.HandlerAdminArchiveRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminCancellationReasonResponse> {
+    return this.call(OPERATIONS.postAdminCancellationReasonsByIdArchive, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/cancellation-reasons/versions */
+  postAdminCancellationReasonsVersions(args: {
+    body: types.HandlerAdminCancellationReasonRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminCancellationReasonResponse> {
+    return this.call(OPERATIONS.postAdminCancellationReasonsVersions, { body: args.body, headers: args.headers }, init);
   }
 
   /** POST /api/v1/admin/payments/{id}/disputes */
   postAdminPaymentsByIdDisputes(args: {
     "id": string,
     body: types.HandlerPaymentDisputeRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPaymentDisputeResponse> {
-    return this.call(OPERATIONS.postAdminPaymentsByIdDisputes, { body: args.body, path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postAdminPaymentsByIdDisputes, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/admin/payments/{id}/refunds */
   postAdminPaymentsByIdRefunds(args: {
     "id": string,
     body: types.HandlerPaymentRefundRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPaymentRefundResponse> {
-    return this.call(OPERATIONS.postAdminPaymentsByIdRefunds, { body: args.body, path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postAdminPaymentsByIdRefunds, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/admin/payments/reconciliation */
   postAdminPaymentsReconciliation(args: {
     body: types.HandlerPaymentReconcileRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPaymentReconcileResponse> {
-    return this.call(OPERATIONS.postAdminPaymentsReconciliation, { body: args.body }, init);
+    return this.call(OPERATIONS.postAdminPaymentsReconciliation, { body: args.body, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/promotions */
+  postAdminPromotions(args: {
+    body: types.HandlerAdminPromotionRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminPromotionResponse> {
+    return this.call(OPERATIONS.postAdminPromotions, { body: args.body, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/promotions/{id}/archive */
+  postAdminPromotionsByIdArchive(args: {
+    "id": string,
+    body: types.HandlerAdminArchiveRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminPromotionResponse> {
+    return this.call(OPERATIONS.postAdminPromotionsByIdArchive, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/rides/{id}/cancel */
+  postAdminRidesByIdCancel(args: {
+    "id": string,
+    body: types.HandlerAdminRideCancelRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminRideResponse> {
+    return this.call(OPERATIONS.postAdminRidesByIdCancel, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/admin/rides/{id}/status */
+  postAdminRidesByIdStatus(args: {
+    "id": string,
+    body: types.HandlerAdminRideStatusRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminRideResponse> {
+    return this.call(OPERATIONS.postAdminRidesByIdStatus, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/auth/forgot-password */
@@ -1543,7 +2157,7 @@ export class ApiClient {
   }
 
   /** POST /api/v1/driver/me/documents */
-  postDriverMeDocuments(init?: RequestInit): Promise<unknown> {
+  postDriverMeDocuments(init?: RequestInit): Promise<types.HandlerStubResponse> {
     return this.call(OPERATIONS.postDriverMeDocuments, {  }, init);
   }
 
@@ -1555,29 +2169,34 @@ export class ApiClient {
   /** POST /api/v1/driver/rides/{id}/accept */
   postDriverRidesByIdAccept(args: {
     "id": string,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
-    return this.call(OPERATIONS.postDriverRidesByIdAccept, { path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postDriverRidesByIdAccept, { path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/driver/rides/{id}/cancel */
   postDriverRidesByIdCancel(args: {
     "id": string,
+    body: types.HandlerCancelRideRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRideResponse> {
-    return this.call(OPERATIONS.postDriverRidesByIdCancel, { path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postDriverRidesByIdCancel, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/driver/rides/{id}/decline */
   postDriverRidesByIdDecline(args: {
     "id": string,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
-    return this.call(OPERATIONS.postDriverRidesByIdDecline, { path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postDriverRidesByIdDecline, { path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/driver/rides/{id}/rate */
   postDriverRidesByIdRate(args: {
     "id": string,
-  }, init?: RequestInit): Promise<unknown> {
-    return this.call(OPERATIONS.postDriverRidesByIdRate, { path: { "id": String(args.id) } }, init);
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
+    return this.call(OPERATIONS.postDriverRidesByIdRate, { path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/estimates/price */
@@ -1620,45 +2239,52 @@ export class ApiClient {
   /** POST /api/v1/rider/payment-methods */
   postRiderPaymentMethods(args: {
     body: types.HandlerPaymentMethodRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPaymentMethodResponse> {
-    return this.call(OPERATIONS.postRiderPaymentMethods, { body: args.body }, init);
+    return this.call(OPERATIONS.postRiderPaymentMethods, { body: args.body, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rides */
   postRides(args: {
     body: types.HandlerRideRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
-    return this.call(OPERATIONS.postRides, { body: args.body }, init);
+    return this.call(OPERATIONS.postRides, { body: args.body, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rides/{id}/cancel */
   postRidesByIdCancel(args: {
     "id": string,
+    body: types.HandlerCancelRideRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRideResponse> {
-    return this.call(OPERATIONS.postRidesByIdCancel, { path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postRidesByIdCancel, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rides/{id}/payment/attempts */
   postRidesByIdPaymentAttempts(args: {
     "id": string,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPaymentAttemptResponse> {
-    return this.call(OPERATIONS.postRidesByIdPaymentAttempts, { path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postRidesByIdPaymentAttempts, { path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rides/{id}/rate */
   postRidesByIdRate(args: {
     "id": string,
     body: types.HandlerRateRideRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
-    return this.call(OPERATIONS.postRidesByIdRate, { body: args.body, path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postRidesByIdRate, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rides/{id}/tip */
   postRidesByIdTip(args: {
     "id": string,
     body: types.HandlerTipRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerTipResponse> {
-    return this.call(OPERATIONS.postRidesByIdTip, { body: args.body, path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.postRidesByIdTip, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/sos */
@@ -1666,6 +2292,25 @@ export class ApiClient {
     body: types.HandlerSosRequest,
   }, init?: RequestInit): Promise<types.HandlerSOSResponse> {
     return this.call(OPERATIONS.postSos, { body: args.body }, init);
+  }
+
+  /** PUT /api/v1/admin/features/{feature}/regions/{regionId} */
+  putAdminFeaturesByIdRegionsById(args: {
+    "feature": string,
+    "regionId": string,
+    body: types.HandlerAdminFeatureOverrideRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminFeatureOverrideResponse> {
+    return this.call(OPERATIONS.putAdminFeaturesByIdRegionsById, { body: args.body, path: { "feature": String(args.feature), "regionId": String(args.regionId) }, headers: args.headers }, init);
+  }
+
+  /** PUT /api/v1/admin/promotions/{id} */
+  putAdminPromotionsById(args: {
+    "id": string,
+    body: types.HandlerAdminPromotionRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerAdminPromotionResponse> {
+    return this.call(OPERATIONS.putAdminPromotionsById, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/driver/me */
@@ -1687,7 +2332,7 @@ export class ApiClient {
   }
 
   /** PUT /api/v1/driver/me/vehicle */
-  putDriverMeVehicle(init?: RequestInit): Promise<unknown> {
+  putDriverMeVehicle(init?: RequestInit): Promise<types.HandlerStubResponse> {
     return this.call(OPERATIONS.putDriverMeVehicle, {  }, init);
   }
 
@@ -1695,8 +2340,9 @@ export class ApiClient {
   putDriverRidesByIdStatus(args: {
     "id": string,
     body: types.HandlerUpdateRideStatusRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRideResponse> {
-    return this.call(OPERATIONS.putDriverRidesByIdStatus, { body: args.body, path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.putDriverRidesByIdStatus, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/geo/driver/location */

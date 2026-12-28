@@ -46,6 +46,10 @@ function expectContains(file, needle) {
 
 // Error contract, additive routing/price fields, and money units.
 expectContains('generated/schemas.ts', 'export const errorResponseSchema = HandlerErrorResponseSchema;');
+expectContains('generated/errors.ts', 'export const ERROR_REGISTRY = {');
+expectContains('generated/errors.ts', '"PAYMENT_UNAVAILABLE": {');
+expectContains('generated/errors.ts', 'retryable: false');
+expectContains('generated/errors.ts', 'export function isRetryableErrorCode');
 expectContains('generated/schemas.ts', '"is_estimate": z.boolean().optional()');
 expectContains('generated/schemas.ts', '"legs": z.array(HandlerEstimateLegSchema).optional()');
 // model.Ride.FareCurrency is a *string: legacy rides carry JSON null here.
@@ -59,7 +63,7 @@ expectContains('generated/schemas.ts', '"lines": z.array(HandlerRideReceiptCharg
 expectContains('generated/schemas.ts', '"breakdown": HandlerRideReceiptBreakdownSchema.optional()');
 expectContains('generated/schemas.ts', '"expected_version": z.number().int().nullable().optional()');
 expectContains('generated/schemas.ts', '"version": z.number().int().optional()');
-expectContains('generated/operations.ts', 'errorStatuses: [404, 500]');
+expectContains('generated/operations.ts', 'errorStatuses: [401, 404, 500]');
 expectContains('generated/operations.ts', '"expected_version": args.expected_version');
 expectContains('generated/operations.ts', '"/api/v1/navigation/route"');
 expectContains('generated/operations.ts', '"/api/v1/estimates/price"');
@@ -76,9 +80,61 @@ expectContains('generated/schemas.ts', '"actor_id": z.string().nullable()');
 expectContains('generated/schemas.ts', '"outcome": z.enum(["success", "denied", "failure", "system"])');
 expectContains('generated/schemas.ts', '"metadata": z.record(z.string(), z.unknown())');
 expectContains('client.ts', 'errorResponseSchema.safeParse(body)');
+expectContains('client.ts', 'isRetryableErrorCode(this.code)');
 expectContains('client.ts', 'this.status >= 500 || this.status === 429');
 expectContains('money.ts', 'cents / 100');
 expectContains('ws.ts', 'etaSeconds !== 300');
+
+// Error registry + idempotency contract gates.
+if (!manifest.errorRegistryVersion) problems.push('manifest is missing the error registry version');
+if (!(manifest.errorCodeCount > 0)) problems.push('manifest has no registered error codes');
+for (const code of ['BAD_REQUEST', 'VALIDATION_ERROR', 'PAYMENT_UNAVAILABLE', 'RATE_LIMITED', 'INTERNAL']) {
+  expectContains('generated/errors.ts', `"${code}": {`);
+}
+if (!Array.isArray(manifest.idempotencyRequiredOperations) || manifest.idempotencyRequiredOperations.length === 0) {
+  problems.push('manifest has no required-idempotency operations');
+}
+expectContains('generated/operations.ts', 'idempotencyKeyRequired: true');
+const spec = JSON.parse(readFileSync(join(ROOT, 'docs', 'swagger.json'), 'utf8'));
+const registry = spec['x-error-registry'];
+if (!registry || registry.version !== manifest.errorRegistryVersion) {
+  problems.push('x-error-registry version missing or mismatched with generated manifest');
+}
+if (Array.isArray(registry?.codes) && registry.codes.length !== manifest.errorCodeCount) {
+  problems.push('x-error-registry code count drifted from generated manifest');
+}
+const idemRoutes = spec['x-idempotency-registry']?.routes;
+if (!Array.isArray(idemRoutes)) {
+  problems.push('docs/swagger.json is missing x-idempotency-registry.routes');
+} else {
+  for (const route of idemRoutes) {
+    const op = spec.paths?.[route.path]?.[String(route.method).toLowerCase()];
+    if (!op) {
+      problems.push(`idempotency registry route missing from swagger paths: ${route.method} ${route.path}`);
+      continue;
+    }
+    const header = (op.parameters ?? []).find((param) => param?.in === 'header' && param?.name === 'Idempotency-Key');
+    if (!header) problems.push(`missing Idempotency-Key header parameter on ${route.method} ${route.path}`);
+    else if (Boolean(header.required) !== Boolean(route.required)) {
+      problems.push(`Idempotency-Key required mismatch on ${route.method} ${route.path}`);
+    }
+  }
+}
+// No synthesized/untyped route may remain (except the documented WebSocket 101 upgrade).
+for (const [path, item] of Object.entries(spec.paths ?? {})) {
+  for (const [method, op] of Object.entries(item ?? {})) {
+    if (!op || typeof op !== 'object') continue;
+    if (/^(GET|POST|PUT|DELETE|PATCH) \/api/.test(String(op.summary ?? ''))) {
+      problems.push(`synthesized summary remains on ${method.toUpperCase()} ${path}`);
+    }
+    if (path === '/ws') continue;
+    const success = Object.entries(op.responses ?? {}).find(([code]) => /^2\d\d$/.test(code));
+    const noContent = success && success[0] === '204';
+    if (!success || (!noContent && !(success[1]?.schema))) {
+      problems.push(`success response missing schema on ${method.toUpperCase()} ${path}`);
+    }
+  }
+}
 
 if (manifest.operationCount < 70) problems.push('unexpectedly few generated operations');
 if (!manifest.knownGaps.some((gap) => gap.id === 'money-units')) problems.push('manifest lost the money-unit gap');
@@ -90,5 +146,5 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(`api:check: ${problem}`);
   process.exitCode = 1;
 } else {
-  console.log(`api:check: OK — ${manifest.operationCount} operations, ${manifest.definitionCount} schemas, contract fields present`);
+  console.log(`api:check: OK — ${manifest.operationCount} operations, ${manifest.definitionCount} schemas, ${manifest.errorCodeCount} error codes, ${manifest.idempotencyRequiredOperations.length} required-idempotency ops, contract fields present`);
 }

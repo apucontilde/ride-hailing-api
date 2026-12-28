@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jmoiron/sqlx"
 
+	"ride-hailing-api/internal/apicontract"
 	"ride-hailing-api/internal/state"
 )
 
@@ -30,6 +31,10 @@ const (
 	// another replica can proceed with the same key.
 	defaultIdempotencyLockTTL = 60 * time.Second
 	idempotencyStoreOpTimeout = 2 * time.Second
+	// idempotencyKeyTTL is the documented replay-window lifetime of a stored
+	// idempotency key. Rows older than this are ignored by Count/Load; the
+	// key may then be reused. The row itself is left for operational cleanup.
+	idempotencyKeyTTL = 24 * time.Hour
 )
 
 type idempotencyOptions struct {
@@ -75,7 +80,8 @@ type sqlIdempotencyStore struct {
 func (s *sqlIdempotencyStore) Count(key, userID string) (int, error) {
 	var count int
 	err := s.db.Get(&count,
-		"SELECT COUNT(*) FROM idempotency_keys WHERE key = $1 AND user_id = $2", key, userID)
+		"SELECT COUNT(*) FROM idempotency_keys WHERE key = $1 AND user_id = $2 AND created_at > NOW() - make_interval(secs => $3)",
+		key, userID, idempotencyKeyTTL.Seconds())
 	return count, err
 }
 
@@ -83,15 +89,16 @@ func (s *sqlIdempotencyStore) Load(key, userID string) (int, string, json.RawMes
 	// One row read: a failure of any column must abort the replay, because a
 	// zero status, a nil body or a missing content type would answer the client
 	// with a lie. A single scan cannot half-succeed, so the property the old
-	// two-read comment protected still holds.
+	// two-read comment protected still holds. Rows older than the documented
+	// replay TTL are treated as absent (sql.ErrNoRows -> re-run handler).
 	var row struct {
 		Status      int             `db:"response_status"`
 		ContentType string          `db:"response_content_type"`
 		Body        json.RawMessage `db:"response_body"`
 	}
 	if err := s.db.Get(&row,
-		"SELECT response_status, response_content_type, response_body FROM idempotency_keys WHERE key = $1 AND user_id = $2",
-		key, userID); err != nil {
+		"SELECT response_status, response_content_type, response_body FROM idempotency_keys WHERE key = $1 AND user_id = $2 AND created_at > NOW() - make_interval(secs => $3)",
+		key, userID, idempotencyKeyTTL.Seconds()); err != nil {
 		return 0, "", nil, err
 	}
 	return row.Status, row.ContentType, row.Body, nil
@@ -225,6 +232,21 @@ func idempotencyWithOptions(store idempotencyStore, opts idempotencyOptions) gin
 	}
 	return func(c *gin.Context) {
 		key := c.GetHeader("Idempotency-Key")
+		required := apicontract.IdempotencyKeyRequired(c.Request.Method, c.FullPath())
+		if required {
+			trimmed := strings.TrimSpace(key)
+			if trimmed == "" {
+				abortIdempotencyValidation(c, "Idempotency-Key header is required",
+					fmt.Errorf("idempotency: required header missing for %s %s", c.Request.Method, c.FullPath()))
+				return
+			}
+			if !apicontract.ValidIdempotencyKey(trimmed) {
+				abortIdempotencyValidation(c, "Invalid Idempotency-Key",
+					fmt.Errorf("idempotency: malformed Idempotency-Key header on %s %s", c.Request.Method, c.FullPath()))
+				return
+			}
+			key = trimmed
+		}
 		if key == "" || store == nil {
 			c.Next()
 			return
@@ -331,6 +353,19 @@ func idempotencyWithOptions(store idempotencyStore, opts idempotencyOptions) gin
 			log.Printf("WARNING: idempotency: key %q already recorded for this user, response not stored; a retry will re-run the handler", storedKey)
 		}
 	}
+}
+
+// abortIdempotencyValidation writes the standard error envelope for a
+// missing/malformed Idempotency-Key header and logs the cause. The message is
+// public and fixed; the cause never reaches the response.
+func abortIdempotencyValidation(c *gin.Context, message string, cause error) {
+	c.Set("error_code", apicontract.CodeValidationError)
+	if cause != nil {
+		_ = c.Error(cause)
+	}
+	c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{
+		"error": gin.H{"code": apicontract.CodeValidationError, "message": message},
+	})
 }
 
 // replayableBody normalises a captured body into a valid JSONB document for the

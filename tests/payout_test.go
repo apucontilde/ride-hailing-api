@@ -115,6 +115,7 @@ func TestEarningsWithdrawValidation(t *testing.T) {
 				req, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/v1/driver/earnings/withdraw", bytes.NewReader([]byte(s)))
 				req.Header.Set("Content-Type", "application/json")
 				req.Header.Set("Authorization", "Bearer "+token)
+				req.Header.Set("Idempotency-Key", "valid-malformed-body-key")
 				resp, err := http.DefaultClient.Do(req)
 				if err != nil {
 					t.Fatalf("request failed: %v", err)
@@ -245,24 +246,21 @@ func TestEarningsWithdrawIdempotentReplay(t *testing.T) {
 	get.AssertJSONHas(t, "earnings.withdrawn_cents", float64(3000))
 }
 
-// TestEarningsWithdrawNoKeyHeader: a missing Idempotency-Key is accepted (the
-// header is required for replay-safety, not for validity) and the row is
-// recorded with an empty key, which the partial unique index permits.
-func TestEarningsWithdrawNoKeyHeader(t *testing.T) {
+// TestEarningsWithdrawMissingKeyIs422: the Idempotency-Key header is required
+// on the withdrawal mutation (api_plans/[contract]_openapi_errors_and_idempotency.md);
+// a keyless request is rejected before any ledger write.
+func TestEarningsWithdrawMissingKeyIs422(t *testing.T) {
 	token := registerDriver(t, "driver.earn.nokey@test.com", "+7991000006")
 	userID := driverUserID(t, token)
 	ts.EarningsRepo.Credit(userID, "ride.nokey.1", 6000)
 
 	resp := postWithdraw(t, token, "", map[string]interface{}{"amount_cents": 1000})
-	resp.AssertStatus(t, http.StatusOK)
-
-	// A second keyless withdrawal is a NEW request (no key → no replay
-	// dedup), and the ledger can hold both.
-	resp2 := postWithdraw(t, token, "", map[string]interface{}{"amount_cents": 1000})
-	resp2.AssertStatus(t, http.StatusOK)
+	resp.AssertStatus(t, http.StatusUnprocessableEntity)
+	resp.AssertJSONHas(t, "error.code", "VALIDATION_ERROR")
+	resp.AssertJSONHas(t, "error.message", "Idempotency-Key header is required")
 
 	get := ts.DoRequest("GET", "/api/v1/driver/me/earnings", token, nil)
-	get.AssertJSONHas(t, "earnings.available_cents", float64(4000))
+	get.AssertJSONHas(t, "earnings.available_cents", float64(6000))
 }
 
 // TestEarningsWithdrawConcurrentNoOverdraw: N concurrent withdrawals against

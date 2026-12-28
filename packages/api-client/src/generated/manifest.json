@@ -1,22 +1,41 @@
 {
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/swagger.json",
-  "sourceSha256": "cf37be7968d0e1e328f767c929cd6d0ec7b788a4b36b80ed5019808ea30577af",
-  "overlaysSha256": "c85731f9f0179e4c95e89d06c1780ec498f61869088f5b78c9c70008119cbcb7",
+  "sourceSha256": "9d04b365b499670d16e4d6a38c7cb0348f0ca5c16d191cd7e639866e8e57209a",
+  "overlaysSha256": "a11ff6f0991f0f93203247e4fdc5888069730cfc1fcb45097cad4b00c32b2fa6",
   "specVersion": "2.0",
-  "definitionCount": 112,
-  "operationCount": 89,
+  "definitionCount": 147,
+  "operationCount": 117,
+  "errorRegistryVersion": "1.0",
+  "errorCodeCount": 11,
+  "idempotencyRequiredOperations": [
+    "deleteRiderPaymentMethodsById",
+    "postDriverEarningsWithdraw",
+    "postDriverRidesByIdAccept",
+    "postDriverRidesByIdCancel",
+    "postDriverRidesByIdDecline",
+    "postDriverRidesByIdRate",
+    "postRiderPaymentMethods",
+    "postRides",
+    "postRidesByIdCancel",
+    "postRidesByIdPaymentAttempts",
+    "postRidesByIdRate",
+    "postRidesByIdTip",
+    "putDriverRidesByIdStatus",
+    "putRidesByIdDestination",
+    "putRidesByIdPayment"
+  ],
   "overlayPatches": 2,
-  "injectedErrorDefaults": 19,
+  "injectedErrorDefaults": 2,
   "cyclicDefinitionRefs": [],
   "knownGaps": [
     {
       "id": "swagger-2",
-      "detail": "docs/swagger.json is Swagger 2.0, not OpenAPI 3.x. The generator reads Swagger 2 directly; no server change was needed."
+      "detail": "docs/swagger.json remains Swagger 2.0 because swag emits 2.0 and the zero-dependency generator consumes it directly; the contract extensions x-error-registry, x-idempotency-registry and x-cursor-pagination plus required/nullable/enum metadata are already OpenAPI-3.1-shaped and the 3.1 document migration is phased until generator parity."
     },
     {
       "id": "synthesized-operations",
-      "detail": "cmd/openapi fills routes swag could not annotate with \"200 OK\" and no response schema (e.g. driver accept/cancel, location writes, feedback). Those client methods deliberately resolve to unknown; see RIDER_API_GUIDE.md before consuming their bodies in UI."
+      "detail": "cmd/openapi completes the legacy unannotated routes through explicit contractOverrides with typed response schemas (StubResponse/RideWithStopsResponse/RideListResponse/MessageResponse and the WebSocket 101 upgrade); no synthesized \"200 OK without schema\" operation remains."
     },
     {
       "id": "error-responses",
@@ -44,10 +63,11 @@
     },
     {
       "id": "required-error-envelope",
-      "detail": "Swagger 2.0 marks the error envelope fields optional. The generator marks error, code and message required in memory to match the Go error contract; no server change was needed."
+      "detail": "handler.ErrorResponse/ErrorDetail required fields, code enum and the x-error-registry are generated into docs/swagger.json by cmd/openapi; the overlay keeps the envelope required in memory as a defense against stale specs."
     }
   ],
   "generatedFiles": [
+    "errors.ts",
     "schemas.ts",
     "types.ts",
     "operations.ts"

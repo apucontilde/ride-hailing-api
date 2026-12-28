@@ -13,6 +13,308 @@ definitions:
                     type: boolean
                 type: object
         type: object
+    handler.AdminCancellationFeePolicyListResponse:
+        properties:
+            fee_policies:
+                items:
+                    $ref: '#/definitions/model.CancellationFeePolicy'
+                type: array
+        type: object
+    handler.AdminCancellationFeePolicyResponse:
+        properties:
+            cancellation_fee_policy:
+                $ref: '#/definitions/model.CancellationFeePolicy'
+        type: object
+    handler.AdminCancellationReasonListResponse:
+        properties:
+            reasons:
+                items:
+                    $ref: '#/definitions/model.CancellationReason'
+                type: array
+        type: object
+    handler.AdminCancellationReasonResponse:
+        properties:
+            cancellation_reason:
+                $ref: '#/definitions/model.CancellationReason'
+        type: object
+    handler.AdminFeaturesResponse:
+        properties:
+            features:
+                additionalProperties:
+                    $ref: '#/definitions/features.FeatureState'
+                type: object
+        type: object
+    handler.AdminPartySummary:
+        properties:
+            first_name:
+                type: string
+            last_name:
+                type: string
+            onboarding_status:
+                type: string
+            rating_summary:
+                type: string
+            role:
+                type: string
+            status:
+                type: string
+            user_id:
+                type: string
+        type: object
+    handler.AdminPaymentListResponse:
+        properties:
+            next_cursor:
+                type: string
+            payments:
+                items:
+                    $ref: '#/definitions/handler.PaymentPublicView'
+                type: array
+        type: object
+    handler.AdminPromotionListResponse:
+        properties:
+            next_cursor:
+                type: string
+            promotions:
+                items:
+                    $ref: '#/definitions/handler.AdminPromotionView'
+                type: array
+        type: object
+    handler.AdminPromotionResponse:
+        properties:
+            promotion:
+                $ref: '#/definitions/handler.AdminPromotionView'
+        type: object
+    handler.AdminPromotionView:
+        properties:
+            active:
+                type: boolean
+            archived_at:
+                type: string
+            code:
+                type: string
+            created_at:
+                type: string
+            currency:
+                type: string
+            current_uses:
+                type: integer
+            description:
+                type: string
+            discount_bps:
+                type: integer
+            discount_cents:
+                type: integer
+            discount_type:
+                enum:
+                    - fixed_cents
+                    - percentage_bps
+                type: string
+            effective_from:
+                type: string
+            effective_to:
+                type: string
+            eligible_vehicle_types:
+                items:
+                    type: string
+                type: array
+            id:
+                type: string
+            max_discount_cents:
+                type: integer
+            max_redemptions:
+                type: integer
+            min_fare_cents:
+                type: integer
+            name:
+                type: string
+            new_riders_only:
+                type: boolean
+            per_rider_limit:
+                type: integer
+            region_id:
+                type: string
+            slug:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    handler.AdminReconciliationListResponse:
+        properties:
+            next_cursor:
+                type: string
+            records:
+                items:
+                    $ref: '#/definitions/handler.AdminReconciliationView'
+                type: array
+        type: object
+    handler.AdminReconciliationView:
+        properties:
+            amount_cents:
+                type: integer
+            attempt_id:
+                type: string
+            batch_id:
+                type: string
+            created_at:
+                type: string
+            currency:
+                type: string
+            expected_amount_cents:
+                type: integer
+            id:
+                type: string
+            line_id:
+                type: string
+            outcome:
+                type: string
+            payment_id:
+                type: string
+            provider:
+                type: string
+        type: object
+    handler.AdminRideDetailResponse:
+        properties:
+            driver:
+                $ref: '#/definitions/handler.AdminPartySummary'
+            ride:
+                $ref: '#/definitions/handler.AdminRideListItem'
+            rider:
+                $ref: '#/definitions/handler.AdminPartySummary'
+            stops:
+                items:
+                    $ref: '#/definitions/model.RideStop'
+                type: array
+        type: object
+    handler.AdminRideListItem:
+        properties:
+            accepted_at:
+                type: string
+            cancellation_fee_cents:
+                type: integer
+            cancellation_reason_code:
+                type: string
+            cancellation_reason_label:
+                type: string
+            cancelled_at:
+                type: string
+            completed_at:
+                type: string
+            created_at:
+                type: string
+            currency:
+                type: string
+            driver_arrived_at:
+                type: string
+            driver_id:
+                type: string
+            dropoff_address:
+                type: string
+            id:
+                type: string
+            payment_status:
+                type: string
+            pickup_address:
+                type: string
+            region_id:
+                type: string
+            requested_at:
+                type: string
+            rider_id:
+                type: string
+            started_at:
+                type: string
+            status:
+                type: string
+            total_fare:
+                type: number
+            updated_at:
+                type: string
+            vehicle_type:
+                type: string
+            version:
+                type: integer
+        type: object
+    handler.AdminRideListResponse:
+        properties:
+            next_cursor:
+                type: string
+            rides:
+                items:
+                    $ref: '#/definitions/handler.AdminRideListItem'
+                type: array
+        type: object
+    handler.AdminRideResponse:
+        properties:
+            ride:
+                $ref: '#/definitions/handler.AdminRideListItem'
+        type: object
+    handler.AdminUserListResponse:
+        properties:
+            next_cursor:
+                type: string
+            users:
+                items:
+                    $ref: '#/definitions/handler.AdminUserView'
+                type: array
+        type: object
+    handler.AdminUserResponse:
+        properties:
+            user:
+                $ref: '#/definitions/handler.AdminUserView'
+        type: object
+    handler.AdminUserView:
+        properties:
+            created_at:
+                type: string
+            email_masked:
+                type: string
+            email_verified:
+                type: boolean
+            id:
+                type: string
+            phone_masked:
+                type: string
+            phone_verified:
+                type: boolean
+            role:
+                type: string
+            status:
+                type: string
+            updated_at:
+                type: string
+            version:
+                type: integer
+        type: object
+    handler.AdminWebhookEventView:
+        properties:
+            attempts:
+                type: integer
+            event_type:
+                type: string
+            id:
+                type: string
+            payload_hash:
+                type: string
+            processed_at:
+                type: string
+            provider:
+                type: string
+            provider_event_id:
+                type: string
+            received_at:
+                type: string
+            status:
+                type: string
+        type: object
+    handler.AdminWebhookListResponse:
+        properties:
+            events:
+                items:
+                    $ref: '#/definitions/handler.AdminWebhookEventView'
+                type: array
+            next_cursor:
+                type: string
+        type: object
     handler.ApplyPromotionResponse:
         properties:
             base_fare_cents:
@@ -114,14 +416,32 @@ definitions:
     handler.ErrorDetail:
         properties:
             code:
+                description: Canonical machine error code from x-error-registry (version 1.0)
+                enum:
+                    - BAD_REQUEST
+                    - CONFLICT
+                    - FORBIDDEN
+                    - IDEMPOTENCY_KEY_REUSED
+                    - INTERNAL
+                    - NOT_FOUND
+                    - PAYMENT_UNAVAILABLE
+                    - RATE_LIMITED
+                    - RATE_LIMIT_UNAVAILABLE
+                    - UNAUTHORIZED
+                    - VALIDATION_ERROR
                 type: string
             message:
                 type: string
+        required:
+            - code
+            - message
         type: object
     handler.ErrorResponse:
         properties:
             error:
                 $ref: '#/definitions/handler.ErrorDetail'
+        required:
+            - error
         type: object
     handler.Estimate:
         properties:
@@ -712,6 +1032,25 @@ definitions:
             total_minor:
                 type: integer
         type: object
+    handler.RideReceiptCancellation:
+        properties:
+            cancelled_by:
+                type: string
+            currency:
+                type: string
+            fee_cents:
+                type: integer
+            note:
+                type: string
+            payment:
+                $ref: '#/definitions/handler.RideReceiptPayment'
+            reason_code:
+                type: string
+            reason_label:
+                type: string
+            waiver_reason:
+                type: string
+        type: object
     handler.RideReceiptChargeLine:
         properties:
             amount_minor:
@@ -778,6 +1117,13 @@ definitions:
                             base+distance+time == subtotal; subtotal+tax_added+fees-discount ==
                             total; total+tip == grand_total. tax_minor == tax_added + tax_included
                             (inclusive tax is already inside subtotal, never double-counted).
+                    cancellation:
+                        allOf:
+                            - $ref: '#/definitions/handler.RideReceiptCancellation'
+                        description: |-
+                            Cancellation is additive: the booked cancellation reason/fee snapshot
+                            (plan [rides]_cancellation_fees_and_reasons). Omitted for rides that
+                            were never cancelled and carry no cancellation reason.
                     currency:
                         type: string
                     distance_fare:
@@ -892,6 +1238,192 @@ definitions:
             version:
                 type: string
         type: object
+    handler.adminArchiveRequest:
+        properties:
+            idempotency_key:
+                type: string
+            reason:
+                type: string
+        type: object
+    handler.adminCancellationFeePolicyRequest:
+        properties:
+            charge_on_statuses:
+                items:
+                    type: string
+                type: array
+            code:
+                type: string
+            currency:
+                type: string
+            driver_arrived_wait_s:
+                type: integer
+            effective_from:
+                type: string
+            effective_to:
+                type: string
+            fee_type:
+                type: string
+            fixed_minor:
+                type: integer
+            free_window_s:
+                type: integer
+            idempotency_key:
+                type: string
+            liable_party:
+                type: string
+            max_fee_minor:
+                type: integer
+            min_fare_minor:
+                type: integer
+            name:
+                type: string
+            rate_bps:
+                type: integer
+            reason:
+                type: string
+            reason_code:
+                type: string
+            region_id:
+                type: string
+        type: object
+    handler.adminCancellationReasonRequest:
+        properties:
+            active:
+                type: boolean
+            actor:
+                type: string
+            applies_to_statuses:
+                items:
+                    type: string
+                type: array
+            code:
+                type: string
+            effective_from:
+                type: string
+            effective_to:
+                type: string
+            fault_party:
+                type: string
+            idempotency_key:
+                type: string
+            label:
+                type: string
+            reason:
+                type: string
+            region_id:
+                type: string
+        type: object
+    handler.adminFeatureOverrideRequest:
+        properties:
+            enabled:
+                type: boolean
+            idempotency_key:
+                type: string
+            reason:
+                type: string
+        type: object
+    handler.adminFeatureOverrideResponse:
+        properties:
+            cleared:
+                type: boolean
+            effective:
+                type: boolean
+            enabled:
+                type: boolean
+            feature_key:
+                type: string
+            region_id:
+                type: string
+        type: object
+    handler.adminPromotionRequest:
+        properties:
+            active:
+                type: boolean
+            code:
+                type: string
+            currency:
+                type: string
+            description:
+                type: string
+            discount_bps:
+                type: integer
+            discount_cents:
+                type: integer
+            discount_type:
+                type: string
+            effective_from:
+                type: string
+            effective_to:
+                type: string
+            eligible_vehicle_types:
+                items:
+                    type: string
+                type: array
+            idempotency_key:
+                type: string
+            max_discount_cents:
+                type: integer
+            max_redemptions:
+                type: integer
+            min_fare_cents:
+                type: integer
+            name:
+                type: string
+            new_riders_only:
+                type: boolean
+            per_rider_limit:
+                type: integer
+            reason:
+                type: string
+            region_id:
+                type: string
+            slug:
+                type: string
+        type: object
+    handler.adminRideCancelRequest:
+        properties:
+            idempotency_key:
+                type: string
+            note:
+                type: string
+            reason:
+                type: string
+            reason_code:
+                type: string
+        type: object
+    handler.adminRideStatusRequest:
+        properties:
+            idempotency_key:
+                type: string
+            reason:
+                type: string
+            status:
+                type: string
+        type: object
+    handler.adminUserStatusRequest:
+        properties:
+            expected_version:
+                type: integer
+            idempotency_key:
+                type: string
+            reason:
+                type: string
+            status:
+                type: string
+        type: object
+    handler.adminUserVerificationRequest:
+        properties:
+            email_verified:
+                type: boolean
+            expected_version:
+                type: integer
+            idempotency_key:
+                type: string
+            phone_verified:
+                type: boolean
+            reason:
+                type: string
+        type: object
     handler.applyPromotionRequest:
         properties:
             code:
@@ -908,6 +1440,18 @@ definitions:
                 type: string
         required:
             - code
+        type: object
+    handler.cancelRideRequest:
+        properties:
+            detail:
+                description: |-
+                    Detail is an accepted alias for note (the plan calls this an optional
+                    detail/note). When both are supplied note wins.
+                type: string
+            note:
+                type: string
+            reason_code:
+                type: string
         type: object
     handler.changeDestinationRequest:
         properties:
@@ -1242,6 +1786,78 @@ definitions:
         required:
             - code
         type: object
+    model.CancellationFeePolicy:
+        properties:
+            charge_on_statuses:
+                items:
+                    type: string
+                type: array
+            code:
+                type: string
+            created_at:
+                type: string
+            currency:
+                type: string
+            driver_arrived_wait_s:
+                type: integer
+            effective_from:
+                type: string
+            effective_to:
+                type: string
+            fee_type:
+                type: string
+            fixed_minor:
+                type: integer
+            free_window_s:
+                type: integer
+            id:
+                type: string
+            liable_party:
+                type: string
+            max_fee_minor:
+                type: integer
+            min_fare_minor:
+                type: integer
+            name:
+                type: string
+            rate_bps:
+                type: integer
+            reason_code:
+                type: string
+            region_id:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    model.CancellationReason:
+        properties:
+            active:
+                type: boolean
+            actor:
+                type: string
+            applies_to_statuses:
+                items:
+                    type: string
+                type: array
+            code:
+                type: string
+            created_at:
+                type: string
+            effective_from:
+                type: string
+            effective_to:
+                type: string
+            fault_party:
+                type: string
+            id:
+                type: string
+            label:
+                type: string
+            region_id:
+                type: string
+            updated_at:
+                type: string
+        type: object
     model.DeviceToken:
         properties:
             created_at:
@@ -1467,9 +2083,32 @@ definitions:
                 type: integer
             base_fare:
                 type: number
+            cancellation_assessed_at:
+                type: string
+            cancellation_currency:
+                type: string
             cancellation_fee:
                 type: number
+            cancellation_fee_cents:
+                type: integer
+            cancellation_fee_policy_id:
+                type: string
+            cancellation_fee_waiver_reason:
+                type: string
+            cancellation_note:
+                type: string
+            cancellation_reason_code:
+                type: string
+            cancellation_reason_label:
+                type: string
             cancelled_at:
+                type: string
+            cancelled_by:
+                description: |-
+                    Cancellation reason + fee snapshot (migration 046,
+                    api_plans/[rides]_cancellation_fees_and_reasons.md). CancellationFeeCents
+                    is the authoritative integer-minor fee; the historical float
+                    CancellationFee column is kept in lockstep as a legacy mirror only.
                 type: string
             completed_at:
                 type: string
@@ -1721,6 +2360,844 @@ paths:
             summary: Query the append-only audit log stream
             tags:
                 - admin-audit
+    /api/v1/admin/audit-logs/export:
+        get:
+            description: Admin/support (explicit audit:read scope) bounded CSV export of the same filtered, cursor-paginated audit query. Returns at most one bounded page (limit max 200); when more rows exist the opaque next cursor is returned in X-Next-Cursor and can be supplied back as cursor. The export itself is audited (audit_log.export).
+            operationId: getAdmin-audit-logs-export
+            parameters:
+                - description: Filter by actor id
+                  in: query
+                  name: actor_id
+                  type: string
+                - description: Filter by action (exact match)
+                  in: query
+                  name: action
+                  type: string
+                - description: Filter by resource type
+                  in: query
+                  name: resource_type
+                  type: string
+                - description: Filter by resource id
+                  in: query
+                  name: resource_id
+                  type: string
+                - description: Filter by request id
+                  in: query
+                  name: request_id
+                  type: string
+                - description: Filter by outcome
+                  enum:
+                    - success
+                    - denied
+                    - failure
+                    - system
+                  in: query
+                  name: outcome
+                  type: string
+                - description: Lower bound on created_at (inclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: from
+                  type: string
+                - description: Upper bound on created_at (exclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: to
+                  type: string
+                - description: Opaque keyset cursor from next_cursor
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - text/csv
+            responses:
+                "200":
+                    description: CSV audit log page
+                    schema:
+                        type: file
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support audit access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to export audit logs
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Export the filtered audit log page as CSV
+            tags:
+                - admin-audit
+    /api/v1/admin/cancellation-fee-policies:
+        get:
+            description: Scoped admin/support read (cancellations:read or cancellations:write) of effective region cancellation fee policies at an optional timestamp. Audited.
+            operationId: getAdmin-cancellation-fee-policies
+            parameters:
+                - description: Region scope
+                  in: query
+                  name: region_id
+                  type: string
+                - description: Evaluation timestamp (RFC3339, default now)
+                  format: date-time
+                  in: query
+                  name: at
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminCancellationFeePolicyListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support cancellation catalog access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load cancellation fee policies
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Inspect cancellation fee policy catalog
+            tags:
+                - admin-catalog
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (cancellations:write) creates a new effective-dated region policy (closing the prior active version for the same key) with integer-minor amounts and region-currency validation. Requires operator reason + Idempotency-Key. Audited.
+            operationId: postAdmin-cancellation-fee-policies
+            parameters:
+                - description: 'Optional idempotency key: admin fee policy create requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Fee policy config + operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminCancellationFeePolicyRequest'
+            produces:
+                - application/json
+            responses:
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.AdminCancellationFeePolicyResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin cancellation catalog write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Policy conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to create cancellation fee policy
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Create a new cancellation fee policy version
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-cancellations
+            x-idempotency-required: false
+    /api/v1/admin/cancellation-fee-policies/{id}/archive:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (cancellations:write) archive closing the effective policy at the archive timestamp. Requires operator reason + Idempotency-Key. Audited.
+            operationId: postAdmin-cancellation-fee-policies-ByID-archive
+            parameters:
+                - description: Cancellation fee policy ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin fee policy archive requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminArchiveRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminCancellationFeePolicyResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin cancellation catalog write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Policy cannot be archived (already archived or unknown)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to archive cancellation fee policy
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Archive a cancellation fee policy
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-cancellations
+            x-idempotency-required: false
+    /api/v1/admin/cancellation-reasons:
+        get:
+            description: Scoped admin/support read (cancellations:read or cancellations:write) of effective cancellation reasons for an optional region and at timestamp. Audited.
+            operationId: getAdmin-cancellation-reasons
+            parameters:
+                - description: Optional region override scope
+                  in: query
+                  name: region_id
+                  type: string
+                - description: Evaluation timestamp (RFC3339, default now)
+                  format: date-time
+                  in: query
+                  name: at
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminCancellationReasonListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support cancellation catalog access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load cancellation reasons
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Inspect cancellation reason catalog
+            tags:
+                - admin-catalog
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (cancellations:write) creation of a global or region-override cancellation reason. Requires operator reason + Idempotency-Key; validated against model catalog rules. Audited.
+            operationId: postAdmin-cancellation-reasons
+            parameters:
+                - description: 'Optional idempotency key: admin cancellation reason create requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Cancellation reason config + operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminCancellationReasonRequest'
+            produces:
+                - application/json
+            responses:
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.AdminCancellationReasonResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin cancellation catalog write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Duplicate active reason or version conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to create cancellation reason
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Author a new cancellation reason catalog row
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-cancellations
+            x-idempotency-required: false
+    /api/v1/admin/cancellation-reasons/{id}/archive:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (cancellations:write) archive closing the active reason row at the archive timestamp. Requires operator reason + Idempotency-Key. Audited.
+            operationId: postAdmin-cancellation-reasons-ByID-archive
+            parameters:
+                - description: Cancellation reason ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin cancellation reason archive requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminArchiveRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminCancellationReasonResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin cancellation catalog write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Reason cannot be archived (already archived or unknown)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to archive cancellation reason
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Archive a cancellation reason
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-cancellations
+            x-idempotency-required: false
+    /api/v1/admin/cancellation-reasons/versions:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (cancellations:write) versioned reason update closing the prior active row and appending a successor in one transaction. Requires operator reason + Idempotency-Key. Audited.
+            operationId: postAdmin-cancellation-reasons-versions
+            parameters:
+                - description: 'Optional idempotency key: admin cancellation reason version requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: New reason version + operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminCancellationReasonRequest'
+            produces:
+                - application/json
+            responses:
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.AdminCancellationReasonResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin cancellation catalog write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Version conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to version cancellation reason
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Append a new effective-dated cancellation reason version
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-cancellations
+            x-idempotency-required: false
+    /api/v1/admin/features:
+        get:
+            description: Scoped admin/support read (features:read or features:write) of every shared feature's env default and explicit region_features overrides. Audited.
+            operationId: getAdmin-features
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminFeaturesResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support feature access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load feature flags
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Inspect feature flags and region overrides
+            tags:
+                - admin-features
+    /api/v1/admin/features/{feature}/regions/{regionId}:
+        delete:
+            description: Admin-only (features:write) idempotent removal of a region_features row with explicit reason and Idempotency-Key; falls back to the env default and invalidates the shared resolver cache. Audited.
+            operationId: deleteAdmin-features-ByID-regions-ByID
+            parameters:
+                - description: Feature key (tips, pgrouting)
+                  in: path
+                  name: feature
+                  required: true
+                  type: string
+                - description: Region id
+                  in: path
+                  name: regionId
+                  required: true
+                  type: string
+                - description: Operator reason
+                  in: query
+                  name: reason
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin feature override delete requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.adminFeatureOverrideResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin feature write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to clear feature override
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Clear a per-region feature flag override
+            tags:
+                - admin-features
+            x-idempotency-category: admin-features
+            x-idempotency-required: false
+        put:
+            consumes:
+                - application/json
+            description: Admin-only (features:write) upsert of region_features with explicit reason and Idempotency-Key; invalidates the shared resolver cache. Audited.
+            operationId: putAdmin-features-ByID-regions-ByID
+            parameters:
+                - description: Feature key (tips, pgrouting)
+                  in: path
+                  name: feature
+                  required: true
+                  type: string
+                - description: Region id (from routing_regions)
+                  in: path
+                  name: regionId
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin feature override write requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Override value and operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminFeatureOverrideRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.adminFeatureOverrideResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin feature write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Region not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Feature override conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to update feature override
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Set a per-region feature flag override
+            tags:
+                - admin-features
+            x-idempotency-category: admin-features
+            x-idempotency-required: false
+    /api/v1/admin/payment-reconciliations:
+        get:
+            description: Scoped admin/support read (payments:read or payments:write) of settlement matching outcomes with bounded filters and cursor pagination. Provider charge references and free-form internal detail are never returned. Audited.
+            operationId: getAdmin-payment-reconciliations
+            parameters:
+                - description: Provider name
+                  in: query
+                  name: provider
+                  type: string
+                - description: Settlement batch id
+                  in: query
+                  name: batch_id
+                  type: string
+                - description: Outcome filter
+                  enum:
+                    - matched
+                    - mismatched
+                    - unmatched
+                  in: query
+                  name: outcome
+                  type: string
+                - description: Opaque keyset cursor from next_cursor
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminReconciliationListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load reconciliation records
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: List settlement reconciliation records for ops
+            tags:
+                - admin-payments
+    /api/v1/admin/payment-webhooks:
+        get:
+            description: Scoped admin/support read (payments:read or payments:write) of the durable webhook log with bounded filters and cursor pagination. Signatures, raw payloads and raw provider errors are never returned. Audited.
+            operationId: getAdmin-payment-webhooks
+            parameters:
+                - description: Provider name
+                  in: query
+                  name: provider
+                  type: string
+                - description: Webhook status
+                  enum:
+                    - received
+                    - processed
+                    - failed
+                    - ignored
+                  in: query
+                  name: status
+                  type: string
+                - description: Received-at lower bound (inclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: from
+                  type: string
+                - description: Received-at upper bound (exclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: to
+                  type: string
+                - description: Opaque keyset cursor from next_cursor
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminWebhookListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load webhooks
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: List verified payment webhook events for ops
+            tags:
+                - admin-payments
+    /api/v1/admin/payments:
+        get:
+            description: Scoped admin/support read (payments:read or payments:write) with bounded filters and cursor pagination newest-first. Returns the public-safe payment projection (no provider references, failure details or idempotency keys). Audited.
+            operationId: getAdmin-payments
+            parameters:
+                - description: Filter by payment domain status
+                  in: query
+                  name: status
+                  type: string
+                - description: Filter by obligation kind (ride_fare, cancellation_fee, tip)
+                  in: query
+                  name: kind
+                  type: string
+                - description: Filter by ride id (UUID)
+                  in: query
+                  name: ride_id
+                  type: string
+                - description: Filter by rider id (UUID)
+                  in: query
+                  name: rider_id
+                  type: string
+                - description: Created-at lower bound (inclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: from
+                  type: string
+                - description: Created-at upper bound (exclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: to
+                  type: string
+                - description: Opaque keyset cursor from next_cursor
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminPaymentListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load payments
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: List payment obligations for admin/support operations
+            tags:
+                - admin-payments
+    /api/v1/admin/payments/{id}:
+        get:
+            description: Scoped admin/support payment detail (payments:read or payments:write) returning public-safe obligation, attempts, ledger, refunds, disputes and ledger-derived totals. Never exposes provider refs/failure detail/idempotency keys. Rider/driver tokens are forbidden even for their own payment. Audited.
+            operationId: getAdmin-payments-ByID
+            parameters:
+                - description: Payment ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentDetailResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Payment not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid payment id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load payment
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Inspect a payment for admin/support operations
+            tags:
+                - admin-payments
     /api/v1/admin/payments/{id}/disputes:
         post:
             consumes:
@@ -1739,6 +3216,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.PaymentDisputeRequest'
+                - description: 'Optional idempotency key: accepts header or body idempotency_key; admin payment-domain contract'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
             produces:
                 - application/json
             responses:
@@ -1783,6 +3265,8 @@ paths:
             summary: Record an idempotent dispute or chargeback
             tags:
                 - admin-payments
+            x-idempotency-category: admin-payments
+            x-idempotency-required: false
     /api/v1/admin/payments/{id}/disputes/{disputeId}:
         patch:
             consumes:
@@ -1806,6 +3290,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.ResolvePaymentDisputeRequest'
+                - description: 'Optional idempotency key: dispute resolution is state-CAS guarded'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
             produces:
                 - application/json
             responses:
@@ -1846,6 +3335,8 @@ paths:
             summary: Resolve a dispute or chargeback
             tags:
                 - admin-payments
+            x-idempotency-category: admin-payments
+            x-idempotency-required: false
     /api/v1/admin/payments/{id}/refunds:
         post:
             consumes:
@@ -1864,6 +3355,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.PaymentRefundRequest'
+                - description: 'Optional idempotency key: accepts header or body idempotency_key; admin payment-domain contract'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
             produces:
                 - application/json
             responses:
@@ -1908,6 +3404,8 @@ paths:
             summary: Record an idempotent partial or full payment refund
             tags:
                 - admin-payments
+            x-idempotency-category: admin-payments
+            x-idempotency-required: false
     /api/v1/admin/payments/ops-report:
         get:
             description: Admin/support read (payments:read or payments:write) report of failed/received webhooks, unmatched/mismatched settlements, unresolved processing attempts, failed/pending payments and open disputes.
@@ -1949,6 +3447,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.PaymentReconcileRequest'
+                - description: 'Optional idempotency key: provider batch id makes reconciliation naturally idempotent'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
             produces:
                 - application/json
             responses:
@@ -1981,6 +3484,750 @@ paths:
             summary: Reconcile a provider settlement batch
             tags:
                 - admin-payments
+            x-idempotency-category: admin-payments
+            x-idempotency-required: false
+    /api/v1/admin/promotions:
+        get:
+            description: Scoped admin/support read (promotions:read or promotions:write) of all promotion catalog rows including inactive/archived, with bounded filters and cursor pagination newest-first. Audited.
+            operationId: getAdmin-promotions
+            parameters:
+                - description: Region scope (exact match)
+                  in: query
+                  name: region_id
+                  type: string
+                - description: Exact promo code lookup (case-insensitive)
+                  in: query
+                  name: code
+                  type: string
+                - description: Filter by active flag
+                  in: query
+                  name: active
+                  type: boolean
+                - description: Opaque keyset cursor from next_cursor
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminPromotionListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support promotion access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load promotions
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: List promotions for admin/support operations
+            tags:
+                - admin-catalog
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (promotions:write) creation via the validated promotion service hook. Requires operator reason + Idempotency-Key; money is integer cents/bps and currency must match the region. Audited.
+            operationId: postAdmin-promotions
+            parameters:
+                - description: 'Optional idempotency key: admin promotion create requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Promotion config + operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminPromotionRequest'
+            produces:
+                - application/json
+            responses:
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.AdminPromotionResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin promotion write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Promotion code already exists or conflicts
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to create promotion
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Create a promotion
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-promotions
+            x-idempotency-required: false
+    /api/v1/admin/promotions/{id}:
+        get:
+            description: Scoped admin/support read of one promotion catalog row including inactive/archived state. Unknown ids are 404. Audited.
+            operationId: getAdmin-promotions-ByID
+            parameters:
+                - description: Promotion ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminPromotionResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support promotion access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Promotion not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid promotion id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load promotion
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Inspect a promotion for admin/support operations
+            tags:
+                - admin-catalog
+        put:
+            consumes:
+                - application/json
+            description: Admin-only (promotions:write) edit via the validated promotion service hook; redemption history is never mutated. Requires operator reason + Idempotency-Key. Audited.
+            operationId: putAdmin-promotions-ByID
+            parameters:
+                - description: Promotion ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin promotion update requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Promotion config + operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminPromotionRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminPromotionResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin promotion write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Promotion not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Promotion conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to update promotion
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Update a promotion
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-promotions
+            x-idempotency-required: false
+    /api/v1/admin/promotions/{id}/archive:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (promotions:write) soft-archive via the promotion service hook; archived promotions fail closed on list/apply. Requires operator reason + Idempotency-Key. Audited.
+            operationId: postAdmin-promotions-ByID-archive
+            parameters:
+                - description: Promotion ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin promotion archive requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminArchiveRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminPromotionResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin promotion write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Promotion not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to archive promotion
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Archive a promotion
+            tags:
+                - admin-catalog
+            x-idempotency-category: admin-promotions
+            x-idempotency-required: false
+    /api/v1/admin/rides:
+        get:
+            description: Scoped admin/support read (rides:read or rides:write) with bounded filters and cursor pagination newest-first. Returns PII-minimized ride summaries only (no rider/driver contact details or payment/provider internals). The read itself is audited.
+            operationId: getAdmin-rides
+            parameters:
+                - description: Filter by ride status
+                  in: query
+                  name: status
+                  type: string
+                - description: Filter by fare region
+                  in: query
+                  name: region_id
+                  type: string
+                - description: Filter by rider id (UUID)
+                  in: query
+                  name: rider_id
+                  type: string
+                - description: Filter by driver id (UUID)
+                  in: query
+                  name: driver_id
+                  type: string
+                - description: Created-at lower bound (inclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: from
+                  type: string
+                - description: Created-at upper bound (exclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: to
+                  type: string
+                - description: Opaque keyset cursor from next_cursor
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminRideListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support ride access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load rides
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: List rides for admin/support operations
+            tags:
+                - admin-rides
+    /api/v1/admin/rides/{id}:
+        get:
+            description: Scoped admin/support read returning the PII-minimized ride, itinerary stops and safe rider/driver name/status summaries. Unknown ids are 404. The read is audited.
+            operationId: getAdmin-rides-ByID
+            parameters:
+                - description: Ride ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminRideDetailResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support ride access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Ride not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid ride id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load ride
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Inspect a ride for admin/support operations
+            tags:
+                - admin-rides
+    /api/v1/admin/rides/{id}/cancel:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (rides:write) cancellation backed by the same atomic cancellation reason/fee/payment/outbox path as public cancel. Requires an explicit operator reason and Idempotency-Key (header or body). The route is audited before/after the mutation.
+            operationId: postAdmin-rides-ByID-cancel
+            parameters:
+                - description: Ride ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin high-risk cancel requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Operator reason and optional catalog reason code/note
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminRideCancelRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminRideResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin ride write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Ride not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Ride can no longer be cancelled
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to cancel ride
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Cancel a ride as an audited admin intervention
+            tags:
+                - admin-rides
+            x-idempotency-category: admin-rides
+            x-idempotency-required: false
+    /api/v1/admin/rides/{id}/status:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (rides:write) explicit state-machine transition using the same CAS/outbox/completion path as driver status updates with actor system. Rejects cancellation (use the cancel endpoint) and invalid edges with 409. Requires operator reason and Idempotency-Key; audited.
+            operationId: postAdmin-rides-ByID-status
+            parameters:
+                - description: Ride ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin ride status override requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Target status and operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminRideStatusRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminRideResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin ride write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Ride not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Invalid or conflicting state transition
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to update ride status
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Advance a ride's state as an audited admin intervention
+            tags:
+                - admin-rides
+            x-idempotency-category: admin-rides
+            x-idempotency-required: false
+    /api/v1/admin/users:
+        get:
+            description: Scoped admin/support read (users:read or users:write) with exact-match role/status/email filters and cursor pagination. Returns masked contact fields and verification state only; no password hashes/tokens/raw PII. Audited.
+            operationId: getAdmin-users
+            parameters:
+                - description: Filter by role (rider, driver, admin, support)
+                  in: query
+                  name: role
+                  type: string
+                - description: Filter by status (active, suspended, deleted)
+                  in: query
+                  name: status
+                  type: string
+                - description: Exact-match email lookup (result remains masked)
+                  in: query
+                  name: email
+                  type: string
+                - description: Opaque keyset cursor from next_cursor
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminUserListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support user access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load users
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: List users for admin/support operations
+            tags:
+                - admin-users
+    /api/v1/admin/users/{id}:
+        get:
+            description: Scoped admin/support read returning the masked, non-secret account projection. Unknown ids are 404. Audited.
+            operationId: getAdmin-users-ByID
+            parameters:
+                - description: User ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminUserResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support user access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: User not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid user id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load user
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Inspect a user for admin/support operations
+            tags:
+                - admin-users
+    /api/v1/admin/users/{id}/status:
+        patch:
+            consumes:
+                - application/json
+            description: Admin-only (users:write) status update (active, suspended, deleted). Requires explicit operator reason and Idempotency-Key; optional expected_version guards optimistic concurrency. Audited.
+            operationId: patchAdmin-users-ByID-status
+            parameters:
+                - description: User ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin user status mutation requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: New status and operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminUserStatusRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminUserResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin user write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: User not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Stale version conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to update user status
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Change a user's account status
+            tags:
+                - admin-users
+            x-idempotency-category: admin-users
+            x-idempotency-required: false
+    /api/v1/admin/users/{id}/verification:
+        patch:
+            consumes:
+                - application/json
+            description: Admin-only (users:write) verification support. Requires at least one flag, explicit operator reason and Idempotency-Key; optional expected_version guards optimistic concurrency. Audited.
+            operationId: patchAdmin-users-ByID-verification
+            parameters:
+                - description: User ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: 'Optional idempotency key: admin verification mutation requires reason + header/body idempotency_key'
+                  in: header
+                  name: Idempotency-Key
+                  required: false
+                  type: string
+                - description: Verification flags and operator reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.adminUserVerificationRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AdminUserResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin user write access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: User not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Stale version conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to update user verification
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Update a user's email/phone verification flags
+            tags:
+                - admin-users
+            x-idempotency-category: admin-users
+            x-idempotency-required: false
     /api/v1/auth/forgot-password:
         post:
             consumes:
@@ -2063,6 +4310,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.MessageResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -2231,6 +4482,10 @@ paths:
                     description: Invalid code
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -2261,6 +4516,10 @@ paths:
                         $ref: '#/definitions/handler.MessageResponse'
                 "400":
                     description: Invalid code
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "422":
@@ -2296,6 +4555,10 @@ paths:
                     description: Created
                     schema:
                         $ref: '#/definitions/handler.DeviceResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -2324,6 +4587,10 @@ paths:
             responses:
                 "204":
                     description: No content
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "500":
                     description: Device could not be updated
                     schema:
@@ -2357,6 +4624,10 @@ paths:
                     description: Created
                     schema:
                         $ref: '#/definitions/handler.DeviceResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -2385,6 +4656,10 @@ paths:
             responses:
                 "204":
                     description: No content
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "500":
                     description: Device could not be updated
                     schema:
@@ -2401,9 +4676,10 @@ paths:
             description: Records a PENDING ledger debit in integer cents — not a bank transfer; no external payout provider is wired. Idempotent per Idempotency-Key. Amount must be > 0 and >= PAYOUT_MIN_WITHDRAW_CENTS (422) and <= the available balance (409).
             operationId: postDriver-earnings-withdraw
             parameters:
-                - description: 'Recommended: replay-safe key for this withdrawal attempt'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
                   in: header
                   name: Idempotency-Key
+                  required: true
                   type: string
                 - description: '{'
                   in: body
@@ -2423,6 +4699,10 @@ paths:
                     description: Malformed request body
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "409":
                     description: Insufficient balance
                     schema:
@@ -2440,6 +4720,8 @@ paths:
             summary: Request a withdrawal
             tags:
                 - driver
+            x-idempotency-category: payout
+            x-idempotency-required: true
     /api/v1/driver/me:
         get:
             operationId: getDriver-me
@@ -2450,6 +4732,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.DriverResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Driver not found
                     schema:
@@ -2493,6 +4779,10 @@ paths:
                             type: string
                     schema:
                         $ref: '#/definitions/handler.DriverResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "409":
                     description: Driver profile was modified (stale version)
                     schema:
@@ -2511,20 +4801,40 @@ paths:
             operationId: getDriver-me-documents
             responses:
                 "200":
-                    description: OK
+                    description: List driver documents (placeholder)
+                    schema:
+                        $ref: '#/definitions/handler.StubResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/driver/me/documents
+            summary: List driver documents (placeholder)
             tags:
                 - driver
         post:
             operationId: postDriver-me-documents
             responses:
                 "200":
-                    description: OK
+                    description: Submit driver documents (placeholder)
+                    schema:
+                        $ref: '#/definitions/handler.StubResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: POST /api/v1/driver/me/documents
+            summary: Submit driver documents (placeholder)
             tags:
                 - driver
     /api/v1/driver/me/earnings:
@@ -2539,6 +4849,10 @@ paths:
                     schema:
                         additionalProperties: true
                         type: object
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "500":
                     description: Earnings store unavailable
                     schema:
@@ -2579,6 +4893,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.DriverResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "409":
                     description: Driver profile was modified (stale version)
                     schema:
@@ -2597,20 +4915,40 @@ paths:
             operationId: getDriver-me-vehicle
             responses:
                 "200":
-                    description: OK
+                    description: Get driver vehicle (placeholder)
+                    schema:
+                        $ref: '#/definitions/handler.StubResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/driver/me/vehicle
+            summary: Get driver vehicle (placeholder)
             tags:
                 - driver
         put:
             operationId: putDriver-me-vehicle
             responses:
                 "200":
-                    description: OK
+                    description: Update driver vehicle (placeholder)
+                    schema:
+                        $ref: '#/definitions/handler.StubResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: PUT /api/v1/driver/me/vehicle
+            summary: Update driver vehicle (placeholder)
             tags:
                 - driver
     /api/v1/driver/ratings:
@@ -2640,6 +4978,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RatingListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid ride_id
                     schema:
@@ -2664,6 +5006,14 @@ paths:
                     description: Created
                     schema:
                         $ref: '#/definitions/handler.DriverResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
             summary: Register the authenticated user as a driver
@@ -2680,12 +5030,22 @@ paths:
                     type: string
             responses:
                 "200":
-                    description: OK
+                    description: Get a ride for the assigned driver
+                    schema:
+                        $ref: '#/definitions/handler.RideWithStopsResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/driver/rides/{id}
+            summary: Get a ride for the assigned driver
             tags:
-                - driver
+                - rides
     /api/v1/driver/rides/{id}/accept:
         post:
             operationId: postDriver-rides-ByID-accept
@@ -2695,6 +5055,11 @@ paths:
                   name: id
                   required: true
                   type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -2702,6 +5067,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.MessageResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: No active offer for this ride
                     schema:
@@ -2723,16 +5092,28 @@ paths:
             summary: Accept a dispatched ride offer
             tags:
                 - rides
+            x-idempotency-category: dispatch
+            x-idempotency-required: true
     /api/v1/driver/rides/{id}/cancel:
         post:
-            description: |-
-                Cancels the caller's ride (rider owner or assigned driver). Repeat
-                cancels of an already-cancelled ride return 200 with the current ride.
+            consumes:
+                - application/json
+            description: Cancels the caller's ride (rider owner or assigned driver). The request body is optional; when supplied, reason_code is validated against the persisted cancellation-reason catalog (unknown/actor-mismatched/inactive reason -> 422 VALIDATION_ERROR) and note/detail is recorded (max 500 characters). The response ride carries the cancellation reason/fee snapshot fields (cancelled_by, cancellation_reason_code, cancellation_reason_label, cancellation_note, cancellation_fee_cents, cancellation_currency, cancellation_fee_policy_id, cancellation_fee_waiver_reason, cancellation_assessed_at). Repeat cancels of an already-cancelled ride return 200 with the current ride.
             operationId: postDriver-rides-ByID-cancel
             parameters:
                 - description: Ride ID
                   in: path
                   name: id
+                  required: true
+                  type: string
+                - description: Optional cancellation reason_code, note (or detail alias)
+                  in: body
+                  name: body
+                  schema:
+                    $ref: '#/definitions/handler.cancelRideRequest'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
                   required: true
                   type: string
             produces:
@@ -2742,6 +5123,14 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RideResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Ride not found
                     schema:
@@ -2751,7 +5140,7 @@ paths:
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "422":
-                    description: Validation error
+                    description: Validation error (invalid ride id, invalid cancellation reason, note too long or malformed body)
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "500":
@@ -2763,6 +5152,8 @@ paths:
             summary: Cancel a ride
             tags:
                 - rides
+            x-idempotency-category: rides
+            x-idempotency-required: true
     /api/v1/driver/rides/{id}/decline:
         post:
             operationId: postDriver-rides-ByID-decline
@@ -2770,6 +5161,11 @@ paths:
                 - description: Ride ID
                   in: path
                   name: id
+                  required: true
+                  type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
                   required: true
                   type: string
             produces:
@@ -2781,6 +5177,10 @@ paths:
                         $ref: '#/definitions/handler.MessageResponse'
                 "400":
                     description: Malformed request
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "404":
@@ -2796,6 +5196,8 @@ paths:
             summary: Decline a dispatched ride offer
             tags:
                 - rides
+            x-idempotency-category: dispatch
+            x-idempotency-required: true
     /api/v1/driver/rides/{id}/rate:
         post:
             operationId: postDriver-rides-ByID-rate
@@ -2805,14 +5207,35 @@ paths:
                   required: true
                   schema:
                     type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             responses:
                 "200":
-                    description: OK
+                    description: Rate a completed ride as the driver
+                    schema:
+                        $ref: '#/definitions/handler.MessageResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error (including missing/malformed Idempotency-Key)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: POST /api/v1/driver/rides/{id}/rate
+            summary: Rate a completed ride as the driver
             tags:
-                - driver
+                - rides
+            x-idempotency-category: rides
+            x-idempotency-required: true
     /api/v1/driver/rides/{id}/rider:
         get:
             operationId: getDriver-rides-ByID-rider
@@ -2829,6 +5252,14 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.DriverRiderInfoResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
             summary: Get rider info for a driver's ride
@@ -2851,6 +5282,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.updateRideStatusRequest'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -2860,6 +5296,10 @@ paths:
                         $ref: '#/definitions/handler.RideResponse'
                 "400":
                     description: Invalid status transition
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "404":
@@ -2879,28 +5319,50 @@ paths:
             summary: Advance a ride to the next status
             tags:
                 - rides
+            x-idempotency-category: rides
+            x-idempotency-required: true
     /api/v1/driver/rides/current:
         get:
             operationId: getDriver-rides-current
             responses:
                 "200":
-                    description: OK
+                    description: Get the driver's current ride
+                    schema:
+                        $ref: '#/definitions/handler.RideWithStopsResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/driver/rides/current
+            summary: Get the driver's current ride
             tags:
-                - driver
+                - rides
     /api/v1/driver/rides/history:
         get:
             operationId: getDriver-rides-history
             responses:
                 "200":
-                    description: OK
+                    description: List driver ride history
+                    schema:
+                        $ref: '#/definitions/handler.RideListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/driver/rides/history
+            summary: List driver ride history
             tags:
-                - driver
+                - rides
     /api/v1/driver/rides/queue:
         get:
             operationId: getDriver-rides-queue
@@ -2911,6 +5373,14 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.QueueResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
             summary: Get the driver's ride queue
@@ -2932,6 +5402,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.DriverLocationResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Driver location not found
                     schema:
@@ -2973,6 +5447,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.EstimatesETAResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid parameters
                     schema:
@@ -3010,6 +5488,10 @@ paths:
                     description: Malformed request body
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid parameters
                     schema:
@@ -3042,6 +5524,10 @@ paths:
                     description: Created
                     schema:
                         $ref: '#/definitions/handler.FeedbackResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -3073,6 +5559,10 @@ paths:
             responses:
                 "204":
                     description: No content
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -3105,6 +5595,10 @@ paths:
             responses:
                 "204":
                     description: No content
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -3146,6 +5640,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.EstimatesETAResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid parameters
                     schema:
@@ -3164,10 +5662,20 @@ paths:
             operationId: getGeo-isochrone
             responses:
                 "200":
-                    description: OK
+                    description: Get an isochrone (placeholder)
+                    schema:
+                        $ref: '#/definitions/handler.StubResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/geo/isochrone
+            summary: Get an isochrone (placeholder)
             tags:
                 - geo
     /api/v1/geo/nearby-drivers:
@@ -3202,6 +5710,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.NearbyDriversResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid parameters
                     schema:
@@ -3232,6 +5744,10 @@ paths:
             responses:
                 "204":
                     description: No content
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -3251,6 +5767,14 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.HeatmapResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
             summary: Get a heatmap tile (stub)
@@ -3287,6 +5811,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.NavigationRouteResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "500":
                     description: Routing failed
                     schema:
@@ -3421,6 +5949,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.PlacesResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid parameters
                     schema:
@@ -3450,6 +5982,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.GeocodeResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Place not found
                     schema:
@@ -3494,6 +6030,10 @@ paths:
                     description: place is null when nothing is found within the radius
                     schema:
                         $ref: '#/definitions/handler.GeocodeResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid parameters
                     schema:
@@ -3564,9 +6104,10 @@ paths:
             description: Validates a promo code for the authenticated rider and returns the integer-cent discount breakdown. When ride_id names one of the rider's open rides, the promotion is redeemed atomically against that ride with a unique redemption per ride and an optional Idempotency-Key header; otherwise fare_cents + region_id + currency evaluate a quote without consuming a use. No cross-region or cross-currency fallback.
             operationId: postPromotions-apply
             parameters:
-                - description: Idempotency key for ride redemption
+                - description: 'Optional idempotency key: optional key; redemption conflict already enforced by the promotion service'
                   in: header
                   name: Idempotency-Key
+                  required: false
                   type: string
                 - description: Promotion code and optional ride or quote context
                   in: body
@@ -3614,6 +6155,8 @@ paths:
             summary: Apply or evaluate a promotion
             tags:
                 - promotions
+            x-idempotency-category: promotions
+            x-idempotency-required: false
     /api/v1/rider/favorites:
         get:
             description: Returns the authenticated rider's saved places, newest first (created_at DESC, id DESC). Another rider's favorites are never visible.
@@ -3751,6 +6294,14 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.MessageResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
             summary: Deactivate the rider account
@@ -3769,6 +6320,10 @@ paths:
                             type: string
                     schema:
                         $ref: '#/definitions/handler.RiderProfileResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Rider not found
                     schema:
@@ -3812,6 +6367,10 @@ paths:
                             type: string
                     schema:
                         $ref: '#/definitions/handler.RiderResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "409":
                     description: Rider profile was modified (stale version)
                     schema:
@@ -3840,6 +6399,10 @@ paths:
                             type: string
                     schema:
                         $ref: '#/definitions/handler.PreferencesResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "500":
                     description: Failed to load preferences
                     schema:
@@ -3887,6 +6450,10 @@ paths:
                         $ref: '#/definitions/handler.PreferencesResponse'
                 "400":
                     description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "409":
@@ -3941,6 +6508,10 @@ paths:
                             type: string
                     schema:
                         $ref: '#/definitions/handler.RiderResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "409":
                     description: Rider profile was modified (stale version)
                     schema:
@@ -3994,6 +6565,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.paymentMethodRequest'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -4026,6 +6602,8 @@ paths:
             summary: Add a rider payment method
             tags:
                 - rider
+            x-idempotency-category: payments
+            x-idempotency-required: true
     /api/v1/rider/payment-methods/{id}:
         delete:
             description: Deletes an owned payment method. Returns 409 when the method is referenced by an active ride or a pending/failed payment.
@@ -4034,6 +6612,11 @@ paths:
                 - description: Payment method ID (UUID)
                   in: path
                   name: id
+                  required: true
+                  type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
                   required: true
                   type: string
             produces:
@@ -4072,6 +6655,8 @@ paths:
             summary: Delete a rider payment method
             tags:
                 - rider
+            x-idempotency-category: payments
+            x-idempotency-required: true
     /api/v1/rider/ratings:
         get:
             description: Returns a paginated list of ratings the current rider or driver submitted. Pass ride_id to scope the answer to one ride's existence check (0 or 1 row).
@@ -4099,6 +6684,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RatingListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid ride_id
                     schema:
@@ -4125,6 +6714,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.rideRequest'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -4132,6 +6726,10 @@ paths:
                     description: Created
                     schema:
                         $ref: '#/definitions/handler.RideWithStopsResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -4145,6 +6743,8 @@ paths:
             summary: Request a new ride
             tags:
                 - rides
+            x-idempotency-category: rides
+            x-idempotency-required: true
     /api/v1/rides/{id}:
         get:
             operationId: getRides-ByID
@@ -4161,6 +6761,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RideWithStopsResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Ride not found
                     schema:
@@ -4172,14 +6776,24 @@ paths:
                 - rides
     /api/v1/rides/{id}/cancel:
         post:
-            description: |-
-                Cancels the caller's ride (rider owner or assigned driver). Repeat
-                cancels of an already-cancelled ride return 200 with the current ride.
+            consumes:
+                - application/json
+            description: Cancels the caller's ride (rider owner or assigned driver). The request body is optional; when supplied, reason_code is validated against the persisted cancellation-reason catalog (unknown/actor-mismatched/inactive reason -> 422 VALIDATION_ERROR) and note/detail is recorded (max 500 characters). The response ride carries the cancellation reason/fee snapshot fields (cancelled_by, cancellation_reason_code, cancellation_reason_label, cancellation_note, cancellation_fee_cents, cancellation_currency, cancellation_fee_policy_id, cancellation_fee_waiver_reason, cancellation_assessed_at). Repeat cancels of an already-cancelled ride return 200 with the current ride.
             operationId: postRides-ByID-cancel
             parameters:
                 - description: Ride ID
                   in: path
                   name: id
+                  required: true
+                  type: string
+                - description: Optional cancellation reason_code, note (or detail alias)
+                  in: body
+                  name: body
+                  schema:
+                    $ref: '#/definitions/handler.cancelRideRequest'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
                   required: true
                   type: string
             produces:
@@ -4189,6 +6803,14 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RideResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Ride not found
                     schema:
@@ -4198,7 +6820,7 @@ paths:
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "422":
-                    description: Validation error
+                    description: Validation error (invalid ride id, invalid cancellation reason, note too long or malformed body)
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "500":
@@ -4210,6 +6832,8 @@ paths:
             summary: Cancel a ride
             tags:
                 - rides
+            x-idempotency-category: rides
+            x-idempotency-required: true
     /api/v1/rides/{id}/destination:
         put:
             consumes:
@@ -4246,6 +6870,11 @@ paths:
                   in: query
                   name: expected_version
                   type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -4259,6 +6888,10 @@ paths:
                         $ref: '#/definitions/handler.RideWithStopsResponse'
                 "400":
                     description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "404":
@@ -4282,6 +6915,8 @@ paths:
             summary: Change a ride's destination
             tags:
                 - rides
+            x-idempotency-category: rides
+            x-idempotency-required: true
     /api/v1/rides/{id}/payment:
         get:
             description: Rider-owned additive payment summary for a ride's fare obligation, built from the payment domain and immutable ledger. Foreign callers get hidden 404; assigned drivers get 403 (drivers see only the settled ride payment_status projection).
@@ -4359,6 +6994,11 @@ paths:
                   in: query
                   name: expected_version
                   type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -4403,6 +7043,8 @@ paths:
             summary: Change or unlink a ride's payment method
             tags:
                 - rides
+            x-idempotency-category: payments
+            x-idempotency-required: true
     /api/v1/rides/{id}/payment/attempts:
         post:
             description: |-
@@ -4417,6 +7059,11 @@ paths:
                 - description: Ride ID
                   in: path
                   name: id
+                  required: true
+                  type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
                   required: true
                   type: string
             produces:
@@ -4459,6 +7106,8 @@ paths:
             summary: Retry a failed ride payment
             tags:
                 - rides
+            x-idempotency-category: payments
+            x-idempotency-required: true
     /api/v1/rides/{id}/rate:
         post:
             consumes:
@@ -4477,6 +7126,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.rateRideRequest'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -4486,6 +7140,10 @@ paths:
                         $ref: '#/definitions/handler.MessageResponse'
                 "400":
                     description: Invalid rating
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "404":
@@ -4501,6 +7159,8 @@ paths:
             summary: Rate a completed ride
             tags:
                 - rides
+            x-idempotency-category: rides
+            x-idempotency-required: true
     /api/v1/rides/{id}/receipt:
         get:
             description: Returns the legacy major-unit fare fields plus the additive integer minor-unit tax/fee/currency breakdown (receipt.breakdown) that reconciles exactly. A stored breakdown with a currency mismatch fails closed with 500.
@@ -4518,6 +7178,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RideReceiptResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Ride not found
                     schema:
@@ -4549,6 +7213,11 @@ paths:
                   required: true
                   schema:
                     $ref: '#/definitions/handler.tipRequest'
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  type: string
             produces:
                 - application/json
             responses:
@@ -4593,6 +7262,8 @@ paths:
             summary: Record a tip for a completed ride
             tags:
                 - rides
+            x-idempotency-category: payments
+            x-idempotency-required: true
     /api/v1/rides/current:
         get:
             description: |-
@@ -4607,6 +7278,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RideWithStopsResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "500":
                     description: Failed to load ride stops
                     schema:
@@ -4641,6 +7316,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RideListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "500":
                     description: Query failed
                     schema:
@@ -4669,6 +7348,10 @@ paths:
                     description: Created
                     schema:
                         $ref: '#/definitions/handler.SOSResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Validation error
                     schema:
@@ -4694,6 +7377,10 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.VersionResponse'
+                "500":
+                    description: Internal failure (standard error envelope)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             summary: Get the API version and opt-in feature capabilities
             tags:
                 - platform
@@ -4731,15 +7418,16 @@ paths:
                 - health
     /ws:
         get:
+            description: Protocol upgrade to WebSocket (101 Switching Protocols). Message shapes are documented in RIDER_API_GUIDE.md `## WebSocket`.
             operationId: getWs
             responses:
-                "200":
-                    description: OK
+                "101":
+                    description: Switching Protocols
             security:
                 - BearerAuth: []
-            summary: GET /ws
+            summary: Open a WebSocket connection
             tags:
-                - default
+                - websocket
 securityDefinitions:
     BearerAuth:
         description: 'JWT access token. Include as `Authorization: Bearer <token>`.'
@@ -4747,3 +7435,278 @@ securityDefinitions:
         name: Authorization
         type: apiKey
 swagger: "2.0"
+x-cursor-pagination:
+    legacy_pages: ride history and submitted ratings retain page/per_page/total/total_pages during the unreleased transition (defaults page=1, per_page=20, max 50)
+    opaque_format: base64url(RFC3339Nano UTC created_at || '|' || id); clients must treat it as opaque
+    ordering: stable keyset order (created_at DESC, id DESC)
+    query:
+        cursor: optional opaque keyset cursor returned as next_cursor by the previous page; malformed/replayed against another resource -> 422 VALIDATION_ERROR
+        limit: optional integer page size; invalid/non-positive -> 422 VALIDATION_ERROR; values above the endpoint maximum are clamped
+    response:
+        has_more: boolean indicating whether another page exists (additive on new cursor endpoints)
+        next_cursor: opaque cursor for the next page; omitted on the final page
+    version: "1.0"
+x-error-registry:
+    codes:
+        - code: BAD_REQUEST
+          httpstatus: 400
+          retryable: false
+          messageshape: contextual
+          description: The request body could not be decoded (malformed JSON, invalid content type or webhook payload).
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: CONFLICT
+          httpstatus: 409
+          retryable: false
+          messageshape: contextual
+          description: 'The request conflicts with existing state: duplicate account, locked ride/payment state, active offer conflict, stale expected_version, or an in-flight duplicate request.'
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: FORBIDDEN
+          httpstatus: 403
+          retryable: false
+          messageshape: contextual
+          description: The caller is authenticated but the role or account cannot perform the action.
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: IDEMPOTENCY_KEY_REUSED
+          httpstatus: 409
+          retryable: false
+          messageshape: contextual
+          description: The Idempotency-Key was already used by the same user for a different route or request payload.
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: INTERNAL
+          httpstatus: 500
+          retryable: true
+          messageshape: contextual
+          description: An internal failure occurred. The public message names the failed operation (never the driver error); the cause is logged with the request id.
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: NOT_FOUND
+          httpstatus: 404
+          retryable: false
+          messageshape: contextual
+          description: The requested resource does not exist or is hidden from the caller (foreign objects are deliberately hidden as 404).
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: PAYMENT_UNAVAILABLE
+          httpstatus: 503
+          retryable: false
+          messageshape: fixed
+          description: No external payment processor/webhook verifier is configured. Non-retryable despite the 503 status because retrying cannot fix a server configuration gap.
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: RATE_LIMITED
+          httpstatus: 429
+          retryable: true
+          messageshape: fixed
+          description: The caller exceeded a rate limit; Retry-After is set and the same request should be retried after the window.
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: RATE_LIMIT_UNAVAILABLE
+          httpstatus: 503
+          retryable: true
+          messageshape: fixed
+          description: The shared rate-limit store failed closed; the request was not processed and may be retried.
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: UNAUTHORIZED
+          httpstatus: 401
+          retryable: false
+          messageshape: contextual
+          description: Authentication is missing, invalid, expired or failed.
+          metadataschema:
+            additionalProperties: false
+            type: object
+        - code: VALIDATION_ERROR
+          httpstatus: 422
+          retryable: false
+          messageshape: field-labeled
+          description: 'The request has a fixable validation problem: a missing/invalid field, malformed id/cursor/limit, invalid query parameter, invalid Idempotency-Key, or a domain validation rule.'
+          metadataschema:
+            additionalProperties: false
+            type: object
+    version: "1.0"
+x-idempotency-registry:
+    routes:
+        - method: POST
+          path: /api/v1/rides
+          required: true
+          category: rides
+          note: ride create; idempotency replay prevents duplicate rides/fares
+        - method: POST
+          path: /api/v1/rides/{id}/cancel
+          required: true
+          category: rides
+          note: ride cancel with optional cancellation reason; prevents duplicate cancellation fee/event side effects
+        - method: POST
+          path: /api/v1/rides/{id}/rate
+          required: true
+          category: rides
+          note: rating write
+        - method: POST
+          path: /api/v1/rides/{id}/tip
+          required: true
+          category: payments
+          note: tip money mutation
+        - method: PUT
+          path: /api/v1/rides/{id}/destination
+          required: true
+          category: rides
+          note: destination/route/fare change
+        - method: PUT
+          path: /api/v1/rides/{id}/payment
+          required: true
+          category: payments
+          note: ride payment method change
+        - method: POST
+          path: /api/v1/rides/{id}/payment/attempts
+          required: true
+          category: payments
+          note: payment charge attempt
+        - method: POST
+          path: /api/v1/driver/rides/{id}/accept
+          required: true
+          category: dispatch
+          note: offer accept
+        - method: POST
+          path: /api/v1/driver/rides/{id}/decline
+          required: true
+          category: dispatch
+          note: offer decline
+        - method: POST
+          path: /api/v1/driver/rides/{id}/cancel
+          required: true
+          category: rides
+          note: driver ride cancel with optional reason
+        - method: PUT
+          path: /api/v1/driver/rides/{id}/status
+          required: true
+          category: rides
+          note: manual ride status transition
+        - method: POST
+          path: /api/v1/driver/rides/{id}/rate
+          required: true
+          category: rides
+          note: rating write
+        - method: POST
+          path: /api/v1/rider/payment-methods
+          required: true
+          category: payments
+          note: payment method create
+        - method: DELETE
+          path: /api/v1/rider/payment-methods/{id}
+          required: true
+          category: payments
+          note: payment method delete
+        - method: POST
+          path: /api/v1/driver/earnings/withdraw
+          required: true
+          category: payout
+          note: withdrawal money mutation
+        - method: POST
+          path: /api/v1/promotions/apply
+          required: false
+          category: promotions
+          note: optional key; redemption conflict already enforced by the promotion service
+        - method: POST
+          path: /api/v1/admin/payments/{id}/refunds
+          required: false
+          category: admin-payments
+          note: accepts header or body idempotency_key; admin payment-domain contract
+        - method: POST
+          path: /api/v1/admin/payments/{id}/disputes
+          required: false
+          category: admin-payments
+          note: accepts header or body idempotency_key; admin payment-domain contract
+        - method: PATCH
+          path: /api/v1/admin/payments/{id}/disputes/{disputeId}
+          required: false
+          category: admin-payments
+          note: dispute resolution is state-CAS guarded
+        - method: POST
+          path: /api/v1/admin/payments/reconciliation
+          required: false
+          category: admin-payments
+          note: provider batch id makes reconciliation naturally idempotent
+        - method: POST
+          path: /api/v1/admin/rides/{id}/cancel
+          required: false
+          category: admin-rides
+          note: admin high-risk cancel requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/rides/{id}/status
+          required: false
+          category: admin-rides
+          note: admin ride status override requires reason + header/body idempotency_key
+        - method: PATCH
+          path: /api/v1/admin/users/{id}/status
+          required: false
+          category: admin-users
+          note: admin user status mutation requires reason + header/body idempotency_key
+        - method: PATCH
+          path: /api/v1/admin/users/{id}/verification
+          required: false
+          category: admin-users
+          note: admin verification mutation requires reason + header/body idempotency_key
+        - method: PUT
+          path: /api/v1/admin/features/{feature}/regions/{regionId}
+          required: false
+          category: admin-features
+          note: admin feature override write requires reason + header/body idempotency_key
+        - method: DELETE
+          path: /api/v1/admin/features/{feature}/regions/{regionId}
+          required: false
+          category: admin-features
+          note: admin feature override delete requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/promotions
+          required: false
+          category: admin-promotions
+          note: admin promotion create requires reason + header/body idempotency_key
+        - method: PUT
+          path: /api/v1/admin/promotions/{id}
+          required: false
+          category: admin-promotions
+          note: admin promotion update requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/promotions/{id}/archive
+          required: false
+          category: admin-promotions
+          note: admin promotion archive requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/cancellation-reasons
+          required: false
+          category: admin-cancellations
+          note: admin cancellation reason create requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/cancellation-reasons/versions
+          required: false
+          category: admin-cancellations
+          note: admin cancellation reason version requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/cancellation-reasons/{id}/archive
+          required: false
+          category: admin-cancellations
+          note: admin cancellation reason archive requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/cancellation-fee-policies
+          required: false
+          category: admin-cancellations
+          note: admin fee policy create requires reason + header/body idempotency_key
+        - method: POST
+          path: /api/v1/admin/cancellation-fee-policies/{id}/archive
+          required: false
+          category: admin-cancellations
+          note: admin fee policy archive requires reason + header/body idempotency_key
+    version: "1.0"

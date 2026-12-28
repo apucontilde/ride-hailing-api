@@ -14,6 +14,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"gopkg.in/yaml.v3"
 
+	"ride-hailing-api/internal/apicontract"
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/router"
 )
@@ -134,6 +135,22 @@ func main() {
 		}
 	}
 
+	// swag --parseDependency qualifies definition keys with the full package
+	// path (e.g. internal_handler, ride-hailing-api_internal_model). Restore
+	// the historical short namespaces (handler./model./features.) used by the
+	// generated client overlays and existing consumers.
+	normalizeDefinitionNamespaces(spec)
+
+	// Complete the contract for every operation: explicit success schemas for
+	// previously synthesized handlers, idempotency header/error declarations
+	// from the central registry, and error envelopes for operations that lacked
+	// explicit failure responses. Admin routes added concurrently by their
+	// annotations are preserved and only receive the generic registry metadata.
+	applyContractOverrides(paths)
+	applyErrorContract(spec, paths)
+	applyIdempotencyContract(paths)
+	applyErrorRegistryExtensions(spec)
+
 	// Guarantee unique operationIds.
 	counts := map[string]int{}
 	for path, rawItem := range paths {
@@ -252,6 +269,327 @@ func tagFor(path string) string {
 		return s
 	}
 	return "default"
+}
+
+// normalizeDefinitionNamespaces restores the legacy short definition prefixes
+// after swag --parseDependency emits fully-qualified package paths.
+func normalizeDefinitionNamespaces(spec map[string]any) {
+	definitions, _ := spec["definitions"].(map[string]any)
+	if definitions == nil {
+		return
+	}
+	rename := map[string]string{}
+	normalized := make(map[string]any, len(definitions))
+	for name, value := range definitions {
+		short := name
+		switch {
+		case strings.HasPrefix(name, "internal_handler."):
+			short = "handler." + strings.TrimPrefix(name, "internal_handler.")
+		case strings.HasPrefix(name, "ride-hailing-api_internal_model."):
+			short = "model." + strings.TrimPrefix(name, "ride-hailing-api_internal_model.")
+		case strings.HasPrefix(name, "ride-hailing-api_internal_features."):
+			short = "features." + strings.TrimPrefix(name, "ride-hailing-api_internal_features.")
+		}
+		if _, exists := normalized[short]; !exists {
+			rename[name] = short
+			normalized[short] = value
+		}
+	}
+	spec["definitions"] = normalized
+	var rewrite func(any)
+	rewrite = func(node any) {
+		switch v := node.(type) {
+		case map[string]any:
+			for key, child := range v {
+				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/definitions/") {
+					old := strings.TrimPrefix(ref, "#/definitions/")
+					if short, ok := rename[old]; ok {
+						v[key] = "#/definitions/" + short
+					}
+				} else {
+					rewrite(child)
+				}
+			}
+		case []any:
+			for i, child := range v {
+				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/definitions/") {
+					old := strings.TrimPrefix(ref, "#/definitions/")
+					if short, ok := rename[old]; ok {
+						v[i] = "#/definitions/" + short
+					}
+				} else {
+					rewrite(child)
+				}
+			}
+		}
+	}
+	rewrite(spec)
+}
+
+// contractOverride supplies the documented success shape for routes whose
+// handlers predate complete swag annotations (or are intentionally not JSON;
+// e.g. the WebSocket upgrade). It is applied only to the existing operation so
+// route presence stays governed by the live router.
+type contractOverride struct {
+	Summary     string
+	Description string
+	SchemaRef   string
+	NoSchema    bool
+	Status      string
+	Tags        []string
+}
+
+var contractOverrides = map[string]contractOverride{
+	"GET /api/v1/driver/me/documents": {
+		Summary: "List driver documents (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+	},
+	"POST /api/v1/driver/me/documents": {
+		Summary: "Submit driver documents (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+	},
+	"GET /api/v1/driver/me/vehicle": {
+		Summary: "Get driver vehicle (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+	},
+	"PUT /api/v1/driver/me/vehicle": {
+		Summary: "Update driver vehicle (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+	},
+	"GET /api/v1/geo/isochrone": {
+		Summary: "Get an isochrone (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"geo"},
+	},
+	"GET /api/v1/driver/rides/current": {
+		Summary: "Get the driver's current ride", SchemaRef: "#/definitions/handler.RideWithStopsResponse", Tags: []string{"rides"},
+	},
+	"GET /api/v1/driver/rides/history": {
+		Summary: "List driver ride history", SchemaRef: "#/definitions/handler.RideListResponse", Tags: []string{"rides"},
+	},
+	"GET /api/v1/driver/rides/{id}": {
+		Summary: "Get a ride for the assigned driver", SchemaRef: "#/definitions/handler.RideWithStopsResponse", Tags: []string{"rides"},
+	},
+	"POST /api/v1/driver/rides/{id}/rate": {
+		Summary: "Rate a completed ride as the driver", SchemaRef: "#/definitions/handler.MessageResponse", Tags: []string{"rides"},
+	},
+	"GET /ws": {
+		Summary: "Open a WebSocket connection", Description: "Protocol upgrade to WebSocket (101 Switching Protocols). Message shapes are documented in RIDER_API_GUIDE.md `## WebSocket`.",
+		NoSchema: true, Status: "101", Tags: []string{"websocket"},
+	},
+}
+
+func applyContractOverrides(paths map[string]any) {
+	for key, override := range contractOverrides {
+		parts := strings.SplitN(key, " ", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		item, ok := paths[parts[1]].(map[string]any)
+		if !ok {
+			continue
+		}
+		op, ok := item[strings.ToLower(parts[0])].(map[string]any)
+		if !ok {
+			continue
+		}
+		if override.Summary != "" {
+			op["summary"] = override.Summary
+		}
+		if override.Description != "" {
+			op["description"] = override.Description
+		}
+		if len(override.Tags) > 0 {
+			op["tags"] = toAnySlice(override.Tags)
+		}
+		status := override.Status
+		if status == "" {
+			if _, has200 := op["responses"].(map[string]any)["200"]; has200 {
+				status = "200"
+			} else if _, has201 := op["responses"].(map[string]any)["201"]; has201 {
+				status = "201"
+			}
+		}
+		if status == "" {
+			continue
+		}
+		responses := ensureResponseMap(op)
+		if override.NoSchema {
+			if _, exists := responses[status]; !exists {
+				responses[status] = map[string]any{"description": httpStatusText(status)}
+			}
+			if status == "101" {
+				delete(responses, "200")
+			}
+			continue
+		}
+		resp, _ := responses[status].(map[string]any)
+		if resp == nil {
+			resp = map[string]any{}
+			responses[status] = resp
+		}
+		if override.SchemaRef != "" {
+			resp["schema"] = map[string]any{"$ref": override.SchemaRef}
+		}
+		if desc, _ := resp["description"].(string); desc == "" || desc == "OK" {
+			resp["description"] = override.Summary
+		}
+	}
+}
+
+func applyErrorContract(spec map[string]any, paths map[string]any) {
+	definitions, _ := spec["definitions"].(map[string]any)
+	if detail, ok := definitions["handler.ErrorDetail"].(map[string]any); ok {
+		detail["required"] = []any{"code", "message"}
+		if props, ok := detail["properties"].(map[string]any); ok {
+			if codeProp, ok := props["code"].(map[string]any); ok {
+				codeProp["enum"] = toAnySlice(apicontract.ErrorCodes())
+				codeProp["description"] = "Canonical machine error code from x-error-registry (version " + apicontract.RegistryVersion + ")"
+			}
+		}
+	}
+	if envelope, ok := definitions["handler.ErrorResponse"].(map[string]any); ok {
+		envelope["required"] = []any{"error"}
+	}
+
+	for path, rawItem := range paths {
+		item, _ := rawItem.(map[string]any)
+		for method, rawOp := range item {
+			op, _ := rawOp.(map[string]any)
+			if op == nil {
+				continue
+			}
+			responses := ensureResponseMap(op)
+			key := strings.ToUpper(method) + " " + path
+			if key == "GET /ws" || key == "GET /health" || key == "GET /health/ready" {
+				// Health readiness has its own non-envelope 503; ws is an upgrade.
+				continue
+			}
+			// Ensure the standard error envelope is documented for every
+			// failure status that lacks a schema.
+			for code, rawResp := range responses {
+				if len(code) != 3 || (code[0] != '4' && code[0] != '5') {
+					continue
+				}
+				resp, _ := rawResp.(map[string]any)
+				if resp == nil {
+					continue
+				}
+				if _, ok := resp["schema"]; !ok {
+					resp["schema"] = map[string]any{"$ref": "#/definitions/handler.ErrorResponse"}
+				}
+			}
+			hasFailure := false
+			for code := range responses {
+				if len(code) == 3 && (code[0] == '4' || code[0] == '5') {
+					hasFailure = true
+					break
+				}
+			}
+			if !hasFailure {
+				responses["500"] = map[string]any{
+					"description": "Internal failure (standard error envelope)",
+					"schema":      map[string]any{"$ref": "#/definitions/handler.ErrorResponse"},
+				}
+			}
+			auth, _ := op["security"].([]any)
+			if len(auth) > 0 {
+				if _, ok := responses["401"]; !ok {
+					responses["401"] = map[string]any{
+						"description": "Authentication required",
+						"schema":      map[string]any{"$ref": "#/definitions/handler.ErrorResponse"},
+					}
+				}
+			}
+		}
+	}
+}
+
+func applyIdempotencyContract(paths map[string]any) {
+	for _, policy := range apicontract.MutationPolicies() {
+		item, ok := paths[policy.Path].(map[string]any)
+		if !ok {
+			continue
+		}
+		op, ok := item[strings.ToLower(policy.Method)].(map[string]any)
+		if !ok {
+			continue
+		}
+		params, _ := op["parameters"].([]any)
+		description := "Idempotency key for replay-safe mutations"
+		if policy.Required {
+			description = "Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR."
+		} else if policy.Note != "" {
+			description = "Optional idempotency key: " + policy.Note
+		}
+		found := false
+		for _, rawParam := range params {
+			param, _ := rawParam.(map[string]any)
+			if param["in"] == "header" && param["name"] == "Idempotency-Key" {
+				param["required"] = policy.Required
+				param["description"] = description
+				param["type"] = "string"
+				found = true
+			}
+		}
+		if !found {
+			params = append(params, map[string]any{
+				"name":        "Idempotency-Key",
+				"in":          "header",
+				"type":        "string",
+				"required":    policy.Required,
+				"description": description,
+			})
+		}
+		op["parameters"] = params
+		op["x-idempotency-required"] = policy.Required
+		op["x-idempotency-category"] = policy.Category
+		if policy.Required {
+			responses := ensureResponseMap(op)
+			if _, ok := responses["422"]; !ok {
+				responses["422"] = map[string]any{
+					"description": "Validation error (including missing/malformed Idempotency-Key)",
+					"schema":      map[string]any{"$ref": "#/definitions/handler.ErrorResponse"},
+				}
+			}
+		}
+	}
+}
+
+func applyErrorRegistryExtensions(spec map[string]any) {
+	spec["x-error-registry"] = map[string]any{
+		"version": apicontract.RegistryVersion,
+		"codes":   apicontract.Registry(),
+	}
+	spec["x-idempotency-registry"] = map[string]any{
+		"version": apicontract.IdempotencyPolicyVersion,
+		"routes":  apicontract.MutationPolicies(),
+	}
+	spec["x-cursor-pagination"] = apicontract.CursorPaginationContract()
+}
+
+func ensureResponseMap(op map[string]any) map[string]any {
+	responses, ok := op["responses"].(map[string]any)
+	if !ok {
+		responses = map[string]any{}
+		op["responses"] = responses
+	}
+	return responses
+}
+
+func toAnySlice(values []string) []any {
+	out := make([]any, len(values))
+	for i, v := range values {
+		out[i] = v
+	}
+	return out
+}
+
+func httpStatusText(code string) string {
+	switch code {
+	case "101":
+		return "Switching Protocols"
+	case "200":
+		return "OK"
+	case "201":
+		return "Created"
+	default:
+		return "Response"
+	}
 }
 
 func defaultOpID(method, path string) string {

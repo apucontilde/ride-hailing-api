@@ -9,12 +9,15 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/jmoiron/sqlx"
 
+	"ride-hailing-api/internal/apicontract"
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/router"
 )
@@ -133,6 +136,13 @@ func (ts *TestServer) Get(path string) *TestResponse {
 	return ts.DoRequest("GET", path, ts.AuthTokens["rider"], nil)
 }
 
+var testIdempotencySeq atomic.Uint64
+
+// DoRequest is the convenience request helper used by the existing integration
+// suite. Routes on which the API centrally requires an Idempotency-Key get a
+// unique key by default so historical tests keep exercising their original
+// concern; tests that need to exercise missing/replayed/malformed keys use raw
+// requests with explicit headers (doRawRequest or rawGet).
 func (ts *TestServer) DoRequest(method, path, token string, body interface{}) *TestResponse {
 	var reqBody []byte
 	if body != nil {
@@ -141,6 +151,11 @@ func (ts *TestServer) DoRequest(method, path, token string, body interface{}) *T
 
 	req, _ := http.NewRequest(method, ts.URL+path, bytes.NewReader(reqBody))
 	req.Header.Set("Content-Type", "application/json")
+	requestPath := strings.SplitN(path, "?", 2)[0]
+	_, hasExplicitKey := req.Header["Idempotency-Key"]
+	if !hasExplicitKey && apicontract.IdempotencyKeyRequired(method, requestPath) {
+		req.Header.Set("Idempotency-Key", fmt.Sprintf("test-%d-%d", time.Now().UnixNano(), testIdempotencySeq.Add(1)))
+	}
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}

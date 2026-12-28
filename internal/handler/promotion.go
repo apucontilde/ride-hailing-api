@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"ride-hailing-api/internal/authz"
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
@@ -204,20 +204,11 @@ func (h *PlatformHandler) PromotionsList(c *gin.Context) {
 			errors.New("promotion service is not configured"))
 		return
 	}
-	limit := 20
-	if raw := strings.TrimSpace(c.Query("limit")); raw != "" {
-		parsed, err := strconv.Atoi(raw)
-		if err != nil {
-			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid limit",
-				fmt.Errorf("[promotions] invalid limit value=%q: %w", raw, err))
-			return
-		}
-		if parsed <= 0 {
-			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid limit",
-				fmt.Errorf("[promotions] limit must be positive, got %d", parsed))
-			return
-		}
-		limit = parsed
+	limit, err := cursor.ParseLimit(c.Query("limit"), 20, 50)
+	if err != nil {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid limit",
+			fmt.Errorf("[promotions] invalid limit value=%q: %w", strings.TrimSpace(c.Query("limit")), err))
+		return
 	}
 	result, err := h.promotions.ListAvailable(c.Request.Context(), actor.UserID,
 		c.Query("region_id"), c.Query("vehicle_type"), c.Query("cursor"), limit)

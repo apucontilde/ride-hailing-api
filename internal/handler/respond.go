@@ -12,6 +12,7 @@ import (
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
 
+	"ride-hailing-api/internal/apicontract"
 	"ride-hailing-api/internal/repository"
 )
 
@@ -23,6 +24,11 @@ import (
 // internal invariant. `cause` is the opposite: always pass the real error, and
 // never nil when one exists — the log is the only place the detail belongs.
 func fail(c *gin.Context, status int, code, message string, cause error) {
+	if _, ok := apicontract.Lookup(code); !ok {
+		// Keep the wire envelope compatible and visible in logs/tests while the
+		// contract test pins every emitted literal to the registry before use.
+		_ = c.Error(fmt.Errorf("unregistered public error code %q", code))
+	}
 	c.Set("error_code", code)
 	if cause != nil {
 		_ = c.Error(cause)
@@ -30,6 +36,13 @@ func fail(c *gin.Context, status int, code, message string, cause error) {
 	c.AbortWithStatusJSON(status, ErrorResponse{
 		Error: ErrorDetail{Code: code, Message: message},
 	})
+}
+
+// failRegistered writes the standard envelope using the registry's canonical
+// HTTP status for code. New handlers should prefer this helper so status and
+// retryability stay driven by internal/apicontract.
+func failRegistered(c *gin.Context, code, message string, cause error) {
+	fail(c, apicontract.Status(code), code, message, cause)
 }
 
 // fieldName maps a JSON key to the words a user should see.
@@ -144,10 +157,10 @@ func registerJSONFieldNames() {
 func respondRepo(c *gin.Context, err error, notFound, conflict, internal string) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):
-		fail(c, http.StatusNotFound, "NOT_FOUND", notFound, err)
+		failRegistered(c, apicontract.CodeNotFound, notFound, err)
 	case errors.Is(err, repository.ErrConflict):
-		fail(c, http.StatusConflict, "CONFLICT", conflict, err)
+		failRegistered(c, apicontract.CodeConflict, conflict, err)
 	default:
-		fail(c, http.StatusInternalServerError, "INTERNAL", internal, err)
+		failRegistered(c, apicontract.CodeInternal, internal, err)
 	}
 }

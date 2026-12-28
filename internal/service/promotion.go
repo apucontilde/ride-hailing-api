@@ -2,13 +2,13 @@ package service
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"regexp"
 	"strings"
 	"time"
 
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 )
@@ -74,31 +74,23 @@ type PromotionApplication struct {
 
 var promotionCursorIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
-const promotionCursorSeparator = "|"
-
 func encodePromotionCursor(p *model.Promotion) string {
-	raw := p.CreatedAt.UTC().Format(time.RFC3339Nano) + promotionCursorSeparator + p.ID
-	return base64.RawURLEncoding.EncodeToString([]byte(raw))
+	return cursor.Encode(p.CreatedAt, p.ID)
 }
 
-func decodePromotionCursor(cursor string) (*time.Time, string, error) {
-	cursor = strings.TrimSpace(cursor)
-	if cursor == "" {
+func decodePromotionCursor(raw string) (*time.Time, string, error) {
+	key, err := cursor.Decode(raw)
+	if err != nil {
+		return nil, "", &ValidationError{Message: "Invalid cursor", cause: err}
+	}
+	if key == nil {
 		return nil, "", nil
 	}
-	decoded, err := base64.RawURLEncoding.DecodeString(cursor)
-	if err != nil {
-		return nil, "", &ValidationError{Message: "Invalid cursor", cause: err}
-	}
-	parts := strings.SplitN(string(decoded), promotionCursorSeparator, 2)
-	if len(parts) != 2 || !promotionCursorIDRE.MatchString(parts[1]) {
+	if !promotionCursorIDRE.MatchString(key.ID) {
 		return nil, "", &ValidationError{Message: "Invalid cursor"}
 	}
-	createdAt, err := time.Parse(time.RFC3339Nano, parts[0])
-	if err != nil {
-		return nil, "", &ValidationError{Message: "Invalid cursor", cause: err}
-	}
-	return &createdAt, parts[1], nil
+	createdAt := key.CreatedAt
+	return &createdAt, key.ID, nil
 }
 
 // ListAvailable returns promotions available to riderID for the optional

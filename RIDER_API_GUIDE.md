@@ -23,25 +23,34 @@ Every non-2xx response body is the same envelope:
 
 - `message` is **user-facing** and safe to render verbatim. It never contains SQL, driver
   text, Go identifiers, or internal hints.
-- Error codes and what each means for a client:
-  - `VALIDATION_ERROR` (422) — the request has a fixable problem (a missing or malformed field).
-  - `BAD_REQUEST` (400) — the body could not be read as JSON.
-  - `UNAUTHORIZED` (401) — credentials are missing, invalid, or expired.
-  - `FORBIDDEN` (403) — authenticated, but the caller's role/account cannot perform the action.
-  - `NOT_FOUND` (404) — the requested resource does not exist (or is hidden from the caller; also
-    used when the tips feature flag is disabled).
-  - `CONFLICT` (409) — the request conflicts with existing state (e.g. email already taken,
-    a locked ride/payment state, an active payment attempt, or a stale `expected_version`).
-  - `PAYMENT_UNAVAILABLE` (503) — no external payment processor is configured, so an explicit
-    payment attempt cannot be made. **Non-retryable despite the 503 status**: retrying cannot fix a
-    server configuration gap, and `ApiError.isRetryable` returns `false` for this code.
-  - `INTERNAL` (500) — our failure. The rider app's straight-line fallback triggers on
-    **any** error status, not only here — which is exactly why an outage must never be
-    classified as a 4xx.
+- The canonical, versioned error-code registry is `x-error-registry` in `docs/swagger.json`,
+  generated from `internal/apicontract/registry.go`, embedded in the generated TypeScript
+  client (`@ride-hailing/api-client` `ERROR_REGISTRY`), and mirrored in the table below. Every
+  emitted code must be registered before use; `ApiError.isRetryable` follows the registry's
+  `retryable` flag instead of assuming every 5xx is retryable.
+
+| Code | HTTP | Retryable? | Public message shape | Meaning / typical causes |
+|---|---|---|---|---|
+| `BAD_REQUEST` | 400 | no | contextual | Body could not be decoded (malformed JSON, wrong content type, malformed webhook payload). |
+| `VALIDATION_ERROR` | 422 | no | field-labeled | Fixable validation problem: missing/invalid field, malformed id/limit/cursor, invalid query parameter, invalid cancellation reason, missing/malformed `Idempotency-Key`, or a domain validation rule. |
+| `UNAUTHORIZED` | 401 | no | contextual | Credentials missing, invalid, expired, or failed login/social/webhook signature. |
+| `FORBIDDEN` | 403 | no | contextual | Authenticated, but role/account/scope cannot perform the action. |
+| `NOT_FOUND` | 404 | no | contextual | Resource does not exist or is hidden from the caller (foreign objects are hidden as 404; also used when the tips feature flag is disabled). |
+| `CONFLICT` | 409 | no | contextual | Conflicts with existing state (duplicate account, locked ride/payment state, active attempt/offer, stale `expected_version`, in-flight duplicate key). |
+| `IDEMPOTENCY_KEY_REUSED` | 409 | no | contextual | Same user reused an `Idempotency-Key` for a different route or non-equivalent request payload (registered conflict code for the idempotency policy). |
+| `RATE_LIMITED` | 429 | yes | fixed | Rate limit exceeded; respect `Retry-After` and retry the same keyed request. |
+| `RATE_LIMIT_UNAVAILABLE` | 503 | yes | fixed | Shared rate-limit store failed closed; request was not processed and may be retried. |
+| `PAYMENT_UNAVAILABLE` | 503 | **no** | fixed | No payment processor/webhook verifier configured. Non-retryable despite 503; retrying cannot fix a server configuration gap. |
+| `INTERNAL` | 500 | yes | contextual | Our failure. `message` names the failed operation; the cause is logged with the request id. |
+
+- The v1 envelope is `{"error":{"code","message"}}`; code-specific metadata schemas (currently an
+  empty object schema for every registered code) are carried in `x-error-registry` so future
+  additive metadata can be typed without changing the envelope. `message` is always public text;
+  never `err.Error()`, SQL, provider/raw card data, or Go identifiers.
 - 4xx means **the caller can fix it by changing something**; 5xx means **we are broken**. A
-  client must not retry a 4xx and must not treat a 5xx as final — with the explicit exception of
-  `PAYMENT_UNAVAILABLE` (503), which is a non-retryable configuration state. A backend failure is
-  **never** a 4xx.
+  client must not retry a 4xx and must not treat a registered retryable 5xx as final — with the
+  explicit exception of `PAYMENT_UNAVAILABLE` (503), `CONFLICT`/`VALIDATION_ERROR` etc.
+  A backend failure is **never** a 4xx (the route endpoints answer 5xx or 200 + `is_estimate`).
 - A route returned with `200` and `is_estimate: true` is **not** an error — it is a
   straight-line estimate for coordinates outside every imported routing region.
 - A write that fails answers 5xx, never the endpoint's success code (including the batch
@@ -87,6 +96,68 @@ then `X-Expected-Version`, then `If-Match`, then query):
   `GET/PUT /api/v1/rider/me/preferences`, `PUT /api/v1/rides/:id/destination` and
   `PUT /api/v1/rides/:id/payment`, also in the `X-Entity-Version` response header (omitted when the
   version is `0`). Other entity responses carry `version` in the body only.
+
+## Idempotency-Key policy
+
+Money/state mutations require an `Idempotency-Key` header (`1..255` visible ASCII characters,
+no whitespace/control characters). Missing or malformed keys are rejected before the handler
+runs with `422 VALIDATION_ERROR` (`"Idempotency-Key header is required"` / `"Invalid
+Idempotency-Key"`) and the standard error envelope. The router enforces the requirement centrally
+from `x-idempotency-registry` / `internal/apicontract`; headers are also declared per operation
+in Swagger and the generated `OPERATIONS` descriptor sets `idempotencyKeyRequired: true`.
+
+Required routes (15):
+
+| Method | Path |
+|---|---|
+| POST | `/api/v1/rides` |
+| POST | `/api/v1/rides/:id/cancel` |
+| POST | `/api/v1/rides/:id/rate` |
+| POST | `/api/v1/rides/:id/tip` |
+| PUT | `/api/v1/rides/:id/destination` |
+| PUT | `/api/v1/rides/:id/payment` |
+| POST | `/api/v1/rides/:id/payment/attempts` |
+| POST | `/api/v1/driver/rides/:id/accept` |
+| POST | `/api/v1/driver/rides/:id/decline` |
+| POST | `/api/v1/driver/rides/:id/cancel` |
+| PUT | `/api/v1/driver/rides/:id/status` |
+| POST | `/api/v1/driver/rides/:id/rate` |
+| POST | `/api/v1/rider/payment-methods` |
+| DELETE | `/api/v1/rider/payment-methods/:id` |
+| POST | `/api/v1/driver/earnings/withdraw` |
+
+Replay semantics (unchanged byte-faithful replay): keys are scoped by `(user_id, key)`; a stored
+successful (`200`/`201`) response replays the original status, body and `Content-Type` without
+re-running the handler. Failed responses are not stored, so a retry after a 4xx/5xx re-runs the
+handler. Stored responses are honored for 24 hours (`idempotencyKeyTTL`); in-flight duplicates on
+a `STATE_BACKEND=postgres` deployment receive deterministic `409 CONFLICT` `"request already in
+progress"` while the 60-second lease is held. A key is intended for one logical operation: reusing
+the same key for another route or a different request payload conflicts (registered as
+`409 IDEMPOTENCY_KEY_REUSED`; promotion/detail services enforce their own key-conflict checks).
+Optional-key routes (e.g. `POST /api/v1/promotions/apply` and admin writes/ops hooks, which accept
+the key from the header or a body `idempotency_key` field and require an operator reason) keep
+their historical behavior when no header is sent. Store failures are best-effort/audited and never
+change a successful response.
+
+## Cursor pagination
+
+High-volume lists use the standard opaque keyset contract (OpenAPI extension
+`x-cursor-pagination`, helper packages `internal/cursor` and `internal/handler/cursor.go`):
+
+- Query: `limit` (optional positive integer; values above the endpoint maximum are clamped;
+  invalid/non-positive → `422 VALIDATION_ERROR` `"Invalid limit"`) and `cursor` (optional opaque
+  `next_cursor`; malformed/oversized/wrong-resource cursor → `422 VALIDATION_ERROR` `"Invalid
+  cursor"`).
+- Response metadata: `next_cursor` is omitted on the final page (`has_more` is additive on new
+  cursor endpoints via `cursor.Page`); clients treat cursors as opaque and must not construct
+  or parse them.
+- Ordering is stable `(created_at DESC, id DESC)`; the cursor encodes the last row's UTC
+  RFC3339Nano timestamp and id as base64url (`created_at|id`).
+- Existing implementations: `GET /api/v1/promotions` (default 20, max 50) and
+  `GET /api/v1/admin/audit-logs` (default 50, max 200) are cursor-paginated with `next_cursor`.
+  Ride history and submitted ratings retain page-based `page`/`per_page`/`total`/`total_pages`
+  (`page` default 1, `per_page` default 20, max 50) during the unreleased transition; new list
+  endpoints should use the shared cursor helper/contract.
 
 ## Public Endpoints
 
@@ -385,9 +456,9 @@ Returns the summary; a driver with no earnings gets a zeroed `200`, never a
 
 ### `POST /api/v1/driver/earnings/withdraw`
 
-Header `Idempotency-Key` is recommended: replaying the same key returns the
-first withdrawal instead of debiting twice (the ledger enforces this even if
-the replay middleware is bypassed).
+`Idempotency-Key` is **required** on this money mutation (missing/malformed →
+`422 VALIDATION_ERROR`). Replaying the same key returns the first withdrawal instead of
+debiting twice (the ledger also enforces dedup even if replay middleware is bypassed).
 
 ```json
 { "amount_cents": 2000 }
@@ -437,7 +508,7 @@ the replay middleware is bypassed).
 | GET | `/api/v1/rides/history` | Yes | Paginated history for rider or driver, plus each ride's `stops` |
 | GET | `/api/v1/rides/:id` | Yes | Returns ride by ID |
 | GET | `/api/v1/rides/:id/receipt` | Yes | Returns fare breakdown |
-| POST | `/api/v1/rides/:id/cancel` | Yes | Cancels ride when state allows it |
+| POST | `/api/v1/rides/:id/cancel` | Yes | Cancels ride when state allows it; requires `Idempotency-Key`; optional `{reason_code, note}` body, fee/reason snapshot returned and on receipt |
 | POST | `/api/v1/rides/:id/rate` | Yes | Rates the other party |
 | POST | `/api/v1/rides/:id/tip` | Yes, role rider | Records an idempotent tip on a completed ride (`201` first create / `200` replay; opt-in feature flag) |
 | PUT | `/api/v1/rides/:id/destination` | Yes, role rider | Changes the destination of a ride that is still open |
@@ -490,7 +561,7 @@ The public payment routes are intentionally small and there is **no default paym
 
 - **`POST /api/v1/rides/:id/payment/attempts`** — rider only; no request body required. Creates and
   claims a new durable attempt for a completed non-paid ride that has a payment method. The
-  optional `Idempotency-Key` header is honored. Success is `200 { "ride": { … } }` carrying the
+  required `Idempotency-Key` header is honored (missing/malformed → `422 VALIDATION_ERROR`). Success is `200 { "ride": { … } }` carrying the
   outcome: `payment_status: "paid"` after a processor success, or `payment_status: "failed"` plus
   the public `payment_failure_reason` on a decline — a decline is returned on the ride, never as a
   fake success. `409 CONFLICT` means the ride is not completed, already paid, has no method, or
@@ -520,7 +591,8 @@ Body:
   belong to the rider (`404 NOT_FOUND` otherwise).
 - A first successful call answers **`201 Created`** `{ "tip": { … } }`; an idempotent replay (a
   second tip on the same ride, with any `Idempotency-Key`/amount) answers **`200 OK`** with the
-  stored tip. The optional `Idempotency-Key` header is honored.
+  stored tip. `Idempotency-Key` is **required** on this money mutation (missing/malformed →
+  `422 VALIDATION_ERROR`).
 - Invalid ride id/body fields → `422 VALIDATION_ERROR`; malformed JSON → `400 BAD_REQUEST`; a
   non-completed ride → `409 CONFLICT`; another rider's ride, unknown ride, or unknown/foreign
   payment method → `404 NOT_FOUND`; riders only (`403 FORBIDDEN` for drivers); write failure →
@@ -630,6 +702,38 @@ dropoff with `status` unchanged.
 `pending -> accepted -> driver_arrived -> in_progress -> completed`
 
 `cancelled` is allowed from `pending`, `accepted`, or `driver_arrived`.
+
+### Cancellation reasons and fees
+
+`POST /api/v1/rides/:id/cancel` (rider owner) and `POST /api/v1/driver/rides/:id/cancel` (assigned
+driver) accept an **optional** JSON body; an absent/empty body keeps the legacy behavior
+(`reason_code` defaults safely to `other`).
+
+```json
+{ "reason_code": "rider_changed_plan", "note": "plans changed" }
+```
+
+- `reason_code` is validated against the persisted cancellation-reason catalog: unknown/inactive/
+  not-effective/not-allowed reasons → `422 VALIDATION_ERROR` (`"Invalid cancellation reason"` or
+  `"Cancellation reason does not apply to this ride"`), with no ride mutation or event. `note`
+  (or the accepted alias `detail`) is optional and capped at 500 characters
+  (`422` `"Cancellation note must be 500 characters or fewer"`). Malformed JSON → `400 BAD_REQUEST`;
+  body over 64 KiB → `422 VALIDATION_ERROR`; missing/foreign/terminal ride → `404`/`409` as before;
+  `500 INTERNAL` is the fail-closed policy/ledger failure.
+- The booked cancellation snapshot is additive on the ride JSON (and every ride read/history):
+  `cancelled_by`, `cancellation_reason_code`, `cancellation_reason_label`, `cancellation_note`,
+  `cancellation_fee_cents` (authoritative integer minor units; legacy `cancellation_fee` stays a
+  major-unit mirror), `cancellation_currency`, `cancellation_fee_policy_id` (nullable),
+  `cancellation_fee_waiver_reason` and `cancellation_assessed_at` (nullable). Waiver values
+  include `no_policy`, `status_not_chargeable`, `not_liable`, `free_window`, `driver_arrived_wait`,
+  `below_min_fare`, `zero_fee`.
+- Repeated cancels of an already-cancelled ride stay `200` with the current ride and write no
+  second event. The mutation requires `Idempotency-Key`.
+- `GET /api/v1/rides/:id/receipt` includes additive `receipt.cancellation`
+  (`{cancelled_by, reason_code, reason_label?, note?, fee_cents, currency, waiver_reason?, payment?}`)
+  for cancelled rides / rides with a cancellation snapshot; `fee_cents`/`currency` are always
+  present when the section exists. `payment` is the ledger-derived `cancellation_fee` obligation
+  summary and is **owner-rider only** — driver receipts see the reason/fee but never payment detail.
 
 The `accepted -> driver_arrived` edge is **server-owned** (proximity arrival geofence): while the
 ride is `accepted`, every driver location fix measures the straight-line distance to the pickup,
