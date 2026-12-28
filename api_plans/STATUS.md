@@ -366,6 +366,43 @@
   `internal/service/outbox_trace_test.go`. Residual: external OTel SDK/OTLP exporter seam only;
   async push spans root; contract/client sync for `/admin/audit-logs` pending follow-up.
 
+### [contract]
+- **Error registry + idempotency + cursor contract:** versioned Go error registry (11 canonical
+  codes/statuses/retryability/message-shape/metadata schemas) surfaced through handler error
+  details, generated client `ERROR_REGISTRY`/`ApiError.isRetryable`, OpenAPI `x-error-registry`,
+  and guide; centralized idempotency route classification (15 required money/state routes reject
+  missing/malformed keys with `422 VALIDATION_ERROR`, optional admin header/body routes
+  documented; replay semantics unchanged; admin mutations classified); shared opaque cursor codec
+  (`internal/cursor` + handler parser) and limit validation; OpenAPI reconciliation fills typed
+  schemas/error envelopes/idempotency headers and removes synthesized/untyped operations
+  (117 operations, 147 client schemas) with cancellations and admin ops synced; shared contract
+  tests/gates — `internal/apicontract/**`, `internal/cursor/**`, `internal/handler/{cursor.go,respond.go}`,
+  `internal/middleware/idempotency.go`, `cmd/openapi/main.go`, `docs/swagger.{json,yaml}`,
+  `packages/api-client/**`, `RIDER_API_GUIDE.md`; tests `internal/apicontract/registry_test.go`,
+  `internal/cursor/cursor_test.go`, `internal/handler/cursor_test.go`,
+  `internal/middleware/idempotency_required_test.go`, `tests/contract_idempotency_test.go`.
+  Partial: full OpenAPI 3.1 document migration remains phased behind Swagger 2.0; same-key/
+  different-payload cross-route fingerprint enforcement (`IDEMPOTENCY_KEY_REUSED` registered only);
+  ride history/ratings/admin lists not yet all migrated to shared `internal/cursor`.
+
+### [admin]
+- **Scoped admin/support operations APIs:** explicit scopes/policies (`rides/users/payments/
+  features/promotions/cancellations/audit:read|write`; support read-only, admin write, rider/
+  driver denied even with stray scopes) under `/api/v1/admin`: ride list/detail/filter + audited
+  admin cancel/status overrides using existing atomic CAS/cancel/outbox paths; payment list/detail/
+  webhook/reconciliation safe projections + existing refunds/disputes/reconciliation/ops-report;
+  user list/detail masked PII + status/verification mutation with reason/idempotency/optional
+  expected-version CAS and self-suspend block; audit-logs query + bounded CSV export; feature
+  overrides list/set/delete with shared resolver invalidation; promotions and cancellation reason/
+  fee-policy catalog CRUD/archive hooks; all reads/mutations/denials/failures audited and
+  high-risk mutations idempotent/cursor-paginated; route authz manifest updated, Swagger/client/
+  guide synced (117 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
+  `internal/repository/admin_*_repo.go`/`admin_cursor.go`, `internal/features/admin.go`,
+  `internal/authz/{actor.go,policy.go}`, `internal/router/{router.go,route_authz_test.go}`; tests
+  `internal/authz/admin_policy_test.go`, `tests/admin_ops_test.go`,
+  `internal/repository/admin_ops_integration_test.go`. Residual: admin/support accounts remain
+  JWT-role/database provisioned (no provisioning API); no separate `ops_finance` role.
+
 ### [cache]
 - **HTTP cache semantics:** one `CacheControl` middleware defaults all responses to
   `Cache-Control: no-store`, forces `no-store` on `/api/v1/auth/*` and throttle `429`/fail-closed
@@ -660,8 +697,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
-| `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
+| `[contract]_openapi_errors_and_idempotency.md` | contract | **Partial** — error registry, required idempotency routes, shared cursor codec, typed OpenAPI reconciliation and admin/cancellation contract sync landed; remaining: phased OpenAPI 3.1 document migration, same-key/different-payload fingerprint enforcement (`IDEMPOTENCY_KEY_REUSED`), migrate remaining list endpoints to shared cursor |
 | `[rides]_cancellation_fees_and_reasons.md` | rides | **Partial** — reason catalog, versioned fee policies, atomic idempotent cancel, pending fee obligation + ledger, receipt/history fields landed; remaining: configured-processor attempt/capture/retry for nonzero cancellation fees (admin HTTP stays admin plan) |
 | `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |
 
