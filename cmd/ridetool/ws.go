@@ -127,6 +127,9 @@ func HoldDriverSocketWithRefresh(
 			}
 			if refresh != nil {
 				if err := refresh(ctx); err != nil {
+					if ctx.Err() != nil {
+						return nil
+					}
 					return fmt.Errorf("driver location refresh failed: %s", Redact(err.Error(), token))
 				}
 			}
