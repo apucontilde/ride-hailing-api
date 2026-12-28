@@ -43,7 +43,20 @@ var (
 	// answer a targeted 404 without leaking whether the id exists for someone
 	// else.
 	ErrPaymentMethodNotFound = errors.New("payment method not found")
+
+	// ErrStaleVersion: an optimistic-concurrency write carried a version that
+	// no longer matches the stored row (another edit won). Always wrapped with
+	// ErrConflict as well so callers can map it to 409 CONFLICT while keeping
+	// the specific cause observable.
+	ErrStaleVersion = errors.New("stale version")
 )
+
+// staleVersionError annotates a zero-row guarded UPDATE. It is both
+// ErrStaleVersion and ErrConflict (multiple %w) so existing conflict handlers
+// answer 409 and callers that care can distinguish the cause.
+func staleVersionError(op string) error {
+	return fmt.Errorf("%s: %w: %w", op, ErrStaleVersion, ErrConflict)
+}
 
 // ErrPinUncovered is a routing DATA gap: this pin's nearest road vertex is
 // farther than ROUTING_SNAP_RADIUS_M, so no region covers it. It is not part of

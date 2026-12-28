@@ -359,11 +359,15 @@ func (m *MockPaymentAttemptRepo) HasActiveAttemptForMethod(methodID string) bool
 type MockPreferencesRepo struct {
 	mu       sync.Mutex
 	values   map[string]json.RawMessage
+	versions map[string]int64
 	failNext error
 }
 
 func NewMockPreferencesRepo() *MockPreferencesRepo {
-	return &MockPreferencesRepo{values: make(map[string]json.RawMessage)}
+	return &MockPreferencesRepo{
+		values:   make(map[string]json.RawMessage),
+		versions: make(map[string]int64),
+	}
 }
 
 func (m *MockPreferencesRepo) SetFailNext(err error) {
@@ -407,17 +411,39 @@ func (m *MockPreferencesRepo) Get(userID string) (json.RawMessage, error) {
 }
 
 func (m *MockPreferencesRepo) Upsert(userID string, preferences json.RawMessage) (json.RawMessage, error) {
+	raw, _, err := m.UpsertIfVersion(userID, preferences, nil)
+	return raw, err
+}
+
+func (m *MockPreferencesRepo) GetWithVersion(userID string) (json.RawMessage, int64, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := m.takeFailLocked(); err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	raw, ok := m.values[userID]
+	if !ok || len(raw) == 0 {
+		return json.RawMessage(`{}`), 0, nil
+	}
+	return append(json.RawMessage(nil), raw...), m.versions[userID], nil
+}
+
+func (m *MockPreferencesRepo) UpsertIfVersion(userID string, preferences json.RawMessage, expectedVersion *int64) (json.RawMessage, int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.takeFailLocked(); err != nil {
+		return nil, 0, err
+	}
+	if expectedVersion != nil && m.versions[userID] != *expectedVersion {
+		return nil, 0, fmt.Errorf("upsert rider preferences: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
 	}
 	normalized, err := normalizePreferences(preferences)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	m.values[userID] = append(json.RawMessage(nil), normalized...)
-	return append(json.RawMessage(nil), normalized...), nil
+	m.versions[userID]++
+	return append(json.RawMessage(nil), normalized...), m.versions[userID], nil
 }
 
 // MockTipRepo is the in-memory idempotent ride-tip store. It validates the

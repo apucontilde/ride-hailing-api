@@ -64,10 +64,28 @@ type RideRepository interface {
 var _ RideRepository = (*RideRepo)(nil)
 
 // UpdateRidePaymentMethodRequest is the locked payment-method update contract.
+// ExpectedVersion, when non-nil, guards the write against a stale ride version
+// and increments rides.version; a mismatch returns a typed stale-version
+// conflict (409). Nil preserves the pre-044 locked transaction behaviour.
 type UpdateRidePaymentMethodRequest struct {
 	RideID          string
 	RiderID         string
 	PaymentMethodID *string
+	ExpectedVersion *int64
+}
+
+// RideTransitionRequest is the shared expected-state transition contract for
+// rides (api_plans/[consistency]_conditional_transitions_and_outbox.md): the
+// UPDATE only matches a ride still in ExpectedFrom (and optional
+// ExpectedVersion), bumps rides.version, and enqueues OutboxEvents in the same
+// transaction so an event exists iff the transition committed.
+type RideTransitionRequest struct {
+	RideID          string
+	ExpectedFrom    []string
+	ToStatus        string
+	Timestamp       *time.Time
+	ExpectedVersion *int64
+	OutboxEvents    []model.OutboxEvent
 }
 
 type RideRepo struct {
@@ -133,6 +151,9 @@ func (r *RideRepo) CreateRide(ride *model.Ride) error {
 
 	if err := tx.Commit(); err != nil {
 		return wrapDB("commit ride transaction", err)
+	}
+	if ride.Version == 0 {
+		ride.Version = 1
 	}
 	return nil
 }
@@ -207,53 +228,91 @@ func (r *RideRepo) FindStopsByRideIDs(rideIDs []string) (map[string][]model.Ride
 //
 // The rides row is written FIRST so a missing ride answers ErrNotFound instead
 // of tripping the ride_id foreign key, which wrapDB would report as a conflict.
+//
+// It is a conditional write: only an open ride (pending/accepted/
+// driver_arrived/in_progress) can be modified, and rides.version is checked
+// when expectedVersion is supplied and bumped on every successful write. A
+// zero-row write for an existing ride is a typed conflict (409), never a
+// silent overwrite of a cancelled/completed ride or a lost update.
 func (r *RideRepo) ReplaceDestination(rideID string, dest model.RideStop) error {
-	tx, err := r.db.BeginTxx(context.Background(), nil)
+	_, err := r.ReplaceDestinationIfVersion(context.Background(), rideID, nil, dest)
+	return err
+}
+
+// ReplaceDestinationIfVersion is ReplaceDestination with an optional expected
+// rides.version. It returns the committed ride row (including the bumped
+// version and database updated_at).
+func (r *RideRepo) ReplaceDestinationIfVersion(ctx context.Context, rideID string, expectedVersion *int64, dest model.RideStop) (*model.Ride, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return wrapDB("begin destination transaction", err)
+		return nil, wrapDB("begin destination transaction", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	res, err := tx.Exec(`
-		UPDATE rides SET dropoff_lat=$1, dropoff_lng=$2, dropoff_address=$3, updated_at=NOW()
-		WHERE id=$4`, dest.Lat, dest.Lng, dest.Address, rideID)
-	if err != nil {
-		return wrapDB("update ride destination", err)
+	query := `
+		UPDATE rides
+		SET dropoff_lat=$1, dropoff_lng=$2, dropoff_address=$3,
+		    updated_at=NOW(), version=version+1
+		WHERE id=$4
+		  AND status IN ('pending', 'accepted', 'driver_arrived', 'in_progress')`
+	args := []any{dest.Lat, dest.Lng, dest.Address, rideID}
+	if expectedVersion != nil {
+		query += ` AND version=$5`
+		args = append(args, *expectedVersion)
 	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return wrapDB("update ride destination", err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("update ride destination: %w: %w", ErrNotFound, sql.ErrNoRows)
+	query += ` RETURNING *`
+
+	updated := &model.Ride{}
+	if qerr := tx.GetContext(ctx, updated, query, args...); qerr != nil {
+		if errors.Is(qerr, sql.ErrNoRows) {
+			var cur struct {
+				Status  string `db:"status"`
+				Version int64  `db:"version"`
+			}
+			selErr := tx.GetContext(ctx, &cur, `SELECT status, version FROM rides WHERE id=$1`, rideID)
+			if errors.Is(selErr, sql.ErrNoRows) {
+				return nil, fmt.Errorf("update ride destination: %w: %w", ErrNotFound, sql.ErrNoRows)
+			}
+			if selErr != nil {
+				return nil, wrapDB("inspect ride destination state", selErr)
+			}
+			if expectedVersion != nil && cur.Version != *expectedVersion {
+				return nil, staleVersionError("update ride destination")
+			}
+			return nil, fmt.Errorf("update ride destination: %w: status=%s", ErrConflict, cur.Status)
+		}
+		return nil, wrapDB("update ride destination", qerr)
 	}
 
-	res, err = tx.Exec(`
+	res, err := tx.ExecContext(ctx, `
 		UPDATE ride_stops SET lat=$1, lng=$2, address=$3, updated_at=NOW()
 		WHERE ride_id=$4 AND kind='destination'`, dest.Lat, dest.Lng, dest.Address, rideID)
 	if err != nil {
-		return wrapDB("update destination stop", err)
+		return nil, wrapDB("update destination stop", err)
 	}
-	rows, err = res.RowsAffected()
+	rows, err := res.RowsAffected()
 	if err != nil {
-		return wrapDB("update destination stop", err)
+		return nil, wrapDB("update destination stop", err)
 	}
 	if rows == 0 {
 		// COALESCE keeps the append correct for a ride with no stops at all:
 		// the aggregate still yields exactly one row.
-		if _, err := tx.Exec(`
+		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, address)
 			SELECT $1, COALESCE(MAX(sequence), 0) + 1, 'destination', $2, $3, $4
 			FROM ride_stops WHERE ride_id = $1`,
 			rideID, dest.Lat, dest.Lng, dest.Address); err != nil {
-			return wrapDB("append destination stop", err)
+			return nil, wrapDB("append destination stop", err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return wrapDB("commit destination transaction", err)
+		return nil, wrapDB("commit destination transaction", err)
 	}
-	return nil
+	return updated, nil
 }
 
 func (r *RideRepo) FindByID(id string) (*model.Ride, error) {
@@ -425,6 +484,102 @@ func (r *RideRepo) UpdateRideStatusFrom(rideID string, expectedFrom []string, st
 	return rows == 1, nil
 }
 
+// transitionRideStatusQuery builds the expected-state UPDATE with RETURNING for
+// TransitionRideStatus. It preserves the bug-#26 no-timestamp-column form for
+// statuses such as no_driver_available (the timestamp column is omitted
+// entirely) and bumps rides.version on success. $1 is always status; the
+// timestamp (when present) is $2; the id follows; then expectedFrom and the
+// optional expected version.
+func transitionRideStatusQuery(status string, hasExpectedVersion bool) (query string, withTimestamp bool) {
+	col := rideStatusTimestampColumn(status)
+	var base string
+	if col == "" {
+		base = "UPDATE rides SET status=$1, updated_at=NOW(), version=version+1 WHERE id=$2 AND status = ANY($3)"
+	} else {
+		base = fmt.Sprintf(
+			"UPDATE rides SET status=$1, %s=$2, updated_at=NOW(), version=version+1 WHERE id=$3 AND status = ANY($4)",
+			col)
+		withTimestamp = true
+	}
+	if hasExpectedVersion {
+		if withTimestamp {
+			base += " AND version=$5"
+		} else {
+			base += " AND version=$4"
+		}
+	}
+	return base + " RETURNING *", withTimestamp
+}
+
+// TransitionRideStatus is the single transactional conditional-transition
+// primitive for rides. It updates only a ride in ExpectedFrom (and optional
+// ExpectedVersion), returns the committed row, and enqueues any OutboxEvents in
+// the SAME transaction so events exist iff the transition committed. A zero-row
+// write for an existing ride returns a typed conflict (ErrConflict, with
+// ErrStaleVersion when the version predicate was the mismatch).
+func (r *RideRepo) TransitionRideStatus(ctx context.Context, req RideTransitionRequest) (*model.Ride, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(req.ExpectedFrom) == 0 {
+		return nil, fmt.Errorf("transition ride status: expectedFrom must not be empty")
+	}
+	now := req.Timestamp
+	if now == nil {
+		t := time.Now()
+		now = &t
+	}
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, wrapDB("begin ride status transition", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	query, withTimestamp := transitionRideStatusQuery(req.ToStatus, req.ExpectedVersion != nil)
+	args := make([]any, 0, 5)
+	args = append(args, req.ToStatus)
+	if withTimestamp {
+		args = append(args, *now)
+	}
+	args = append(args, req.RideID, pq.Array(req.ExpectedFrom))
+	if req.ExpectedVersion != nil {
+		args = append(args, *req.ExpectedVersion)
+	}
+
+	updated := &model.Ride{}
+	if qerr := tx.GetContext(ctx, updated, query, args...); qerr != nil {
+		if errors.Is(qerr, sql.ErrNoRows) {
+			var cur struct {
+				Status  string `db:"status"`
+				Version int64  `db:"version"`
+			}
+			selErr := tx.GetContext(ctx, &cur, `SELECT status, version FROM rides WHERE id=$1`, req.RideID)
+			if errors.Is(selErr, sql.ErrNoRows) {
+				return nil, fmt.Errorf("transition ride status: %w: %w", ErrNotFound, sql.ErrNoRows)
+			}
+			if selErr != nil {
+				return nil, wrapDB("inspect ride transition state", selErr)
+			}
+			if req.ExpectedVersion != nil && cur.Version != *req.ExpectedVersion {
+				return nil, staleVersionError("transition ride status")
+			}
+			return nil, fmt.Errorf("transition ride status: %w: current status=%s", ErrConflict, cur.Status)
+		}
+		return nil, wrapDB("transition ride status", qerr)
+	}
+
+	outboxRepo := NewOutboxRepo(r.db)
+	for i := range req.OutboxEvents {
+		if err := outboxRepo.EnqueueTx(ctx, tx, &req.OutboxEvents[i]); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, wrapDB("commit ride status transition", err)
+	}
+	return updated, nil
+}
+
 // InsertRideTrackPoint appends one accepted driver fix to the ride's trace
 // (migration 021). It is APPEND-ONLY on purpose: the hot location endpoint
 // never reads-then-writes rides.actual_distance_m, so concurrent pings cannot
@@ -572,7 +727,7 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 	}
 
 	updated := &model.Ride{}
-	if qerr := tx.GetContext(ctx, updated, `
+	updateQuery := `
 		UPDATE rides
 		SET payment_method_id = $1,
 		    payment_status = 'pending',
@@ -581,7 +736,26 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 		    payment_failure_reason = '',
 		    updated_at = NOW()
 		WHERE id = $2
-		RETURNING *`, req.PaymentMethodID, req.RideID); qerr != nil {
+		RETURNING *`
+	updateArgs := []any{req.PaymentMethodID, req.RideID}
+	if req.ExpectedVersion != nil {
+		updateQuery = `
+			UPDATE rides
+			SET payment_method_id = $1,
+			    payment_status = 'pending',
+			    payment_paid_at = NULL,
+			    payment_failed_at = NULL,
+			    payment_failure_reason = '',
+			    updated_at = NOW(),
+			    version = version + 1
+			WHERE id = $2 AND version = $3
+			RETURNING *`
+		updateArgs = append(updateArgs, *req.ExpectedVersion)
+	}
+	if qerr := tx.GetContext(ctx, updated, updateQuery, updateArgs...); qerr != nil {
+		if req.ExpectedVersion != nil && errors.Is(qerr, sql.ErrNoRows) {
+			return nil, staleVersionError("update ride payment method")
+		}
 		return nil, wrapDB("update ride payment method", qerr)
 	}
 	// Keep the logical obligation's method snapshot and pending lifecycle in
@@ -667,21 +841,46 @@ func (r *RideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at tim
 }
 
 func (r *RideRepo) AssignDriver(rideID, driverID string) error {
-	res, err := r.db.Exec(`
-		UPDATE rides SET driver_id=$1, status='accepted', accepted_at=NOW(), updated_at=NOW()
-		WHERE id=$2 AND status='pending'`,
-		driverID, rideID)
+	_, err := r.AssignDriverWithOutbox(context.Background(), rideID, driverID, nil)
+	return err
+}
+
+// AssignDriverWithOutbox is the accept transition: a single conditional
+// pending->accepted UPDATE (driver assignment is exactly-once) with any outbox
+// events written in the same transaction. A zero-row write (ride already
+// accepted/cancelled) is the typed ErrConflict sentinel.
+func (r *RideRepo) AssignDriverWithOutbox(ctx context.Context, rideID, driverID string, events []model.OutboxEvent) (*model.Ride, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return wrapDB("assign driver", err)
+		return nil, wrapDB("begin assign driver", err)
 	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return wrapDB("assign driver", err)
+	defer func() { _ = tx.Rollback() }()
+
+	updated := &model.Ride{}
+	if qerr := tx.GetContext(ctx, updated, `
+		UPDATE rides
+		SET driver_id=$1, status='accepted', accepted_at=NOW(), updated_at=NOW(),
+		    version=version+1
+		WHERE id=$2 AND status='pending'
+		RETURNING *`, driverID, rideID); qerr != nil {
+		if errors.Is(qerr, sql.ErrNoRows) {
+			return nil, fmt.Errorf("accept ride: %w: %w", ErrConflict, sql.ErrNoRows)
+		}
+		return nil, wrapDB("assign driver", qerr)
 	}
-	if rows == 0 {
-		return fmt.Errorf("accept ride: %w: %w", ErrConflict, sql.ErrNoRows)
+	outboxRepo := NewOutboxRepo(r.db)
+	for i := range events {
+		if err := outboxRepo.EnqueueTx(ctx, tx, &events[i]); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	if cerr := tx.Commit(); cerr != nil {
+		return nil, wrapDB("commit assign driver", cerr)
+	}
+	return updated, nil
 }
 
 func (r *RideRepo) CreateEvent(event *model.RideEvent) error {

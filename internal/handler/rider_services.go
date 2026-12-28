@@ -15,6 +15,7 @@ import (
 
 	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/model"
+	"ride-hailing-api/internal/repository"
 )
 
 const (
@@ -345,7 +346,16 @@ func (h *PlatformHandler) GetPreferences(c *gin.Context) {
 	}, nil) {
 		return
 	}
-	raw, err := h.preferences.Get(actor.UserID)
+	var (
+		raw     json.RawMessage
+		version int64
+		err     error
+	)
+	if vrepo, ok := h.preferences.(versionedPreferencesRepository); ok {
+		raw, version, err = vrepo.GetWithVersion(actor.UserID)
+	} else {
+		raw, err = h.preferences.Get(actor.UserID)
+	}
 	if err != nil {
 		respondRepo(c, err, "", "", "failed to load preferences")
 		return
@@ -360,7 +370,8 @@ func (h *PlatformHandler) GetPreferences(c *gin.Context) {
 	if prefs == nil {
 		prefs = map[string]any{}
 	}
-	c.JSON(http.StatusOK, PreferencesResponse{Preferences: prefs})
+	setEntityVersionHeader(c, version)
+	c.JSON(http.StatusOK, PreferencesResponse{Preferences: prefs, Version: version})
 }
 
 // PutPreferences godoc
@@ -394,6 +405,10 @@ func (h *PlatformHandler) PutPreferences(c *gin.Context) {
 	}, nil) {
 		return
 	}
+	expectedVersion, ok := parseExpectedVersion(c, nil)
+	if !ok {
+		return
+	}
 
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxPreferencesBytes+1))
 	if err != nil {
@@ -424,8 +439,20 @@ func (h *PlatformHandler) PutPreferences(c *gin.Context) {
 		return
 	}
 
-	raw, err := h.preferences.Upsert(actor.UserID, json.RawMessage(body))
+	var (
+		raw     json.RawMessage
+		version int64
+	)
+	if vrepo, ok := h.preferences.(versionedPreferencesRepository); ok {
+		raw, version, err = vrepo.UpsertIfVersion(actor.UserID, json.RawMessage(body), expectedVersion)
+	} else {
+		raw, err = h.preferences.Upsert(actor.UserID, json.RawMessage(body))
+	}
 	if err != nil {
+		if errors.Is(err, repository.ErrStaleVersion) || errors.Is(err, repository.ErrConflict) {
+			fail(c, http.StatusConflict, "CONFLICT", "preferences were modified; refresh and retry", err)
+			return
+		}
 		respondRepo(c, err, "", "", "failed to save preferences")
 		return
 	}
@@ -439,5 +466,6 @@ func (h *PlatformHandler) PutPreferences(c *gin.Context) {
 	if prefs == nil {
 		prefs = map[string]any{}
 	}
-	c.JSON(http.StatusOK, PreferencesResponse{Preferences: prefs})
+	setEntityVersionHeader(c, version)
+	c.JSON(http.StatusOK, PreferencesResponse{Preferences: prefs, Version: version})
 }

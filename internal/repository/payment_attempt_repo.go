@@ -200,6 +200,9 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 				    payment_id = COALESCE(payment_id, $2)
 				WHERE id = $1 AND status = 'pending'
 				RETURNING `+paymentAttemptColumns, active.ID, paymentID); uerr != nil {
+				if errors.Is(uerr, sql.ErrNoRows) {
+					return nil, fmt.Errorf("claim pending payment attempt: %w: %w", ErrPaymentAttemptConflict, sql.ErrNoRows)
+				}
 				return nil, wrapDB("claim pending payment attempt", uerr)
 			}
 			if cerr := tx.Commit(); cerr != nil {
@@ -252,6 +255,9 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 		SET status = 'processing', started_at = NOW()
 		WHERE id = $1 AND status = 'pending'
 		RETURNING `+paymentAttemptColumns, attempt.ID); qerr != nil {
+		if errors.Is(qerr, sql.ErrNoRows) {
+			return nil, fmt.Errorf("claim new payment attempt: %w: %w", ErrPaymentAttemptConflict, sql.ErrNoRows)
+		}
 		return nil, wrapDB("claim new payment attempt", qerr)
 	}
 	if cerr := tx.Commit(); cerr != nil {

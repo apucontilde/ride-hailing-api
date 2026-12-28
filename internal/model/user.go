@@ -13,6 +13,7 @@ type User struct {
 	Status        string    `db:"status" json:"status"`
 	CreatedAt     time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt     time.Time `db:"updated_at" json:"updated_at"`
+	Version       int64     `db:"version" json:"version"`
 }
 
 type Rider struct {
@@ -23,6 +24,7 @@ type Rider struct {
 	Status    string    `db:"status" json:"status"`
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
+	Version   int64     `db:"version" json:"version"`
 }
 
 type Driver struct {
@@ -35,6 +37,7 @@ type Driver struct {
 	RatingSummary    string    `db:"rating_summary" json:"rating_summary"`
 	CreatedAt        time.Time `db:"created_at" json:"created_at"`
 	UpdatedAt        time.Time `db:"updated_at" json:"updated_at"`
+	Version          int64     `db:"version" json:"version"`
 }
 
 type DriverDocument struct {

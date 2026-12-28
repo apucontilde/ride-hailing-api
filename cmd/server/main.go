@@ -10,8 +10,10 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"sync"
 
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/database"
@@ -45,7 +47,27 @@ func run() error {
 		return fmt.Errorf("failed to seed places: %w", err)
 	}
 
-	r := router.Setup(cfg, db)
+	// Transactional outbox relay (api_plans/
+	// [consistency]_conditional_transitions_and_outbox.md): claims due events
+	// with SKIP LOCKED/leases, dispatches idempotently and retries with
+	// backoff. One shared service is injected into the router so producer and
+	// relay use the same instance; shutdown cancels the loop and waits for it.
+	outboxService := service.NewOutboxService(repository.NewOutboxRepo(db), service.NewDefaultOutboxDispatcher())
+	outboxCtx, stopOutbox := context.WithCancel(context.Background())
+	var outboxWG sync.WaitGroup
+	outboxWG.Add(1)
+	go func() {
+		defer outboxWG.Done()
+		if err := outboxService.Run(outboxCtx, service.DefaultOutboxPollInterval); err != nil {
+			log.Printf("outbox relay stopped with error: %v", err)
+		}
+	}()
+	defer func() {
+		stopOutbox()
+		outboxWG.Wait()
+	}()
+
+	r := router.Setup(cfg, db, router.WithOutboxService(outboxService))
 
 	// Driver liveness sweep (api_plans
 	// [dispatch]_reliability_and_no_driver_false_negative).

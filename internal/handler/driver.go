@@ -31,6 +31,8 @@ type updateDriverRequest struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	PhotoURL  string `json:"photo_url"`
+	// ExpectedVersion optionally guards the profile write (409 on stale).
+	ExpectedVersion *int64 `json:"expected_version"`
 }
 
 // Register godoc
@@ -114,6 +116,10 @@ func (h *DriverHandler) UpdateProfile(c *gin.Context) {
 	if !bindJSON(c, &body, "") {
 		return
 	}
+	expectedVersion, ok := parseExpectedVersion(c, body.ExpectedVersion)
+	if !ok {
+		return
+	}
 
 	driver, err := h.userRepo.FindDriverByID(actor.UserID)
 	if err != nil {
@@ -123,10 +129,28 @@ func (h *DriverHandler) UpdateProfile(c *gin.Context) {
 	driver.FirstName = body.FirstName
 	driver.LastName = body.LastName
 	driver.PhotoURL = body.PhotoURL
-	if err := h.userRepo.UpdateDriver(driver); err != nil {
+	if vrepo, ok := h.userRepo.(versionedUserRepository); ok {
+		updated, uerr := vrepo.UpdateDriverVersioned(driver, expectedVersion)
+		if uerr != nil {
+			if errors.Is(uerr, repository.ErrConflict) || errors.Is(uerr, repository.ErrStaleVersion) {
+				fail(c, http.StatusConflict, "CONFLICT", "driver profile was modified; refresh and retry", uerr)
+				return
+			}
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update driver profile", uerr)
+			return
+		}
+		if updated != nil {
+			driver = updated
+		}
+	} else if err := h.userRepo.UpdateDriver(driver); err != nil {
+		if errors.Is(err, repository.ErrConflict) || errors.Is(err, repository.ErrStaleVersion) {
+			fail(c, http.StatusConflict, "CONFLICT", "driver profile was modified; refresh and retry", err)
+			return
+		}
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update driver profile", err)
 		return
 	}
+	setEntityVersionHeader(c, driver.Version)
 	c.JSON(http.StatusOK, gin.H{"driver": driver})
 }
 
@@ -150,6 +174,10 @@ func (h *DriverHandler) UpdateStatus(c *gin.Context) {
 	if !bindJSON(c, &body, "") {
 		return
 	}
+	expectedVersion, ok := parseExpectedVersion(c, body.ExpectedVersion)
+	if !ok {
+		return
+	}
 
 	driver, err := h.userRepo.FindDriverByID(actor.UserID)
 	if err != nil {
@@ -157,7 +185,24 @@ func (h *DriverHandler) UpdateStatus(c *gin.Context) {
 		return
 	}
 	driver.Status = body.Status
-	if err := h.userRepo.UpdateDriver(driver); err != nil {
+	if vrepo, ok := h.userRepo.(versionedUserRepository); ok {
+		updated, uerr := vrepo.UpdateDriverVersioned(driver, expectedVersion)
+		if uerr != nil {
+			if errors.Is(uerr, repository.ErrConflict) || errors.Is(uerr, repository.ErrStaleVersion) {
+				fail(c, http.StatusConflict, "CONFLICT", "driver profile was modified; refresh and retry", uerr)
+				return
+			}
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update driver status", uerr)
+			return
+		}
+		if updated != nil {
+			driver = updated
+		}
+	} else if err := h.userRepo.UpdateDriver(driver); err != nil {
+		if errors.Is(err, repository.ErrConflict) || errors.Is(err, repository.ErrStaleVersion) {
+			fail(c, http.StatusConflict, "CONFLICT", "driver profile was modified; refresh and retry", err)
+			return
+		}
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update driver status", err)
 		return
 	}

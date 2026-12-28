@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
@@ -65,6 +67,7 @@ type PaymentService struct {
 	processor     PaymentProcessor
 	provider      PaymentProviderAdapter
 	chargeTimeout time.Duration
+	outbox        *OutboxService
 }
 
 func NewPaymentService(rideRepo repository.RideRepository) *PaymentService {
@@ -104,6 +107,38 @@ func (s *PaymentService) SetChargeTimeout(timeout time.Duration) {
 	s.chargeTimeout = timeout
 }
 
+// SetOutbox installs the optional outbox producer used for post-commit
+// payment.updated/audit events. Nil is the documented no-outbox harness mode.
+func (s *PaymentService) SetOutbox(outbox *OutboxService) {
+	if s != nil {
+		s.outbox = outbox
+	}
+}
+
+func (s *PaymentService) enqueuePaymentOutbox(eventType, aggregateID string, payload map[string]any, dedupKey string) {
+	if s == nil || s.outbox == nil {
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		log.Printf("[outbox] payment %s: encode %s failed: %v", aggregateID, eventType, err)
+		return
+	}
+	event := &model.OutboxEvent{
+		AggregateType: "payment",
+		AggregateID:   aggregateID,
+		EventType:     eventType,
+		Payload:       raw,
+	}
+	if dedupKey != "" {
+		key := dedupKey
+		event.DedupKey = &key
+	}
+	if err := s.outbox.Enqueue(context.Background(), event); err != nil {
+		log.Printf("[outbox] payment %s: enqueue %s failed: %v", aggregateID, eventType, err)
+	}
+}
+
 func (s *PaymentService) effectiveTimeout() time.Duration {
 	if s.chargeTimeout <= 0 {
 		return config.DefaultPaymentChargeTimeout
@@ -115,6 +150,14 @@ func (s *PaymentService) effectiveTimeout() time.Duration {
 // repository's ride-row-locked transaction and returns the updated ride. A nil
 // paymentMethodID unlinks the ride's method (there is no default method).
 func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string) (*model.Ride, error) {
+	return s.UpdatePaymentMethodWithVersion(rideID, riderID, paymentMethodID, nil)
+}
+
+// UpdatePaymentMethodWithVersion is UpdatePaymentMethod with an optional
+// client-supplied expected ride version (migration 044). When omitted, the
+// version the service loaded before the locked transaction is used so a
+// concurrent transition/edit is still caught as a 409 conflict.
+func (s *PaymentService) UpdatePaymentMethodWithVersion(rideID, riderID string, paymentMethodID *string, expectedVersion *int64) (*model.Ride, error) {
 	actor := authz.NewRiderActor(riderID)
 	ride, findErr := s.rideRepo.FindByID(rideID)
 	if findErr != nil {
@@ -129,16 +172,26 @@ func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMeth
 		}
 		return nil, ErrNotRideRider
 	}
-	updated, err := s.rideRepo.UpdateRidePaymentMethodForRider(context.Background(), repository.UpdateRidePaymentMethodRequest{
+	req := repository.UpdateRidePaymentMethodRequest{
 		RideID:          rideID,
 		RiderID:         riderID,
 		PaymentMethodID: paymentMethodID,
-	})
+	}
+	if expectedVersion != nil {
+		v := *expectedVersion
+		req.ExpectedVersion = &v
+	} else if ride.Version > 0 {
+		v := ride.Version
+		req.ExpectedVersion = &v
+	}
+	updated, err := s.rideRepo.UpdateRidePaymentMethodForRider(context.Background(), req)
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrPaymentMethodNotFound),
 			errors.Is(err, repository.ErrPaymentAttemptInProgress):
 			return nil, err
+		case errors.Is(err, repository.ErrStaleVersion):
+			return nil, fmt.Errorf("%w: %w", ErrPaymentMethodLocked, err)
 		case errors.Is(err, repository.ErrPaymentMethodLocked):
 			return nil, fmt.Errorf("%w: %w", ErrPaymentMethodLocked, err)
 		case errors.Is(err, repository.ErrNotFound):
@@ -146,6 +199,13 @@ func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMeth
 		default:
 			return nil, err
 		}
+	}
+	if s.outbox != nil {
+		s.enqueuePaymentOutbox("payment.method_updated", rideID, map[string]any{
+			"ride_id":           rideID,
+			"payment_method_id": paymentMethodID,
+			"status":            updated.PaymentStatus,
+		}, "payment-method:"+rideID+":"+strconv.FormatInt(updated.Version, 10))
 	}
 	return updated, nil
 }
@@ -330,6 +390,15 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, no
 		return fmt.Errorf("finalize payment attempt: %w", ferr)
 	}
 	applyAttemptOutcome(ride, finalized)
+	if s.outbox != nil {
+		s.enqueuePaymentOutbox("payment.updated", ride.ID, map[string]any{
+			"ride_id":            ride.ID,
+			"attempt_id":         finalized.ID,
+			"payment_status":     finalized.Status,
+			"failure_code":       finalized.FailureCode,
+			"provider_charge_id": finalized.ProviderChargeID,
+		}, "payment-attempt:"+finalized.ID+":"+finalized.Status)
+	}
 	return nil
 }
 

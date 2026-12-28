@@ -1,7 +1,10 @@
 package repository
 
 import (
+	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 
 	"github.com/jmoiron/sqlx"
 
@@ -86,6 +89,50 @@ func (r *UserRepo) UpdateUser(u *model.User) error {
 	return wrapDB("update user", err)
 }
 
+// UpdateUserVersioned is the optimistic-concurrency profile/contact write
+// (migration 044). ExpectedVersion nil uses the version already loaded on u when
+// non-zero, so a read-modify-write race is still caught; a zero-row guard is a
+// typed stale-version conflict (409).
+func (r *UserRepo) UpdateUserVersioned(u *model.User, expectedVersion *int64) (*model.User, error) {
+	expected := expectedVersion
+	if expected == nil && u.Version > 0 {
+		v := u.Version
+		expected = &v
+	}
+	query := `
+		UPDATE users SET email=$1, phone=$2, password_hash=$3, email_verified=$4,
+		phone_verified=$5, status=$6, role=$7, updated_at=NOW(), version=version+1
+		WHERE id=$8`
+	args := []any{u.Email, u.Phone, u.PasswordHash, u.EmailVerified,
+		u.PhoneVerified, u.Status, u.Role, u.ID}
+	if expected != nil {
+		query += ` AND version=$9`
+		args = append(args, *expected)
+	}
+	query += ` RETURNING *`
+	updated := &model.User{}
+	if err := r.db.GetContext(context.Background(), updated, query, args...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if expected != nil {
+				if exists, eerr := r.rowExists("users", "id", u.ID); eerr != nil {
+					return nil, wrapDB("inspect user update", eerr)
+				} else if exists {
+					return nil, staleVersionError("update user")
+				}
+			}
+			return nil, wrapDB("update user", sql.ErrNoRows)
+		}
+		return nil, wrapDB("update user", err)
+	}
+	return updated, nil
+}
+
+func (r *UserRepo) rowExists(table, column, id string) (bool, error) {
+	var exists bool
+	err := r.db.Get(&exists, fmt.Sprintf(`SELECT EXISTS(SELECT 1 FROM %s WHERE %s = $1)`, table, column), id)
+	return exists, err
+}
+
 func (r *UserRepo) CreateRider(rider *model.Rider) error {
 	_, err := r.db.Exec(`
 		INSERT INTO riders (user_id, first_name, last_name, status)
@@ -111,6 +158,42 @@ func (r *UserRepo) UpdateRider(rider *model.Rider) error {
 	return wrapDB("update rider", err)
 }
 
+// UpdateRiderVersioned updates the rider profile/status with the optimistic
+// version guard (migration 044). ExpectedVersion nil falls back to the loaded
+// rider.Version when non-zero; a stale write returns ErrStaleVersion+ErrConflict.
+func (r *UserRepo) UpdateRiderVersioned(rider *model.Rider, expectedVersion *int64) (*model.Rider, error) {
+	expected := expectedVersion
+	if expected == nil && rider.Version > 0 {
+		v := rider.Version
+		expected = &v
+	}
+	query := `
+		UPDATE riders SET first_name=$1, last_name=$2, photo_url=$3,
+		status=$4, updated_at=NOW(), version=version+1
+		WHERE user_id=$5`
+	args := []any{rider.FirstName, rider.LastName, rider.PhotoURL, rider.Status, rider.UserID}
+	if expected != nil {
+		query += ` AND version=$6`
+		args = append(args, *expected)
+	}
+	query += ` RETURNING *`
+	updated := &model.Rider{}
+	if err := r.db.GetContext(context.Background(), updated, query, args...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if expected != nil {
+				if exists, eerr := r.rowExists("riders", "user_id", rider.UserID); eerr != nil {
+					return nil, wrapDB("inspect rider update", eerr)
+				} else if exists {
+					return nil, staleVersionError("update rider")
+				}
+			}
+			return nil, wrapDB("update rider", sql.ErrNoRows)
+		}
+		return nil, wrapDB("update rider", err)
+	}
+	return updated, nil
+}
+
 func (r *UserRepo) CreateDriver(driver *model.Driver) error {
 	_, err := r.db.Exec(`
 		INSERT INTO drivers (user_id, first_name, last_name, status, onboarding_status)
@@ -134,6 +217,41 @@ func (r *UserRepo) UpdateDriver(driver *model.Driver) error {
 		status=$4, updated_at=NOW() WHERE user_id=$5`,
 		driver.FirstName, driver.LastName, driver.PhotoURL, driver.Status, driver.UserID)
 	return wrapDB("update driver", err)
+}
+
+// UpdateDriverVersioned updates the driver profile/status with the optimistic
+// version guard (migration 044).
+func (r *UserRepo) UpdateDriverVersioned(driver *model.Driver, expectedVersion *int64) (*model.Driver, error) {
+	expected := expectedVersion
+	if expected == nil && driver.Version > 0 {
+		v := driver.Version
+		expected = &v
+	}
+	query := `
+		UPDATE drivers SET first_name=$1, last_name=$2, photo_url=$3,
+		status=$4, updated_at=NOW(), version=version+1
+		WHERE user_id=$5`
+	args := []any{driver.FirstName, driver.LastName, driver.PhotoURL, driver.Status, driver.UserID}
+	if expected != nil {
+		query += ` AND version=$6`
+		args = append(args, *expected)
+	}
+	query += ` RETURNING *`
+	updated := &model.Driver{}
+	if err := r.db.GetContext(context.Background(), updated, query, args...); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			if expected != nil {
+				if exists, eerr := r.rowExists("drivers", "user_id", driver.UserID); eerr != nil {
+					return nil, wrapDB("inspect driver update", eerr)
+				} else if exists {
+					return nil, staleVersionError("update driver")
+				}
+			}
+			return nil, wrapDB("update driver", sql.ErrNoRows)
+		}
+		return nil, wrapDB("update driver", err)
+	}
+	return updated, nil
 }
 
 func (r *UserRepo) SoftDeleteUser(userID string) error {

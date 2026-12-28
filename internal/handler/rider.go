@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -25,10 +26,13 @@ type updateRiderRequest struct {
 	LastName  string `json:"last_name"`
 	PhotoURL  string `json:"photo_url"`
 	Phone     string `json:"phone"`
+	// ExpectedVersion optionally guards the profile write (409 on stale).
+	ExpectedVersion *int64 `json:"expected_version"`
 }
 
 type updateStatusRequest struct {
-	Status string `json:"status" binding:"required"`
+	Status          string `json:"status" binding:"required"`
+	ExpectedVersion *int64 `json:"expected_version"`
 }
 
 // requireSelfUser applies the central self-access policy to /me handlers and
@@ -70,6 +74,7 @@ func (h *RiderHandler) GetProfile(c *gin.Context) {
 		respondRepo(c, err, "user not found", "", "failed to load user")
 		return
 	}
+	setEntityVersionHeader(c, rider.Version)
 	c.JSON(http.StatusOK, gin.H{
 		"user":  sanitizeUser(user),
 		"rider": rider,
@@ -96,6 +101,10 @@ func (h *RiderHandler) UpdateProfile(c *gin.Context) {
 	if !bindJSON(c, &body, "") {
 		return
 	}
+	expectedVersion, ok := parseExpectedVersion(c, body.ExpectedVersion)
+	if !ok {
+		return
+	}
 
 	rider, err := h.userRepo.FindRiderByID(actor.UserID)
 	if err != nil {
@@ -105,7 +114,24 @@ func (h *RiderHandler) UpdateProfile(c *gin.Context) {
 	rider.FirstName = body.FirstName
 	rider.LastName = body.LastName
 	rider.PhotoURL = body.PhotoURL
-	if err := h.userRepo.UpdateRider(rider); err != nil {
+	if vrepo, ok := h.userRepo.(versionedUserRepository); ok {
+		updated, uerr := vrepo.UpdateRiderVersioned(rider, expectedVersion)
+		if uerr != nil {
+			if errors.Is(uerr, repository.ErrConflict) || errors.Is(uerr, repository.ErrStaleVersion) {
+				fail(c, http.StatusConflict, "CONFLICT", "rider profile was modified; refresh and retry", uerr)
+				return
+			}
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update rider profile", uerr)
+			return
+		}
+		if updated != nil {
+			rider = updated
+		}
+	} else if err := h.userRepo.UpdateRider(rider); err != nil {
+		if errors.Is(err, repository.ErrConflict) || errors.Is(err, repository.ErrStaleVersion) {
+			fail(c, http.StatusConflict, "CONFLICT", "rider profile was modified; refresh and retry", err)
+			return
+		}
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update rider profile", err)
 		return
 	}
@@ -117,12 +143,22 @@ func (h *RiderHandler) UpdateProfile(c *gin.Context) {
 			return
 		}
 		user.Phone = body.Phone
-		if err := h.userRepo.UpdateUser(user); err != nil {
+		if vrepo, ok := h.userRepo.(versionedUserRepository); ok {
+			if _, uerr := vrepo.UpdateUserVersioned(user, nil); uerr != nil {
+				if errors.Is(uerr, repository.ErrConflict) || errors.Is(uerr, repository.ErrStaleVersion) {
+					fail(c, http.StatusConflict, "CONFLICT", "user profile was modified; refresh and retry", uerr)
+					return
+				}
+				fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update user phone", uerr)
+				return
+			}
+		} else if err := h.userRepo.UpdateUser(user); err != nil {
 			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update user phone", err)
 			return
 		}
 	}
 
+	setEntityVersionHeader(c, rider.Version)
 	c.JSON(http.StatusOK, gin.H{"rider": rider})
 }
 
@@ -146,6 +182,10 @@ func (h *RiderHandler) UpdateStatus(c *gin.Context) {
 	if !bindJSON(c, &body, "") {
 		return
 	}
+	expectedVersion, ok := parseExpectedVersion(c, body.ExpectedVersion)
+	if !ok {
+		return
+	}
 
 	rider, err := h.userRepo.FindRiderByID(actor.UserID)
 	if err != nil {
@@ -153,10 +193,28 @@ func (h *RiderHandler) UpdateStatus(c *gin.Context) {
 		return
 	}
 	rider.Status = body.Status
-	if err := h.userRepo.UpdateRider(rider); err != nil {
+	if vrepo, ok := h.userRepo.(versionedUserRepository); ok {
+		updated, uerr := vrepo.UpdateRiderVersioned(rider, expectedVersion)
+		if uerr != nil {
+			if errors.Is(uerr, repository.ErrConflict) || errors.Is(uerr, repository.ErrStaleVersion) {
+				fail(c, http.StatusConflict, "CONFLICT", "rider profile was modified; refresh and retry", uerr)
+				return
+			}
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update rider status", uerr)
+			return
+		}
+		if updated != nil {
+			rider = updated
+		}
+	} else if err := h.userRepo.UpdateRider(rider); err != nil {
+		if errors.Is(err, repository.ErrConflict) || errors.Is(err, repository.ErrStaleVersion) {
+			fail(c, http.StatusConflict, "CONFLICT", "rider profile was modified; refresh and retry", err)
+			return
+		}
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update rider status", err)
 		return
 	}
+	setEntityVersionHeader(c, rider.Version)
 	c.JSON(http.StatusOK, gin.H{"rider": rider})
 }
 

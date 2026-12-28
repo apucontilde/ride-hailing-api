@@ -96,7 +96,8 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 			completed_at            TIMESTAMPTZ,
 			cancelled_at            TIMESTAMPTZ,
 			created_at              TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
-			updated_at              TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+			updated_at              TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+			version                 BIGINT        NOT NULL DEFAULT 1
 		)`
 	case ridesFareQuote:
 		ddl = `CREATE TEMP TABLE rides (

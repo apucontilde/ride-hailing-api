@@ -96,6 +96,7 @@ func (m *MockUserRepo) CreateUser(u *model.User) error {
 	u.ID = id
 	u.CreatedAt = now
 	u.UpdatedAt = now
+	u.Version = 1
 	if u.Status == "" {
 		u.Status = "active"
 	}
@@ -151,6 +152,7 @@ func (m *MockUserRepo) UpdateUser(u *model.User) error {
 	}
 	u.CreatedAt = existing.CreatedAt
 	u.UpdatedAt = time.Now()
+	u.Version = existing.Version + 1
 	if u.Email != existing.Email {
 		delete(m.byEmail, existing.Email)
 		m.byEmail[u.Email] = u.ID
@@ -159,12 +161,48 @@ func (m *MockUserRepo) UpdateUser(u *model.User) error {
 	return nil
 }
 
+func (m *MockUserRepo) UpdateUserVersioned(u *model.User, expectedVersion *int64) (*model.User, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNextUpdateUser); err != nil {
+		return nil, err
+	}
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	existing, ok := m.users[u.ID]
+	if !ok {
+		return nil, fmt.Errorf("load user: %w", repository.ErrNotFound)
+	}
+	expected := expectedVersion
+	if expected == nil && u.Version > 0 {
+		v := u.Version
+		expected = &v
+	}
+	if expected != nil && existing.Version != *expected {
+		return nil, fmt.Errorf("update user: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+	}
+	u.CreatedAt = existing.CreatedAt
+	u.UpdatedAt = time.Now()
+	u.Version = existing.Version + 1
+	if u.Email != existing.Email {
+		delete(m.byEmail, existing.Email)
+		m.byEmail[u.Email] = u.ID
+	}
+	cp := *u
+	m.users[u.ID] = &cp
+	return &cp, nil
+}
+
 func (m *MockUserRepo) CreateRider(rider *model.Rider) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	now := time.Now()
 	rider.CreatedAt = now
 	rider.UpdatedAt = now
+	if rider.Version == 0 {
+		rider.Version = 1
+	}
 	if rider.Status == "" {
 		rider.Status = "idle"
 	}
@@ -192,8 +230,32 @@ func (m *MockUserRepo) UpdateRider(rider *model.Rider) error {
 	}
 	rider.CreatedAt = existing.CreatedAt
 	rider.UpdatedAt = time.Now()
+	rider.Version = existing.Version + 1
 	m.riders[rider.UserID] = rider
 	return nil
+}
+
+func (m *MockUserRepo) UpdateRiderVersioned(rider *model.Rider, expectedVersion *int64) (*model.Rider, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.riders[rider.UserID]
+	if !ok {
+		return nil, fmt.Errorf("load rider: %w", repository.ErrNotFound)
+	}
+	expected := expectedVersion
+	if expected == nil && rider.Version > 0 {
+		v := rider.Version
+		expected = &v
+	}
+	if expected != nil && existing.Version != *expected {
+		return nil, fmt.Errorf("update rider: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+	}
+	rider.CreatedAt = existing.CreatedAt
+	rider.UpdatedAt = time.Now()
+	rider.Version = existing.Version + 1
+	cp := *rider
+	m.riders[rider.UserID] = &cp
+	return &cp, nil
 }
 
 func (m *MockUserRepo) CreateDriver(driver *model.Driver) error {
@@ -202,6 +264,9 @@ func (m *MockUserRepo) CreateDriver(driver *model.Driver) error {
 	now := time.Now()
 	driver.CreatedAt = now
 	driver.UpdatedAt = now
+	if driver.Version == 0 {
+		driver.Version = 1
+	}
 	if driver.Status == "" {
 		driver.Status = "available"
 	}
@@ -232,8 +297,32 @@ func (m *MockUserRepo) UpdateDriver(driver *model.Driver) error {
 	}
 	driver.CreatedAt = existing.CreatedAt
 	driver.UpdatedAt = time.Now()
+	driver.Version = existing.Version + 1
 	m.drivers[driver.UserID] = driver
 	return nil
+}
+
+func (m *MockUserRepo) UpdateDriverVersioned(driver *model.Driver, expectedVersion *int64) (*model.Driver, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	existing, ok := m.drivers[driver.UserID]
+	if !ok {
+		return nil, fmt.Errorf("load driver: %w", repository.ErrNotFound)
+	}
+	expected := expectedVersion
+	if expected == nil && driver.Version > 0 {
+		v := driver.Version
+		expected = &v
+	}
+	if expected != nil && existing.Version != *expected {
+		return nil, fmt.Errorf("update driver: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+	}
+	driver.CreatedAt = existing.CreatedAt
+	driver.UpdatedAt = time.Now()
+	driver.Version = existing.Version + 1
+	cp := *driver
+	m.drivers[driver.UserID] = &cp
+	return &cp, nil
 }
 
 func (m *MockUserRepo) SoftDeleteUser(userID string) error {
@@ -574,6 +663,9 @@ func (m *MockRideRepo) CreateRide(ride *model.Ride) error {
 	ride.RequestedAt = &now
 	ride.CreatedAt = now
 	ride.UpdatedAt = now
+	if ride.Version == 0 {
+		ride.Version = 1
+	}
 	for i := range ride.Stops {
 		ride.Stops[i].ID = newID()
 		ride.Stops[i].RideID = id
@@ -647,22 +739,34 @@ func (m *MockRideRepo) FindStopsByRideIDs(rideIDs []string) (map[string][]model.
 // kind='destination' row move together, and a ride with no destination row yet
 // gets one appended after the current last stop.
 func (m *MockRideRepo) ReplaceDestination(rideID string, dest model.RideStop) error {
+	_, err := m.ReplaceDestinationIfVersion(context.Background(), rideID, nil, dest)
+	return err
+}
+
+func (m *MockRideRepo) ReplaceDestinationIfVersion(_ context.Context, rideID string, expectedVersion *int64, dest model.RideStop) (*model.Ride, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// A real destination write can fail (dead database, lock timeout), so this
 	// one consumes FailNext too. Without it a handler that wrongly swallows
 	// write errors would look healthy against the mock.
 	if err := failNext(&m.FailNext); err != nil {
-		return err
+		return nil, err
 	}
 	r, ok := m.rides[rideID]
 	if !ok {
-		return fmt.Errorf("update ride destination: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+		return nil, fmt.Errorf("update ride destination: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	if r.Status != "pending" && r.Status != "accepted" && r.Status != "driver_arrived" && r.Status != "in_progress" {
+		return nil, fmt.Errorf("update ride destination: %w: status=%s", repository.ErrConflict, r.Status)
+	}
+	if expectedVersion != nil && r.Version != *expectedVersion {
+		return nil, fmt.Errorf("update ride destination: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
 	}
 	r.DropoffLat = dest.Lat
 	r.DropoffLng = dest.Lng
 	r.DropoffAddress = dest.Address
 	r.UpdatedAt = time.Now()
+	r.Version++
 
 	now := time.Now()
 	stops := m.stops[rideID]
@@ -694,7 +798,7 @@ func (m *MockRideRepo) ReplaceDestination(rideID string, dest model.RideStop) er
 		})
 	}
 	m.stops[rideID] = stops
-	return nil
+	return cloneRideForMock(r), nil
 }
 
 func (m *MockRideRepo) FindCurrentRideByRider(riderID string) (*model.Ride, error) {
@@ -846,6 +950,7 @@ func (m *MockRideRepo) updateRideStatusLocked(rideID, status string, timestamp *
 		now = r.UpdatedAt.Add(time.Nanosecond)
 	}
 	r.UpdatedAt = now
+	r.Version++
 	ts := timestamp
 	if ts == nil {
 		t := now
@@ -982,7 +1087,13 @@ func (m *MockRideRepo) UpdateRidePaymentMethodForRider(_ context.Context, req re
 	if m.activeAttemptCheck != nil && m.activeAttemptCheck(req.RideID) {
 		return nil, repository.ErrPaymentAttemptInProgress
 	}
+	if req.ExpectedVersion != nil && r.Version != *req.ExpectedVersion {
+		return nil, fmt.Errorf("update ride payment method: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+	}
 	m.applyPaymentMethodChangeLocked(r, req.PaymentMethodID)
+	if req.ExpectedVersion != nil {
+		r.Version++
+	}
 	return cloneRideForMock(r), nil
 }
 
@@ -1140,24 +1251,64 @@ func (m *MockRideRepo) FinalizeRideFare(rideID string, baseFare, distanceFare, t
 }
 
 func (m *MockRideRepo) AssignDriver(rideID, driverID string) error {
+	_, err := m.AssignDriverWithOutbox(context.Background(), rideID, driverID, nil)
+	return err
+}
+
+func (m *MockRideRepo) AssignDriverWithOutbox(_ context.Context, rideID, driverID string, _ []model.OutboxEvent) (*model.Ride, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := failNext(&m.FailNext); err != nil {
-		return err
+		return nil, err
 	}
 	r, ok := m.rides[rideID]
 	if !ok {
-		return fmt.Errorf("load ride: %w", repository.ErrNotFound)
+		return nil, fmt.Errorf("load ride: %w", repository.ErrNotFound)
 	}
 	if r.Status != "pending" {
-		return fmt.Errorf("accept ride: %w: %w", repository.ErrConflict, sql.ErrNoRows)
+		return nil, fmt.Errorf("accept ride: %w: %w", repository.ErrConflict, sql.ErrNoRows)
 	}
 	now := time.Now()
 	r.DriverID = &driverID
 	r.Status = "accepted"
 	r.AcceptedAt = &now
 	r.UpdatedAt = now
-	return nil
+	r.Version++
+	return cloneRideForMock(r), nil
+}
+
+// TransitionRideStatus mirrors the production expected-state transition
+// primitive (including the typed conflict on a lost race) for router tests.
+func (m *MockRideRepo) TransitionRideStatus(_ context.Context, req repository.RideTransitionRequest) (*model.Ride, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	if len(req.ExpectedFrom) == 0 {
+		return nil, fmt.Errorf("transition ride status: expectedFrom must not be empty")
+	}
+	r, ok := m.rides[req.RideID]
+	if !ok {
+		return nil, fmt.Errorf("transition ride status: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	matched := false
+	for _, from := range req.ExpectedFrom {
+		if r.Status == from {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return nil, fmt.Errorf("transition ride status: %w: current status=%s", repository.ErrConflict, r.Status)
+	}
+	if req.ExpectedVersion != nil && r.Version != *req.ExpectedVersion {
+		return nil, fmt.Errorf("transition ride status: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+	}
+	if err := m.updateRideStatusLocked(req.RideID, req.ToStatus, req.Timestamp); err != nil {
+		return nil, err
+	}
+	return cloneRideForMock(r), nil
 }
 
 func (m *MockRideRepo) CreateEvent(event *model.RideEvent) error {

@@ -381,6 +381,43 @@ func (r *OutboxRepo) GetByID(ctx context.Context, id string) (*model.OutboxEvent
 	return &event, nil
 }
 
+// RecordConsumerReceipt records (consumer, eventID) for idempotent consumers
+// (migration 044 outbox_consumer_receipts). It returns recorded=true when this
+// call inserted the receipt (first delivery) and false when the receipt already
+// existed (duplicate delivery after a crash/reclaim). Consumers should perform
+// their side effect in the same local transaction as this insert, or skip the
+// side effect when recorded is false.
+func (r *OutboxRepo) RecordConsumerReceipt(ctx context.Context, consumer, eventID, outcome string, now time.Time) (bool, error) {
+	if r == nil || r.db == nil {
+		return false, errors.New("record outbox consumer receipt: outbox repository is not configured")
+	}
+	consumer = strings.TrimSpace(consumer)
+	eventID = strings.TrimSpace(eventID)
+	if consumer == "" || eventID == "" {
+		return false, errors.New("record outbox consumer receipt: consumer and event id are required")
+	}
+	if strings.TrimSpace(outcome) == "" {
+		outcome = "processed"
+	}
+	if now.IsZero() {
+		now = r.nowUTC()
+	} else {
+		now = now.UTC()
+	}
+	res, err := r.db.ExecContext(ctx, `
+		INSERT INTO outbox_consumer_receipts (consumer, event_id, outcome, processed_at)
+		VALUES ($1, $2::uuid, $3, $4)
+		ON CONFLICT (consumer, event_id) DO NOTHING`, consumer, eventID, outcome, now)
+	if err != nil {
+		return false, wrapDB("record outbox consumer receipt", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, wrapDB("record outbox consumer receipt rows", err)
+	}
+	return rows == 1, nil
+}
+
 // GetByDedupKey loads the event with the given non-null dedup key, or
 // ErrNotFound when absent.
 func (r *OutboxRepo) GetByDedupKey(ctx context.Context, dedupKey string) (*model.OutboxEvent, error) {

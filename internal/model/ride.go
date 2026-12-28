@@ -94,6 +94,10 @@ type Ride struct {
 	CancelledAt     *time.Time `db:"cancelled_at" json:"cancelled_at"`
 	CreatedAt       time.Time  `db:"created_at" json:"created_at"`
 	UpdatedAt       time.Time  `db:"updated_at" json:"updated_at"`
+	// Version is the optimistic-concurrency version (migration 044). It is
+	// incremented on every guarded ride mutation and echoed on reads so a
+	// client can send expected_version/If-Match to avoid lost updates.
+	Version int64 `db:"version" json:"version"`
 
 	// Stops is the itinerary, written by CreateRide in the same transaction as
 	// the ride row (migration 016). It is not a rides column, so it is hidden

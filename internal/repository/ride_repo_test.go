@@ -92,3 +92,26 @@ func TestUpdateRideStatusFromQuery(t *testing.T) {
 		t.Errorf("query = %q, want %q", query, want)
 	}
 }
+
+// TestTransitionRideStatusQuery pins the transactional conditional primitive:
+// it keeps the no-timestamp-column form for no_driver_available, bumps version,
+// supports the optional expected-version guard and returns the committed row.
+func TestTransitionRideStatusQuery(t *testing.T) {
+	query, withTimestamp := transitionRideStatusQuery("cancelled", false)
+	if !withTimestamp {
+		t.Fatal("cancelled must use a timestamp column")
+	}
+	if want := "UPDATE rides SET status=$1, cancelled_at=$2, updated_at=NOW(), version=version+1 WHERE id=$3 AND status = ANY($4) RETURNING *"; query != want {
+		t.Errorf("query = %q, want %q", query, want)
+	}
+	query, withTimestamp = transitionRideStatusQuery("no_driver_available", true)
+	if withTimestamp {
+		t.Fatal("no_driver_available must omit the timestamp column")
+	}
+	if want := "UPDATE rides SET status=$1, updated_at=NOW(), version=version+1 WHERE id=$2 AND status = ANY($3) AND version=$4 RETURNING *"; query != want {
+		t.Errorf("query = %q, want %q", query, want)
+	}
+	if strings.Contains(query, ", =") {
+		t.Errorf("query = %q contains a dangling column assignment", query)
+	}
+}

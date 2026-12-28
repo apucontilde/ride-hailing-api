@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -198,7 +199,8 @@ func (s *DispatchService) finishWithoutDriver(ride *model.Ride) {
 		s.traceRecorder().end(ride.ID)
 	}()
 
-	updated, err := s.rideRepo.UpdateRideStatusFrom(ride.ID, []string{"pending"}, "no_driver_available", nil)
+	_, updated, err := executeRideTransition(context.Background(), s.rideRepo, ride.ID,
+		"pending", "no_driver_available", "system", "", []string{"pending"}, nil, nil)
 	if err != nil {
 		s.traceRecorder().noteTerminalError(ride.ID, fmt.Errorf("persist no_driver_available: %w", err))
 		log.Printf("ride %s: failed to persist no_driver_available: %v "+
@@ -657,7 +659,12 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 		return errConflict
 	}
 
-	if err := s.rideRepo.AssignDriver(rideID, driverID); err != nil {
+	if withOutbox, ok := s.rideRepo.(assignDriverOutboxRepo); ok {
+		event := rideUpdatedOutboxEvent(rideID, "pending", "accepted", "driver", "", time.Now())
+		if _, err := withOutbox.AssignDriverWithOutbox(context.Background(), rideID, driverID, []model.OutboxEvent{event}); err != nil {
+			return err
+		}
+	} else if err := s.rideRepo.AssignDriver(rideID, driverID); err != nil {
 		return err
 	}
 

@@ -52,6 +52,10 @@ type wiring struct {
 	// default harnesses build the DB-backed resolver from cfg.Features; tests
 	// can inject an in-memory resolver through WithFeatureFlags.
 	featureFlags features.Resolver
+	// outbox is the optional transactional outbox producer/relay service. When
+	// nil and a database is present SetupWithRepos builds one over the pool;
+	// production main also starts its Run loop.
+	outbox *service.OutboxService
 }
 
 // Option customises SetupWithRepos for the harnesses that boot the real router
@@ -155,7 +159,15 @@ func WithFeatureFlags(r features.Resolver) Option {
 	return func(w *wiring) { w.featureFlags = r }
 }
 
-func Setup(cfg *config.Config, db *sqlx.DB) *gin.Engine {
+// WithOutboxService injects the transactional outbox service/relay
+// (api_plans/[consistency]_conditional_transitions_and_outbox.md). Production
+// builds one over the database pool by default; tests may inject a stub or
+// share the runtime that main starts.
+func WithOutboxService(outbox *service.OutboxService) Option {
+	return func(w *wiring) { w.outbox = outbox }
+}
+
+func Setup(cfg *config.Config, db *sqlx.DB, opts ...Option) *gin.Engine {
 	// Shared feature-flag resolver (api_plans/STATUS.md [features]):
 	// one instance is shared by the routing engine selector, the tips guard, and
 	// /api/v1/version so every consumer resolves the same region_features rows.
@@ -170,6 +182,7 @@ func Setup(cfg *config.Config, db *sqlx.DB) *gin.Engine {
 		cfg,
 		featureFlags,
 	)
+	allOpts := append([]Option{WithFeatureFlags(featureFlags)}, opts...)
 	return SetupWithRepos(cfg,
 		repository.NewUserRepo(db),
 		repository.NewRideRepo(db),
@@ -177,7 +190,7 @@ func Setup(cfg *config.Config, db *sqlx.DB) *gin.Engine {
 		navRepo,
 		repository.NewPlacesRepo(db),
 		db,
-		WithFeatureFlags(featureFlags),
+		allOpts...,
 	)
 }
 
@@ -256,6 +269,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	promotionRepo := configured.promotions
 	if promotionRepo == nil && db != nil {
 		promotionRepo = repository.NewPromotionRepo(db)
+	}
+	outboxService := configured.outbox
+	if outboxService == nil && db != nil {
+		outboxService = service.NewOutboxService(repository.NewOutboxRepo(db), service.NewDefaultOutboxDispatcher())
 	}
 
 	// Push is ancillary: with no credentials configured this is the
@@ -364,6 +381,9 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rideService.SetPaymentProcessor(configured.paymentProcessor)
 	rideService.SetPaymentProviderAdapter(configured.paymentProvider)
 	rideService.SetPaymentChargeTimeout(cfg.PaymentChargeTimeout)
+	if outboxService != nil {
+		rideService.SetOutbox(outboxService)
+	}
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	wsHub.SetDispatchHandler(dispatchService)
 	rideService.SetOfferWithdrawer(dispatchService)
