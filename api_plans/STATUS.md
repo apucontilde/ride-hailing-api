@@ -306,6 +306,16 @@
   `internal/config/state_config_test.go`. `.env.example` documents backend/instance/fail-open.
 
 ### [cache]
+- **HTTP cache semantics:** one `CacheControl` middleware defaults all responses to
+  `Cache-Control: no-store`, forces `no-store` on `/api/v1/auth/*` and throttle `429`/fail-closed
+  `503`; listed per-user GETs (ride/driver history, ride/receipt/driver ride detail, rider/driver
+  me, driver earnings, rider/driver ratings) opt into `private, no-cache` + strong SHA-256 ETag
+  with `If-None-Match` (exact/weak/list/`*`) bodyless `304`, preserving `ETag`/`Cache-Control`/
+  `Vary` and dropping framing headers; errors/non-200/realtime routes stay `no-store`; CORS
+  exposes `ETag`/`Cache-Control`, allows `If-None-Match`, and mirrors expose headers on preflight
+  — `internal/middleware/cache.go`, `internal/middleware/ratelimit.go`,
+  `internal/router/router.go`; tests `internal/middleware/cache_test.go`,
+  `tests/http_cache_test.go`. Client-side conditional request opt-in remains an app follow-up.
 - In-process immutable read caches: generic `atomic.Pointer` copy-on-write snapshots with per-key
   single-flight, injectable clock, declared 5-minute max-ages, effective-boundary expiry for active
   fare cards (future cards activate at `effective_from`, expired never served), log-once stale
@@ -555,7 +565,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[arrival]_accept_time_evaluation.md` | arrival | **Open** — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the landed cancel/accept race contract; decision-complete (D1–D6 in the plan) |
-| `[cache]_http_cache_semantics.md` | cache | **Open** — `no-store` by default via one after-response middleware, mandatory on `/auth/*` + the 429, opt-in `private, no-cache` + strong ETag on the larger per-user payloads, none on the polled realtime paths; expose via CORS. D1–D6 decided in the plan |
 | `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
 | `[ops]_observability_and_audit.md` | ops | **Open** — structured logs/tracing/metrics/alerts and append-only audit logs for sensitive payment/admin/auth actions |
