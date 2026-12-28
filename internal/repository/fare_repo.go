@@ -43,7 +43,7 @@ type FareRepository interface {
 var _ FareRepository = (*FareRepo)(nil)
 
 // FareRepo is the DB-backed FareRepository plus the in-process immutable read
-// caches from api_plans/[cache]_immutable_read_caches.md. Every row set it
+// caches from api_plans/api_plans/STATUS.md [cache]. Every row set it
 // caches (fare_regions, active fare_rates, fare_rates by id,
 // fare_demand_windows, and the routing default-region row) is operator-only
 // authored via make seed-fares / cmd/faretool or manual SQL; there is no runtime

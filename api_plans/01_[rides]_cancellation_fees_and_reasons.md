@@ -1,7 +1,7 @@
 ---
 tag: rides
 status: open
-depends_on: ["05_[payments]_payment_domain_model.md"]
+depends_on: ["[payments]_payment_domain_model.md"]
 ---
 
 # API: Cancellation fees and explicit cancellation reasons
@@ -19,7 +19,7 @@ and account for any fee through the payment/ledger domain instead of ad-hoc floa
   ride/history/receipt DTOs. Reject unknown codes with 422.
 - Define the fee policy (time/distance/status/region-aware; free-cancellation window; rider vs
   driver/system fault; whether `driver_arrived` wait time triggers a fee) and store fee amounts as
-  integer cents (or ledger entries) aligned with `05_[payments]_payment_domain_model.md`; do not
+  integer cents (or ledger entries) aligned with `[payments]_payment_domain_model.md`; do not
   use float accounting.
 - Make cancellation mutation conditional/atomic via the shared transition pattern
   (`[consistency]_conditional_transitions_and_outbox.md` and

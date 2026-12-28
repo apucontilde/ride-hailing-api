@@ -227,6 +227,18 @@
   `packages/api-client/src/generation/overlays.mjs`, `packages/api-client/test/contract.test.ts`,
   `docs/swagger.{json,yaml}`, `RIDER_API_GUIDE.md`.
 
+### [cache]
+- In-process immutable read caches: generic `atomic.Pointer` copy-on-write snapshots with per-key
+  single-flight, injectable clock, declared 5-minute max-ages, effective-boundary expiry for active
+  fare cards (future cards activate at `effective_from`, expired never served), log-once stale
+  warning at 80% max-age, failures never cached; routing region registry snapshot + per-pin
+  proximity-order memoization; `fare_regions`, active `fare_rates`, by-ID rates,
+  `fare_demand_windows`, `default_region` cached behind existing repos; live fleet/ride/auth/snap
+  stay uncached — `internal/repository/read_cache.go`,
+  `internal/repository/{navigation,pgrouting,fare}_repo.go`, `internal/service/navigation.go`;
+  tests `internal/repository/read_cache_test.go`, `read_cache_integration_test.go`,
+  `internal/service/{cache_gates_test.go,navigation_cache_test.go}`.
+
 ### [auth]
 - Centralized actor/object policy foundation: immutable actors/roles/scopes, `CanReadRide`,
   `CanReadReceipt`, payment/payment-method policies, `CanModifyRide` actions, driver-safe payment
@@ -363,9 +375,7 @@
 
 ### Open issues
 
-| # | Issue | Evidence | Severity | Owner |
-| --- | --- | --- | --- | --- |
-| 41 | **Payment API cleanup/design debt:** shared `ErrPaymentMethodNotFound` still lives in `tip_repo.go` with a tip-specific comment; validation returns redundant `(msg, cause)`; leftover compatibility comments/naming in `payment.go`/`ride.go` still need cleanup; confirm final comments and contract naming. | `internal/repository/tip_repo.go`, `internal/service/payment.go`, `internal/handler/rider_services.go`, `internal/handler/ride.go` | low | `04_[payments]_payment_cleanup_rollout.md` |
+None open.
 
 **Decisions settled for implementation (2026-12-28):**
 - **Processing:** durable `payment_attempts` + CAS state machine, provider idempotency key, context timeout, persisted attempt result; production default stays nil processor until a provider is configured.
@@ -416,6 +426,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | 38 | `503 PAYMENT_UNAVAILABLE` documented + non-retryable in client | Landed [payments] (stage 03) |
 | 39 | `RIDER_API_GUIDE.md` updated for payment/preferences/tip/receipt/WS contract | Landed [payments] (stage 03) |
 | 40 | DB-backed payment/attempt/tip integration coverage | Landed [payments] (stage 01–03 integration tests) |
+| 41 | Payment API cleanup: shared sentinel location, typed validation error, dead aliases/comments, route naming | Landed [payments] (stage 04 cleanup) |
 | 42 | API plan/status reconciliation after payment stages 01–03 + features/routing/favorites/tooling | Plan-hygiene pass 2026-12-28; remaining partial plans tracked below |
 
 **Open test-infra debt (not production bugs):**
@@ -448,11 +459,9 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[arrival]_accept_time_evaluation.md` | arrival | **Open** — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the landed cancel/accept race contract; decision-complete (D1–D6 in the plan) |
-| `[cache]_immutable_read_caches.md` | cache | **Open** — in-process `atomic.Pointer` snapshots for the immutable read sets (routing registry + fare set). Measured: a 3-class `POST /estimates/price` costs ≈**24 DB round-trips**, only `CountNearbyDrivers` must be live. D1–D5 decided in the plan (rate-card entries expire at the row's own effective boundary; single-flighted refresh; no cache library; failures never cached) |
 | `[cache]_http_cache_semantics.md` | cache | **Open** — `no-store` by default via one after-response middleware, mandatory on `/auth/*` + the 429, opt-in `private, no-cache` + strong ETag on the larger per-user payloads, none on the polled realtime paths; expose via CORS. D1–D6 decided in the plan |
 | `[perf]_response_compression_and_pools.md` | perf | **Open (lowest priority — droppable)** — gzip ≥2 KiB, HTTP/2 deferred to TLS (not h2c), pool sizing measured before moving the aggregate. D1–D4 decided in the plan |
-| `04_[payments]_payment_cleanup_rollout.md` | payments | **Open (owner-locked stage label retained after stages 01–03 landed)** — stage 04 depends on landed payment stages 01–03; remaining `#41` API/comment cleanup (`ErrPaymentMethodNotFound` location, validation return shape, naming/comments). #42 plan/status reconciliation completed 2026-12-28 |
-| `05_[payments]_payment_domain_model.md` | payments | **Open** — stage 05 depends on open stage 04: payment domain/ledger: integer cents, provider webhooks/signature verification, refunds/chargebacks/disputes, reconciliation, failure policy, `/payments/:id` APIs and admin hooks |
+| `[payments]_payment_domain_model.md` | payments | **Open** — payment domain/ledger: integer cents, provider webhooks/signature verification, refunds/chargebacks/disputes, reconciliation, failure policy, `/payments/:id` APIs and admin hooks |
 | `[auth]_object_authorization.md` | auth | **Open (foundation + payment/ride wiring landed)** — remaining: migrate remaining ride mutations/admin-support endpoints, explicit admin/support permissions + audit, static route adoption guard; landed policy layer and cross-user tests in STATUS [auth] |
 | `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |

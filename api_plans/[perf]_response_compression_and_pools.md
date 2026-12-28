@@ -10,7 +10,7 @@ status: open
 cache*: they reduce bytes and connection cost on the existing responses rather than avoiding
 work. This plan is decision-complete, but **it is the lowest-priority of the `[cache]`/`[perf]`
 trio and is droppable** if the byte-level work is judged out of scope — it is not caching, and
-nothing in `[cache]_immutable_read_caches.md` or `[cache]_http_cache_semantics.md` depends on it.
+nothing in `api_plans/STATUS.md [cache]` or `[cache]_http_cache_semantics.md` depends on it.
 
 ---
 

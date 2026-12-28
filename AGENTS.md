@@ -144,13 +144,17 @@ required per-region deploy step. Money is cents internally, major units on the r
    self-healing for existing schemas**: evolve legacy tables with `IF NOT EXISTS`/`ALTER TABLE ...
    ADD COLUMN IF NOT EXISTS` before creating indexes (e.g. 033 over the 007 `rider_favorites` table),
    and keep the fresh-DB path working too.
-5. **Road graph is cached in-process.** After `make import-osm` (or any change to
-   `road_network_*_pgr`) restart the API or the route endpoint serves the old graph. Same after any
-   elevation backfill: the graph holds `EleM` values loaded at boot, and `make import-osm` never
-   writes `elevation_m`, so a re-import yields zero elevation coverage by construction. Since the
-   elevation flip this is no longer a no-op: a re-import without a following `make import-elevation`
-   silently yields **flat routing on the default path** (coverage 0 → the runtime gate degrades to
-   flat), where pre-flip it changed nothing.
+5. **Road graph + immutable routing/fare reads are cached in-process.** After `make import-osm`
+   (or any change to `road_network_*_pgr`) restart the API or the route endpoint serves the old
+   graph. Same after any elevation backfill: the graph holds `EleM` values loaded at boot, and
+   `make import-osm` never writes `elevation_m`, so a re-import yields zero elevation coverage by
+   construction. Since the elevation flip this is no longer a no-op: a re-import without a
+   following `make import-elevation` silently yields **flat routing on the default path**
+   (coverage 0 → the runtime gate degrades to flat), where pre-flip it changed nothing. Routing
+   region registry and fare-region/rate-card/demand-window/default-region reads use bounded
+   in-process `atomic.Pointer` caches (5-minute max-age, active rate expiry at the effective
+   boundary, failures never cached); seed changes become visible on expiry/restart. Live fleet
+   state, ride rows and auth are never cached.
 6. **`scripts/init-pgrouting.sh`** is idempotent and control-file-guarded (numeric PG version dir,
    skips unpackaged extensions, PostGIS before pgRouting). It creates PostGIS extensions by
    default; it installs the `pgrouting` extension only when `ENABLE_PGROUTING=true` (opt-in,

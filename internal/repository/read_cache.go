@@ -9,7 +9,7 @@ import (
 	"ride-hailing-api/internal/model"
 )
 
-// In-process immutable read caches (api_plans/[cache]_immutable_read_caches.md).
+// In-process immutable read caches (api_plans/api_plans/STATUS.md [cache]).
 //
 // These caches hold ONLY row sets whose write path is operator-only:
 //   - routing_regions (written by scripts/import-road-network.sh / an operator)

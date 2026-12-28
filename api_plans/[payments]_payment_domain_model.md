@@ -1,7 +1,7 @@
 ---
 tag: payments
 status: open
-depends_on: ["04_[payments]_payment_cleanup_rollout.md"]
+depends_on: ["landed payment stages 01–04 (api_plans/STATUS.md [payments])"]
 ---
 
 # API: Payment domain model, ledger, webhooks, and reconciliation (stage 05)

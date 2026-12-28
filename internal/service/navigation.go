@@ -112,7 +112,7 @@ type NavigationService struct {
 	// The routing_regions registry is tiny and operator-owned, and the same
 	// pins recur across vehicle classes and itinerary legs. This bounded cache
 	// holds the proximity-ordered candidate slice derived from the current
-	// registry snapshot (api_plans/[cache]_immutable_read_caches.md D2): the
+	// registry snapshot (api_plans/api_plans/STATUS.md [cache] D2): the
 	// sort is done once per pin until the registry changes. Entries are
 	// validated against the registry rows themselves, so a refreshed repository
 	// snapshot is picked up immediately. Zero value is ready to use.

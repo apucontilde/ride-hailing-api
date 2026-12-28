@@ -7,7 +7,7 @@ import (
 )
 
 // The derived proximity order is memoized per pin for the current registry
-// snapshot (api_plans/[cache]_immutable_read_caches.md D2), and invalidated as
+// snapshot (api_plans/api_plans/STATUS.md [cache] D2), and invalidated as
 // soon as the registry content changes.
 func TestOrderedRegionsByProximityCachesPerPinAndInvalidatesOnRegistryChange(t *testing.T) {
 	regions := registry()

@@ -89,7 +89,7 @@ type PGRoutingRepo struct {
 	snapRadiusM float64
 
 	// regionCache holds the operator-owned routing_regions registry snapshot
-	// (api_plans/[cache]_immutable_read_caches.md).
+	// (api_plans/api_plans/STATUS.md [cache]).
 	regionCache *snapshotCache[[]model.RegionRef]
 }
 

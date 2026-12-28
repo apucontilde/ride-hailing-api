@@ -11,7 +11,7 @@ status: open
 for itself. It is decision-complete.
 
 **Scope boundary:** this plan changes only response **headers** and adds 304 handling. It does
-not add any server-side cache — that is `[cache]_immutable_read_caches.md`. Client-side opt-in
+not add any server-side cache — that is `api_plans/STATUS.md [cache]`. Client-side opt-in
 is real work and is called out in §3 D6.
 
 ---

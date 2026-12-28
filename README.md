@@ -114,9 +114,10 @@ make seed-fares # required per-region fare card
 safety; server-owned proximity arrival geofence; ride lifecycle/cancel/accept hardening; native A*
 routing + opt-in pgRouting; versioned regional fares, actuals recompute, driver earnings/withdraw
 ledger; payment-method metadata, preferences, favorites, tips (accounting-only/opt-in), durable
-payment attempts/CAS and recovery; audit/outbox foundations; per-region feature flags; shared UI/map
-primitives; Expo rider/driver thin loops plus profile/history/safety/feedback/rating/payments screens;
-`cmd/ridetool`.
+payment attempts/CAS and recovery; audit/outbox foundations; per-region feature flags; in-process
+immutable routing/fare read caches; shared UI/map/rating primitives; Expo rider/driver thin loops plus
+profile/history/safety/feedback/rating/payments/favorites screens and driver background tracking
+(implementation; native Android host verification pending); `cmd/ridetool`.
 
 **Remaining / deferred:** real payment processor, ledger/webhooks/refunds/reconciliation (stage 05);
 promotions/promo codes; cancellation fees/reasons; tax/fees/currency rules; admin/support ops APIs;
@@ -328,7 +329,7 @@ country-wide graph; a `500`/straight-line fallback means it didn't load.
 ## Deferred and future directions
 
 - **Payments:** real processor adapter, first-class payment ledger, webhooks/refunds/reconciliation
-  (`api_plans/05_[payments]_payment_domain_model.md`); production stays honestly `pending` with no
+  (`api_plans/[payments]_payment_domain_model.md`); production stays honestly `pending` with no
   configured processor.
 - **Rider/driver extras still open:** promotions/promo codes, rider tips/preferences/places UI
   polish, map locator shared primitive, driver background tracking on-device validation, social

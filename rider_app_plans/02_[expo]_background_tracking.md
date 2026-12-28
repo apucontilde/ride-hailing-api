@@ -6,7 +6,12 @@ status: open
 
 # [expo] Background tracking for the Expo driver (stage 02)
 
-> **OPEN — owner-locked stage 02 of the `[expo]` chain.** Canonical owner: `driver-planner` (the file
+> **PARTIAL (2026-12-28) — implementation landed in `apps/driver`; native Android verification
+> remains.** Code/config/tests cover the foreground service, permissions, first-run notice,
+> offline stop and resume re-publish; complete the checklist below on the Windows Android host
+> before condensing this plan into `STATUS.md`.
+>
+> **Owner-locked stage 02 of the `[expo]` chain.** Canonical owner: `driver-planner` (the file
 > lives in `rider_app_plans/` because the chain head was there; `driver_app_plans/STATUS.md`
 > references it). The chain head landed and its plan file was deleted on 2026-11-28; the `02_` label
 > is retained by owner decision with `depends_on` now pointing at the landed capability, not an open

@@ -332,7 +332,7 @@ type NativeNavigationRepo struct {
 	minCover float64
 
 	// regionCache holds the operator-owned routing_regions registry snapshot
-	// (api_plans/[cache]_immutable_read_caches.md). It is invalidated by
+	// (api_plans/api_plans/STATUS.md [cache]). It is invalidated by
 	// max-age or process restart; the PostGIS snap and live fleet state stay
 	// uncached.
 	regionCache *snapshotCache[[]model.RegionRef]
