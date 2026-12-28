@@ -127,9 +127,11 @@
 ### [receipt] / [rating]
 
 - **Receipt breakdown:** final-charge receipt renders API breakdown rows/context and shares the
-  detail view with history; no client arithmetic — `apps/rider/src/features/ride/ReceiptScreen.tsx`,
-  `receiptBreakdown.ts`, `apps/rider/test/receipt.test.ts` (remaining error Retry tracked in the
-  partial plan).
+  detail view with history; no client arithmetic; completion receipt error has an explicit Retry
+  through guarded `loadReceipt` with stale-request protection and verbatim public messages —
+  `apps/rider/src/features/ride/{ReceiptScreen.tsx,receiptBreakdown.ts,receiptFlow.ts}`,
+  `apps/rider/test/receipt.test.ts`, `design/specs/e2e-contract.md` (`rider-receipt-error`,
+  `rider-receipt-retry`).
 - **Rate driver / shared rating UI:** both rider and driver receipts use the role-agnostic
   `@poc/ui` `RatingSheet` primitive with explicit no-default 1–5 score selection, optional comment,
   in-surface error row, single-flight submit, submitted live region, and shared helpers;
@@ -151,6 +153,18 @@
   `apps/rider/test/lifecycle.test.ts`. Backend `CancelRide` contract verified with `404/409/422/500`,
   idempotent cancelled repeat and conditional transition (`internal/service/ride.go`,
   `internal/handler/ride.go`, `tests/cancel_contract_test.go`).
+
+### [places]
+
+- **Place details + reverse geocode:** map-backed place search (`rider-place-map`) with per-result
+  details action and explicit loading/404/empty/retryable-error/select states using the real
+  `GET /places/details` and geocode endpoints; selected coordinates reverse-geocode through the
+  typed facade with honest empty/error/retry UI and no fabricated addresses; route/quote/favorite/
+  destination confirmation behavior preserved — `apps/rider/src/features/search/{placeDetails.ts,PlaceSearchScreen.tsx}`,
+  `apps/rider/src/features/ride/places.ts`, `apps/rider/src/features/home/HomeScreen.tsx`,
+  `apps/rider/App.tsx`, `apps/rider/src/services/api.ts`, `apps/rider/test/place-details.test.ts`,
+  `design/specs/e2e-contract.md`. Manual map-pin press adjustment remains follow-up if a pin-press
+  map prop is added.
 
 ### [map]
 
@@ -217,10 +231,8 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | --- | --- | --- | --- |
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | **Partial — implementation landed 2026-12-28** (driver foreground service/background location, coupled permissions/runtime notification request, first-run notice/settings, offline stop, resume re-publish; 16 unit tests). **Remaining:** Windows Android-host on-device verification checklist + adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
-| `[places]_rider_place_details.md` | places | landed request screen; landed backend `GET /places/details` + geocode endpoints | Map-behind search context, real reverse geocode wiring, and real place details UI. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
 | `[auth]_rider_account_flow.md` | auth | landed Expo rider thin loop | Register/forgot/reset password, verify email/phone after backend code validation, social sign-in after backend, single-flight refresh, and server logout. |
-| `[receipt]_rider_receipt_breakdown.md` | receipt | landed Expo rider thin loop | **Partial** — breakdown/history sharing landed; remaining: Retry action on completion receipt error row. |
 | `[map]_map_locator_button.md` | map | landed rider + driver thin loops; landed request screen | **Partial** — locator behavior/camera controls landed in both apps; remaining: extract duplicated app-local locator state machine/control into one shared `packages/` primitive and add Playwright coverage for both maps. |
 | `[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness; shared by both apps (`driver-core.yaml` referenced, not duplicated) | Automated adb emulator GPS injection: `scripts/android-geo.ps1` (`set`/`nudge`/`move`/`hold`, lng-first `adb emu geo fix`), two-AVD role→serial config, host-side counterpart track loop synced to ride status, `test:android:pair` runner, Maestro README docs; single-emulator `npm run test:android` unchanged. |
 | `[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers; shared by both apps | Automated browser geolocation for both Expo web apps: shared `pinLocation`/`nudgePosition`/`moveLocation`/`holdLocation` helpers, two-context two-live-UI ride spec, `e2e/web-geo.mjs` CDP CLI for manual sessions (`list`/`set`/`nudge`/`move`/`hold`), DevTools Sensors recipe + secure-context docs. |
