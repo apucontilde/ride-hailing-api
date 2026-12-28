@@ -28,11 +28,11 @@ description: Use when working on API routing or the road network — the /api/v1
 - `road_network_edges_pgr(id, source, target, cost)` — undirected graph; `cost` = segment
   length in meters (`ways.length_m`).
 - The **Go engine in `internal/routing` is the source of truth for routing** and
-  `ROUTING_ENGINE` defaults to `native`. Migration 011 created a *stub* `pgr_dijkstra`, but
-  migration 012 converged the DB to real pgRouting 4.0.1, so the function is no longer a stub —
-  however `internal/repository/pgrouting_repo.go` only reaches it on the `pgrouting` engine
-  path, which plan 03's gate did not promote to default. Do not assume `pgr_dijkstra` is
-  called just because the extension is installed.
+  `ROUTING_ENGINE` defaults to `native`. Migration 011 created a *stub* `pgr_dijkstra` only when
+  the extension is absent; migration 012 removes that stub in that case but never creates or drops
+  pgRouting. The optional extension must be provisioned separately. `internal/repository/
+  pgrouting_repo.go` reaches it only on the explicit `pgrouting` engine path. Do not assume
+  `pgr_dijkstra` is called just because the extension is installed.
 - `road_edges`/`road_vertices` (migration 008) are **not** used for routing and are not reliable
   for analysis either: `road_edges` is **empty** on the dev DB, because
   `scripts/import-road-network.sh` inserts it before `road_vertices` (FK violation) inside a

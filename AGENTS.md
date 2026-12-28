@@ -117,9 +117,8 @@ required per-region deploy step. Money is cents internally, major units on the r
    --max-issues-per-linter 0` when auditing. `go test -race ./tests/` has **pre-existing** races in
    `testutil.MockRideRepo`, so `TestNoOfferWhenDriverSocketIsDown` and
    `TestNoOfferWhenDriverNeverPushedLocation` fail under `-race`; `make test` does not use `-race`.
-3. **pgRouting IS available** (api_plans `[routing]`): DB image `pgrouting/pgrouting:16-3.5-4.0`
-   (PostGIS 3.5.2 + pgRouting 4.0.1); migration 012 converges old volumes. Routing still runs on the
-   Go engine by default (`internal/routing`, A* over an in-memory graph). **`native` is the
+3. **pgRouting is OPT-IN, not required** (api_plans `[routing]`): routing runs on the in-process
+   Go engine by default (`internal/routing`, A* over an in-memory graph) and **`native` is the
    intentional PERMANENT default — this is decided, not pending a gate** (bug #1 closed;
    `api_plans/STATUS.md` → `[routing]` decisions holds the numbers). Re-measured 2026-09-29 on
    the shared 400×400 lattice workset: `hop` native **1,375 ns/op** vs pgRouting
@@ -127,8 +126,12 @@ required per-region deploy step. Money is cents internally, major units on the r
    pgRouting is not even faster on the long path. The `pgr_dijkstra` path **is** wired
    (`internal/repository/pgrouting_repo.go`; factory at `internal/router/router.go:32`) and is
    opt-in with `ROUTING_ENGINE=pgrouting` for parity/validation work and as the fallback target
-   when the extension is absent; its 8-col output shape matters when tuning. The old
-   `postgis/postgis:16-3.4-alpine` image has NO pgRouting — what migration 012 fixes.
+   when the extension is absent; its 8-col output shape matters when tuning. The migrations never
+   create or drop the `pgrouting` extension (so a plain, non-superuser app role can boot the
+   default path); install it explicitly only when opting into `ROUTING_ENGINE=pgrouting`. The
+   Docker image `pgrouting/pgrouting:16-3.5-4.0` (PostGIS 3.5.2 + pgRouting 4.0.1) packages the
+   extension for that opt-in, but `scripts/init-pgrouting.sh` only creates it when
+   `ENABLE_PGROUTING=true`.
 4. **Migrations** (`internal/database/migrate.go`): only `migrations/*.up.sql` are embedded and
    executed (alphabetical; version = numeric prefix before the first `_`); `.down.sql` is
    documentation only. Startup applies pending migrations.
@@ -140,9 +143,12 @@ required per-region deploy step. Money is cents internally, major units on the r
    silently yields **flat routing on the default path** (coverage 0 → the runtime gate degrades to
    flat), where pre-flip it changed nothing.
 6. **`scripts/init-pgrouting.sh`** is idempotent and control-file-guarded (numeric PG version dir,
-   skips unpackaged extensions, PostGIS before pgRouting). Re-run:
+   skips unpackaged extensions, PostGIS before pgRouting). It creates PostGIS extensions by
+   default; it installs the `pgrouting` extension only when `ENABLE_PGROUTING=true` (opt-in,
+   for `ROUTING_ENGINE=pgrouting` / parity work). Re-run:
    `docker exec -i ride-hailing-db sh -s < scripts/init-pgrouting.sh` (it's a shell script, not
-   `psql -f`). Runs only on first boot of an empty volume; reused volumes converge via migration 012.
+   `psql -f`). Runs only on first boot of an empty volume; migration 012 is a safe no-op
+   convergence pass on reused volumes and never creates/drops the pgRouting extension.
 7. **Tests use mocks, not the live DB.** `tests/` boots via `testutil.NewTestServerE()` with mock
    repos (`MockNavigationRepo` returns 5000 m / 454 s) and `db=nil`, so `go test ./...` passes without
    Docker. Filter gin noise with `grep -E "^(--- FAIL|ok|FAIL)"`.
@@ -162,11 +168,10 @@ required per-region deploy step. Money is cents internally, major units on the r
    `pwsh -File scripts/setup-windows.ps1`** (fact: it provisions the native PG16 at
    `C:\Program Files\PostgreSQL\16` — PostGIS via StackBuilder is the one manual prerequisite, since
    `osm2pgrouting` has no Windows build the road import is skipped and routing answers 200
-   `is_estimate`). The app role **must be a SUPERUSER**: migration 012 does an unconditional
-   `DROP EXTENSION IF EXISTS pgrouting CASCADE` then `CREATE EXTENSION pgrouting`, and `pgrouting` is
-   NOT a trusted extension — the OSGeo PostGIS bundle ships it, so a plain owner fails the first boot
-   with `permission denied to create extension "pgrouting"` (42501). That matches docker-compose.yml's
-   `POSTGRES_USER: ridehail`, which the Postgres image likewise creates as a superuser.
+   `is_estimate`). The default `native` routing path does NOT need the `pgrouting` extension and its
+   migrations never create/drop it, so a plain (non-superuser) app role is sufficient for the
+   default boot. The Windows/Docker convenience setups still grant a superuser role so the optional
+   `ROUTING_ENGINE=pgrouting` path can have the extension installed explicitly by a privileged role.
    `DB_HOST` must be `localhost`, not the config default `0.0.0.0`.
 
 ## Routing endpoint contract

@@ -1,7 +1,7 @@
 -- Routing topology tables used by internal/repository/navigation_repo.go.
--- pgr_dijkstra is provided by the REAL pgRouting extension (created by the
--- image's init script on a fresh volume, or by migration 012 on a reused
--- one — api_plans/02). The function overload below is only a demo stub for
+-- pgr_dijkstra is provided by the REAL pgRouting extension when it is
+-- explicitly provisioned (the image init script handles fresh volumes). The
+-- function overload below is only a demo stub for
 -- dev DBs WITHOUT pgRouting; it and the demo seed are guarded so a database
 -- that has the real extension NEVER shadows it and NEVER gets seed rows.
 -- Keep the ::float8 casts explicit: an uncast numeric literal in a double

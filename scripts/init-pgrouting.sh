@@ -1,10 +1,11 @@
 #!/bin/sh
 set -e
 
-# Creates PostGIS + pgRouting extensions. Runs from docker-entrypoint-initdb.d
-# on FIRST boot of an empty volume, but is written to be idempotent so it can
-# also be re-run by hand against a live DB (it needs the container's
-# POSTGRES_USER/POSTGRES_DB env, so run it as a SCRIPT, not via psql -f):
+# Creates PostGIS extensions (and, optionally, pgRouting). Runs from
+# docker-entrypoint-initdb.d on FIRST boot of an empty volume, but is written
+# to be idempotent so it can also be re-run by hand against a live DB (it needs
+# the container's POSTGRES_USER/POSTGRES_DB env, so run it as a SCRIPT, not via
+# psql -f):
 #
 #   docker exec -i ride-hailing-db sh -s < scripts/init-pgrouting.sh
 #
@@ -15,13 +16,24 @@ set -e
 # control file (e.g. fuzzystrmatch comes from postgresql-contrib on Debian),
 # we skip it instead of aborting init. Order matters: postgis before
 # pgrouting (pgrouting depends on it).
+#
+# pgRouting is OPT-IN: the production routing default is the in-process native
+# A* engine (ROUTING_ENGINE=native), and the migrations do not require the
+# pgRouting extension. Set ENABLE_PGROUTING=true to install it (e.g. for the
+# ROUTING_ENGINE=pgrouting opt-in or parity work). A reused volume that already
+# has pgRouting installed is left as-is.
 
 # The Debian image keeps a stray postgresql.conf.sample.dpkg file next to the
 # numbered PG version dir, so filter to numeric dir names only.
 PG_VER=$(ls /usr/share/postgresql/ | grep -E '^[0-9]+$' | sort -V | tail -n1)
 EXT_DIR="/usr/share/postgresql/${PG_VER}/extension"
 
-for ext in postgis postgis_raster postgis_topology fuzzystrmatch pgrouting; do
+exts="postgis postgis_raster postgis_topology fuzzystrmatch"
+if [ "${ENABLE_PGROUTING:-false}" = "true" ]; then
+  exts="$exts pgrouting"
+fi
+
+for ext in $exts; do
   if [ -f "${EXT_DIR}/${ext}.control" ]; then
     echo "==> creating extension: ${ext}"
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" \

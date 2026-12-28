@@ -13,8 +13,9 @@
   and the orphaned `redis` service in docker-compose.yml can be ignored.
 
   pgRouting is NOT required either: the shipped default routing engine is the
-  in-process Go engine (`ROUTING_ENGINE=native`), and migration 012 only creates
-  pgrouting when the extension happens to be available.
+  in-process Go engine (`ROUTING_ENGINE=native`). The migrations and the
+  default boot path never create or drop the pgRouting extension; it is only
+  needed when you explicitly opt into `ROUTING_ENGINE=pgrouting`.
 
   Road-network data is NOT imported here — `scripts/import-road-network.sh`
   needs `osm2pgrouting`, which has no Windows build. With no vertices the route
@@ -234,10 +235,12 @@ Info "Ensuring role '$DbUser' ..."
 #
 # SUPERUSER is deliberate and matches docker-compose.yml, which sets
 # POSTGRES_USER=ridehail so the Postgres image creates that role as a superuser.
-# Migration 012 does an unconditional DROP EXTENSION IF EXISTS pgrouting CASCADE
-# then CREATE EXTENSION pgrouting, and pgrouting (like postgis) is NOT a trusted
-# extension — as a plain owner the app role fails 012 with
-# 'permission denied to create extension "pgrouting"'. Local dev only.
+# The shipped default routing engine is the in-process native A* engine, so the
+# migrations and default boot path never create or drop the pgRouting extension
+# (and do not require a superuser for that reason). We still grant superuser on
+# this local-dev convenience path to match docker-compose and to keep the
+# optional ROUTING_ENGINE=pgrouting path (which needs the extension installed by
+# a privileged role) working without a separate setup step.
 $roleSql = @'
 DO $do$ BEGIN
   IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'RIDEHAIL_USER') THEN

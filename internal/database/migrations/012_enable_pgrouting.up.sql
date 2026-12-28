@@ -4,13 +4,13 @@
 --
 -- Why not just rewrite 011? schema_migrations skips already-applied versions,
 -- so a rewritten 011 never re-runs on an existing volume. This migration is
--- the mechanism that converges those volumes (and is a no-op-ish pass on
--- fresh ones).
+-- the mechanism that converges the demo data on those volumes (and is a
+-- no-op-ish pass on fresh ones).
 --
--- Each statement is idempotent and valid in every reachable state (011 stub
--- present, real function present, mixed, none), so the runner's non-atomic
--- multi-statement exec (migrate.go) is SAFE: an interrupted run re-converges.
--- Do NOT wrap in BEGIN — an atomic failure here would brick the DB.
+-- pgRouting is optional: native routing is the production default, so this
+-- migration must not install or drop the extension. Installing it requires
+-- elevated privileges and belongs to the explicit DB provisioning step.
+-- Each statement is idempotent and valid with or without the extension.
 
 -- (1) purge the demo NYC seed — GEO-GUARDED. After a real import the vertex
 -- ids are SEQUENTIAL osm2pgrouting ids (verified: the SJ import fills 1..N), so
@@ -34,16 +34,13 @@ DELETE FROM road_network_edges_pgr
 WHERE id = 100
   AND NOT EXISTS (SELECT 1 FROM road_network_vertices_pgr WHERE id IN (1, 2));
 
--- (2) converge to the REAL extension regardless of state:
---     - a live server did not have pgrouting, so 011's guarded stub may exist -> drop it;
---     - a stale/healthy extension may exist -> drop+recreate restores members;
---     - nothing present -> IF EXISTS / DO as no-op, then create when available.
-DROP FUNCTION IF EXISTS public.pgr_dijkstra(text, bigint, bigint, boolean);
-DROP EXTENSION IF EXISTS pgrouting CASCADE;
+-- (2) Retire the demo stub only when the real extension is absent. Never drop
+-- or create pgRouting here: doing so made native-only migrations require a
+-- superuser and could cascade-drop an extension that was intentionally installed.
 DO $$
 BEGIN
-  IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'pgrouting') THEN
-    EXECUTE 'CREATE EXTENSION pgrouting';
+  IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pgrouting') THEN
+    EXECUTE 'DROP FUNCTION IF EXISTS public.pgr_dijkstra(text, bigint, bigint, boolean)';
   END IF;
 END $$;
 

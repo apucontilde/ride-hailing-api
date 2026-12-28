@@ -43,8 +43,9 @@
   (`buildGrid`/`gridNearest`); `make benchmark` (`Makefile:31`).
 - pgRouting is wired opt-in (`ROUTING_ENGINE=pgrouting`) — real `pgr_dijkstra`
   (`internal/repository/pgrouting_repo.go:148`), factory `NewRoutingRepositoryWithPools`
-  (`pgrouting_repo.go:120`, called from `internal/router/router.go`); migration 012 converges old
-  volumes. With elevation on (the default) the factory logs a boot WARNING that the flag has no
+  (`pgrouting_repo.go:120`, called from `internal/router/router.go`); its extension is provisioned
+  separately and migrations work without it. Migration 012 removes only the legacy demo stub when
+  pgRouting is absent. With elevation on (the default) the factory logs a boot WARNING that the flag has no
   effect on the pgRouting path (`internal/repository/pgrouting_repo.go:128`).
 - Elevation **on by default** for the native engine at the measured operating point
   `AscentW=12, DescentW=0.3, MaxGrade=0.15, DeadbandM=3.8` (each default carries its measured
