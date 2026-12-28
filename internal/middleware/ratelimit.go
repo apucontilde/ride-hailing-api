@@ -226,6 +226,7 @@ func (rl *RateLimiter) Middleware() gin.HandlerFunc {
 				return
 			}
 			rl.observe(c.Request.Context(), "allow", "fail_closed", err)
+			c.Header("Cache-Control", "no-store")
 			c.Header("Retry-After", "1")
 			c.Header("X-RateLimit-Limit", strconv.Itoa(rl.limit))
 			c.Header("X-RateLimit-Remaining", "0")
@@ -238,6 +239,9 @@ func (rl *RateLimiter) Middleware() gin.HandlerFunc {
 		if !decision.Allowed {
 			rl.observe(c.Request.Context(), "allow", "limited", nil)
 			retryAfter := int(rl.window.Seconds())
+			// api_plans/[cache]_http_cache_semantics.md D2/G6: the 429 and its
+			// replayed X-RateLimit-* headers must never be stored by a cache.
+			c.Header("Cache-Control", "no-store")
 			c.Header("Retry-After", strconv.Itoa(retryAfter))
 			c.Header("X-RateLimit-Limit", strconv.Itoa(rl.limit))
 			c.Header("X-RateLimit-Remaining", "0")

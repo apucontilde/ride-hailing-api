@@ -270,16 +270,32 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 
 	// Allow all origins for dev and explicitly permit the Authorization header,
 	// otherwise browser CORS preflights (Flutter Web) block authed GETs.
+	// api_plans/[cache]_http_cache_semantics.md G4 also expects the exposed
+	// cache headers to be visible on the preflight response; gin-contrib/cors
+	// only emits ExposeHeaders on normal responses, so mirror them here before
+	// CORS handles and aborts the OPTIONS request.
+	r.Use(func(c *gin.Context) {
+		if c.Request.Method == http.MethodOptions && c.GetHeader("Origin") != "" {
+			c.Header("Access-Control-Expose-Headers", "Content-Length, ETag, Cache-Control")
+		}
+		c.Next()
+	})
 	r.Use(cors.New(cors.Config{
 		AllowAllOrigins: true,
 		AllowMethods:    []string{"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"},
-		AllowHeaders:    []string{"Origin", "Content-Type", "Accept", "Authorization", "Idempotency-Key"},
-		ExposeHeaders:   []string{"Content-Length"},
+		AllowHeaders:    []string{"Origin", "Content-Type", "Accept", "Authorization", "Idempotency-Key", "If-None-Match"},
+		ExposeHeaders:   []string{"Content-Length", "ETag", "Cache-Control"},
 	}))
 
 	// Always log handler errors (c.Error) so server-side failures stay visible
 	// in production; must run before DebugLogger so they share the request_id.
 	r.Use(middleware.ErrorLogger())
+
+	// HTTP cache semantics (api_plans/[cache]_http_cache_semantics.md): default
+	// Cache-Control: no-store, mandatory no-store on /auth/* and 429, opt-in
+	// private, no-cache + strong ETag/304 on the listed per-user GETs. Registered
+	// before Compression so buffered responses preserve gzip/Vary semantics.
+	r.Use(middleware.CacheControl())
 
 	// Gzip responses >= 2048 bytes (Vary: Accept-Encoding enforced) per
 	// api_plans/[perf]_response_compression_and_pools.md D1/D2. Registered
