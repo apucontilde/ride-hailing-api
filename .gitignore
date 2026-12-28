@@ -9,6 +9,8 @@ build/
 # Root-anchored on purpose: a bare `data/` would also ignore unrelated
 # feature-level `data/` folders.
 /data/
+# Tracked calibration artifact (documented schema/provenance + manifest).
+!/data/elevation_duration_calibration/
 
 # `elevtool` is the compiled `cmd/elevtool` binary (built at repo root by
 # scripts/import-elevation.sh); never commit the artifact.
