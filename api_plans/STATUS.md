@@ -130,6 +130,24 @@
   funnelling through `DispatchService.DeclineOffer` (records `skipDriverDeclined`) — active offer →
   `200 {"status":"declined"}`, no active offer → 404 `NOT_FOUND`, malformed id → 422.
 
+### [consistency]
+- **Conditional transitions + optimistic concurrency + outbox:** migration `044` adds `version`
+  columns across rides/users/preferences/payment methods and self-heals `outbox_events` +
+  `outbox_consumer_receipts`; typed stale conflicts (`ErrStaleVersion`) and conditional
+  `TransitionRideStatus` with expected-state/version guards, transactional ride outbox events,
+  no-timestamp SQL form preserved for `no_driver_available`; destination / ride payment-method /
+  profile / preferences versioned writes accept body `expected_version` or
+  `X-Expected-Version`/`If-Match` (409 stale, additive `version` + `X-Entity-Version`), payment
+  attempt claims map zero-row conflicts; payment/ride events enqueue through the outbox service
+  with a durable relay claim/lease/retry loop, consumer receipt dedup, event router seam,
+  graceful server shutdown, and direct WS/ETA live paths preserved — migration
+  `044_optimistic_concurrency_and_outbox.up.sql`, `internal/repository/{errors.go,ride_repo.go,user_repo.go,preferences_repo.go,payment_attempt_repo.go,outbox_events_repo.go}`,
+  `internal/service/{ride_transition.go,outbox_dispatcher.go,ride.go,dispatch.go,payment.go}`,
+  `internal/handler/{expected_version.go,ride.go,rider.go,driver.go,rider_services.go}`,
+  `internal/router/router.go`, `cmd/server/main.go`; tests
+  `internal/repository/consistency_integration_test.go`, `ride_repo_test.go`,
+  `tests/testutil/*`; Swagger/client/guide synced in `8700569`.
+
 ### [fare]
 - Region-scoped, versioned pricing engine (migration 019): `fare_regions` (currency + IANA
   timezone), `fare_rates` (integer **cents**, effective-dated, partial unique active index),
@@ -172,6 +190,21 @@
   stay aggregate) — `internal/handler/responses.go:199,205,210`; cross-region/uncovered itinerary →
   whole-itinerary straight-line estimate on the default card, one leg per consecutive pair —
   `internal/service/navigation.go:245-289,314`.
+
+- **Tax/fee/currency precision + receipt breakdown:** closed ISO-4217 minor-unit exponent policy
+  (`USD 2`, `JPY 0`, `KWD 3`, etc.), fail-closed `FARE_CURRENCY` canonicalization/validation,
+  integer half-up rounding/allocation and inclusive-tax extraction with exact reconciliation;
+  self-healing migration `043` adds region/versioned effective-dated `fare_tax_fee_rules`
+  (bps/fixed minor units, taxable base, inclusive/exclusive, caps, rounding mode, currency-match
+  trigger) and nullable booked ride breakdown/rule snapshot columns with a reconciliation CHECK;
+  rides snapshot booked rules so completion/receipts never adopt later rules, legacy rides derive
+  a reconciling zero-tax/fee breakdown once at the receipt boundary, and cross-currency mismatches
+  fail closed; additive receipt `breakdown` integer fields + `lines[]` DTO, Swagger/client/guide
+  synced (`8700569`) — `internal/model/{fare_money.go,fare_tax_fee.go}`,
+  `internal/repository/{fare_repo.go,fare_tax_fee_repo.go}`, `internal/service/fare.go`,
+  `internal/service/ride.go`, `internal/handler/{responses.go,ride.go}`, migration `043`; tests
+  `fare_money_test.go`, `fare_tax_fee_test.go`, `fare_tax_fee_test.go`,
+  `fare_tax_fee_integration_test.go`, `receipt_breakdown_test.go`.
 
 ### [features]
 - Shared default-off opt-in flags for **tips** and **pgRouting**: `FEATURE_TIPS_ENABLED=false` /
@@ -456,6 +489,19 @@
 - The redundant `notify-arrival` route + `ArrivalNotification` handler are **removed**; docs
   regenerated. Closes bug #25.
 
+- **Accept-time proximity arrival:** accept (WS + HTTP single funnel) evaluates proximity once
+  after broadcasting accepted, from the last `driver_positions` fix via existing
+  `GetDriverLocation` with SQL-side age (`EXTRACT(EPOCH ...)`), fresh at ≤ `GEOFENCE_ACCEPT_FIX_MAX_AGE_S`
+  (default 60s; fail-closed parse), arrive-only through the same CAS/outbox advance so stale,
+  missing, far, disabled or lost-race evaluations leave the ride `accepted` and never fail the
+  accept; nearby-state/hysteresis untouched, no duplicate `driver_arrived` event/push under
+  concurrent accept + live location PUT — `internal/service/{arrival.go,dispatch.go}`,
+  `internal/repository/geo_repo.go`, `internal/model/geo.go`, `internal/config/arrival_accept.go`,
+  `internal/router/router.go`; tests `internal/service/arrival_accept_test.go`,
+  `dispatch_accept_arrival_test.go`, `internal/config/arrival_accept_test.go`,
+  `internal/repository/arrival_accept_integration_test.go`, `tests/arrival_accept_time_test.go`;
+  guide documents the env knob.
+
 ### [payout]
 - Driver earnings ledger + `GET /driver/me/earnings` + idempotent `POST /driver/earnings/withdraw`
   (migration 024): append-only `driver_earnings` (integer cents; status
@@ -564,14 +610,11 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[arrival]_accept_time_evaluation.md` | arrival | **Open** — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the landed cancel/accept race contract; decision-complete (D1–D6 in the plan) |
-| `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
 | `[ops]_observability_and_audit.md` | ops | **Open** — structured logs/tracing/metrics/alerts and append-only audit logs for sensitive payment/admin/auth actions |
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
 | `[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
 | `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, admin service hooks landed; remaining: consume redemption/outbox seam in estimate/ride/completion/receipt/payment discount breakdown (admin HTTP stays in admin plan) |
-| `[fare]_tax_fees_currency.md` | fare | **Open** — versioned tax/fee rules, currency minor-unit precision/rounding, receipt reconciliation, fail-closed currency checks |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split
