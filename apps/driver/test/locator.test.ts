@@ -7,7 +7,7 @@ import {
   locatorItineraryPoints,
   resolveLocatorPress,
   type LocatorFocus,
-} from '../src/features/trip/locator';
+} from '@poc/mapkit';
 
 const WITH_TRIP = { hasLocation: true, hasItinerary: true } as const;
 const NO_TRIP = { hasLocation: true, hasItinerary: false } as const;
