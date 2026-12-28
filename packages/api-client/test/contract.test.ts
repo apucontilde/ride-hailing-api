@@ -40,9 +40,14 @@ describe('generated contract', () => {
     expect(parsed.elevation_aware).toBe(false);
   });
 
-  it('treats 300 seconds as unknown ETA', () => {
+  it('only accepts positive finite sane ETAs, preserving 300 as unknown', () => {
     expect(hasKnownEta(300)).toBe(false);
     expect(hasKnownEta(301)).toBe(true);
+    expect(hasKnownEta(0)).toBe(false);
+    expect(hasKnownEta(-1)).toBe(false);
+    expect(hasKnownEta(Number.NaN)).toBe(false);
+    expect(hasKnownEta(Number.POSITIVE_INFINITY)).toBe(false);
+    expect(hasKnownEta(24 * 60 * 60 + 1)).toBe(false);
   });
 });
 

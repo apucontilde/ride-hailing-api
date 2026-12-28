@@ -58,7 +58,11 @@ export function isServerMessage(value: unknown): value is ServerMessage {
   return type === 'pong' || type === 'ride.offer' || type === 'ride.updated' || type === 'driver.location';
 }
 
-/** 300 is the API's "unknown ETA" sentinel and must never be rendered as 5 minutes. */
+/** 300 is the API's "unknown ETA" sentinel. Only finite, positive, 24-hour-bounded values are usable. */
 export function hasKnownEta(etaSeconds: number | undefined): boolean {
-  return typeof etaSeconds === 'number' && etaSeconds !== 300;
+  return typeof etaSeconds === 'number'
+    && Number.isFinite(etaSeconds)
+    && etaSeconds > 0
+    && etaSeconds <= 24 * 60 * 60
+    && etaSeconds !== 300;
 }
