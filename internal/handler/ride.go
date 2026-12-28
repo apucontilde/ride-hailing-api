@@ -457,14 +457,18 @@ func (h *RideHandler) GetRideByID(c *gin.Context) {
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			id		path		string						true	"Ride ID"
-//	@Param			body	body		changeDestinationRequest	true	"New destination"
-//	@Success		200		{object}	RideWithStopsResponse
-//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
-//	@Failure		404		{object}	ErrorResponse	"Ride not found"
-//	@Failure		409		{object}	ErrorResponse	"Ride destination can no longer be changed"
-//	@Failure		422		{object}	ErrorResponse	"Validation error"
-//	@Failure		500		{object}	ErrorResponse	"Failed to update ride destination"
+//	@Param			id					path		string						true	"Ride ID"
+//	@Param			body				body		changeDestinationRequest	true	"New destination (optional expected_version body field)"
+//	@Param			X-Expected-Version	header		string						false	"Optimistic-concurrency version; alternative to expected_version in the body"
+//	@Param			If-Match			header		string						false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param			expected_version	query		string						false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success		200					{object}	RideWithStopsResponse
+//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version of the ride after the update"
+//	@Failure		400					{object}	ErrorResponse	"Malformed request body"
+//	@Failure		404					{object}	ErrorResponse	"Ride not found"
+//	@Failure		409					{object}	ErrorResponse	"Ride destination can no longer be changed or the expected version is stale"
+//	@Failure		422					{object}	ErrorResponse	"Validation error"
+//	@Failure		500					{object}	ErrorResponse	"Failed to update ride destination"
 //	@Router			/api/v1/rides/{id}/destination [put]
 func (h *RideHandler) UpdateDestination(c *gin.Context) {
 	id := c.Param("id")
@@ -559,16 +563,20 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			id		path		string							true	"Ride ID"
-//	@Param			body	body		updateRidePaymentMethodRequest	true	"Payment method id, or null to unlink"
-//	@Success		200		{object}	RideResponse
-//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
-//	@Failure		401		{object}	ErrorResponse	"Authentication required"
-//	@Failure		403		{object}	ErrorResponse	"Rider access required"
-//	@Failure		404		{object}	ErrorResponse	"Ride or payment method not found"
-//	@Failure		409		{object}	ErrorResponse	"Payment method can no longer be changed"
-//	@Failure		422		{object}	ErrorResponse	"Validation error"
-//	@Failure		500		{object}	ErrorResponse	"Failed to update payment method"
+//	@Param			id					path		string							true	"Ride ID"
+//	@Param			body				body		updateRidePaymentMethodRequest	true	"Payment method id, or null to unlink (optional expected_version body field)"
+//	@Param			X-Expected-Version	header		string							false	"Optimistic-concurrency version; alternative to expected_version in the body"
+//	@Param			If-Match			header		string							false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param			expected_version	query		string							false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success		200					{object}	RideResponse
+//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version of the ride after the update"
+//	@Failure		400					{object}	ErrorResponse	"Malformed request body"
+//	@Failure		401					{object}	ErrorResponse	"Authentication required"
+//	@Failure		403					{object}	ErrorResponse	"Rider access required"
+//	@Failure		404					{object}	ErrorResponse	"Ride or payment method not found"
+//	@Failure		409					{object}	ErrorResponse	"Payment method can no longer be changed or the expected version is stale"
+//	@Failure		422					{object}	ErrorResponse	"Validation error"
+//	@Failure		500					{object}	ErrorResponse	"Failed to update payment method"
 //	@Router			/api/v1/rides/{id}/payment [put]
 func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	id := c.Param("id")
@@ -1132,14 +1140,16 @@ func (h *RideHandler) AcceptRide(c *gin.Context) {
 
 // GetRideReceipt godoc
 //
-//	@Summary	Get the fare breakdown for a ride
-//	@Tags		rides
-//	@Produce	json
-//	@Security	BearerAuth
-//	@Param		id	path		string	true	"Ride ID"
-//	@Success	200	{object}	RideReceiptResponse
-//	@Failure	404	{object}	ErrorResponse	"Ride not found"
-//	@Router		/api/v1/rides/{id}/receipt [get]
+//	@Summary		Get the fare breakdown for a ride
+//	@Description	Returns the legacy major-unit fare fields plus the additive integer minor-unit tax/fee/currency breakdown (receipt.breakdown) that reconciles exactly. A stored breakdown with a currency mismatch fails closed with 500.
+//	@Tags			rides
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id	path		string	true	"Ride ID"
+//	@Success		200	{object}	RideReceiptResponse
+//	@Failure		404	{object}	ErrorResponse	"Ride not found"
+//	@Failure		500	{object}	ErrorResponse	"Failed to load or reconcile the fare breakdown (fail-closed)"
+//	@Router			/api/v1/rides/{id}/receipt [get]
 func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 	id := c.Param("id")
 	ride, err := h.rideRepo.FindByID(id)

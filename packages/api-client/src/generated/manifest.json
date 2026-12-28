@@ -1,10 +1,10 @@
 {
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/swagger.json",
-  "sourceSha256": "2b0a725acae9b45e8737d21554de43d41ac432d5376cc7c9c057ccb6dea56a60",
-  "overlaysSha256": "4ef2705443bae76bbb2e8c430ac6fdf0de7924c41c9846b9b06a985a356eff67",
+  "sourceSha256": "5bfc6dc0319e78b68e5316a4a0998f18d794afdaa6410c5b10cac95b91378239",
+  "overlaysSha256": "bba053397f60ad225dc427fe2d65aa12c6bec18a5e56a6c622ded67a69687b3f",
   "specVersion": "2.0",
-  "definitionCount": 108,
+  "definitionCount": 110,
   "operationCount": 88,
   "overlayPatches": 2,
   "injectedErrorDefaults": 19,
@@ -24,7 +24,7 @@
     },
     {
       "id": "money-units",
-      "detail": "The spec has no unit annotation. Ride/estimate/receipt amounts are major currency units; driver earnings and withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol."
+      "detail": "The spec has no unit annotation. Ride/estimate/receipt amounts are major currency units, receipt.breakdown amounts are integer minor units scaled by breakdown.minor_unit_exponent (USD 2, JPY 0, KWD 3, ...), and driver earnings/withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol."
     },
     {
       "id": "websocket-messages",

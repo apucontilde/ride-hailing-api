@@ -514,7 +514,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rides/:id/receipt",
     successStatuses: [200],
-    errorStatuses: [404],
+    errorStatuses: [404, 500],
     auth: true,
     response: schemas.HandlerRideReceiptResponseSchema,
   }),
@@ -968,7 +968,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/driver/me",
     successStatuses: [200],
-    errorStatuses: [422],
+    errorStatuses: [409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateDriverRequestSchema,
     response: schemas.HandlerDriverResponseSchema,
@@ -980,7 +980,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/driver/me/status",
     successStatuses: [200],
-    errorStatuses: [422],
+    errorStatuses: [409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateStatusRequestSchema,
     response: schemas.HandlerDriverResponseSchema,
@@ -1051,7 +1051,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/rider/me",
     successStatuses: [200],
-    errorStatuses: [422],
+    errorStatuses: [409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateRiderRequestSchema,
     response: schemas.HandlerRiderResponseSchema,
@@ -1063,7 +1063,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/rider/me/preferences",
     successStatuses: [200],
-    errorStatuses: [400, 422, 500],
+    errorStatuses: [400, 409, 422, 500],
     auth: true,
     requestBodySchema: z.record(z.string(), z.unknown()),
     response: schemas.HandlerPreferencesResponseSchema,
@@ -1075,7 +1075,7 @@ export const OPERATIONS = {
     method: "PUT",
     path: "/api/v1/rider/me/status",
     successStatuses: [200],
-    errorStatuses: [422],
+    errorStatuses: [409, 422],
     auth: true,
     requestBodySchema: schemas.HandlerUpdateStatusRequestSchema,
     response: schemas.HandlerRiderResponseSchema,
@@ -1642,16 +1642,20 @@ export class ApiClient {
 
   /** PUT /api/v1/driver/me */
   putDriverMe(args: {
+    "expected_version"?: string,
     body: types.HandlerUpdateDriverRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerDriverResponse> {
-    return this.call(OPERATIONS.putDriverMe, { body: args.body }, init);
+    return this.call(OPERATIONS.putDriverMe, { body: args.body, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/driver/me/status */
   putDriverMeStatus(args: {
+    "expected_version"?: string,
     body: types.HandlerUpdateStatusRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerDriverResponse> {
-    return this.call(OPERATIONS.putDriverMeStatus, { body: args.body }, init);
+    return this.call(OPERATIONS.putDriverMeStatus, { body: args.body, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/driver/me/vehicle */
@@ -1690,39 +1694,49 @@ export class ApiClient {
 
   /** PUT /api/v1/rider/me */
   putRiderMe(args: {
+    "expected_version"?: string,
     body: types.HandlerUpdateRiderRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRiderResponse> {
-    return this.call(OPERATIONS.putRiderMe, { body: args.body }, init);
+    return this.call(OPERATIONS.putRiderMe, { body: args.body, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/rider/me/preferences */
   putRiderMePreferences(args: {
+    "expected_version"?: string,
     body: Record<string, unknown>,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPreferencesResponse> {
-    return this.call(OPERATIONS.putRiderMePreferences, { body: args.body }, init);
+    return this.call(OPERATIONS.putRiderMePreferences, { body: args.body, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/rider/me/status */
   putRiderMeStatus(args: {
+    "expected_version"?: string,
     body: types.HandlerUpdateStatusRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRiderResponse> {
-    return this.call(OPERATIONS.putRiderMeStatus, { body: args.body }, init);
+    return this.call(OPERATIONS.putRiderMeStatus, { body: args.body, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/rides/{id}/destination */
   putRidesByIdDestination(args: {
     "id": string,
+    "expected_version"?: string,
     body: types.HandlerChangeDestinationRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
-    return this.call(OPERATIONS.putRidesByIdDestination, { body: args.body, path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.putRidesByIdDestination, { body: args.body, path: { "id": String(args.id) }, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/rides/{id}/payment */
   putRidesByIdPayment(args: {
     "id": string,
+    "expected_version"?: string,
     body: types.HandlerUpdateRidePaymentMethodRequest,
+    headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRideResponse> {
-    return this.call(OPERATIONS.putRidesByIdPayment, { body: args.body, path: { "id": String(args.id) } }, init);
+    return this.call(OPERATIONS.putRidesByIdPayment, { body: args.body, path: { "id": String(args.id) }, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   private call<T>(operation: OperationDescriptor<T>, args: CallArgs, init?: RequestInit): Promise<T> {

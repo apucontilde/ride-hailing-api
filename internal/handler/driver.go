@@ -102,11 +102,16 @@ func (h *DriverHandler) GetProfile(c *gin.Context) {
 //	@Tags		driver
 //	@Accept		json
 //	@Produce	json
-//	@Security	BearerAuth
-//	@Param		body	body		updateDriverRequest	true	"Profile fields to update"
-//	@Success	200		{object}	DriverResponse
-//	@Failure	422		{object}	ErrorResponse	"Validation error"
-//	@Router		/api/v1/driver/me [put]
+//	@Security		BearerAuth
+//	@Param			body				body		updateDriverRequest	true	"Profile fields to update"
+//	@Param			X-Expected-Version	header		string				false	"Optimistic-concurrency version; alternative to expected_version in the body"
+//	@Param			If-Match			header		string				false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param			expected_version	query		string				false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success		200					{object}	DriverResponse
+//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version after the update"
+//	@Failure		409					{object}	ErrorResponse	"Driver profile was modified (stale version)"
+//	@Failure		422					{object}	ErrorResponse	"Validation error"
+//	@Router			/api/v1/driver/me [put]
 func (h *DriverHandler) UpdateProfile(c *gin.Context) {
 	actor, ok := requireSelfUser(c)
 	if !ok {
@@ -160,11 +165,15 @@ func (h *DriverHandler) UpdateProfile(c *gin.Context) {
 //	@Tags		driver
 //	@Accept		json
 //	@Produce	json
-//	@Security	BearerAuth
-//	@Param		body	body		updateStatusRequest	true	"New status (e.g. online, offline)"
-//	@Success	200		{object}	DriverResponse
-//	@Failure	422		{object}	ErrorResponse	"Validation error"
-//	@Router		/api/v1/driver/me/status [put]
+//	@Security		BearerAuth
+//	@Param			body				body		updateStatusRequest	true	"New status (e.g. online, offline)"
+//	@Param			X-Expected-Version	header		string				false	"Optimistic-concurrency version; alternative to expected_version in the body"
+//	@Param			If-Match			header		string				false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param			expected_version	query		string				false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success		200					{object}	DriverResponse
+//	@Failure		409					{object}	ErrorResponse	"Driver profile was modified (stale version)"
+//	@Failure		422					{object}	ErrorResponse	"Validation error"
+//	@Router			/api/v1/driver/me/status [put]
 func (h *DriverHandler) UpdateStatus(c *gin.Context) {
 	actor, ok := requireSelfUser(c)
 	if !ok {

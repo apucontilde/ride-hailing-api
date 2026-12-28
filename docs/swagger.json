@@ -725,6 +725,10 @@
         "preferences": {
           "additionalProperties": {},
           "type": "object"
+        },
+        "version": {
+          "description": "Version is the optimistic-concurrency version (migration 044); additive\nand omitted when a db-less mock does not model versions.",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -948,6 +952,103 @@
       },
       "type": "object"
     },
+    "handler.RideReceiptBreakdown": {
+      "properties": {
+        "base_fare_minor": {
+          "type": "integer"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "discount_minor": {
+          "type": "integer"
+        },
+        "distance_fare_minor": {
+          "type": "integer"
+        },
+        "fees_minor": {
+          "type": "integer"
+        },
+        "grand_total_minor": {
+          "type": "integer"
+        },
+        "lines": {
+          "items": {
+            "$ref": "#/definitions/handler.RideReceiptChargeLine"
+          },
+          "type": "array"
+        },
+        "minor_unit_exponent": {
+          "type": "integer"
+        },
+        "subtotal_minor": {
+          "type": "integer"
+        },
+        "tax_added_minor": {
+          "type": "integer"
+        },
+        "tax_included_minor": {
+          "type": "integer"
+        },
+        "tax_minor": {
+          "type": "integer"
+        },
+        "time_fare_minor": {
+          "type": "integer"
+        },
+        "tip_minor": {
+          "type": "integer"
+        },
+        "total_minor": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "handler.RideReceiptChargeLine": {
+      "properties": {
+        "amount_minor": {
+          "type": "integer"
+        },
+        "code": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "fixed_minor": {
+          "type": "integer"
+        },
+        "inclusive": {
+          "type": "boolean"
+        },
+        "jurisdiction": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "rate_bps": {
+          "type": "integer"
+        },
+        "rate_type": {
+          "type": "string"
+        },
+        "rounding_mode": {
+          "type": "string"
+        },
+        "rule_id": {
+          "type": "string"
+        },
+        "taxable_base": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "handler.RideReceiptPayment": {
       "properties": {
         "adjustment_cents": {
@@ -986,6 +1087,14 @@
           "properties": {
             "base_fare": {
               "type": "number"
+            },
+            "breakdown": {
+              "allOf": [
+                {
+                  "$ref": "#/definitions/handler.RideReceiptBreakdown"
+                }
+              ],
+              "description": "Breakdown is the additive integer-minor-unit tax/fee/currency\nbreakdown (api_plans/[fare]_tax_fees_currency.md). Every value is an\ninteger in the receipt currency's minor units and reconciles exactly:\nbase+distance+time == subtotal; subtotal+tax_added+fees-discount ==\ntotal; total+tip == grand_total. tax_minor == tax_added + tax_included\n(inclusive tax is already inside subtotal, never double-counted)."
             },
             "currency": {
               "type": "string"
@@ -1181,6 +1290,10 @@
         "address": {
           "description": "Address is optional; omitting it clears the stored address rather than\nkeeping a stale one, because the coordinates no longer match it.",
           "type": "string"
+        },
+        "expected_version": {
+          "description": "ExpectedVersion optionally guards the destination change against a stale\nrides.version (409 CONFLICT when it no longer matches).",
+          "type": "integer"
         },
         "lat": {
           "type": "number"
@@ -1534,6 +1647,10 @@
     },
     "handler.updateDriverRequest": {
       "properties": {
+        "expected_version": {
+          "description": "ExpectedVersion optionally guards the profile write (409 on stale).",
+          "type": "integer"
+        },
         "first_name": {
           "type": "string"
         },
@@ -1548,6 +1665,10 @@
     },
     "handler.updateRidePaymentMethodRequest": {
       "properties": {
+        "expected_version": {
+          "description": "ExpectedVersion optionally guards the update against a stale ride\nversion (409 CONFLICT when it no longer matches).",
+          "type": "integer"
+        },
         "payment_method_id": {
           "type": "string"
         }
@@ -1567,6 +1688,10 @@
     },
     "handler.updateRiderRequest": {
       "properties": {
+        "expected_version": {
+          "description": "ExpectedVersion optionally guards the profile write (409 on stale).",
+          "type": "integer"
+        },
         "first_name": {
           "type": "string"
         },
@@ -1584,6 +1709,9 @@
     },
     "handler.updateStatusRequest": {
       "properties": {
+        "expected_version": {
+          "type": "integer"
+        },
         "status": {
           "type": "string"
         }
@@ -1658,6 +1786,9 @@
         },
         "user_id": {
           "type": "string"
+        },
+        "version": {
+          "type": "integer"
         }
       },
       "type": "object"
@@ -2038,6 +2169,10 @@
         },
         "vehicle_type": {
           "type": "string"
+        },
+        "version": {
+          "description": "Version is the optimistic-concurrency version (migration 044). It is\nincremented on every guarded ride mutation and echoed on reads so a\nclient can send expected_version/If-Match to avoid lost updates.",
+          "type": "integer"
         }
       },
       "type": "object"
@@ -2123,6 +2258,9 @@
         },
         "user_id": {
           "type": "string"
+        },
+        "version": {
+          "type": "integer"
         }
       },
       "type": "object"
@@ -3273,6 +3411,24 @@
             "schema": {
               "$ref": "#/definitions/handler.updateDriverRequest"
             }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "type": "string"
           }
         ],
         "produces": [
@@ -3281,8 +3437,20 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version after the update",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.DriverResponse"
+            }
+          },
+          "409": {
+            "description": "Driver profile was modified (stale version)",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
             }
           },
           "422": {
@@ -3387,6 +3555,24 @@
             "schema": {
               "$ref": "#/definitions/handler.updateStatusRequest"
             }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "type": "string"
           }
         ],
         "produces": [
@@ -3397,6 +3583,12 @@
             "description": "OK",
             "schema": {
               "$ref": "#/definitions/handler.DriverResponse"
+            }
+          },
+          "409": {
+            "description": "Driver profile was modified (stale version)",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
             }
           },
           "422": {
@@ -5243,6 +5435,12 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version of the rider profile",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.RiderProfileResponse"
             }
@@ -5278,6 +5476,24 @@
             "schema": {
               "$ref": "#/definitions/handler.updateRiderRequest"
             }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "type": "string"
           }
         ],
         "produces": [
@@ -5286,8 +5502,20 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version after the update",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.RiderResponse"
+            }
+          },
+          "409": {
+            "description": "Rider profile was modified (stale version)",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
             }
           },
           "422": {
@@ -5318,6 +5546,12 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version of the preferences object (omitted before the first save)",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.PreferencesResponse"
             }
@@ -5355,6 +5589,24 @@
               "additionalProperties": true,
               "type": "object"
             }
+          },
+          {
+            "description": "Optimistic-concurrency version",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted)",
+            "in": "header",
+            "name": "If-Match",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to headers",
+            "in": "query",
+            "name": "expected_version",
+            "type": "string"
           }
         ],
         "produces": [
@@ -5363,12 +5615,24 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version after the save",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.PreferencesResponse"
             }
           },
           "400": {
             "description": "Malformed request body",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "409": {
+            "description": "Preferences were modified (stale version)",
             "schema": {
               "$ref": "#/definitions/handler.ErrorResponse"
             }
@@ -5412,6 +5676,24 @@
             "schema": {
               "$ref": "#/definitions/handler.updateStatusRequest"
             }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "type": "string"
           }
         ],
         "produces": [
@@ -5420,8 +5702,20 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version after the update",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.RiderResponse"
+            }
+          },
+          "409": {
+            "description": "Rider profile was modified (stale version)",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
             }
           },
           "422": {
@@ -5933,13 +6227,31 @@
             "type": "string"
           },
           {
-            "description": "New destination",
+            "description": "New destination (optional expected_version body field)",
             "in": "body",
             "name": "body",
             "required": true,
             "schema": {
               "$ref": "#/definitions/handler.changeDestinationRequest"
             }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "type": "string"
           }
         ],
         "produces": [
@@ -5948,6 +6260,12 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version of the ride after the update",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.RideWithStopsResponse"
             }
@@ -5965,7 +6283,7 @@
             }
           },
           "409": {
-            "description": "Ride destination can no longer be changed",
+            "description": "Ride destination can no longer be changed or the expected version is stale",
             "schema": {
               "$ref": "#/definitions/handler.ErrorResponse"
             }
@@ -6073,13 +6391,31 @@
             "type": "string"
           },
           {
-            "description": "Payment method id, or null to unlink",
+            "description": "Payment method id, or null to unlink (optional expected_version body field)",
             "in": "body",
             "name": "body",
             "required": true,
             "schema": {
               "$ref": "#/definitions/handler.updateRidePaymentMethodRequest"
             }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "type": "string"
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "type": "string"
           }
         ],
         "produces": [
@@ -6088,6 +6424,12 @@
         "responses": {
           "200": {
             "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version of the ride after the update",
+                "type": "string"
+              }
+            },
             "schema": {
               "$ref": "#/definitions/handler.RideResponse"
             }
@@ -6117,7 +6459,7 @@
             }
           },
           "409": {
-            "description": "Payment method can no longer be changed",
+            "description": "Payment method can no longer be changed or the expected version is stale",
             "schema": {
               "$ref": "#/definitions/handler.ErrorResponse"
             }
@@ -6290,6 +6632,7 @@
     },
     "/api/v1/rides/{id}/receipt": {
       "get": {
+        "description": "Returns the legacy major-unit fare fields plus the additive integer minor-unit tax/fee/currency breakdown (receipt.breakdown) that reconciles exactly. A stored breakdown with a currency mismatch fails closed with 500.",
         "operationId": "getRides-ByID-receipt",
         "parameters": [
           {
@@ -6312,6 +6655,12 @@
           },
           "404": {
             "description": "Ride not found",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "500": {
+            "description": "Failed to load or reconcile the fare breakdown (fail-closed)",
             "schema": {
               "$ref": "#/definitions/handler.ErrorResponse"
             }

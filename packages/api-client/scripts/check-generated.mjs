@@ -51,6 +51,16 @@ expectContains('generated/schemas.ts', '"legs": z.array(HandlerEstimateLegSchema
 // model.Ride.FareCurrency is a *string: legacy rides carry JSON null here.
 expectContains('generated/schemas.ts', '"fare_currency": z.string().nullable().optional()');
 expectContains('generated/schemas.ts', '"total_ascent_m": z.number().optional()');
+// Additive receipt breakdown (integer minor units) and optimistic versions.
+expectContains('generated/schemas.ts', 'export const HandlerRideReceiptBreakdownSchema = z.object({');
+expectContains('generated/schemas.ts', 'export const HandlerRideReceiptChargeLineSchema = z.object({');
+expectContains('generated/schemas.ts', '"minor_unit_exponent": z.number().int()');
+expectContains('generated/schemas.ts', '"lines": z.array(HandlerRideReceiptChargeLineSchema)');
+expectContains('generated/schemas.ts', '"breakdown": HandlerRideReceiptBreakdownSchema.optional()');
+expectContains('generated/schemas.ts', '"expected_version": z.number().int().nullable().optional()');
+expectContains('generated/schemas.ts', '"version": z.number().int().optional()');
+expectContains('generated/operations.ts', 'errorStatuses: [404, 500]');
+expectContains('generated/operations.ts', '"expected_version": args.expected_version');
 expectContains('generated/operations.ts', '"/api/v1/navigation/route"');
 expectContains('generated/operations.ts', '"/api/v1/estimates/price"');
 expectContains('generated/operations.ts', 'response: schemas.HandlerNavigationRouteResponseSchema');
@@ -62,6 +72,9 @@ expectContains('ws.ts', 'etaSeconds !== 300');
 
 if (manifest.operationCount < 70) problems.push('unexpectedly few generated operations');
 if (!manifest.knownGaps.some((gap) => gap.id === 'money-units')) problems.push('manifest lost the money-unit gap');
+if (!manifest.knownGaps.some((gap) => gap.id === 'money-units' && gap.detail.includes('receipt.breakdown'))) {
+  problems.push('manifest money-unit gap lost the receipt.breakdown minor-unit note');
+}
 
 if (problems.length > 0) {
   for (const problem of problems) console.error(`api:check: ${problem}`);

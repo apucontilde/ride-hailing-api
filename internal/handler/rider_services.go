@@ -327,6 +327,7 @@ func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 //	@Produce		json
 //	@Security		BearerAuth
 //	@Success		200	{object}	PreferencesResponse
+//	@Header			200	{string}	X-Entity-Version	"Current optimistic-concurrency version of the preferences object (omitted before the first save)"
 //	@Failure		500	{object}	ErrorResponse	"Failed to load preferences"
 //	@Router			/api/v1/rider/me/preferences [get]
 //
@@ -382,11 +383,16 @@ func (h *PlatformHandler) GetPreferences(c *gin.Context) {
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			body	body		map[string]interface{}	true	"Preferences object"
-//	@Success		200	{object}	PreferencesResponse
-//	@Failure		400	{object}	ErrorResponse	"Malformed request body"
-//	@Failure		422	{object}	ErrorResponse	"Preferences must be a JSON object of 16 KiB or less"
-//	@Failure		500	{object}	ErrorResponse	"Failed to save preferences"
+//	@Param			body				body		map[string]interface{}	true	"Preferences object"
+//	@Param			X-Expected-Version	header		string					false	"Optimistic-concurrency version"
+//	@Param			If-Match			header		string					false	"Optimistic-concurrency version (weak/version= forms accepted)"
+//	@Param			expected_version	query		string					false	"Optimistic-concurrency version; alternative to headers"
+//	@Success		200					{object}	PreferencesResponse
+//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version after the save"
+//	@Failure		400					{object}	ErrorResponse	"Malformed request body"
+//	@Failure		409					{object}	ErrorResponse	"Preferences were modified (stale version)"
+//	@Failure		422					{object}	ErrorResponse	"Preferences must be a JSON object of 16 KiB or less"
+//	@Failure		500					{object}	ErrorResponse	"Failed to save preferences"
 //	@Router			/api/v1/rider/me/preferences [put]
 //
 // The preference object is opaque, but it must be a JSON object no larger than 16 KiB.

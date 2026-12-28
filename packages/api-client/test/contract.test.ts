@@ -18,6 +18,7 @@ import {
   handlerRideRequestSchema,
   handlerTipResponseSchema,
   handlerUpdateRidePaymentMethodRequestSchema,
+  handlerUpdateRiderRequestSchema,
   modelFavoriteSchema,
   modelRideSchema,
 } from '../src/generated/schemas.js';
@@ -97,6 +98,62 @@ describe('generated contract', () => {
 
     expect(handlerRideReceiptResponseSchema.parse({ receipt: { total: 12.5, tip_amount: 5 } }).receipt.tip_amount).toBe(5);
     expect(handlerRideReceiptResponseSchema.parse({ receipt: { total: 12.5 } }).receipt.tip_amount).toBeUndefined();
+  });
+
+  it('parses the additive integer-minor receipt breakdown', () => {
+    const breakdown = {
+      currency: 'USD',
+      minor_unit_exponent: 2,
+      base_fare_minor: 500,
+      distance_fare_minor: 750,
+      time_fare_minor: 378,
+      subtotal_minor: 1628,
+      tax_minor: 163,
+      tax_added_minor: 163,
+      tax_included_minor: 0,
+      fees_minor: 50,
+      discount_minor: 0,
+      total_minor: 1841,
+      tip_minor: 250,
+      grand_total_minor: 2091,
+      lines: [
+        {
+          rule_id: 'r-fee',
+          code: 'platform_fee',
+          name: 'Platform',
+          kind: 'fee',
+          jurisdiction: 'CR',
+          currency: 'USD',
+          rate_type: 'fixed_minor',
+          rate_bps: 0,
+          fixed_minor: 50,
+          taxable_base: 'subtotal',
+          inclusive: false,
+          rounding_mode: 'half_up',
+          amount_minor: 50,
+        },
+      ],
+    };
+    const parsed = handlerRideReceiptResponseSchema.parse({
+      receipt: { total: 18.41, currency: 'USD', breakdown },
+    });
+    expect(parsed.receipt?.breakdown).toEqual(breakdown);
+    expect(parsed.receipt?.breakdown?.lines?.[0]?.amount_minor).toBe(50);
+    expect(handlerRideReceiptResponseSchema.safeParse({
+      receipt: { breakdown: { ...breakdown, lines: null } },
+    }).success).toBe(false);
+  });
+
+  it('models optimistic-concurrency version and expected_version fields', () => {
+    expect(handlerPreferencesResponseSchema.parse({ preferences: {}, version: 3 }).version).toBe(3);
+    expect(handlerPreferencesResponseSchema.parse({ preferences: {} }).version).toBeUndefined();
+    expect(modelRideSchema.parse({ version: 4 }).version).toBe(4);
+    expect(handlerUpdateRiderRequestSchema.parse({ first_name: 'Ada', expected_version: 2 }).expected_version).toBe(2);
+    expect(handlerUpdateRiderRequestSchema.parse({ first_name: 'Ada', expected_version: null }).expected_version).toBeNull();
+    expect(handlerUpdateRidePaymentMethodRequestSchema.parse({
+      payment_method_id: null,
+      expected_version: 7,
+    }).expected_version).toBe(7);
   });
 
   it('models typed rider favorites requests and responses', () => {

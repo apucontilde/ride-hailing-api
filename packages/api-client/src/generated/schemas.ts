@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 2b0a725acae9b45e…).
+// Source: docs/swagger.json (sha256 5bfc6dc0319e78b6…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -97,6 +97,7 @@ export const ModelDriverSchema = z.object({
   "status": z.string().optional(),
   "updated_at": z.string().optional(),
   "user_id": z.string().optional(),
+  "version": z.number().int().optional(),
 }).catchall(z.unknown());
 
 
@@ -319,6 +320,7 @@ export const ModelRideSchema = z.object({
   "total_fare": z.number().optional(),
   "updated_at": z.string().optional(),
   "vehicle_type": z.string().optional(),
+  "version": z.number().int().optional(),
 }).catchall(z.unknown());
 
 
@@ -547,6 +549,7 @@ export const HandlerPlacesResponseSchema = z.object({
 
 export const HandlerPreferencesResponseSchema = z.object({
   "preferences": z.record(z.string(), z.unknown()),
+  "version": z.number().int().optional(),
 }).catchall(z.unknown());
 
 
@@ -619,6 +622,42 @@ export const HandlerRideListResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerRideReceiptChargeLineSchema = z.object({
+  "amount_minor": z.number().int(),
+  "code": z.string(),
+  "currency": z.string(),
+  "fixed_minor": z.number().int(),
+  "inclusive": z.boolean(),
+  "jurisdiction": z.string().optional(),
+  "kind": z.string(),
+  "name": z.string().optional(),
+  "rate_bps": z.number().int(),
+  "rate_type": z.string(),
+  "rounding_mode": z.string(),
+  "rule_id": z.string().optional(),
+  "taxable_base": z.string(),
+}).catchall(z.unknown());
+
+
+export const HandlerRideReceiptBreakdownSchema = z.object({
+  "base_fare_minor": z.number().int(),
+  "currency": z.string(),
+  "discount_minor": z.number().int(),
+  "distance_fare_minor": z.number().int(),
+  "fees_minor": z.number().int(),
+  "grand_total_minor": z.number().int(),
+  "lines": z.array(HandlerRideReceiptChargeLineSchema),
+  "minor_unit_exponent": z.number().int(),
+  "subtotal_minor": z.number().int(),
+  "tax_added_minor": z.number().int(),
+  "tax_included_minor": z.number().int(),
+  "tax_minor": z.number().int(),
+  "time_fare_minor": z.number().int(),
+  "tip_minor": z.number().int(),
+  "total_minor": z.number().int(),
+}).catchall(z.unknown());
+
+
 export const HandlerRideReceiptPaymentSchema = z.object({
   "adjustment_cents": z.number().int().optional(),
   "amount_cents": z.number().int().optional(),
@@ -635,6 +674,7 @@ export const HandlerRideReceiptPaymentSchema = z.object({
 export const HandlerRideReceiptResponseSchema = z.object({
   "receipt": z.object({
   "base_fare": z.number().optional(),
+  "breakdown": HandlerRideReceiptBreakdownSchema.optional(),
   "currency": z.string().optional(),
   "distance_fare": z.number().optional(),
   "grade_uplift_pct": z.number().optional(),
@@ -667,6 +707,7 @@ export const ModelRiderSchema = z.object({
   "status": z.string().optional(),
   "updated_at": z.string().optional(),
   "user_id": z.string().optional(),
+  "version": z.number().int().optional(),
 }).catchall(z.unknown());
 
 
@@ -733,6 +774,7 @@ export const HandlerApplyPromotionRequestSchema = z.object({
 
 export const HandlerChangeDestinationRequestSchema = z.object({
   "address": z.string().optional(),
+  "expected_version": z.number().int().nullable().optional(),
   "lat": z.number(),
   "lng": z.number(),
 }).catchall(z.unknown());
@@ -868,6 +910,7 @@ export const HandlerTipRequestSchema = z.object({
 
 
 export const HandlerUpdateDriverRequestSchema = z.object({
+  "expected_version": z.number().int().nullable().optional(),
   "first_name": z.string().optional(),
   "last_name": z.string().optional(),
   "photo_url": z.string().optional(),
@@ -875,6 +918,7 @@ export const HandlerUpdateDriverRequestSchema = z.object({
 
 
 export const HandlerUpdateRidePaymentMethodRequestSchema = z.object({
+  "expected_version": z.number().int().nullable().optional(),
   "payment_method_id": z.string().nullable(),
 }).catchall(z.unknown());
 
@@ -885,6 +929,7 @@ export const HandlerUpdateRideStatusRequestSchema = z.object({
 
 
 export const HandlerUpdateRiderRequestSchema = z.object({
+  "expected_version": z.number().int().nullable().optional(),
   "first_name": z.string().optional(),
   "last_name": z.string().optional(),
   "phone": z.string().optional(),
@@ -893,6 +938,7 @@ export const HandlerUpdateRiderRequestSchema = z.object({
 
 
 export const HandlerUpdateStatusRequestSchema = z.object({
+  "expected_version": z.number().int().nullable().optional(),
   "status": z.string(),
 }).catchall(z.unknown());
 
@@ -1006,6 +1052,8 @@ export const handlerRegisterResponseSchema = HandlerRegisterResponseSchema;
 export const handlerResolvePaymentDisputeRequestSchema = HandlerResolvePaymentDisputeRequestSchema;
 export const modelRideStopSchema = ModelRideStopSchema;
 export const handlerRideListResponseSchema = HandlerRideListResponseSchema;
+export const handlerRideReceiptChargeLineSchema = HandlerRideReceiptChargeLineSchema;
+export const handlerRideReceiptBreakdownSchema = HandlerRideReceiptBreakdownSchema;
 export const handlerRideReceiptPaymentSchema = HandlerRideReceiptPaymentSchema;
 export const handlerRideReceiptResponseSchema = HandlerRideReceiptResponseSchema;
 export const handlerRideResponseSchema = HandlerRideResponseSchema;

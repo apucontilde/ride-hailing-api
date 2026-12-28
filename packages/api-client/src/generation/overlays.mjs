@@ -133,11 +133,28 @@ export const definitionPatches = {
   }),
   // PUT /rides/:id/payment requires payment_method_id, but the value itself is
   // nullable: explicit null unlinks the method while a missing key is a 422.
+  // expected_version is an optional pointer; explicit null means "no client
+  // expectation" (same as omitted).
   'handler.updateRidePaymentMethodRequest': (definition) => ({
     ...patchProperties(definition, {
       payment_method_id: { 'x-nullable': true },
+      expected_version: { 'x-nullable': true },
     }),
     required: ['payment_method_id'],
+  }),
+  // Optional expected_version guards for the versioned aggregate writes. The
+  // Go fields are *int64, so JSON null decodes as nil (equivalent to omitted).
+  'handler.changeDestinationRequest': (definition) => patchProperties(definition, {
+    expected_version: { 'x-nullable': true },
+  }),
+  'handler.updateDriverRequest': (definition) => patchProperties(definition, {
+    expected_version: { 'x-nullable': true },
+  }),
+  'handler.updateRiderRequest': (definition) => patchProperties(definition, {
+    expected_version: { 'x-nullable': true },
+  }),
+  'handler.updateStatusRequest': (definition) => patchProperties(definition, {
+    expected_version: { 'x-nullable': true },
   }),
   'handler.tipRequest': (definition) => ({
     ...patchProperties(definition, {
@@ -197,9 +214,50 @@ export const definitionPatches = {
     required: ['ride'],
   }),
   // The receipt carries an additive optional tip_amount (pointer field,
-  // omitted when the ride has no tip and never exposed to drivers).
+  // omitted when the ride has no tip and never exposed to drivers) and the
+  // additive integer-minor-unit breakdown (always an object with a non-null
+  // lines array; legacy rides synthesize a zero-tax/fee breakdown).
   'handler.RideReceiptResponse': (definition) => patchNestedProperties(definition, 'receipt', {
     tip_amount: { 'x-nullable': true },
+  }),
+  'handler.RideReceiptBreakdown': (definition) => ({
+    ...patchProperties(definition, {
+      lines: { 'x-nullable': false },
+    }),
+    required: [
+      'currency',
+      'minor_unit_exponent',
+      'base_fare_minor',
+      'distance_fare_minor',
+      'time_fare_minor',
+      'subtotal_minor',
+      'tax_minor',
+      'tax_added_minor',
+      'tax_included_minor',
+      'fees_minor',
+      'discount_minor',
+      'total_minor',
+      'tip_minor',
+      'grand_total_minor',
+      'lines',
+    ],
+  }),
+  // Every charge-line field except the omitempty metadata (rule_id/name/
+  // jurisdiction) is always serialized.
+  'handler.RideReceiptChargeLine': (definition) => ({
+    ...definition,
+    required: [
+      'code',
+      'kind',
+      'currency',
+      'rate_type',
+      'rate_bps',
+      'fixed_minor',
+      'taxable_base',
+      'inclusive',
+      'rounding_mode',
+      'amount_minor',
+    ],
   }),
   // Payment-method display metadata pointers are null when absent.
   'model.PaymentMethod': (definition) => ({
@@ -314,7 +372,7 @@ export const KNOWN_SPEC_GAPS = [
   },
   {
     id: 'money-units',
-    detail: 'The spec has no unit annotation. Ride/estimate/receipt amounts are major currency units; driver earnings and withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol.',
+    detail: 'The spec has no unit annotation. Ride/estimate/receipt amounts are major currency units, receipt.breakdown amounts are integer minor units scaled by breakdown.minor_unit_exponent (USD 2, JPY 0, KWD 3, ...), and driver earnings/withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol.',
   },
   {
     id: 'websocket-messages',

@@ -31,7 +31,7 @@ Every non-2xx response body is the same envelope:
   - `NOT_FOUND` (404) — the requested resource does not exist (or is hidden from the caller; also
     used when the tips feature flag is disabled).
   - `CONFLICT` (409) — the request conflicts with existing state (e.g. email already taken,
-    a locked ride/payment state, or an active payment attempt).
+    a locked ride/payment state, an active payment attempt, or a stale `expected_version`).
   - `PAYMENT_UNAVAILABLE` (503) — no external payment processor is configured, so an explicit
     payment attempt cannot be made. **Non-retryable despite the 503 status**: retrying cannot fix a
     server configuration gap, and `ApiError.isRetryable` returns `false` for this code.
@@ -48,6 +48,45 @@ Every non-2xx response body is the same envelope:
   location endpoint, where one rejected item fails the whole request).
 - Audit rows and the idempotency store are best-effort and invisible: a failure writing them is
   logged and the response is unchanged.
+
+## Optimistic concurrency (versions)
+
+Mutable aggregates carry an additive integer `version` field and stale writes fail with
+`409 CONFLICT` instead of silently overwriting newer state:
+
+- Ride JSON carries `version` (starts at `1`; bumped by guarded ride mutations, including status
+  transitions, destination changes and payment-method changes).
+- Rider and driver profile JSON carry `version`; the profile rows and the backing user row increment
+  on each successful write.
+- `GET`/`PUT /api/v1/rider/me/preferences` return `version` (omitted while no preferences row exists;
+  the first save starts at `1`).
+
+Versioned writes accept the expected version in any of these places (first present wins: body field,
+then `X-Expected-Version`, then `If-Match`, then query):
+
+| Where | Form |
+|---|---|
+| JSON body | `"expected_version": 3` (on the profile/status/destination/payment bodies) |
+| Header | `X-Expected-Version: 3` |
+| Header | `If-Match: "3"`, `W/"3"`, or `version="3"` (weak prefix, quotes and `version=` are optional) |
+| Query | `?expected_version=3` |
+
+- `*` (or an absent value) means "no client-supplied expectation"; an explicit negative body value
+  or malformed header/query value is `422 VALIDATION_ERROR`.
+- If the supplied version does not match the stored row, the server answers `409 CONFLICT` with a
+  refresh-and-retry message (`rider profile was modified; refresh and retry`,
+  `driver profile was modified; refresh and retry`, `preferences were modified; refresh and retry`,
+  or the ride destination/payment conflict message). Re-read the entity and retry with the new
+  `version`; do not loop blindly.
+- When the client omits the expectation, profile and ride writes still guard the write with the
+  version the server loaded during that request, so a concurrent modification can still surface as
+  `409`. Preferences `PUT` without an expectation is an unconditional replace (it still increments
+  `version`).
+- A successful versioned write echoes the new `version` in the JSON body and, on
+  `GET/PUT /api/v1/rider/me`, `PUT /api/v1/rider/me/status`, `PUT /api/v1/driver/me`,
+  `GET/PUT /api/v1/rider/me/preferences`, `PUT /api/v1/rides/:id/destination` and
+  `PUT /api/v1/rides/:id/payment`, also in the `X-Entity-Version` response header (omitted when the
+  version is `0`). Other entity responses carry `version` in the body only.
 
 ## Public Endpoints
 
@@ -266,16 +305,25 @@ Update status:
 { "status": "active" }
 ```
 
+Both profile and status writes accept an optional `expected_version` in the body (or
+`X-Expected-Version`/`If-Match`/query); a stale value returns `409 CONFLICT`, and the response
+carries the new `rider.version` and `X-Entity-Version`. Driver profile/status writes accept the same
+`expected_version` forms and return `driver.version`; `PUT /api/v1/driver/me` also sets
+`X-Entity-Version`.
+
 Preferences (`GET`/`PUT /api/v1/rider/me/preferences`) are a rider-scoped opaque JSON object
 (default `{}`). `PUT` takes any JSON object up to 16 KiB and returns
-`{ "preferences": { … } }`:
+`{ "preferences": { … }, "version": 2 }` (`version` is omitted while no row exists; the response
+also carries `X-Entity-Version`):
 
 ```json
 { "theme": "dark", "notifications": { "push": true } }
 ```
 
-Malformed JSON is `400 BAD_REQUEST`; a non-object or over-16-KiB body is `422 VALIDATION_ERROR`;
-a read/write failure is `500 INTERNAL`.
+Send `expected_version` (header/query — the body is the preferences object itself) to guard the
+write; a stale value is `409 CONFLICT` (see `## Optimistic concurrency (versions)`). Malformed JSON
+is `400 BAD_REQUEST`; a non-object, over-16-KiB body, or malformed expected version is
+`422 VALIDATION_ERROR`; a read/write failure is `500 INTERNAL`.
 
 ## Driver Endpoints
 
@@ -427,15 +475,17 @@ The public payment routes are intentionally small and there is **no default paym
 
 - **`PUT /api/v1/rides/:id/payment`** — rider only.
   ```json
-  { "payment_method_id": "<rider-owned payment method uuid>" }
+  { "payment_method_id": "<rider-owned payment method uuid>", "expected_version": 2 }
   ```
   Send `{ "payment_method_id": null }` to **unlink** the method. `payment_method_id` is required
-  in the body (missing or malformed → `422 VALIDATION_ERROR`). Allowed while the ride is open
+  in the body (missing or malformed → `422 VALIDATION_ERROR`); `expected_version` is optional
+  (also accepted as `X-Expected-Version`/`If-Match`/query). Allowed while the ride is open
   (`pending`, `accepted`, `driver_arrived`, `in_progress`) or completed and not already paid
-  (`pending`/`failed`); closed/paid/cancelled rides and `no_driver_available` answer
-  `409 CONFLICT`. A foreign/unknown method is `404 NOT_FOUND`; an active payment attempt also
-  blocks the change with `409 CONFLICT`. The response is `200 { "ride": { … } }` with the payment
-  lifecycle reset to `pending` and prior failure fields cleared. The old
+  (`pending`/`failed`); closed/paid/cancelled rides, `no_driver_available`, or a stale
+  `expected_version` answer `409 CONFLICT`. A foreign/unknown method is `404 NOT_FOUND`; an active
+  payment attempt also blocks the change with `409 CONFLICT`. The response is
+  `200 { "ride": { … } }` (with `ride.version` and `X-Entity-Version`) with the payment lifecycle
+  reset to `pending` and prior failure fields cleared. The old
   `PUT /api/v1/rides/:id/payment-method` route is removed (404).
 
 - **`POST /api/v1/rides/:id/payment/attempts`** — rider only; no request body required. Creates and
@@ -547,13 +597,16 @@ itinerary.
 ride.
 
 ```json
-{ "lat": -23.57, "lng": -46.66, "address": "Vila Madalena" }
+{ "lat": -23.57, "lng": -46.66, "address": "Vila Madalena", "expected_version": 2 }
 ```
 
-Both `lat` and `lng` are required; `address` is optional and omitted means empty.
+Both `lat` and `lng` are required; `address` is optional and omitted means empty;
+`expected_version` is optional (also accepted as `X-Expected-Version`/`If-Match`/query). A stale
+version answers `409 CONFLICT`.
 
 The response is the same `{ "ride": …, "stops": […] }` envelope as above, with the
-destination stop moved to the new coordinates.
+destination stop moved to the new coordinates and the new `ride.version` (also echoed in
+`X-Entity-Version`).
 
 What it does **not** do:
 
@@ -589,10 +642,12 @@ removed.
 
 On ride creation, the backend also sends a `ride.updated` websocket event with `status: pending` and starts dispatching nearby drivers.
 
-### Fare receipt and the booked-card snapshot
+### Fare receipt, minor-unit breakdown and the booked-card snapshot
 
-`GET /api/v1/rides/:id/receipt` returns the fare breakdown for one ride. As everywhere
-else on the JSON boundary, the amounts are **major currency units** (dollars), not cents.
+`GET /api/v1/rides/:id/receipt` returns the fare breakdown for one ride. The legacy
+fields (`base_fare`, `distance_fare`, `time_fare`, `total`, `tip_amount`) remain **major currency
+units** on the JSON boundary. The additive `breakdown` object is the exact **integer minor-unit**
+accounting surface, scaled by its `minor_unit_exponent` (`major = minor / 10^minor_unit_exponent`).
 
 ```json
 {
@@ -605,12 +660,61 @@ else on the JSON boundary, the amounts are **major currency units** (dollars), n
     "region_id": "cr-sj",
     "currency": "USD",
     "grade_uplift_pct": 0.0,
-    "tip_amount": 5.0
+    "tip_amount": 5.0,
+    "breakdown": {
+      "currency": "USD",
+      "minor_unit_exponent": 2,
+      "base_fare_minor": 250,
+      "distance_fare_minor": 310,
+      "time_fare_minor": 90,
+      "subtotal_minor": 650,
+      "tax_minor": 0,
+      "tax_added_minor": 0,
+      "tax_included_minor": 0,
+      "fees_minor": 0,
+      "discount_minor": 0,
+      "total_minor": 650,
+      "tip_minor": 500,
+      "grand_total_minor": 1150,
+      "lines": []
+    }
   }
 }
 ```
 
-`region_id`, `currency`, `grade_uplift_pct` and `tip_amount` are **additive fields**. `region_id`
+`breakdown` is **additive and always present**. All `*_minor` fields are non-negative integers in
+the receipt currency's minor units; `minor_unit_exponent` is the currency's declared exponent (USD
+and EUR 2, JPY/KRW 0, KWD/BHD/OMR 3, CLF/UYW 4). It reconciles exactly:
+
+- `base_fare_minor + distance_fare_minor + time_fare_minor == subtotal_minor`
+- `tax_minor == tax_added_minor + tax_included_minor` — `tax_included_minor` is tax already inside
+  the subtotal (inclusive tax), never added to the total a second time
+- `subtotal_minor + tax_added_minor + fees_minor - discount_minor == total_minor`
+- `total_minor + tip_minor == grand_total_minor`
+- `lines` lists one entry per evaluated tax/fee rule (`[]` when there are none); `tax` lines sum to
+  `tax_minor` and `fee` lines sum to `fees_minor`. Each line carries `code`, `kind` (`tax`/`fee`),
+  `currency`, `rate_type` (`percentage_bps`/`fixed_minor`), `rate_bps`, `fixed_minor`, `taxable_base`
+  (`subtotal`/`base`/`distance`/`time`), `inclusive`, `rounding_mode` (`half_up`) and `amount_minor`;
+  `rule_id`, `name` and `jurisdiction` are omitted when empty.
+
+Breakdown sources and failure rules:
+
+- A ride booked since migration 043 returns the stored booked/final breakdown snapshot; tax/fee
+  rules are versioned and effective-dated, and completion recomputes against the **booked** rules,
+  never a later rule change.
+- A **legacy** ride with no stored breakdown derives a reconciling breakdown once at the receipt
+  boundary from its legacy fields with zero tax/fees and `lines: []`; if it also predates
+  `fare_currency`, the currency falls back to USD. The legacy major-unit fields stay unchanged.
+- `tip_minor` is converted once from the recorded major-unit tip and folded into
+  `grand_total_minor` only (never into `total_minor`). The driver-safe projection omits `tip_amount`,
+  so `tip_minor` is `0` and `grand_total_minor == total_minor`.
+- Currency mismatch fails closed: a stored breakdown whose currency differs from the ride/receipt
+  currency, or any unsupported currency code, answers `500 INTERNAL` with `"failed to build ride
+  fare breakdown"` — there is no FX conversion. A breakdown load/reconciliation failure is also
+  `500 INTERNAL`.
+
+`region_id`, `currency`, `grade_uplift_pct`, `tip_amount` and `breakdown` are **additive fields**.
+`region_id`
 and `currency` are empty for a ride booked before the region pricing engine landed
 (those columns are `NULL`). `grade_uplift_pct` is the climb uplift **applied to the
 charged distance leg**: the booked value until the ride completes, then the value
@@ -632,8 +736,8 @@ endpoint to know what priced a ride:
 
 A region with **no active card** is a server configuration error: `POST /api/v1/rides`
 answers `500 INTERNAL` rather than falling back to another region's tariff. `FARE_CURRENCY`
-is the deployment-wide expected currency and must match both the region's and the card's
-currency.
+is the deployment-wide expected currency (see `## Currency and minor-unit precision`) and must
+match the region's, the rate card's and every tax/fee rule's currency; a mismatch fails closed.
 
 ### Final charge on completion
 
@@ -826,8 +930,8 @@ synthesized straight lines) were hard-deleted 2026-11-28; git history is the arc
 `POST /api/v1/estimates/price` prices the ordered itinerary
 `pickup → stops… → dropoff` and returns one estimate per vehicle class in
 `{ "estimates": [ … ] }`. The fare amounts are **major currency units on this
-JSON boundary** (dollars, not cents); the engine keeps integer cents internally
-and rounds once, half-up, on the final total.
+JSON boundary**; the engine keeps integer minor units internally (scaled by the
+currency's declared exponent) and rounds once, half-up, on the final total.
 
 > **The `GET` route is removed** (hard cutover, no alias and no `Deprecation`
 > header). A stale `GET /api/v1/estimates/price` answers **404**; only `POST`
@@ -923,8 +1027,27 @@ Two rules a client must honour:
   answers `500 INTERNAL` with `"failed to compute estimate"`, never a `4xx` and never
   another region's price. Treat it as an outage, not as a fixable request error.
 - **`FARE_CURRENCY` is the deployment-wide expected currency** (`USD` by default). Every
-  priced region's `currency` must equal it; a mismatch is the same configuration error.
-  Render the returned `currency` rather than assuming one.
+  priced region's `currency`, active rate card's currency and tax/fee rule's currency must
+  equal it; a mismatch is the same configuration error. Render the returned `currency` rather
+  than assuming one, and use the currency's minor-unit exponent rather than assuming two
+  decimals.
+
+### Currency and minor-unit precision
+
+Fare money is accounted in **integer minor units** with an explicit ISO-4217 currency; major-unit
+values on the JSON boundary are derived once from the integer amount using the currency's declared
+exponent. Supported codes are an explicit closed table (`internal/model/fare_money.go`):
+
+- **0 decimals** — BIF, CLP, DJF, GNF, ISK, JPY, KMF, KRW, PYG, RWF, UGX, UYI, VND, VUV, XAF, XOF, XPF
+- **2 decimals** — the common currencies (USD, EUR, GBP, CRC, MXN, BRL, …)
+- **3 decimals** — BHD, IQD, JOD, KWD, LYD, OMR, TND
+- **4 decimals** — CLF, UYW
+
+`FARE_CURRENCY` is trimmed and uppercased (`eur` → `EUR`); an unset/blank value defaults to USD. Any
+other code is **unsupported and fails closed**: config records the error and pricing refuses with a
+configuration error (`500`), never an implicit 2-decimal assumption and never an FX conversion.
+Receipts expose `receipt.breakdown.minor_unit_exponent` for exact rendering:
+`major = minor / 10^exponent`.
 
 ## Platform and Utility
 
