@@ -277,6 +277,15 @@
   so an app resolves `rated`/`unrated` without walking the 1000-row seed bound —
   `internal/handler/ride.go:488`, `internal/repository/ride_repo.go:494`.
 
+### [places]
+- Real `GET /api/v1/places/details?id=<uuid>`: missing/blank/malformed id → `422
+  VALIDATION_ERROR`, found place → `200 {"place":{"id","name","category","address","lat","lng"}}`
+  from `places` via `ST_X`/`ST_Y`, unknown id → `404 NOT_FOUND` through `wrapDB`, repository outage
+  → `500 INTERNAL` with the cause attached and no fabricated `place` — `internal/handler/platform.go`
+  (`PlacesDetails`), `internal/repository/places_repo.go` (`FindPlaceByID`),
+  `tests/rider_services_test.go` (`TestPlaceDetailsEndpoint`),
+  `internal/repository/places_integration_test.go`.
+
 ### [multi]
 - Multi-stop + real `PUT /rides/:id/destination` (migration 016 `ride_stops`,
   `UNIQUE(ride_id, sequence)`): the top-level `dropoff_*` is always appended as the sole
@@ -442,7 +451,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `01_[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
 | `[promotions]_rider_promotions.md` | promotions | **Open** — persisted region-aware promotions/promo codes, idempotent redemption, fare/discount breakdown, admin management hook |
 | `[fare]_tax_fees_currency.md` | fare | **Open** — versioned tax/fee rules, currency minor-unit precision/rounding, receipt reconciliation, fail-closed currency checks |
-| `[places]_place_details.md` | places | **Open** — real place lookup by id replacing the `{"place":null}` stub |
 | `[auth]_verification_and_social.md` | auth | **Open** — single-use email/phone verification codes + provider-backed social login; first implementation landed but hardening findings remain (below); apps stay unexposed until harden + verification UI review |
 | `[auth]_social_provider_hardening.md` | auth | **Open** — replace HMAC-only social env config with validated OIDC/JWKS provider config (RS256/ES256, required audience, trimmed/deduplicated env parsing), prevent unverified-email account linking, decouple dev code issuance from `DEBUG_LOGGING`, add verification attempt throttling and env docs |
 

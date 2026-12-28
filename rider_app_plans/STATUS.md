@@ -182,7 +182,7 @@ E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app
 | --- | --- | --- | --- |
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | Driver-only foreground service, coupled permissions/runtime notification request, first-run notice, resume re-publish, and on-device checklist. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
-| `[places]_rider_place_details.md` | places | landed request screen; `GET /places/details` is a backend stub | Map-behind search context, real reverse geocode wiring, and real place details only after a backend `api_plans` plan lands. |
+| `[places]_rider_place_details.md` | places | landed request screen; landed backend `GET /places/details` + geocode endpoints | Map-behind search context, real reverse geocode wiring, and real place details UI. |
 | `[favorites]_rider_favorites.md` | favorites | landed request screen; landed api favorites contract + generated client | Saved places on the request screen and place picker. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
 | `[preferences]_rider_preferences.md` | preferences | landed profile screen; backend persisted JSONB preferences landed | Rider preferences read/edit UI; backend `GET/PUT /rider/me/preferences` is no longer a stub. |
