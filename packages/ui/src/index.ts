@@ -35,6 +35,12 @@ export { tripStateRailCopy, tripStateRailIndex } from './components/TripStateRai
 export type { TripStateRailStage } from './components/TripStateRailModel';
 export { MapOverlay } from './components/MapOverlay';
 export type { MapOverlayProps, MapOverlayTone } from './components/MapOverlay';
+export { LocatorControl } from './components/LocatorControl';
+export type {
+  LocatorControlCopy,
+  LocatorControlIcon,
+  LocatorControlProps,
+} from './components/LocatorControl';
 export { OfferCard } from './components/OfferCard';
 export type { OfferCardProps, OfferCardVariant } from './components/OfferCard';
 export { countdownStateFrom } from './components/OfferCountdown';

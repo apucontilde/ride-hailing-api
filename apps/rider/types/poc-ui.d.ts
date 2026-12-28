@@ -139,6 +139,23 @@ declare module '@poc/ui' {
   }
   export function MapOverlay(props: MapOverlayProps): ReactElement;
 
+  export type LocatorControlIcon = 'map-pin' | 'route' | 'alert-circle' | 'refresh';
+  export interface LocatorControlCopy {
+    readonly label: string;
+    readonly hint: string;
+    readonly icon: LocatorControlIcon;
+    readonly selected: boolean;
+    readonly busy: boolean;
+    readonly unavailable: boolean;
+  }
+  export interface LocatorControlProps {
+    readonly testID: string;
+    readonly copy: LocatorControlCopy;
+    readonly onPress: () => void;
+    readonly mode?: TokenMode;
+  }
+  export function LocatorControl(props: LocatorControlProps): ReactElement;
+
   export type OfferCardVariant = 'full' | 'compact';
   export interface OfferCardProps {
     pickup: string;

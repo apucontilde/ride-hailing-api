@@ -1,8 +1,10 @@
 /**
- * Pure map-locator state machine shared in shape by the rider and driver apps.
+ * Pure map-locator state machine shared by the rider and driver apps.
  *
- * The two apps intentionally keep app-local copies (workspace boundaries forbid
- * cross-app imports), so keep this file and the rider copy identical.
+ * The locator cycle is idle -> current -> itinerary -> current, with a safe
+ * current-location no-op when there is no itinerary and an honest unavailable
+ * no-op when there is no current-location fix. No role identity, API writes,
+ * or fabricated coordinates belong in this module.
  */
 export type LocatorFocus = 'idle' | 'current' | 'itinerary';
 

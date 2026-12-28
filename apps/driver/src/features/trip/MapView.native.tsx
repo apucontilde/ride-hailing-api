@@ -3,27 +3,24 @@ import { Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import {
   MAP_ATTRIBUTION,
-  markerLayout,
-  markerSpec,
-  type MarkerKind,
-  type MarkerSpecOptions,
-} from '@poc/mapkit';
-import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
-import { Icon, useTheme } from '@poc/ui';
-import { LocatorControl } from './LocatorControl';
-import { mapKitTokens } from './tokens';
-import { routeLineFeature, routeLinePaint } from './routeGeoJson';
-import {
   hasLocatorItinerary,
   isValidLocation,
   locatorBounds,
   locatorCopy,
   locatorItineraryPoints,
+  markerLayout,
+  markerSpec,
   resolveLocatorPress,
   type LocatorFocus,
   type LocatorPoint,
   type LocatorPressResult,
-} from './locator';
+  type MarkerKind,
+  type MarkerSpecOptions,
+} from '@poc/mapkit';
+import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
+import { Icon, LocatorControl, useTheme } from '@poc/ui';
+import { mapKitTokens } from './tokens';
+import { routeLineFeature, routeLinePaint } from './routeGeoJson';
 import type { MapViewProps } from './mapTypes';
 
 const DEFAULT_ZOOM = 13;

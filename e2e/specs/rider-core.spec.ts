@@ -18,7 +18,7 @@
  * update that contract first.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
 import {
   RIDER_URL,
   VIEWPORT,
@@ -101,6 +101,50 @@ test.describe('rider core loop — Expo web', () => {
     }
   });
 
+  test('map locator is present on Home and never writes ride state', async ({ browser, request }) => {
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const context = await newRiderContext(browser);
+    try {
+      const page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+      await expect(tid(page, 'rider-home-map')).toBeVisible();
+      await expectMapAttribution(page);
+
+      const locator = tid(page, 'rider-map-locator');
+      await expect(locator).toBeVisible();
+      await expect(locator).toBeInViewport();
+      await expect(locator).toHaveAttribute('role', 'button');
+      await expect(locator).toHaveAttribute('aria-label', 'Center on current location');
+      const box = await locator.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(48);
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(48);
+
+      const writes: string[] = [];
+      const onRequest = (outgoing: Request): void => {
+        if (
+          outgoing.url().includes('/api/v1/')
+          && !['GET', 'HEAD', 'OPTIONS'].includes(outgoing.method())
+        ) {
+          writes.push(`${outgoing.method()} ${outgoing.url()}`);
+        }
+      };
+      page.on('request', onRequest);
+      try {
+        await locator.click();
+        await locator.click();
+        await page.waitForTimeout(400);
+        await expect(tid(page, 'rider-home')).toBeVisible();
+        await expect(tid(page, 'rider-matching')).toHaveCount(0);
+        expect(writes).toEqual([]);
+      } finally {
+        page.off('request', onRequest);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
   test('login → quote/request → matching → trip → receipt', async ({ browser, request }) => {
     test.slow();
     const rider = await createAccount(request, uniqueCredentials('rider'));
@@ -125,6 +169,7 @@ test.describe('rider core loop — Expo web', () => {
 
       await requestRideThroughUi(page);
       await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'rider-map-locator')).toBeVisible();
       await expect(tid(page, 'rider-matching-status')).toBeVisible();
       await expect(tid(page, 'rider-matching').getByText('Finding a driver', { exact: true })).toHaveCount(1);
       await expect(tid(page, 'rider-eta-unavailable')).toBeVisible();
@@ -134,6 +179,7 @@ test.describe('rider core loop — Expo web', () => {
       await acceptRideAsDriver(request, driver, rideId);
 
       await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'rider-map-locator')).toBeVisible();
       await expect(tid(page, 'rider-trip-status')).toBeVisible();
       await expect(tid(page, 'rider-driver-marker')).toBeVisible({ timeout: 45_000 });
 

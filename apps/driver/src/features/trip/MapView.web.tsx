@@ -2,7 +2,21 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'rea
 import { Text, View } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MAP_ATTRIBUTION, markerSpec, type MarkerKind, type MarkerSpecOptions } from '@poc/mapkit';
+import {
+  MAP_ATTRIBUTION,
+  hasLocatorItinerary,
+  isValidLocation,
+  locatorBounds,
+  locatorCopy,
+  locatorItineraryPoints,
+  markerSpec,
+  resolveLocatorPress,
+  type LocatorFocus,
+  type LocatorPoint,
+  type LocatorPressResult,
+  type MarkerKind,
+  type MarkerSpecOptions,
+} from '@poc/mapkit';
 import {
   ROUTE_LAYER_ID,
   ROUTE_SOURCE_ID,
@@ -10,20 +24,8 @@ import {
   webMapOptions,
   webRouteLine,
 } from '@poc/mapkit/web';
-import { useTheme } from '@poc/ui';
-import { LocatorControl } from './LocatorControl';
+import { LocatorControl, useTheme } from '@poc/ui';
 import { mapKitTokens } from './tokens';
-import {
-  hasLocatorItinerary,
-  isValidLocation,
-  locatorBounds,
-  locatorCopy,
-  locatorItineraryPoints,
-  resolveLocatorPress,
-  type LocatorFocus,
-  type LocatorPoint,
-  type LocatorPressResult,
-} from './locator';
 import type { MapViewProps } from './mapTypes';
 
 const DEFAULT_ZOOM = 13;

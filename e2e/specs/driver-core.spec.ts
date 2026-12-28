@@ -18,7 +18,7 @@
  * first.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
 import {
   DRIVER_URL,
   VIEWPORT,
@@ -45,6 +45,9 @@ import {
 const PICKUP: LatLng = { latitude: 40.7128, longitude: -74.006 };
 const PICKUP_FIX: LatLng = { latitude: 40.71281, longitude: -74.00601 };
 const DRIVER_SPOT: LatLng = { latitude: 40.713, longitude: -74.006 };
+// Kept well outside the rider specs' dispatch radius so this test's delivered
+// fixture cannot become a stale dispatch candidate for the shared e2eserver.
+const LOCATOR_DRIVER_SPOT: LatLng = { latitude: 40.8, longitude: -74.2 };
 
 async function newDriverContext(browser: Browser): Promise<BrowserContext> {
   return browser.newContext({
@@ -91,6 +94,7 @@ test.describe('driver core loop — Expo web', () => {
       await tid(page, 'driver-offer-accept').click();
 
       await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-map-locator')).toBeVisible();
       await expect(tid(page, 'driver-trip-stage')).toContainText(/accepted|en route/i);
 
       // Force a fresh fix at the pickup; geolocator does not re-emit while
@@ -125,6 +129,58 @@ test.describe('driver core loop — Expo web', () => {
       await tid(page, 'driver-rate-submit').click();
       await expect(tid(page, 'driver-rating-submitted')).toBeVisible();
       await expect(tid(page, 'driver-earnings')).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('map locator is present online and never mutates dispatch or API state', async ({ browser, request }) => {
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      await openApp(page, DRIVER_URL, LOCATOR_DRIVER_SPOT);
+      await login(page, 'driver', driver);
+      await expect(tid(page, 'driver-map')).toBeVisible();
+      await expectMapAttribution(page);
+      await tid(page, 'driver-online-toggle').click();
+      await waitForDriverOnline(request, driver);
+      await waitForDriverLocation(request, driver);
+
+      const locator = tid(page, 'driver-map-locator');
+      await expect(locator).toBeVisible();
+      await expect(locator).toBeInViewport();
+      await expect(locator).toHaveAttribute('role', 'button');
+      await expect(locator).toHaveAttribute('aria-label', 'Center on current location');
+      const box = await locator.boundingBox();
+      expect(box?.height ?? 0).toBeGreaterThanOrEqual(56);
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(56);
+
+      const writes: string[] = [];
+      const onRequest = (outgoing: Request): void => {
+        if (
+          outgoing.url().includes('/api/v1/')
+          && !['GET', 'HEAD', 'OPTIONS'].includes(outgoing.method())
+        ) {
+          writes.push(`${outgoing.method()} ${outgoing.url()}`);
+        }
+      };
+      page.on('request', onRequest);
+      try {
+        await locator.click();
+        await locator.click();
+        await page.waitForTimeout(400);
+        await expect(tid(page, 'driver-online')).toBeVisible();
+        await expect(tid(page, 'driver-offer')).toHaveCount(0);
+        await expect(tid(page, 'driver-trip')).toHaveCount(0);
+        expect(writes).toEqual([]);
+      } finally {
+        page.off('request', onRequest);
+      }
+
+      // Leave the shared in-memory e2eserver server clean for later dispatch specs.
+      await tid(page, 'driver-online-toggle').click();
+      await expect(tid(page, 'driver-online-toggle')).toContainText('Go online');
     } finally {
       await context.close();
     }

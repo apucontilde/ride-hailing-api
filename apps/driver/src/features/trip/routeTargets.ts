@@ -1,5 +1,5 @@
+import { isValidLocation } from '@poc/mapkit';
 import type { DriverStage, LatLng, OfferDetails, RideSnapshot } from '../../core/model';
-import { isValidLocation } from './locator';
 
 export interface RouteEndpointTarget {
   readonly from: LatLng;

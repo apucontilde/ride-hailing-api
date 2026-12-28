@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { HandlerNavigationRouteResponse } from '@ride-hailing/api-client';
-import { routeStateFromResponse, type RouteRenderState } from '@poc/mapkit';
+import { isValidLocation, routeStateFromResponse, type RouteRenderState } from '@poc/mapkit';
 import { driverApi } from '../../api/client';
 import { isRetryable, publicMessage } from '../../core/errors';
 import { optionalNumber } from '../../core/model';
 import type { LatLng } from '../../core/model';
-import { isValidLocation } from './locator';
 
 export interface DriverRoute {
   readonly state: RouteRenderState;

@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  isValidLocation,
+  type LocatorLocationStatus,
+  type LocatorPoint,
+} from '@poc/mapkit';
 import { currentPosition, ensurePermission } from '../../services/location';
-import { isValidLocation, type LocatorLocationStatus, type LocatorPoint } from './locator';
 
 export interface RiderLocationController {
   readonly location: LocatorPoint | undefined;

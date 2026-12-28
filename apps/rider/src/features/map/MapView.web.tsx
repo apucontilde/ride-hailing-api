@@ -2,7 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'rea
 import { Text, View } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MAP_ATTRIBUTION, markerSpec, type MarkerKind, type MarkerSpecOptions } from '@poc/mapkit';
+import {
+  MAP_ATTRIBUTION,
+  hasLocatorItinerary,
+  isValidLocation,
+  locatorCopy,
+  locatorItineraryPoints,
+  markerSpec,
+  resolveLocatorPress,
+  type LocatorFocus,
+  type LocatorPoint,
+  type LocatorPressResult,
+  type MarkerKind,
+  type MarkerSpecOptions,
+} from '@poc/mapkit';
 import {
   ROUTE_LAYER_ID,
   ROUTE_SOURCE_ID,
@@ -10,20 +23,9 @@ import {
   webMapOptions,
   webRouteLine,
 } from '@poc/mapkit/web';
-import { useTheme } from '@poc/ui';
-import { LocatorControl } from './LocatorControl';
+import { LocatorControl, useTheme } from '@poc/ui';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature } from './routeGeoJson';
-import {
-  hasLocatorItinerary,
-  isValidLocation,
-  locatorCopy,
-  locatorItineraryPoints,
-  resolveLocatorPress,
-  type LocatorFocus,
-  type LocatorPoint,
-  type LocatorPressResult,
-} from './locator';
 import { useRiderLocation } from './useRiderLocation';
 import type { MapPoint, RiderMapProps } from './types';
 
