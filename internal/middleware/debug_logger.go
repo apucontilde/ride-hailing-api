@@ -7,88 +7,25 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net/url"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+
+	"ride-hailing-api/internal/observability"
 )
 
-type fieldPattern struct {
-	re    *regexp.Regexp
-	field string
-}
-
-var sensitivePatterns []fieldPattern
-
-func init() {
-	fields := []string{`password`, `new_password`, `refresh_token`, `reset_token`, `token`, `access_token`, `code`}
-	for _, f := range fields {
-		addSensitivePattern(regexp.QuoteMeta(f), f)
-	}
-	// Card data a client might wrongly send in an unknown-field body (for
-	// example POST /rider/payment-methods): reject it, and never log it even
-	// when DEBUG_LOGGING=true. Patterns are case-insensitive and accept the
-	// common underscore/hyphen/camelCase spellings.
-	cardFields := []struct {
-		pattern string
-		field   string
-	}{
-		{`card[_-]?number`, "card_number"},
-		{`cardnumber`, "card_number"},
-		{`pan`, "pan"},
-		{`cvv`, "cvv"},
-		{`cvv2`, "cvv"},
-		{`cvc`, "cvc"},
-		{`cvc2`, "cvc"},
-		{`card[_-]?cvc`, "card_cvc"},
-		{`card[_-]?cvv`, "card_cvv"},
-		{`security[_-]?code`, "security_code"},
-	}
-	for _, f := range cardFields {
-		addSensitivePattern(f.pattern, f.field)
-	}
-}
-
-func addSensitivePattern(pattern, field string) {
-	sensitivePatterns = append(sensitivePatterns, fieldPattern{
-		re:    regexp.MustCompile(`(?i)"` + pattern + `"\s*:\s*(?:"[^"]*"|[^,}\s]+)`),
-		field: field,
-	})
-}
-
+// maskSensitive delegates to the centralized redaction policy in
+// internal/observability so debug logs, structured logs, spans and metrics all
+// share one card/credential redaction boundary.
 func maskSensitive(body []byte) []byte {
-	s := string(body)
-	for _, fp := range sensitivePatterns {
-		replacement := `"` + fp.field + `":"***"`
-		s = fp.re.ReplaceAllString(s, replacement)
-	}
-	return []byte(s)
+	return observability.MaskJSONBody(body)
 }
 
 // maskQueryTokens redacts credentials that travel in the URL query string
 // (e.g. /ws?access_token=...), which the URI is otherwise logged verbatim.
 func maskQueryTokens(uri string) string {
-	if !strings.Contains(uri, "?") {
-		return uri
-	}
-	u, err := url.ParseRequestURI(uri)
-	if err != nil {
-		return uri
-	}
-	q := u.Query()
-	masked := false
-	for _, key := range []string{"access_token", "token"} {
-		if q.Has(key) {
-			q.Set(key, "***")
-			masked = true
-		}
-	}
-	if !masked {
-		return uri
-	}
-	return u.Path + "?" + q.Encode()
+	return observability.RedactURL(uri)
 }
 
 type bodyWriter struct {

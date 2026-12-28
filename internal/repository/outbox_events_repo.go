@@ -11,6 +11,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"ride-hailing-api/internal/model"
+	"ride-hailing-api/internal/observability"
 )
 
 const (
@@ -94,11 +95,11 @@ func (r *OutboxRepo) nowUTC() time.Time {
 
 const outboxColumns = `id, aggregate_type, aggregate_id, event_type, payload, dedup_key,
 	status, created_at, available_at, attempts, max_attempts, last_error,
-	claimed_by, claimed_at, lease_until, processed_at`
+	claimed_by, claimed_at, lease_until, processed_at, traceparent`
 
 const outboxColumnsO = `o.id, o.aggregate_type, o.aggregate_id, o.event_type, o.payload,
 	o.dedup_key, o.status, o.created_at, o.available_at, o.attempts, o.max_attempts,
-	o.last_error, o.claimed_by, o.claimed_at, o.lease_until, o.processed_at`
+	o.last_error, o.claimed_by, o.claimed_at, o.lease_until, o.processed_at, o.traceparent`
 
 type outboxQueryer interface {
 	GetContext(ctx context.Context, dest any, query string, args ...any) error
@@ -136,13 +137,13 @@ func (r *OutboxRepo) enqueue(ctx context.Context, q outboxQueryer, event *model.
 	err := q.GetContext(ctx, &inserted, `
 		INSERT INTO outbox_events
 			(aggregate_type, aggregate_id, event_type, payload, dedup_key,
-			 status, available_at, attempts, max_attempts, last_error)
-		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, 0, $8, '')
+			 status, available_at, attempts, max_attempts, last_error, traceparent)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, 0, $8, '', $9)
 		ON CONFLICT (dedup_key) WHERE dedup_key IS NOT NULL DO NOTHING
 		RETURNING `+outboxColumns,
 		event.AggregateType, event.AggregateID, event.EventType,
 		string(event.Payload), event.DedupKey, model.OutboxStatusPending,
-		event.AvailableAt, event.MaxAttempts)
+		event.AvailableAt, event.MaxAttempts, event.TraceParent)
 	if err == nil {
 		*event = inserted
 		return nil
@@ -172,6 +173,15 @@ func prepareOutboxEvent(event *model.OutboxEvent, now time.Time) error {
 	event.AggregateType = strings.TrimSpace(event.AggregateType)
 	event.AggregateID = strings.TrimSpace(event.AggregateID)
 	event.EventType = strings.TrimSpace(event.EventType)
+	event.TraceParent = strings.TrimSpace(event.TraceParent)
+	if event.TraceParent != "" {
+		tc, ok := observability.ParseTraceParent(event.TraceParent)
+		if !ok {
+			event.TraceParent = ""
+		} else {
+			event.TraceParent = tc.TraceParent()
+		}
+	}
 
 	payload, err := model.NormalizeOutboxPayload(event.Payload)
 	if err != nil {

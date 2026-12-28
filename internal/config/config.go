@@ -140,6 +140,21 @@ type Config struct {
 	// tokens stay stateless and revocation stays Postgres fail-closed — there
 	// is intentionally no server-side JWT session cache on any replica.
 	State StateConfig
+
+	// Observability configures structured logging and safe trace sampling
+	// (api_plans/[ops]_observability_and_audit.md). LOG_FORMAT=text (default)
+	// preserves the historical local log shape; LOG_FORMAT=json emits one JSON
+	// object per record. TRACE_SAMPLE_RATIO bounds root-trace sampling; an
+	// upstream traceparent sampled decision is always honored.
+	LogFormat        string
+	TraceSampleRatio float64
+
+	// MetricsEnabled gates the in-process Prometheus text /metrics endpoint
+	// (METRICS_ENABLED, default false). When enabled, METRICS_TOKEN optionally
+	// requires Authorization: Bearer <token>. The endpoint never exposes
+	// request bodies, query strings, card data or secrets.
+	MetricsEnabled bool
+	MetricsToken   string
 }
 
 // StateConfig selects the deployment's shared-state backend and instance
@@ -162,6 +177,11 @@ type StateConfig struct {
 }
 
 const (
+	// DefaultLogFormat is LOG_FORMAT's default: text preserves the historical
+	// local log shape; production deployments opt into JSON.
+	DefaultLogFormat = "text"
+	// DefaultTraceSampleRatio is TRACE_SAMPLE_RATIO's safe default (10%).
+	DefaultTraceSampleRatio = 0.1
 	// DefaultVerificationCodeTTL is AUTH_VERIFICATION_CODE_TTL's default: a
 	// verification code expires after 10 minutes.
 	DefaultVerificationCodeTTL = 10 * time.Minute
@@ -498,9 +518,44 @@ func Load() *Config {
 		Auth: loadAuthConfig(),
 
 		State: loadStateConfig(),
+
+		LogFormat:        logFormatFromEnv(),
+		TraceSampleRatio: traceSampleRatioFromEnv(),
+		MetricsEnabled:   featureFlagFromEnv("METRICS_ENABLED"),
+		MetricsToken:     strings.TrimSpace(os.Getenv("METRICS_TOKEN")),
 	}
 	cfg.FareCurrency, cfg.FareCurrencyError = normalizeFareCurrency(cfg.FareCurrency)
 	return cfg
+}
+
+// logFormatFromEnv accepts only text/json (case-insensitive); anything else
+// falls back to the safe local default text rather than emitting malformed
+// JSON or unexpected log shapes.
+func logFormatFromEnv() string {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("LOG_FORMAT")))
+	switch v {
+	case "json":
+		return "json"
+	case "", "text":
+		return DefaultLogFormat
+	default:
+		return DefaultLogFormat
+	}
+}
+
+// traceSampleRatioFromEnv parses TRACE_SAMPLE_RATIO fail-safe: unset/empty
+// uses DefaultTraceSampleRatio; malformed, non-finite or out-of-range values
+// fall back to the default rather than enabling 100% sampling unintentionally.
+func traceSampleRatioFromEnv() float64 {
+	v := strings.TrimSpace(os.Getenv("TRACE_SAMPLE_RATIO"))
+	if v == "" {
+		return DefaultTraceSampleRatio
+	}
+	ratio, err := strconv.ParseFloat(v, 64)
+	if err != nil || math.IsNaN(ratio) || math.IsInf(ratio, 0) || ratio < 0 || ratio > 1 {
+		return DefaultTraceSampleRatio
+	}
+	return ratio
 }
 
 // normalizeFareCurrency canonicalizes and validates FARE_CURRENCY fail-closed:

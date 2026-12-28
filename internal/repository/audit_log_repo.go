@@ -22,6 +22,10 @@ const (
 	MaxAuditLogLimit     = 200
 )
 
+// ErrInvalidAuditCursor marks a malformed/opaque cursor supplied to a cursor
+// paginated audit query; handlers map it to 422 VALIDATION_ERROR.
+var ErrInvalidAuditCursor = errors.New("invalid audit cursor")
+
 // AuditRecorder is the minimal append-only write seam. Services/tests that
 // only need to record entries can depend on this instead of the full query
 // repository.
@@ -269,15 +273,15 @@ func encodeAuditCursor(createdAt time.Time, id string) string {
 func decodeAuditCursor(cursor string) (time.Time, string, error) {
 	raw, err := base64.RawURLEncoding.DecodeString(cursor)
 	if err != nil {
-		return time.Time{}, "", errors.New("invalid audit cursor")
+		return time.Time{}, "", ErrInvalidAuditCursor
 	}
 	parts := strings.SplitN(string(raw), "|", 2)
 	if len(parts) != 2 || parts[1] == "" {
-		return time.Time{}, "", errors.New("invalid audit cursor")
+		return time.Time{}, "", ErrInvalidAuditCursor
 	}
 	createdAt, err := time.Parse(time.RFC3339Nano, parts[0])
 	if err != nil {
-		return time.Time{}, "", errors.New("invalid audit cursor")
+		return time.Time{}, "", ErrInvalidAuditCursor
 	}
 	return createdAt, parts[1], nil
 }

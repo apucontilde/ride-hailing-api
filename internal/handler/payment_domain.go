@@ -29,6 +29,7 @@ type PaymentHandler struct {
 	attempts repository.PaymentAttemptRepository
 	verifier service.PaymentWebhookVerifier
 	observer service.PaymentObserver
+	auditor  service.Auditor
 }
 
 func NewPaymentHandler(domain repository.PaymentDomainRepository,
@@ -45,6 +46,14 @@ func NewPaymentHandler(domain repository.PaymentDomainRepository,
 func (h *PaymentHandler) SetPaymentObserver(observer service.PaymentObserver) {
 	if observer != nil {
 		h.observer = observer
+	}
+}
+
+// SetAuditor wires the sensitive-action audit sink (webhooks, admin payment
+// reads/writes, refunds, disputes and reconciliation).
+func (h *PaymentHandler) SetAuditor(auditor service.Auditor) {
+	if auditor != nil {
+		h.auditor = auditor
 	}
 }
 
@@ -380,6 +389,9 @@ func (h *PaymentHandler) GetPayment(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load payment", err)
 		return
 	}
+	if actor.HasRole(authz.RoleAdmin) || actor.HasRole(authz.RoleSupport) {
+		auditSuccess(c, h.auditor, "payment.read", "payment", payment.ID, map[string]any{"ride_id": payment.RideID})
+	}
 	c.JSON(http.StatusOK, detail)
 }
 
@@ -438,6 +450,9 @@ func (h *PaymentHandler) GetRidePayment(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load payment", err)
 		return
 	}
+	if actor.HasRole(authz.RoleAdmin) || actor.HasRole(authz.RoleSupport) {
+		auditSuccess(c, h.auditor, "payment.read", "payment", payment.ID, map[string]any{"ride_id": payment.RideID})
+	}
 	c.JSON(http.StatusOK, detail)
 }
 
@@ -489,6 +504,9 @@ func (h *PaymentHandler) PaymentWebhook(c *gin.Context) {
 	if verr := h.verifier.Verify(provider, body, signature, timestamp, now); verr != nil {
 		h.observe(c.Request.Context(), service.PaymentMetricEvent{
 			Kind: "webhook_rejected", Provider: provider, Outcome: "rejected", Error: verr.Error(),
+		})
+		auditFailure(c, h.auditor, "payment.webhook.receive", "payment_webhook", provider, verr, map[string]any{
+			"provider": provider,
 		})
 		if errors.Is(verr, service.ErrWebhookSecretUnavailable) {
 			fail(c, http.StatusServiceUnavailable, "PAYMENT_UNAVAILABLE", "payment webhook verification is unavailable", verr)
@@ -556,6 +574,10 @@ func (h *PaymentHandler) PaymentWebhook(c *gin.Context) {
 			Kind: "webhook_failed", Provider: provider, EventID: eventID,
 			Outcome: "failed", Error: err.Error(),
 		})
+		auditFailure(c, h.auditor, "payment.webhook.receive", "payment_webhook", eventID, err, map[string]any{
+			"provider": provider,
+			"event_id": eventID,
+		})
 		fail(c, http.StatusInternalServerError, "INTERNAL", "payment webhook processing failed", err)
 		return
 	}
@@ -567,6 +589,11 @@ func (h *PaymentHandler) PaymentWebhook(c *gin.Context) {
 			status = "ignored"
 		}
 	}
+	auditSuccess(c, h.auditor, "payment.webhook.receive", "payment_webhook", eventID, map[string]any{
+		"provider": provider,
+		"event_id": eventID,
+		"status":   status,
+	})
 	c.JSON(http.StatusOK, PaymentWebhookResponse{Status: status})
 }
 
@@ -664,6 +691,9 @@ func (h *PaymentHandler) AdminCreateRefund(c *gin.Context) {
 		Actor:            actor.UserID,
 	})
 	if err != nil {
+		auditFailure(c, h.auditor, "payment.refund.create", "payment", paymentID, err, map[string]any{
+			"amount_cents": *req.AmountCents,
+		})
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment not found", err)
@@ -678,6 +708,12 @@ func (h *PaymentHandler) AdminCreateRefund(c *gin.Context) {
 	if created {
 		status = http.StatusCreated
 	}
+	auditSuccess(c, h.auditor, "payment.refund.create", "payment", paymentID, map[string]any{
+		"refund_id":    refund.ID,
+		"amount_cents": refund.AmountCents,
+		"currency":     refund.Currency,
+		"created":      created,
+	})
 	c.JSON(status, PaymentRefundResponse{Refund: *refund})
 }
 
@@ -745,6 +781,10 @@ func (h *PaymentHandler) AdminCreateDispute(c *gin.Context) {
 		Actor:             actor.UserID,
 	})
 	if err != nil {
+		auditFailure(c, h.auditor, "payment.dispute.create", "payment", paymentID, err, map[string]any{
+			"kind":         req.Kind,
+			"amount_cents": *req.AmountCents,
+		})
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment not found", err)
@@ -759,6 +799,13 @@ func (h *PaymentHandler) AdminCreateDispute(c *gin.Context) {
 	if created {
 		status = http.StatusCreated
 	}
+	auditSuccess(c, h.auditor, "payment.dispute.create", "payment", paymentID, map[string]any{
+		"dispute_id":   dispute.ID,
+		"kind":         dispute.Kind,
+		"amount_cents": dispute.AmountCents,
+		"currency":     dispute.Currency,
+		"created":      created,
+	})
 	c.JSON(status, PaymentDisputeResponse{Dispute: *dispute})
 }
 
@@ -815,6 +862,10 @@ func (h *PaymentHandler) AdminResolveDispute(c *gin.Context) {
 		Now:       time.Now().UTC(),
 	})
 	if err != nil {
+		auditFailure(c, h.auditor, "payment.dispute.resolve", "payment", paymentID, err, map[string]any{
+			"dispute_id": disputeID,
+			"status":     req.Status,
+		})
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "dispute not found", err)
@@ -825,6 +876,10 @@ func (h *PaymentHandler) AdminResolveDispute(c *gin.Context) {
 		}
 		return
 	}
+	auditSuccess(c, h.auditor, "payment.dispute.resolve", "payment", paymentID, map[string]any{
+		"dispute_id": dispute.ID,
+		"status":     dispute.Status,
+	})
 	c.JSON(http.StatusOK, PaymentDisputeResponse{Dispute: *dispute})
 }
 
@@ -890,6 +945,10 @@ func (h *PaymentHandler) AdminReconcile(c *gin.Context) {
 		Lines:    lines,
 	})
 	if err != nil {
+		auditFailure(c, h.auditor, "payment.reconciliation.run", "payment_reconciliation", strings.TrimSpace(req.BatchID), err, map[string]any{
+			"provider": strings.TrimSpace(req.Provider),
+			"lines":    len(lines),
+		})
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to reconcile batch", err)
 		return
 	}
@@ -900,6 +959,12 @@ func (h *PaymentHandler) AdminReconcile(c *gin.Context) {
 			Count:   int64(result.Unmatched + result.Mismatched),
 		})
 	}
+	auditSuccess(c, h.auditor, "payment.reconciliation.run", "payment_reconciliation", result.BatchID, map[string]any{
+		"provider":   result.Provider,
+		"matched":    result.Matched,
+		"mismatched": result.Mismatched,
+		"unmatched":  result.Unmatched,
+	})
 	c.JSON(http.StatusOK, PaymentReconcileResponse{
 		Provider:   result.Provider,
 		BatchID:    result.BatchID,
@@ -935,6 +1000,7 @@ func (h *PaymentHandler) AdminPaymentOpsReport(c *gin.Context) {
 		ProcessingStaleBefore: time.Now().UTC().Add(-30 * time.Second),
 	})
 	if err != nil {
+		auditFailure(c, h.auditor, "payment.ops_report.read", "payment_ops_report", "summary", err, nil)
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load payment ops report", err)
 		return
 	}
@@ -946,6 +1012,12 @@ func (h *PaymentHandler) AdminPaymentOpsReport(c *gin.Context) {
 				report.MismatchedSettlements + report.UnresolvedProcessingAttempts,
 		})
 	}
+	auditSuccess(c, h.auditor, "payment.ops_report.read", "payment_ops_report", "summary", map[string]any{
+		"failed_webhooks":                report.FailedWebhooks,
+		"unmatched_settlements":          report.UnmatchedSettlements,
+		"mismatched_settlements":         report.MismatchedSettlements,
+		"unresolved_processing_attempts": report.UnresolvedProcessingAttempts,
+	})
 	c.JSON(http.StatusOK, PaymentOpsReportResponse{Report: *report})
 }
 

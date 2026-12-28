@@ -428,6 +428,22 @@ func CanManageAdminPayments(actor Actor) Decision {
 	return Deny(ReasonForbidden)
 }
 
+// CanReadAuditLogs reports whether actor may query the append-only audit log
+// stream (GET /api/v1/admin/audit-logs). Reads are restricted to admin/support
+// actors carrying the explicit audit:read scope; riders, drivers and scoped
+// actors without audit:read are refused with ReasonForbidden (authenticated)
+// or ReasonUnauthenticated (missing identity), never hidden-404 because the
+// endpoint is role-gated rather than an object-existence endpoint.
+func CanReadAuditLogs(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasScopedRead(actor, ScopeAuditRead) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
 // CanReadDriverLocation reports whether actor may read targetDriverID's
 // location: the driver themself, a rider whose active ride is assigned to that
 // driver, or an admin/support actor with a ride read scope. Everyone else gets

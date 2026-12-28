@@ -37,10 +37,18 @@ type socialLoginRequest struct {
 
 type AuthHandler struct {
 	authService *service.AuthService
+	auditor     service.Auditor
 }
 
 func NewAuthHandler(authService *service.AuthService) *AuthHandler {
 	return &AuthHandler{authService: authService}
+}
+
+// SetAuditor wires the sensitive-action audit sink (auth token revocation).
+func (h *AuthHandler) SetAuditor(auditor service.Auditor) {
+	if auditor != nil {
+		h.auditor = auditor
+	}
 }
 
 type registerRequest struct {
@@ -181,10 +189,20 @@ func (h *AuthHandler) Logout(c *gin.Context) {
 	}
 
 	if err := h.authService.Logout(req.RefreshToken); err != nil {
+		resourceID := c.GetString("user_id")
+		if resourceID == "" {
+			resourceID = "refresh_token"
+		}
+		auditFailure(c, h.auditor, "auth.token.revoke", "auth_token", resourceID, err, map[string]any{"channel": "refresh_token"})
 		fail(c, http.StatusInternalServerError, "INTERNAL", "logout failed", err)
 		return
 	}
 
+	resourceID := c.GetString("user_id")
+	if resourceID == "" {
+		resourceID = "refresh_token"
+	}
+	auditSuccess(c, h.auditor, "auth.token.revoke", "auth_token", resourceID, map[string]any{"channel": "refresh_token"})
 	c.JSON(http.StatusOK, gin.H{"message": "logged out"})
 }
 

@@ -39,6 +39,16 @@ func setupOutboxSchema(t *testing.T) *sqlx.DB {
 	if _, err := db.Exec(string(migration)); err != nil {
 		t.Fatalf("apply migration 030: %v", err)
 	}
+	// Migration 045 adds traceparent propagation plus the audit append-only
+	// trigger/indexes; apply it so the schema matches production after repo
+	// changes.
+	auditMigration, err := os.ReadFile("../database/migrations/045_observability_and_audit.up.sql")
+	if err != nil {
+		t.Fatalf("read migration 045: %v", err)
+	}
+	if _, err := db.Exec(string(auditMigration)); err != nil {
+		t.Fatalf("apply migration 045: %v", err)
+	}
 	return db
 }
 

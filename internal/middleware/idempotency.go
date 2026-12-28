@@ -133,6 +133,13 @@ func Idempotency(db *sqlx.DB) gin.HandlerFunc {
 // fails open (logged + observed) so the existing store remains the replay
 // authority.
 func IdempotencyWithState(db *sqlx.DB, leases state.LeaseStore, instanceID string) gin.HandlerFunc {
+	return IdempotencyWithStateObserver(db, leases, instanceID, nil)
+}
+
+// IdempotencyWithStateObserver is IdempotencyWithState with the shared-state
+// observer attached, so lease-store failures/contention are exported through
+// the metrics/alert seam instead of only logged.
+func IdempotencyWithStateObserver(db *sqlx.DB, leases state.LeaseStore, instanceID string, observer state.Observer) gin.HandlerFunc {
 	if db == nil {
 		return idempotencyWithStore(nil)
 	}
@@ -140,6 +147,7 @@ func IdempotencyWithState(db *sqlx.DB, leases state.LeaseStore, instanceID strin
 		leaseStore: leases,
 		owner:      instanceID,
 		lockTTL:    defaultIdempotencyLockTTL,
+		observer:   observer,
 	})
 }
 

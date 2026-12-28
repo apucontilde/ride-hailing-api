@@ -61,6 +61,10 @@ type OutboxEvent struct {
 	ClaimedAt     *time.Time      `db:"claimed_at" json:"claimed_at,omitempty"`
 	LeaseUntil    *time.Time      `db:"lease_until" json:"lease_until,omitempty"`
 	ProcessedAt   *time.Time      `db:"processed_at" json:"processed_at,omitempty"`
+	// TraceParent is the W3C traceparent captured from the producer context so
+	// the outbox relay worker continues the same trace. It is internal
+	// observability metadata and deliberately omitted from JSON payloads.
+	TraceParent string `db:"traceparent" json:"-"`
 }
 
 // IsValidOutboxStatus reports whether status is one of the closed lifecycle

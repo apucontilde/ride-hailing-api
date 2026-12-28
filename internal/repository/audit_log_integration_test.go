@@ -38,6 +38,18 @@ func setupAuditSchema(t *testing.T) *sqlx.DB {
 	if _, err := db.Exec(string(migration)); err != nil {
 		t.Fatalf("apply migration 029: %v", err)
 	}
+	// Migration 045 enforces the append-only trigger/indexes; its outbox ALTER
+	// needs an outbox_events table, so create the minimal table first.
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS outbox_events (id UUID PRIMARY KEY DEFAULT gen_random_uuid())`); err != nil {
+		t.Fatalf("create placeholder outbox_events: %v", err)
+	}
+	appendOnly, err := os.ReadFile("../database/migrations/045_observability_and_audit.up.sql")
+	if err != nil {
+		t.Fatalf("read migration 045: %v", err)
+	}
+	if _, err := db.Exec(string(appendOnly)); err != nil {
+		t.Fatalf("apply migration 045: %v", err)
+	}
 	return db
 }
 

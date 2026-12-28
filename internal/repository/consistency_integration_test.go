@@ -101,6 +101,7 @@ func setupConsistencySchema(t *testing.T) *sqlx.DB {
 	for _, file := range []string{
 		"../database/migrations/030_outbox_events.up.sql",
 		"../database/migrations/044_optimistic_concurrency_and_outbox.up.sql",
+		"../database/migrations/045_observability_and_audit.up.sql",
 	} {
 		migration, err := os.ReadFile(file)
 		if err != nil {

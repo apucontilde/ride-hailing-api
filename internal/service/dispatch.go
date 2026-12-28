@@ -123,6 +123,22 @@ type DispatchService struct {
 	// evaluation (GEOFENCE_ACCEPT_FIX_MAX_AGE_S; default 60s). <= 0 skips
 	// accept-time evaluation entirely (fail-closed ops rollback).
 	acceptFixMaxAgeS float64
+	// outcomeObserver is the optional metrics hook for dispatch attempt
+	// outcomes (no_candidates, accepted, search_failed, ...).
+	outcomeObserver func(rideID, outcome string, candidates int)
+}
+
+// SetOutcomeObserver wires the dispatch offer outcome metrics hook.
+func (s *DispatchService) SetOutcomeObserver(observer func(rideID, outcome string, candidates int)) {
+	if s != nil {
+		s.outcomeObserver = observer
+	}
+}
+
+func (s *DispatchService) notifyOutcome(t dispatchTrace) {
+	if s != nil && s.outcomeObserver != nil {
+		s.outcomeObserver(t.RideID, t.Outcome(), t.Candidates)
+	}
 }
 
 // SetArrivalEvaluator installs the accept-time proximity arrival seam. Called
@@ -147,7 +163,10 @@ func NewDispatchService(rideRepo repository.RideRepository, geoRepo repository.G
 		offerChannels:    make(map[string]activeOffer),
 		acceptFixMaxAgeS: defaultAcceptFixMaxAgeS,
 	}
-	s.traces.Store(newDispatchTraceRecorder(logDispatchTrace))
+	s.traces.Store(newDispatchTraceRecorder(func(t dispatchTrace) {
+		logDispatchTrace(t)
+		s.notifyOutcome(t)
+	}))
 	return s
 }
 

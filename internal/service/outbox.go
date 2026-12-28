@@ -9,11 +9,13 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 
 	"ride-hailing-api/internal/model"
+	"ride-hailing-api/internal/observability"
 	"ride-hailing-api/internal/repository"
 )
 
@@ -98,6 +100,7 @@ type OutboxService struct {
 	backoffMax  time.Duration
 	pollEvery   time.Duration
 	now         func() time.Time
+	observerMu  sync.RWMutex
 	observer    OutboxObserver
 }
 
@@ -184,10 +187,13 @@ func (s *OutboxService) SetClock(now func() time.Time) {
 	}
 }
 
-// SetObserver installs a metrics/logging outcome hook.
+// SetObserver installs a metrics/logging outcome hook. Safe to call while the
+// relay loop is already running (main starts Run before router wiring).
 func (s *OutboxService) SetObserver(observer OutboxObserver) {
 	if s != nil {
+		s.observerMu.Lock()
 		s.observer = observer
+		s.observerMu.Unlock()
 	}
 }
 
@@ -207,7 +213,19 @@ func (s *OutboxService) Enqueue(ctx context.Context, event *model.OutboxEvent) e
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	captureOutboxTrace(ctx, event)
 	return s.repo.Enqueue(ctx, event)
+}
+
+// captureOutboxTrace propagates the producer's active W3C trace context into
+// the durable event so the relay worker continues the same trace.
+func captureOutboxTrace(ctx context.Context, event *model.OutboxEvent) {
+	if event == nil || event.TraceParent != "" {
+		return
+	}
+	if tp := observability.TraceParentFromContext(ctx); tp != "" {
+		event.TraceParent = tp
+	}
 }
 
 // EnqueueTx appends an event inside the caller's transaction so it commits or
@@ -223,6 +241,7 @@ func (s *OutboxService) EnqueueTx(ctx context.Context, tx *sqlx.Tx, event *model
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	captureOutboxTrace(ctx, event)
 	return s.repo.EnqueueTx(ctx, tx, event)
 }
 
@@ -275,7 +294,18 @@ func (s *OutboxService) RunOnce(ctx context.Context) (OutboxBatchResult, error) 
 	var errs []error
 	for i := range events {
 		event := events[i]
-		if dispatchErr := dispatchOutboxEvent(ctx, dispatcher, event); dispatchErr != nil {
+		eventCtx := ctx
+		if event.TraceParent != "" {
+			eventCtx = observability.ContextWithTraceParent(ctx, event.TraceParent)
+		}
+		eventCtx, span := observability.StartSpan(eventCtx, "outbox.dispatch", observability.SpanKindConsumer,
+			observability.Attr("outbox.event_type", event.EventType),
+			observability.Attr("outbox.aggregate_type", event.AggregateType),
+			observability.Attr("outbox.aggregate_id", event.AggregateID),
+			observability.Attr("outbox.attempt", event.Attempts),
+		)
+		if dispatchErr := dispatchOutboxEvent(eventCtx, dispatcher, event); dispatchErr != nil {
+			span.End(dispatchErr)
 			finalizeCtx, cancel := outboxFinalizeContext(ctx)
 			updated, finErr := s.repo.FinalizeFailure(finalizeCtx, repository.OutboxFailureRequest{
 				ID:          event.ID,
@@ -313,6 +343,7 @@ func (s *OutboxService) RunOnce(ctx context.Context) (OutboxBatchResult, error) 
 			continue
 		}
 
+		span.End(nil)
 		finalizeCtx, cancel := outboxFinalizeContext(ctx)
 		finErr := s.repo.FinalizeSuccess(finalizeCtx, event.ID, s.claimerID, s.clockNow())
 		cancel()
@@ -349,8 +380,11 @@ func dispatchOutboxEvent(ctx context.Context, dispatcher OutboxDispatcher, event
 }
 
 func (s *OutboxService) observe(ctx context.Context, event model.OutboxEvent, outcome OutboxOutcome, err error) {
-	if s.observer != nil {
-		s.observer.ObserveOutbox(ctx, event, outcome, err)
+	s.observerMu.RLock()
+	observer := s.observer
+	s.observerMu.RUnlock()
+	if observer != nil {
+		observer.ObserveOutbox(ctx, event, outcome, err)
 	}
 	if outcome == OutboxOutcomeDelivered {
 		return

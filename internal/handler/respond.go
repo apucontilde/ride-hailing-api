@@ -23,6 +23,7 @@ import (
 // internal invariant. `cause` is the opposite: always pass the real error, and
 // never nil when one exists — the log is the only place the detail belongs.
 func fail(c *gin.Context, status int, code, message string, cause error) {
+	c.Set("error_code", code)
 	if cause != nil {
 		_ = c.Error(cause)
 	}

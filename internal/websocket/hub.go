@@ -105,9 +105,25 @@ type Hub struct {
 	shared         state.Coordinator
 	instanceID     string
 	observer       state.Observer
+	presenceGauge  func(role string, delta int)
 	listenerCancel context.CancelFunc
 	listenerDone   chan struct{}
 	nextConnID     atomic.Uint64
+}
+
+// SetPresenceObserver installs the WS presence count hook (called with +1/-1
+// when a user's live local socket is added/replaced/removed). Call before
+// serving.
+func (h *Hub) SetPresenceObserver(observer func(role string, delta int)) {
+	if h != nil {
+		h.presenceGauge = observer
+	}
+}
+
+func (h *Hub) notifyPresence(role string, delta int) {
+	if h != nil && h.presenceGauge != nil && delta != 0 {
+		h.presenceGauge(role, delta)
+	}
 }
 
 func NewHub() *Hub {
@@ -244,12 +260,17 @@ func (h *Hub) HandleWS(c *gin.Context) {
 	})
 
 	h.mu.Lock()
-	if existing, ok := h.clients[userIDStr]; ok {
+	existing, hadExisting := h.clients[userIDStr]
+	if hadExisting {
 		// Evicting the old socket: a Close error is not actionable here.
 		_ = existing.Conn.Close()
 	}
 	h.clients[userIDStr] = client
 	h.mu.Unlock()
+	if hadExisting && existing != nil {
+		h.notifyPresence(existing.Role, -1)
+	}
+	h.notifyPresence(client.Role, 1)
 
 	log.Printf("websocket connected: user=%s role=%s", userIDStr, role)
 
@@ -324,10 +345,15 @@ func (h *Hub) HandleWS(c *gin.Context) {
 		// this client and installed a newer one under the same user id, and a
 		// blind delete here would unregister the new socket a moment after it
 		// registered — exactly the reconnect gap dispatch then skips.
+		removed := false
 		if current, ok := h.clients[userIDStr]; ok && current == client {
 			delete(h.clients, userIDStr)
+			removed = true
 		}
 		h.mu.Unlock()
+		if removed {
+			h.notifyPresence(client.Role, -1)
+		}
 		_ = conn.Close()
 	}()
 

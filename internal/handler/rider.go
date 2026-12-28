@@ -15,10 +15,18 @@ import (
 type RiderHandler struct {
 	riderService *service.RiderService
 	userRepo     repository.UserRepository
+	auditor      service.Auditor
 }
 
 func NewRiderHandler(riderService *service.RiderService, userRepo repository.UserRepository) *RiderHandler {
 	return &RiderHandler{riderService: riderService, userRepo: userRepo}
+}
+
+// SetAuditor wires the sensitive-action audit sink (account deletion).
+func (h *RiderHandler) SetAuditor(auditor service.Auditor) {
+	if auditor != nil {
+		h.auditor = auditor
+	}
 }
 
 type updateRiderRequest struct {
@@ -244,9 +252,11 @@ func (h *RiderHandler) DeleteAccount(c *gin.Context) {
 		return
 	}
 	if err := h.userRepo.SoftDeleteUser(actor.UserID); err != nil {
+		auditFailure(c, h.auditor, "account.delete", "user", actor.UserID, err, nil)
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to deactivate account", err)
 		return
 	}
+	auditSuccess(c, h.auditor, "account.delete", "user", actor.UserID, nil)
 	c.JSON(http.StatusOK, gin.H{"message": "account deactivated"})
 }
 

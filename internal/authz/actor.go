@@ -35,6 +35,10 @@ const (
 	// ScopePaymentMethodsWrite allows managing payment-method metadata in an
 	// operational/audit context. It is not granted by default.
 	ScopePaymentMethodsWrite Scope = "payment_methods:write"
+	// ScopeAuditRead allows querying the append-only audit log stream. It is
+	// restricted to admin/support actors by CanReadAuditLogs and is granted by
+	// default to both read-only support and admin actors.
+	ScopeAuditRead Scope = "audit:read"
 )
 
 // Actor is the immutable authenticated caller snapshot passed to policy
@@ -76,6 +80,7 @@ func NewSupportActor(userID string) Actor {
 		ScopeRidesRead,
 		ScopeReceiptsRead,
 		ScopePaymentsRead,
+		ScopeAuditRead,
 	)
 }
 
@@ -89,6 +94,7 @@ func NewAdminActor(userID string) Actor {
 		ScopeReceiptsRead,
 		ScopePaymentsRead,
 		ScopePaymentsWrite,
+		ScopeAuditRead,
 	)
 }
 

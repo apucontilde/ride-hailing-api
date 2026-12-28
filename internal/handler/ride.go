@@ -35,6 +35,16 @@ type RideHandler struct {
 	featureFlags features.Resolver
 	// maxStops is config RIDE_MAX_STOPS, the shared itinerary cap.
 	maxStops int
+	// auditor records sensitive payment-method link/unlink and payment-attempt
+	// actions in the append-only audit log.
+	auditor service.Auditor
+}
+
+// SetAuditor wires the sensitive-action audit sink on the ride handler.
+func (h *RideHandler) SetAuditor(auditor service.Auditor) {
+	if auditor != nil {
+		h.auditor = auditor
+	}
 }
 
 func NewRideHandler(rideService *service.RideService, dispatchService *service.DispatchService,
@@ -629,8 +639,17 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	}, nil) {
 		return
 	}
+	auditAction := "payment_method.unlink"
+	if paymentMethodID != nil {
+		auditAction = "payment_method.link"
+	}
+	auditMetadata := map[string]any{"ride_id": id}
+	if paymentMethodID != nil {
+		auditMetadata["payment_method_id"] = *paymentMethodID
+	}
 	ride, err := h.rideService.UpdatePaymentMethodWithVersion(id, actor.UserID, paymentMethodID, expectedVersion)
 	if err != nil {
+		auditFailure(c, h.auditor, auditAction, "ride", id, err, auditMetadata)
 		switch {
 		case errors.Is(err, repository.ErrPaymentMethodNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", err)
@@ -645,6 +664,7 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 		}
 		return
 	}
+	auditSuccess(c, h.auditor, auditAction, "ride", id, auditMetadata)
 	setEntityVersionHeader(c, ride.Version)
 	c.JSON(http.StatusOK, RideResponse{Ride: ride})
 }
@@ -694,6 +714,7 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 	}
 	ride, err := h.rideService.RetryPayment(id, actor.UserID)
 	if err != nil {
+		auditFailure(c, h.auditor, "payment_attempt.create", "ride", id, err, nil)
 		switch {
 		case errors.Is(err, service.ErrNotRideRider), errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
@@ -709,6 +730,9 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 		}
 		return
 	}
+	auditSuccess(c, h.auditor, "payment_attempt.create", "ride", id, map[string]any{
+		"payment_status": ride.PaymentStatus,
+	})
 	c.JSON(http.StatusOK, PaymentAttemptResponse{Ride: ride})
 }
 
@@ -1224,6 +1248,13 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 		return
 	}
 	response.Receipt.Breakdown = receiptBreakdown
+	// The reconciling integer breakdown is authoritative (it carries any
+	// promotion discount applied through the redemption ledger); keep the
+	// legacy major-unit total in lockstep with it so the two never disagree on
+	// the same receipt payload.
+	if totalMajor, terr := model.MinorToMajor(receiptBreakdown.TotalMinor, receiptBreakdown.Currency); terr == nil {
+		response.Receipt.Total = totalMajor
+	}
 	// Additive ledger-derived payment summary, rider/owner only (drivers get
 	// the settled status projection elsewhere, never payment/ledger detail).
 	if h.paymentRepo != nil && (!actor.HasRole(authz.RoleDriver) || actor.HasRole(authz.RoleRider)) {

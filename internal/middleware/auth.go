@@ -25,6 +25,7 @@ func AuthRequiredWithTokenParam(svc *service.AuthService, allowQueryToken bool) 
 	return func(c *gin.Context) {
 		token := extractToken(c, allowQueryToken)
 		if token == "" {
+			c.Set("error_code", "UNAUTHORIZED")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": gin.H{"code": "UNAUTHORIZED", "message": "missing authorization token"},
 			})
@@ -33,6 +34,7 @@ func AuthRequiredWithTokenParam(svc *service.AuthService, allowQueryToken bool) 
 
 		claims, err := svc.ValidateAccessToken(token)
 		if err != nil {
+			c.Set("error_code", "UNAUTHORIZED")
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error": gin.H{"code": "UNAUTHORIZED", "message": "invalid or expired token"},
 			})
@@ -68,6 +70,7 @@ func RequireRole(role string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		userRole, exists := c.Get("role")
 		if !exists || userRole.(string) != role {
+			c.Set("error_code", "FORBIDDEN")
 			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{
 				"error": gin.H{"code": "FORBIDDEN", "message": "insufficient permissions"},
 			})

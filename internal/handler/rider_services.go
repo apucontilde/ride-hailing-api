@@ -236,23 +236,32 @@ func (h *PlatformHandler) CreatePaymentMethod(c *gin.Context) {
 		forbidden:       "rider access required",
 		unauthenticated: "authentication required",
 	}, nil) {
+		auditDenied(c, h.auditor, "payment_method.create", "payment_method", "new", nil)
 		return
 	}
 
 	var req paymentMethodRequest
 	if !bindStrictJSON(c, &req, maxPaymentMethodBodyBytes, "[payment-methods]") {
+		auditFailure(c, h.auditor, "payment_method.create", "payment_method", "new", errors.New("malformed request body"), nil)
 		return
 	}
 	pm, verr := validatePaymentMethodRequest(&req)
 	if verr != nil {
+		auditFailure(c, h.auditor, "payment_method.create", "payment_method", "new", verr, nil)
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", verr.Message, verr)
 		return
 	}
 
 	if err := h.paymentMethods.CreatePaymentMethod(actor.UserID, &pm); err != nil {
+		auditFailure(c, h.auditor, "payment_method.create", "payment_method", "new", err, map[string]any{"method_type": pm.MethodType})
 		respondRepo(c, err, "", "", "failed to save payment method")
 		return
 	}
+	auditSuccess(c, h.auditor, "payment_method.create", "payment_method", pm.ID, map[string]any{
+		"method_type": pm.MethodType,
+		"brand":       pm.Brand,
+		"last4":       pm.Last4,
+	})
 	c.JSON(http.StatusCreated, PaymentMethodResponse{
 		Message:       "payment method added",
 		PaymentMethod: pm,
@@ -292,16 +301,19 @@ func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 		forbidden:       "rider access required",
 		unauthenticated: "authentication required",
 	}, nil) {
+		auditDenied(c, h.auditor, "payment_method.delete", "payment_method", id, nil)
 		return
 	}
 	method, err := h.paymentMethods.FindByRiderAndID(actor.UserID, id)
 	if err != nil {
+		auditFailure(c, h.auditor, "payment_method.delete", "payment_method", id, err, nil)
 		respondRepo(c, err, "payment method not found", "payment method is used by a ride", "failed to delete payment method")
 		return
 	}
 	if method == nil {
-		fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found",
-			errors.New("payment method repository returned nil method"))
+		err := errors.New("payment method repository returned nil method")
+		auditFailure(c, h.auditor, "payment_method.delete", "payment_method", id, err, nil)
+		fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", err)
 		return
 	}
 	if failAuthz(c, authz.CanManagePaymentMethod(actor, *method), authzErrorMessages{
@@ -310,12 +322,19 @@ func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 		invalidState:    "payment method is not in a valid state",
 		unauthenticated: "authentication required",
 	}, nil) {
+		auditDenied(c, h.auditor, "payment_method.delete", "payment_method", id, nil)
 		return
 	}
 	if err := h.paymentMethods.DeletePaymentMethod(actor.UserID, id); err != nil {
+		auditFailure(c, h.auditor, "payment_method.delete", "payment_method", id, err, nil)
 		respondRepo(c, err, "payment method not found", "payment method is used by a ride", "failed to delete payment method")
 		return
 	}
+	auditSuccess(c, h.auditor, "payment_method.delete", "payment_method", id, map[string]any{
+		"method_type": method.MethodType,
+		"brand":       method.Brand,
+		"last4":       method.Last4,
+	})
 	c.JSON(http.StatusOK, MessageResponse{Message: "payment method deleted"})
 }
 

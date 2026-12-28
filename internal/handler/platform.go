@@ -10,6 +10,7 @@ import (
 	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
+	"ride-hailing-api/internal/observability"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
 
@@ -35,6 +36,16 @@ type PlatformHandler struct {
 	featureFlags features.Resolver
 	// promotions is the region-aware rider promotions domain service.
 	promotions *service.PromotionService
+	// auditor records sensitive rider actions (payment-method add/delete,
+	// admin/support reads) in the append-only audit log.
+	auditor service.Auditor
+}
+
+// SetAuditor wires the sensitive-action audit sink on the platform handler.
+func (h *PlatformHandler) SetAuditor(auditor service.Auditor) {
+	if auditor != nil {
+		h.auditor = auditor
+	}
 }
 
 func NewPlatformHandler(
@@ -478,11 +489,19 @@ func (h *PlatformHandler) EstimatesPrice(c *gin.Context) {
 		est, err := h.fareSvc.CalculateItineraryEstimate(*req.PickupLat, *req.PickupLng, waypoints,
 			*req.DropoffLat, *req.DropoffLng, vt)
 		if err != nil {
+			observability.Counter(c.Request.Context(), "fare_estimate_outcomes_total", "Fare estimate outcomes by vehicle type", "vehicle_type", "outcome").
+				Inc(map[string]string{"vehicle_type": vt, "outcome": "error"})
 			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to compute estimate",
 				fmt.Errorf("[estimates] price failed vt=%s pickup=(%.5f,%.5f) dropoff=(%.5f,%.5f): %w",
 					vt, *req.PickupLat, *req.PickupLng, *req.DropoffLat, *req.DropoffLng, err))
 			return
 		}
+		outcome := "priced"
+		if est.IsEstimate {
+			outcome = "estimate"
+		}
+		observability.Counter(c.Request.Context(), "fare_estimate_outcomes_total", "Fare estimate outcomes by vehicle type", "vehicle_type", "outcome").
+			Inc(map[string]string{"vehicle_type": vt, "outcome": outcome})
 		estimates = append(estimates, Estimate{
 			VehicleType:      vt,
 			BaseFare:         est.BaseFare,

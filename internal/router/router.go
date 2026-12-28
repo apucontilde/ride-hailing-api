@@ -16,6 +16,7 @@ import (
 	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/handler"
 	"ride-hailing-api/internal/middleware"
+	"ride-hailing-api/internal/observability"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
 	"ride-hailing-api/internal/service/push"
@@ -56,6 +57,12 @@ type wiring struct {
 	// nil and a database is present SetupWithRepos builds one over the pool;
 	// production main also starts its Run loop.
 	outbox *service.OutboxService
+	// audit is the append-only audit-log repository (db-less harnesses may
+	// inject an in-memory implementation through WithAuditRepository).
+	audit repository.AuditRepository
+	// observabilityRuntime overrides the process observability runtime
+	// (structured logger/tracer/metrics); production builds one from cfg.
+	observabilityRuntime *observability.Runtime
 }
 
 // Option customises SetupWithRepos for the harnesses that boot the real router
@@ -167,6 +174,17 @@ func WithOutboxService(outbox *service.OutboxService) Option {
 	return func(w *wiring) { w.outbox = outbox }
 }
 
+// WithAuditRepository injects the append-only audit-log store (migration 029).
+func WithAuditRepository(r repository.AuditRepository) Option {
+	return func(w *wiring) { w.audit = r }
+}
+
+// WithObservabilityRuntime injects a preconfigured observability runtime
+// (tests / embedding); production builds one from cfg when omitted.
+func WithObservabilityRuntime(rt *observability.Runtime) Option {
+	return func(w *wiring) { w.observabilityRuntime = rt }
+}
+
 func Setup(cfg *config.Config, db *sqlx.DB, opts ...Option) *gin.Engine {
 	// Shared feature-flag resolver (api_plans/STATUS.md [features]):
 	// one instance is shared by the routing engine selector, the tips guard, and
@@ -275,12 +293,38 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		outboxService = service.NewOutboxService(repository.NewOutboxRepo(db), service.NewDefaultOutboxDispatcher())
 	}
 
+	auditRepo := configured.audit
+	if auditRepo == nil && db != nil {
+		auditRepo = repository.NewAuditRepo(db)
+	}
+	auditService := service.NewAuditService(auditRepo)
+
+	// Observability runtime: structured logging (text default, JSON when
+	// LOG_FORMAT=json), W3C trace-context tracing and in-process metrics.
+	obsRuntime := configured.observabilityRuntime
+	if obsRuntime == nil {
+		logFormat := config.DefaultLogFormat
+		traceRatio := config.DefaultTraceSampleRatio
+		if cfg != nil {
+			if cfg.LogFormat != "" {
+				logFormat = cfg.LogFormat
+			}
+			traceRatio = cfg.TraceSampleRatio
+		}
+		obsRuntime = observability.NewRuntime(observability.Options{
+			LogFormat:        logFormat,
+			TraceSampleRatio: traceRatio,
+			ServiceName:      "ride-hailing-api",
+		})
+	}
+
 	// Push is ancillary: with no credentials configured this is the
 	// log-and-continue no-op, so delivery can never fail a ride transition.
 	pushProvider := configured.pushProvider
 	if pushProvider == nil {
 		pushProvider = push.NewLogProvider()
 	}
+	pushProvider = wrapPushProvider(obsRuntime, pushProvider)
 	pushService := push.NewService(deviceRepo, pushProvider)
 
 	r := gin.Default()
@@ -304,9 +348,14 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		ExposeHeaders:   []string{"Content-Length", "ETag", "Cache-Control"},
 	}))
 
+	// Structured request logging, request id/trace context, and request
+	// metrics. Registered before ErrorLogger so errors and spans share one
+	// request_id/trace_id.
+	r.Use(middleware.RequestLoggerWith(obsRuntime))
+
 	// Always log handler errors (c.Error) so server-side failures stay visible
 	// in production; must run before DebugLogger so they share the request_id.
-	r.Use(middleware.ErrorLogger())
+	r.Use(middleware.ErrorLoggerWith(obsRuntime))
 
 	// HTTP cache semantics (api_plans/[cache]_http_cache_semantics.md): default
 	// Cache-Control: no-store, mandatory no-store on /auth/* and 429, opt-in
@@ -332,6 +381,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// warning instead of crashing db-less harnesses.
 	instanceID := state.DefaultInstanceID()
 	var sharedState state.Coordinator
+	stateObserver := stateObserverFor(obsRuntime)
 	if cfg != nil {
 		instanceID = cfg.State.InstanceID
 		if instanceID == "" {
@@ -339,7 +389,9 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		}
 		if state.NormalizeBackend(cfg.State.Backend) == state.BackendPostgres {
 			if db != nil {
-				sharedState = state.NewPostgres(db, cfg.DatabaseURL())
+				pgState := state.NewPostgres(db, cfg.DatabaseURL())
+				pgState.SetObserver(stateObserver)
+				sharedState = pgState
 				log.Printf("state: shared backend=%s instance_id=%s", state.BackendPostgres, instanceID)
 			} else {
 				log.Printf("state: STATE_BACKEND=postgres requested without a database; falling back to %s", state.BackendMemory)
@@ -352,12 +404,15 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 
 	// WebSocket hub (created here, injected into services that push)
 	wsHub := websocket.NewHub()
+	wsHub.SetStateObserver(stateObserver)
+	wsHub.SetPresenceObserver(presenceGaugeFor(obsRuntime))
 	if sharedState != nil {
 		wsHub.EnableSharedState(sharedState, instanceID)
 	}
 
 	// Services
 	navService := service.NewNavigationService(navRepo)
+	navService.SetRouteObserver(routeOutcomeObserverFor(obsRuntime))
 	fareService := service.NewFareService(geoRepo, navService, fareRepo, cfg)
 	promotionService := service.NewPromotionService(promotionRepo, fareRepo)
 	authService := service.NewAuthService(cfg, userRepo)
@@ -378,13 +433,15 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rideService.SetPaymentMethodRepository(paymentMethodRepo)
 	rideService.SetPaymentAttemptRepository(paymentAttemptRepo)
 	rideService.SetPaymentDomainRepository(paymentDomainRepo)
-	rideService.SetPaymentProcessor(configured.paymentProcessor)
-	rideService.SetPaymentProviderAdapter(configured.paymentProvider)
+	rideService.SetPaymentProcessor(wrapPaymentProcessor(obsRuntime, configured.paymentProcessor))
+	rideService.SetPaymentProviderAdapter(wrapPaymentProviderAdapter(obsRuntime, configured.paymentProvider))
 	rideService.SetPaymentChargeTimeout(cfg.PaymentChargeTimeout)
 	if outboxService != nil {
+		outboxService.SetObserver(outboxObserverFor(obsRuntime))
 		rideService.SetOutbox(outboxService)
 	}
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
+	dispatchService.SetOutcomeObserver(dispatchOutcomeObserverFor(obsRuntime))
 	wsHub.SetDispatchHandler(dispatchService)
 	rideService.SetOfferWithdrawer(dispatchService)
 	// Accept-time proximity arrival uses the same geofence evaluator and the
@@ -395,14 +452,19 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// Handlers
 	healthHandler := handler.NewHealthHandler(db)
 	authHandler := handler.NewAuthHandler(authService)
+	authHandler.SetAuditor(auditService)
 	riderHandler := handler.NewRiderHandler(riderService, userRepo)
+	riderHandler.SetAuditor(auditService)
 	driverHandler := handler.NewDriverHandlerWithGeo(userRepo, geoRepo)
 	geoHandler := handler.NewGeoHandler(geoRepo, rideRepo, wsHub, rideService)
 	rideHandler := handler.NewRideHandler(rideService, dispatchService, rideRepo, cfg.RideMaxStops)
 	rideHandler.SetTipRepository(tipRepo)
 	rideHandler.SetFeatureFlags(featureFlags)
 	rideHandler.SetPaymentDomainRepository(paymentDomainRepo)
+	rideHandler.SetAuditor(auditService)
 	paymentHandler := handler.NewPaymentHandler(paymentDomainRepo, paymentAttemptRepo, paymentWebhookVerifier)
+	paymentHandler.SetPaymentObserver(paymentObserverFor(obsRuntime))
+	paymentHandler.SetAuditor(auditService)
 	platformHandler := handler.NewPlatformHandler(navService, fareService, placesRepo,
 		deviceRepo, feedbackRepo, cfg.PlacesMaxRadiusM, cfg.PlacesDefaultLimit,
 		cfg.RideMaxStops)
@@ -410,6 +472,8 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	platformHandler.SetFeatureFlags(featureFlags)
 	platformHandler.SetRideRepository(rideRepo)
 	platformHandler.SetPromotionService(promotionService)
+	platformHandler.SetAuditor(auditService)
+	auditHandler := handler.NewAuditHandler(auditRepo, auditService)
 	favoritesHandler := handler.NewFavoritesHandler(favoriteRepo)
 	earningsHandler := handler.NewEarningsHandler(earningsRepo, cfg.Payout.MinWithdrawCents)
 
@@ -421,6 +485,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 				Scope:      scope,
 				FailOpen:   cfg.State.RateLimitFailOpen,
 				InstanceID: instanceID,
+				Observer:   stateObserver,
 			})
 		}
 		return middleware.NewRateLimiter(limit, cfg.RateLimitWindow)
@@ -431,13 +496,18 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rideRL := newRateLimiter("ride", cfg.RateLimitRide)
 	idempotencyMw := middleware.Idempotency(db)
 	if sharedState != nil {
-		idempotencyMw = middleware.IdempotencyWithState(db, sharedState, instanceID)
+		idempotencyMw = middleware.IdempotencyWithStateObserver(db, sharedState, instanceID, stateObserver)
 	}
 
 	// Health & debug
 	r.GET("/health", healthHandler.Liveness)
 	r.GET("/health/ready", healthHandler.Readiness)
 	r.GET("/api/v1/version", platformHandler.Version)
+	if cfg != nil && cfg.MetricsEnabled {
+		// Deployment-config-gated in-process Prometheus text endpoint;
+		// METRICS_TOKEN optionally requires Authorization: Bearer <token>.
+		r.GET("/metrics", middleware.MetricsHandler(obsRuntime, cfg.MetricsToken))
+	}
 
 	// Auth
 	auth := r.Group("/api/v1/auth")
@@ -539,6 +609,12 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	adminPayments.POST("/:id/refunds", idempotencyMw, paymentHandler.AdminCreateRefund)
 	adminPayments.POST("/:id/disputes", idempotencyMw, paymentHandler.AdminCreateDispute)
 	adminPayments.PATCH("/:id/disputes/:disputeId", paymentHandler.AdminResolveDispute)
+
+	// Admin/support audit query API (strict audit:read policy, cursor
+	// pagination); the query itself is audited.
+	adminAudit := r.Group("/api/v1/admin/audit-logs")
+	adminAudit.Use(authMw)
+	adminAudit.GET("", auditHandler.ListAuditLogs)
 
 	// Navigation
 	nav := r.Group("/api/v1/navigation")

@@ -119,6 +119,23 @@ type NavigationService struct {
 	proximityMu      sync.Mutex
 	proximityEntries map[proximityPin]*proximityOrderEntry
 	proximityOrder   []proximityPin
+
+	// routeObserver is the optional observability hook receiving the outcome
+	// of each GetRoute call ("route", "estimate" or "error").
+	routeObserver func(outcome string)
+}
+
+// SetRouteObserver wires the routing outcome metrics hook.
+func (s *NavigationService) SetRouteObserver(observer func(outcome string)) {
+	if s != nil {
+		s.routeObserver = observer
+	}
+}
+
+func (s *NavigationService) observeRoute(outcome string) {
+	if s != nil && s.routeObserver != nil {
+		s.routeObserver(outcome)
+	}
 }
 
 // maxProximityOrderEntries bounds the per-process pin -> ordered-regions memo
@@ -160,7 +177,19 @@ func NewNavigationService(navRepo repository.NavigationRepository) *NavigationSe
 // later (an unscoped path, or a pin the radius gate measures differently) is a
 // DATA gap too — see routingDataGap. That is what pins the guarantee "a pin this
 // method accepted through Snap can never 500".
-func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (*RouteInfo, error) {
+func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (info *RouteInfo, err error) {
+	defer func() {
+		outcome := "route"
+		switch {
+		case err != nil:
+			outcome = "error"
+		case info != nil && info.IsEstimate:
+			outcome = "estimate"
+		case info == nil:
+			outcome = "empty"
+		}
+		s.observeRoute(outcome)
+	}()
 	if _, ok := s.navRepo.(RegionSource); !ok {
 		return s.legacyRoute(fromLat, fromLng, toLat, toLng)
 	}
@@ -220,7 +249,7 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (*R
 		}
 		return nil, rerr
 	}
-	info, err := routeInfo(fromLat, fromLng, toLat, toLng, nodes)
+	info, err = routeInfo(fromLat, fromLng, toLat, toLng, nodes)
 	if err != nil {
 		return nil, err
 	}
