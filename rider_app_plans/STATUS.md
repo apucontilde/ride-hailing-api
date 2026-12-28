@@ -217,6 +217,15 @@
   `apps/rider/src/services/api.ts`, `apps/rider/test/favorites.test.ts`,
   `design/specs/e2e-contract.md`.
 
+### [e2e]
+
+- **Web location injection:** shared geolocation helpers (`pinLocation`/`nudgePosition`/
+  `moveLocation`/`holdLocation`), two-context two-live-UI ride spec exercising rider + driver web
+  apps over real dispatch/geofence/completion, and `e2e/web-geo.mjs` CDP CLI
+  (`list`/`set`/`nudge`/`move`/`hold` with validation/dry-run/keep-alive/launch) plus
+  secure-context/DevTools Sensors docs in `e2e/README.md` — `e2e/web-geo.ts`,
+  `e2e/specs/web-two-apps.spec.ts`, `e2e/web-geo.mjs`, `e2e/helpers.ts`, `e2e/README.md`.
+
 ### [tips] / [preferences]
 
 - **Post-trip tips:** receipt checks `GET /api/v1/version` (`features.tips` with optional fare
@@ -254,7 +263,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
 | `[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness; shared by both apps (`driver-core.yaml` referenced, not duplicated) | Automated adb emulator GPS injection: `scripts/android-geo.ps1` (`set`/`nudge`/`move`/`hold`, lng-first `adb emu geo fix`), two-AVD role→serial config, host-side counterpart track loop synced to ride status, `test:android:pair` runner, Maestro README docs; single-emulator `npm run test:android` unchanged. |
-| `[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers; shared by both apps | Automated browser geolocation for both Expo web apps: shared `pinLocation`/`nudgePosition`/`moveLocation`/`holdLocation` helpers, two-context two-live-UI ride spec, `e2e/web-geo.mjs` CDP CLI for manual sessions (`list`/`set`/`nudge`/`move`/`hold`), DevTools Sensors recipe + secure-context docs. |
 
 
 ## Decisions & invariants
