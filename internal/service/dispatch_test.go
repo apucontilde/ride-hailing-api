@@ -188,7 +188,17 @@ func (r *fakeRideRepo) AssignDriver(rideID, driverID string) error {
 	if r.assignErr != nil {
 		return r.assignErr
 	}
+	status := r.status
+	if status == "" {
+		status = "pending"
+	}
+	// Mirror the production repository guard: only a pending ride can be
+	// assigned, and a lost race is a wrapped repository.ErrConflict.
+	if status != "pending" {
+		return lostAcceptRaceErr()
+	}
 	r.assignments = append(r.assignments, driverID)
+	r.status = "accepted"
 	return nil
 }
 func (r *fakeRideRepo) FindByID(id string) (*model.Ride, error) {
@@ -384,8 +394,9 @@ func newTestDispatch(geo *fakeGeoRepo, ride *fakeRideRepo, hub DriverHub) *Dispa
 }
 
 // awaitOfferAndAccept reproduces what the WebSocket handler does on an accept:
-// it finds the parked offer channel and signals it. It polls because the
-// offer is registered a moment after Dispatch returns.
+// it finds the parked offer and invokes the single HandleAccept funnel (which
+// performs the authoritative assignment and answers the loop). It polls
+// because the offer is registered a moment after Dispatch returns.
 func awaitOfferAndAccept(t *testing.T, svc *DispatchService, rideID, driverID string) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -393,8 +404,10 @@ func awaitOfferAndAccept(t *testing.T, svc *DispatchService, rideID, driverID st
 		svc.offerChannelsMu.Lock()
 		offer, ok := svc.offerChannels[rideID]
 		svc.offerChannelsMu.Unlock()
-		if ok {
-			offer.ch <- true
+		if ok && offer.driverID == driverID {
+			if err := svc.HandleAccept(driverID, rideID); err != nil {
+				log.Printf("test awaitOfferAndAccept: HandleAccept(%s, %s): %v", driverID, rideID, err)
+			}
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -433,34 +446,39 @@ func awaitNoOpenTraces(t *testing.T, svc *DispatchService) {
 	t.Errorf("open traces = %d after 5s, want 0", svc.traceRecorder().pending())
 }
 
-// awaitOfferChannel polls for the live offer channel of rideID and returns it
-// together with a predicate that must hold before acting on it, so a test that
-// answers two offers in a row never re-uses the first offer's stale channel
-// (the loop deletes and re-registers it per candidate).
-func awaitOfferChannel(t *testing.T, svc *DispatchService, rideID string, isNewerThan chan bool) chan bool {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		svc.offerChannelsMu.Lock()
-		offer, ok := svc.offerChannels[rideID]
-		svc.offerChannelsMu.Unlock()
-		if ok && (isNewerThan == nil || offer.ch != isNewerThan) {
-			return offer.ch
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("no offer was registered for ride %s", rideID)
-	return nil
-}
-
 // declineThenAccept answers the first offer with a decline and the second with an
-// accept, reproducing "the first candidate said no, the next one took it".
-func declineThenAccept(t *testing.T, svc *DispatchService, rideID string) {
-	t.Helper()
-	first := awaitOfferChannel(t, svc, rideID, nil)
-	first <- false
-	second := awaitOfferChannel(t, svc, rideID, first)
-	second <- true
+// accept, reproducing "the first candidate said no, the next one took it". It
+// returns errors instead of calling t.Fatal so it is safe from a helper
+// goroutine.
+func declineThenAccept(svc *DispatchService, rideID string) error {
+	deadline := time.Now().Add(5 * time.Second)
+	findOffer := func(isNewerThan chan offerAnswer) (activeOffer, error) {
+		for time.Now().Before(deadline) {
+			svc.offerChannelsMu.Lock()
+			offer, ok := svc.offerChannels[rideID]
+			svc.offerChannelsMu.Unlock()
+			if ok && (isNewerThan == nil || offer.ch != isNewerThan) {
+				return offer, nil
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return activeOffer{}, fmt.Errorf("no offer was registered for ride %s", rideID)
+	}
+	first, err := findOffer(nil)
+	if err != nil {
+		return err
+	}
+	if derr := svc.DeclineOffer(first.driverID, rideID); derr != nil {
+		return fmt.Errorf("decline first offer: %w", derr)
+	}
+	second, err := findOffer(first.ch)
+	if err != nil {
+		return err
+	}
+	if aerr := svc.HandleAccept(second.driverID, rideID); aerr != nil {
+		return fmt.Errorf("accept second offer: %w", aerr)
+	}
+	return nil
 }
 
 func pendingRide(id string) *model.Ride {
@@ -748,7 +766,7 @@ func TestDispatchStatusReadFailureIsNotReportedAsNotPending(t *testing.T) {
 			offer, ok := svc.offerChannels["ride-readfail"]
 			svc.offerChannelsMu.Unlock()
 			if ok {
-				offer.ch <- false
+				offer.ch <- offerAnswer{accepted: false}
 				return
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -1131,10 +1149,14 @@ func TestDispatchAcceptPublishesExactlyOneAcceptedTerminalLine(t *testing.T) {
 	}
 	// The first candidate declines; the second accepts, so the trace must end
 	// with one skip AND the accepted outcome.
-	go declineThenAccept(t, svc, "ride-accept-once")
+	declineDone := make(chan error, 1)
+	go func() { declineDone <- declineThenAccept(svc, "ride-accept-once") }()
 
 	awaitAssignments(t, ride, 1)
 	awaitNoOpenTraces(t, svc)
+	if err := <-declineDone; err != nil {
+		t.Fatalf("declineThenAccept: %v", err)
+	}
 
 	terminal := awaitTerminalLines(t, logs, "ride-accept-once")
 	if len(terminal) != 1 {

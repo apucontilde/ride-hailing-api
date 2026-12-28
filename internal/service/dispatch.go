@@ -31,29 +31,55 @@ type DriverHub interface {
 
 var _ DriverHub = (*websocket.Hub)(nil)
 
-// activeOffer is one parked offer: the channel the accept/decline answer
-// arrives on, plus the driver it was sent to. The driver id rides along so a
-// decline can be rejected unless it comes from the candidate the offer was
-// actually sent to (api_plans [dispatch]_offer_path_fixes §A4).
+// activeOffer is one parked offer: the channel the accept/decline/withdraw
+// answer arrives on, the driver it was sent to, and a generation token. The
+// driver id rides along so accept/decline can be rejected unless they come from
+// the candidate the offer was actually sent to (api_plans
+// [dispatch]_offer_path_fixes §A4). The token makes deletion/claim conditional
+// on the entry still being the one the caller owns, so a re-offered ride can
+// never lose the newer offer to an older loop's defer.
 type activeOffer struct {
 	driverID string
-	ch       chan bool
+	token    uint64
+	ch       chan offerAnswer
+}
+
+// offerAnswer is one buffered answer to a parked offer. The channel is buffer
+// size 1, so a late accept/decline/withdraw after the loop timed out can never
+// block the HTTP handler or WS goroutine.
+type offerAnswer struct {
+	accepted bool
+	err      error
 }
 
 // offerOutcome is the result of one offer attempt, so the sequential loop can
-// act on the difference between "answered no", "never answered", and "never
-// delivered" — the last one is the case the re-arm window exists for.
+// act on the difference between "answered no", "never answered", "withdrawn",
+// "the ride is no longer pending", and "never delivered" — the last one is the
+// case the re-arm window exists for.
 type offerOutcome int
 
 const (
-	// offerAccepted: the candidate answered yes; the caller must now write the
-	// assignment.
+	// offerAccepted: HandleAccept committed the assignment and answered yes; the
+	// loop records the accepted terminal state and stops (never re-assigns).
 	offerAccepted offerOutcome = iota
+	// offerAcceptFailed: HandleAccept attempted the assignment and returned an
+	// error; it was already recorded as skipAcceptFailed. The loop stops and
+	// lets the post-loop status check close the trace.
+	offerAcceptFailed
 	// offerDeclined: the candidate answered no (recorded as skipDriverDeclined).
 	offerDeclined
 	// offerTimedOut: the offer was delivered and never answered (recorded as
-	// skipOfferTimeout).
+	// skipOfferTimeout), and the offered driver was told it expired.
 	offerTimedOut
+	// offerWithdrawn: the server withdrew the parked offer (cancel/abort); the
+	// loop stops and the post-loop re-read records the terminal state.
+	offerWithdrawn
+	// offerNotPending: the per-candidate re-read found the ride no longer
+	// pending, so no offer was sent to this candidate.
+	offerNotPending
+	// offerStatusReadFailed: the per-candidate re-read failed; recorded as a
+	// terminal error rather than fabricating not_pending or no_drivers.
+	offerStatusReadFailed
 	// offerSocketAbsent: the offer was never delivered — the hub had no live
 	// socket for the candidate after the fast backoff. NOT recorded as a skip:
 	// the caller may park the candidate for the re-arm window instead.
@@ -68,6 +94,9 @@ type DispatchService struct {
 	hub             DriverHub
 	offerChannels   map[string]activeOffer
 	offerChannelsMu sync.Mutex
+	// offerTokenSeq is guarded by offerChannelsMu and increments for every
+	// parked offer; activeOffer.token is the generation guard.
+	offerTokenSeq uint64
 	// traces records why every candidate was or was not offered the ride, so
 	// "genuinely no drivers" is distinguishable from "drivers existed and were
 	// skipped" (api_plans [dispatch]). See dispatch_observability.go. It is an
@@ -203,6 +232,13 @@ func (s *DispatchService) pushNoDriverAvailable(ride *model.Ride) {
 // That is the server-side half of bug #11 (api_plans
 // [dispatch]_offer_path_fixes §A3): a driver whose reconnect lands after the
 // ~450 ms fast backoff but inside the window still gets the offer.
+//
+// The loop NEVER writes the assignment itself. HandleAccept is the single
+// accept funnel (used by both WS and HTTP) and performs the authoritative
+// acceptRide write; the loop only records the received offerAnswer outcome.
+// Before every offer attempt (first round and every re-arm round) the ride is
+// re-read so a cancelled/accepted ride never gets a later misleading offer
+// (api_plans/[rides]_cancel_accept_race.md §3.4).
 func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []model.NearbyDriverResult) {
 	rearmDeadline := time.Now().Add(socketRearmWindow)
 	type parkedCandidate struct {
@@ -211,30 +247,63 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 	}
 	var parked []parkedCandidate
 
-	for i, d := range drivers {
-		attempt := i + 1
-		switch s.offerRideToDriver(ride.ID, d.DriverID, attempt, len(drivers), true) {
+	stop := false
+	// done means the terminal state was already recorded and the attempt must
+	// return immediately (accepted success or pre-offer status-read failure);
+	// it must NOT fall through to the post-loop no_driver_available write.
+	done := false
+	handleOutcome := func(driverID string, attempt, total int, outcome offerOutcome, offerErr error) {
+		switch outcome {
 		case offerAccepted:
-			if s.acceptOfferedRide(ride, d.DriverID, attempt, len(drivers)) {
-				return
-			}
+			// HandleAccept already committed the assignment (exactly once) and
+			// broadcast; the trace closes here with its own outcome.
+			s.traceRecorder().noteAccepted(ride.ID)
+			s.traceRecorder().end(ride.ID)
+			stop = true
+			done = true
+		case offerAcceptFailed, offerNotPending:
+			// The authoritative accept failed, or the per-candidate re-read
+			// saw a non-pending ride: stop offering and let the post-loop
+			// re-read record the terminal state. The accept failure was already
+			// recorded as skipAcceptFailed.
+			stop = true
+		case offerWithdrawn:
+			s.traceRecorder().noteWithdrawn(ride.ID)
+			stop = true
+		case offerStatusReadFailed:
+			s.traceRecorder().noteTerminalError(ride.ID, fmt.Errorf("check ride before offer: %w", offerErr))
+			s.traceRecorder().end(ride.ID)
+			stop = true
+			done = true
 		case offerSocketAbsent:
 			// Park instead of dropping: the reconnect may still land inside
 			// the re-arm window. The park is logged with its own verb so the
 			// socket-wait count and the skip tally both stay exact.
-			logOfferRearm(ride.ID, d.DriverID, attempt, len(drivers),
+			logOfferRearm(ride.ID, driverID, attempt, total,
 				"socket absent after fast backoff; parked for the re-arm window")
-			parked = append(parked, parkedCandidate{driverID: d.DriverID, attempt: attempt})
+			parked = append(parked, parkedCandidate{driverID: driverID, attempt: attempt})
 		case offerDeclined, offerTimedOut:
 			// Both were recorded inside offerRideToDriver; keep going.
 		}
+	}
+
+	for i, d := range drivers {
+		if stop {
+			break
+		}
+		attempt := i + 1
+		outcome, offerErr := s.offerRideToDriver(ride.ID, d.DriverID, attempt, len(drivers), true)
+		handleOutcome(d.DriverID, attempt, len(drivers), outcome, offerErr)
+	}
+	if done {
+		return
 	}
 
 	// Re-arm rounds: re-check the parked candidates until the window elapses.
 	// The deadline gates only the WAITING for a socket — a parked candidate
 	// that shows up is offered regardless of how much of the window the
 	// earlier candidates consumed.
-	for len(parked) > 0 {
+	for len(parked) > 0 && !stop {
 		remaining := time.Until(rearmDeadline)
 		if remaining <= 0 {
 			for _, p := range parked {
@@ -254,17 +323,30 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 
 		var stillParked []parkedCandidate
 		for _, p := range parked {
+			if stop {
+				break
+			}
 			if !s.hub.IsConnected(p.driverID) {
 				stillParked = append(stillParked, p)
 				continue
 			}
 			// withBackoff=false: presence was just confirmed, so the fast
 			// backoff would only add latency (and extra socket-wait lines).
-			switch s.offerRideToDriver(ride.ID, p.driverID, p.attempt, len(drivers), false) {
+			outcome, offerErr := s.offerRideToDriver(ride.ID, p.driverID, p.attempt, len(drivers), false)
+			switch outcome {
 			case offerAccepted:
-				if s.acceptOfferedRide(ride, p.driverID, p.attempt, len(drivers)) {
-					return
-				}
+				s.traceRecorder().noteAccepted(ride.ID)
+				s.traceRecorder().end(ride.ID)
+				return
+			case offerAcceptFailed, offerNotPending:
+				stop = true
+			case offerWithdrawn:
+				s.traceRecorder().noteWithdrawn(ride.ID)
+				stop = true
+			case offerStatusReadFailed:
+				s.traceRecorder().noteTerminalError(ride.ID, fmt.Errorf("check ride before offer: %w", offerErr))
+				s.traceRecorder().end(ride.ID)
+				return
 			case offerSocketAbsent:
 				// Disconnected again between the check and the send; keep it
 				// parked for the rest of the window.
@@ -275,6 +357,9 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 		}
 		parked = stillParked
 	}
+	if done {
+		return
+	}
 
 	current, err := s.rideRepo.FindByID(ride.ID)
 	switch {
@@ -283,7 +368,7 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 		// the ride is still pending. Recording not_pending here would be a lie;
 		// record the failure as this attempt's terminal outcome instead.
 		s.traceRecorder().noteTerminalError(ride.ID, fmt.Errorf("check ride after dispatch: %w", err))
-	case current.Status == "pending":
+	case current != nil && current.Status == "pending":
 		s.finishWithoutDriver(ride)
 		return
 	default:
@@ -295,87 +380,216 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 	s.traceRecorder().end(ride.ID)
 }
 
-// acceptOfferedRide runs the accept write for a candidate whose offer was
-// answered yes. A failure is recorded as its own skip (never as a plain
-// decline, and never leaving the trace claiming the driver was never offered).
-// Returns true when the ride was assigned and the attempt is over.
-func (s *DispatchService) acceptOfferedRide(ride *model.Ride, driverID string, attempt, total int) bool {
-	if err := s.AcceptRide(ride.ID, driverID); err != nil {
-		detail := "accept failed"
-		if errIsConflict(err) {
-			detail = "another driver already took the ride"
-		}
-		s.recordSkip(ride.ID, driverID, attempt, total, skipAcceptFailed, detail)
-		log.Printf("failed to accept ride %s for driver %s: %v", ride.ID, driverID, err)
-		return false
-	}
-	// Someone took the ride. The trace closes HERE with its own outcome; the
-	// skips it still carries are the evidence for "the first N candidates were
-	// dropped and the N+1th answered".
-	s.traceRecorder().noteAccepted(ride.ID)
-	s.traceRecorder().end(ride.ID)
-	return true
-}
-
 // offerRideToDriver delivers the offer to one candidate and waits for the
 // answer. withBackoff=true runs the fast hub poll first (round one); false is
 // used by the re-arm rounds, where presence was just confirmed.
-func (s *DispatchService) offerRideToDriver(rideID, driverID string, attempt, total int, withBackoff bool) offerOutcome {
+//
+// Immediately before parking/sending the offer it re-reads the ride and refuses
+// to offer a ride whose status is no longer pending. That per-candidate check
+// is what stops the loop from sending a misleading offer between candidates
+// after an accept or cancel committed; the conditional Accept/Update writes
+// remain the security authority.
+func (s *DispatchService) offerRideToDriver(rideID, driverID string, attempt, total int, withBackoff bool) (offerOutcome, error) {
 	// A DB-fresh driver whose socket is not in the hub yet is RETRIED, not
 	// skipped: the hub registers a client a moment after the /ws handshake, and
 	// a reconnect re-enters that window. The hard skip is what made the search
 	// and the offer loop disagree. Exhausting the fast backoff does NOT record
 	// a skip — the caller decides between parking and giving up.
 	if withBackoff && !s.waitForSocket(rideID, driverID, attempt, total) {
-		return offerSocketAbsent
+		return offerSocketAbsent, nil
 	}
 
-	offer := activeOffer{driverID: driverID, ch: make(chan bool, 1)}
+	// Per-candidate fresh read: never send ride.offer for a terminal ride.
+	current, err := s.rideRepo.FindByID(rideID)
+	if err != nil {
+		return offerStatusReadFailed, err
+	}
+	if current == nil || current.Status != "pending" {
+		return offerNotPending, nil
+	}
+
+	offer := activeOffer{driverID: driverID, ch: make(chan offerAnswer, 1)}
 
 	s.offerChannelsMu.Lock()
+	s.offerTokenSeq++
+	offer.token = s.offerTokenSeq
+	previous, replaced := s.offerChannels[rideID]
 	s.offerChannels[rideID] = offer
 	s.offerChannelsMu.Unlock()
 
+	if replaced {
+		// A stale parked offer for this ride is superseded; tell its driver and
+		// stop its wait so it can never act on the new generation.
+		s.hub.SendToUser(previous.driverID, offerClosedMessage(rideID, websocket.OfferClosedReasonWithdrawn))
+		sendOfferAnswer(previous.ch, offerAnswer{accepted: false, err: ErrOfferWithdrawn})
+	}
+
 	defer func() {
 		s.offerChannelsMu.Lock()
-		delete(s.offerChannels, rideID)
+		if cur, ok := s.offerChannels[rideID]; ok && cur.token == offer.token {
+			delete(s.offerChannels, rideID)
+		}
 		s.offerChannelsMu.Unlock()
 	}()
+
+	// WithdrawOffer/Decline/ Accept may have claimed this generation between
+	// registration and the send; never emit ride.offer after the server already
+	// closed it.
+	s.offerChannelsMu.Lock()
+	cur, stillOurs := s.offerChannels[rideID]
+	s.offerChannelsMu.Unlock()
+	if !stillOurs || cur.token != offer.token {
+		return offerWithdrawn, ErrOfferWithdrawn
+	}
 
 	s.hub.SendToUser(driverID, websocket.OutgoingMessage{
 		Type: "ride.offer",
 		Data: map[string]string{"ride_id": rideID},
 	})
 
+	timer := time.NewTimer(offerTimeout)
+	defer timer.Stop()
 	select {
 	case result := <-offer.ch:
-		if !result {
-			s.recordSkip(rideID, driverID, attempt, total, skipDriverDeclined, "driver declined")
-			return offerDeclined
+		return s.classifyOfferAnswer(rideID, driverID, attempt, total, result)
+	case <-timer.C:
+		if !s.deleteOfferIfToken(rideID, offer.token) {
+			// Another path (HandleAccept/DeclineOffer/WithdrawOffer) claimed
+			// the parked offer under the lock and is guaranteed to send exactly
+			// one answer on the buffered channel; wait for that authoritative
+			// outcome instead of recording a false timeout.
+			result := <-offer.ch
+			return s.classifyOfferAnswer(rideID, driverID, attempt, total, result)
 		}
-		return offerAccepted
-	case <-time.After(offerTimeout):
+		s.hub.SendToUser(driverID, offerClosedMessage(rideID, websocket.OfferClosedReasonExpired))
 		s.recordSkip(rideID, driverID, attempt, total, skipOfferTimeout,
 			fmt.Sprintf("no answer within %s", offerTimeout))
-		return offerTimedOut
+		return offerTimedOut, nil
 	}
 }
 
-// ErrNoActiveOffer is returned when a decline names a ride with no offer
-// parked for the asking driver — either the offer already expired/was answered,
-// or it belongs to a different candidate. Handlers map it to 404; it must never
-// become a 2xx lie (api_plans [dispatch]_offer_path_fixes §A4).
-var ErrNoActiveOffer = errors.New("no active offer to decline")
+func (s *DispatchService) classifyOfferAnswer(rideID, driverID string, attempt, total int, result offerAnswer) (offerOutcome, error) {
+	if result.accepted {
+		return offerAccepted, nil
+	}
+	if result.err != nil {
+		if errors.Is(result.err, ErrOfferWithdrawn) {
+			return offerWithdrawn, result.err
+		}
+		detail := "accept failed"
+		if errIsConflict(result.err) {
+			detail = "another driver already took the ride"
+		}
+		s.recordSkip(rideID, driverID, attempt, total, skipAcceptFailed, detail)
+		log.Printf("failed to accept ride %s for driver %s: %v", rideID, driverID, result.err)
+		return offerAcceptFailed, result.err
+	}
+	s.recordSkip(rideID, driverID, attempt, total, skipDriverDeclined, "driver declined")
+	return offerDeclined, nil
+}
 
+// deleteOfferIfToken removes the parked offer for rideID only if it is still
+// the generation identified by token. It reports whether this caller removed it.
+func (s *DispatchService) deleteOfferIfToken(rideID string, token uint64) bool {
+	s.offerChannelsMu.Lock()
+	defer s.offerChannelsMu.Unlock()
+	cur, ok := s.offerChannels[rideID]
+	if !ok || cur.token != token {
+		return false
+	}
+	delete(s.offerChannels, rideID)
+	return true
+}
+
+// sendOfferAnswer delivers at most one answer onto the buffered channel without
+// ever blocking (a late answer after the loop timed out is dropped harmlessly).
+func sendOfferAnswer(ch chan offerAnswer, answer offerAnswer) {
+	select {
+	case ch <- answer:
+	default:
+	}
+}
+
+func offerClosedMessage(rideID, reason string) websocket.OutgoingMessage {
+	return websocket.OutgoingMessage{
+		Type: websocket.TypeRideOfferClosed,
+		Data: websocket.OfferClosedData{
+			RideID: rideID,
+			Reason: reason,
+		},
+	}
+}
+
+// ErrNoActiveOffer is returned when an accept/decline names a ride with no
+// offer parked for the asking driver — either the offer already
+// expired/was answered, or no offer ever existed. Handlers map it to 404; it
+// must never become a 2xx lie (api_plans [dispatch]_offer_path_fixes §A4,
+// [rides]_cancel_accept_race §4.2).
+var ErrNoActiveOffer = websocket.ErrNoActiveOffer
+
+// ErrNotOffered is returned when a live offer exists for the ride but belongs
+// to a different candidate. The parked offer is left untouched and no
+// assignment is attempted (closes the force-assign hole, plan §4.1 step 3).
+var ErrNotOffered = websocket.ErrNotOffered
+
+// ErrOfferWithdrawn is the sentinel placed on a parked offer's answer channel
+// by WithdrawOffer/supersede paths so the dispatch loop stops immediately
+// instead of waiting the full offer timeout.
+var ErrOfferWithdrawn = errors.New("offer withdrawn")
+
+// HandleAccept is the ONE accept funnel used by both the WebSocket hub and the
+// HTTP handler (api_plans/[rides]_cancel_accept_race.md §4.1). It validates
+// that driverID is the actually-offered candidate, claims the parked offer so
+// it cannot be accepted twice, runs the sole authoritative acceptRide write
+// exactly once, answers the parked channel with the outcome, and returns the
+// error to the caller for HTTP/WS error mapping.
 func (s *DispatchService) HandleAccept(driverID, rideID string) error {
 	s.offerChannelsMu.Lock()
 	offer, ok := s.offerChannels[rideID]
-	s.offerChannelsMu.Unlock()
 	if !ok {
-		return fmt.Errorf("no active offer for ride %s", rideID)
+		s.offerChannelsMu.Unlock()
+		return ErrNoActiveOffer
 	}
-	offer.ch <- true
-	return nil
+	if offer.driverID != driverID {
+		s.offerChannelsMu.Unlock()
+		return ErrNotOffered
+	}
+	// Claim the offer under the lock: delete it so no second accept/decline/
+	// withdraw can act on the same generation.
+	delete(s.offerChannels, rideID)
+	s.offerChannelsMu.Unlock()
+
+	err := s.acceptRide(rideID, driverID)
+	sendOfferAnswer(offer.ch, offerAnswer{accepted: err == nil, err: err})
+	if err != nil {
+		s.notifyAcceptFailureTerminalState(driverID, rideID)
+	}
+	return err
+}
+
+// notifyAcceptFailureTerminalState re-reads the ride after a failed accept and,
+// when it is no longer pending (e.g. a concurrent cancel or another driver's
+// assignment committed first), sends the accepting driver a terminal
+// ride.updated for the current status. This covers the cancel-vs-accept race
+// when the accept funnel already claimed the offer before cancel could withdraw
+// it (plan §3.3 / §4.1 step 7).
+func (s *DispatchService) notifyAcceptFailureTerminalState(driverID, rideID string) {
+	current, err := s.rideRepo.FindByID(rideID)
+	if err != nil {
+		log.Printf("ride %s: could not re-read status after failed accept by driver %s: %v", rideID, driverID, err)
+		return
+	}
+	if current == nil || current.Status == "pending" {
+		return
+	}
+	s.hub.SendToUser(driverID, websocket.OutgoingMessage{
+		Type: "ride.updated",
+		Data: websocket.RideUpdateData{
+			RideID:    rideID,
+			Status:    current.Status,
+			Timestamp: time.Now(),
+		},
+	})
 }
 
 // HandleDecline is the WebSocket adapter: a ride.decline frame is log-and-
@@ -392,18 +606,48 @@ func (s *DispatchService) HandleDecline(driverID, rideID string) {
 // the ride gets ErrNoActiveOffer and the offer is left untouched. The WS path
 // (HandleDecline) and the HTTP decline endpoint (handler.RideHandler.DeclineRide)
 // both funnel through here, so one decline is recorded per offer either way.
+// The offer is claimed under the lock, the driver receives the canonical
+// ride.offer_closed{reason:"declined"} frame, and the loop is woken with the
+// declined answer.
 func (s *DispatchService) DeclineOffer(driverID, rideID string) error {
 	s.offerChannelsMu.Lock()
 	offer, ok := s.offerChannels[rideID]
-	s.offerChannelsMu.Unlock()
 	if !ok || offer.driverID != driverID {
+		s.offerChannelsMu.Unlock()
 		return ErrNoActiveOffer
 	}
-	offer.ch <- false
+	delete(s.offerChannels, rideID)
+	s.offerChannelsMu.Unlock()
+
+	s.hub.SendToUser(driverID, offerClosedMessage(rideID, websocket.OfferClosedReasonDeclined))
+	sendOfferAnswer(offer.ch, offerAnswer{accepted: false})
 	return nil
 }
 
-func (s *DispatchService) AcceptRide(rideID, driverID string) error {
+// WithdrawOffer closes the parked offer for rideID (if any), sends the offered
+// driver the canonical ride.offer_closed frame with reason, wakes the dispatch
+// loop immediately via the buffered answer channel, and returns the offered
+// driver's ID ("" when no offer was parked). It is the RideService seam called
+// on cancellation (plan §3.2).
+func (s *DispatchService) WithdrawOffer(rideID, reason string) string {
+	s.offerChannelsMu.Lock()
+	offer, ok := s.offerChannels[rideID]
+	if !ok {
+		s.offerChannelsMu.Unlock()
+		return ""
+	}
+	delete(s.offerChannels, rideID)
+	s.offerChannelsMu.Unlock()
+
+	s.hub.SendToUser(offer.driverID, offerClosedMessage(rideID, reason))
+	sendOfferAnswer(offer.ch, offerAnswer{accepted: false, err: ErrOfferWithdrawn})
+	return offer.driverID
+}
+
+// acceptRide performs the authoritative assignment write. It is unexported and
+// only HandleAccept may call it (api_plans/[rides]_cancel_accept_race.md §4.1),
+// so every accept goes through one driver-matched funnel and exactly once.
+func (s *DispatchService) acceptRide(rideID, driverID string) error {
 	ride, err := s.rideRepo.FindByID(rideID)
 	if err != nil {
 		return err
@@ -453,8 +697,10 @@ func (s *DispatchService) AcceptRide(rideID, driverID string) error {
 				Lng:     loc.Lng,
 				Heading: loc.Heading,
 			}
-			if route, err := s.navSvc.GetRoute(loc.Lat, loc.Lng, ride.PickupLat, ride.PickupLng); err == nil && route.DurationSecs > 0 {
-				etaSeconds = route.DurationSecs
+			if s.navSvc != nil {
+				if route, err := s.navSvc.GetRoute(loc.Lat, loc.Lng, ride.PickupLat, ride.PickupLng); err == nil && route.DurationSecs > 0 {
+					etaSeconds = route.DurationSecs
+				}
 			}
 		}
 		driverInfo = &websocket.DriverInfo{
@@ -496,4 +742,10 @@ type DispatchConflictError struct {
 
 func (e *DispatchConflictError) Error() string {
 	return e.Message
+}
+
+// Unwrap makes the in-process conflict satisfy errors.Is(err, repository.ErrConflict)
+// as well, so both HTTP and WS classification share one predicate.
+func (e *DispatchConflictError) Unwrap() error {
+	return repository.ErrConflict
 }

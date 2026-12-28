@@ -64,11 +64,12 @@ type dispatchTrace struct {
 	// SearchErr is set when FindNearbyDrivers itself failed, which is a
 	// different failure from "found nobody" and must not be reported as the latter.
 	SearchErr error
-	// Accepted and NotPending are the terminal states the offer loop reports.
-	// They are recorded rather than inferred from the skip tally, so the
-	// published outcome can never contradict what the loop actually did.
+	// Accepted, NotPending, and Withdrawn are the terminal states the offer
+	// loop reports. They are recorded rather than inferred from the skip tally,
+	// so the published outcome can never contradict what the loop actually did.
 	Accepted   bool
 	NotPending bool
+	Withdrawn  bool
 	// TerminalErr is set when an attempt left no clean terminal state: the
 	// terminal no_driver_available write failed, the post-offer status check
 	// failed, or the attempt was abandoned. It gets its own outcome so a
@@ -94,6 +95,8 @@ func (t dispatchTrace) Outcome() string {
 		return "not_pending"
 	case t.TerminalErr != nil:
 		return "terminal_write_failed"
+	case t.Withdrawn:
+		return "withdrawn"
 	case t.Candidates == 0:
 		return "no_candidates"
 	case len(t.Skips) == 0:

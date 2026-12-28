@@ -2,6 +2,7 @@ package websocket
 
 import (
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"sync"
@@ -10,6 +11,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+
+	"ride-hailing-api/internal/repository"
 )
 
 // clientLivenessTTL is how long a registered client keeps reading as connected
@@ -186,9 +189,17 @@ func (h *Hub) HandleWS(c *gin.Context) {
 				RideID string `json:"ride_id"`
 			}
 			if json.Unmarshal(incoming.Data, &data) == nil && h.dispatchHandler != nil {
-				if err := h.dispatchHandler.HandleAccept(client.UserID, data.RideID); err != nil {
-					log.Printf("failed to handle ride accept: %v", err)
-				}
+				driverID, rideID := client.UserID, data.RideID
+				// The authoritative accept includes the assignment write and a
+				// best-effort ETA route lookup. Run it off the read loop so a
+				// slow lookup cannot stall heartbeats/frames; the failure frame
+				// is sent from this goroutine (Client.SendJSON is mutex-guarded).
+				go func() {
+					if err := h.dispatchHandler.HandleAccept(driverID, rideID); err != nil {
+						log.Printf("failed to handle ride accept: %v", err)
+						sendAcceptFailed(client, rideID, err)
+					}
+				}()
 			}
 		case "ride.decline":
 			var data struct {
@@ -202,6 +213,39 @@ func (h *Hub) HandleWS(c *gin.Context) {
 				log.Printf("failed to send pong: %v", err)
 			}
 		}
+	}
+}
+
+// classifyAcceptFailure maps the shared accept sentinels to the canonical
+// ride.accept_failed code/message. It deliberately uses errors.Is/errors.As
+// predicates rather than raw type assertions so wrapped repository conflicts
+// classify as RIDE_NOT_PENDING.
+func classifyAcceptFailure(err error) (code, message string) {
+	switch {
+	case errors.Is(err, ErrNoActiveOffer):
+		return AcceptFailedOfferExpired, AcceptFailedOfferExpiredMessage
+	case errors.Is(err, ErrNotOffered):
+		return AcceptFailedNotOffered, AcceptFailedNotOfferedMessage
+	case errors.Is(err, repository.ErrConflict):
+		return AcceptFailedRideNotPending, AcceptFailedRideNotPendingMessage
+	default:
+		// The offer was claimed before the write failed; the driver must stop
+		// treating it as actionable. The cause is logged, never sent.
+		return AcceptFailedOfferExpired, AcceptFailedOfferExpiredMessage
+	}
+}
+
+func sendAcceptFailed(client *Client, rideID string, err error) {
+	code, message := classifyAcceptFailure(err)
+	if sendErr := client.SendJSON(OutgoingMessage{
+		Type: TypeRideAcceptFailed,
+		Data: AcceptFailedData{
+			RideID:  rideID,
+			Code:    code,
+			Message: message,
+		},
+	}); sendErr != nil {
+		log.Printf("failed to send ride.accept_failed to user %s: %v", client.UserID, sendErr)
 	}
 }
 

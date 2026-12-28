@@ -1,11 +1,68 @@
 package websocket
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 type OutgoingMessage struct {
 	Type string      `json:"type"`
 	Data interface{} `json:"data"`
 }
+
+// Canonical dispatch/accept frame types (api_plans/[rides]_cancel_accept_race.md
+// §4.3). The names and data shapes are cross-domain contract and must not be
+// renamed.
+const (
+	TypeRideAcceptFailed = "ride.accept_failed"
+	TypeRideOfferClosed  = "ride.offer_closed"
+)
+
+// Canonical ride.accept_failed error codes and their fixed public sentences.
+const (
+	AcceptFailedOfferExpired   = "OFFER_EXPIRED"
+	AcceptFailedNotOffered     = "NOT_OFFERED"
+	AcceptFailedRideNotPending = "RIDE_NOT_PENDING"
+
+	AcceptFailedOfferExpiredMessage   = "this offer has expired"
+	AcceptFailedNotOfferedMessage     = "this offer was not sent to you"
+	AcceptFailedRideNotPendingMessage = "this ride is no longer available"
+)
+
+// AcceptFailedData is the data payload of a ride.accept_failed frame.
+type AcceptFailedData struct {
+	RideID  string `json:"ride_id"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// OfferClosedData is the data payload of a ride.offer_closed frame.
+type OfferClosedData struct {
+	RideID string `json:"ride_id"`
+	Reason string `json:"reason"`
+}
+
+// Offer-closed reasons (server-side stop points, plan §4.3).
+const (
+	OfferClosedReasonExpired           = "expired"
+	OfferClosedReasonDeclined          = "declined"
+	OfferClosedReasonCancelled         = "cancelled"
+	OfferClosedReasonAcceptedElsewhere = "accepted_elsewhere"
+	OfferClosedReasonWithdrawn         = "withdrawn"
+)
+
+// Shared dispatch-error sentinels. They live in this leaf package so both the
+// dispatch service and the WebSocket hub classify the same errors without an
+// import cycle (the service imports websocket for message types). The service
+// exposes aliases (service.ErrNoActiveOffer / service.ErrNotOffered).
+var (
+	// ErrNoActiveOffer: no offer is parked for the ride (expired, withdrawn,
+	// already answered, or never existed).
+	ErrNoActiveOffer = errors.New("no active offer for this ride")
+	// ErrNotOffered: a live offer exists for the ride but belongs to another
+	// driver; the parked offer is left untouched.
+	ErrNotOffered = errors.New("this offer was not sent to you")
+)
 
 type RideUpdateData struct {
 	RideID      string      `json:"ride_id"`

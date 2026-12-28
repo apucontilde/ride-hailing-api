@@ -28,6 +28,7 @@ type dispatchAttempt struct {
 	searchErr  error
 	accepted   bool
 	notPending bool
+	withdrawn  bool
 	// terminalErr records an exit that reached no clean terminal state (a
 	// failed terminal write, a failed status check, or an abandoned attempt).
 	terminalErr error
@@ -99,6 +100,20 @@ func (r *dispatchTraceRecorder) noteNotPending(rideID string) {
 	}
 }
 
+// noteWithdrawn records that the server withdrew the parked offer (cancel or
+// generic abort), so an attempt that stops on that answer never publishes the
+// "candidates_unprocessed" non-terminal value.
+func (r *dispatchTraceRecorder) noteWithdrawn(rideID string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if a, ok := r.attempts[rideID]; ok {
+		a.withdrawn = true
+	}
+}
+
 // noteTerminalError records an exit that could not reach a clean terminal state
 // — most importantly a failed no_driver_available write — so the published
 // outcome names the failure instead of masquerading as "nobody was there". The
@@ -167,6 +182,7 @@ func (r *dispatchTraceRecorder) end(rideID string) (dispatchTrace, bool) {
 		SearchErr:   a.searchErr,
 		Accepted:    a.accepted,
 		NotPending:  a.notPending,
+		Withdrawn:   a.withdrawn,
 		TerminalErr: a.terminalErr,
 	}
 	observer := r.observer

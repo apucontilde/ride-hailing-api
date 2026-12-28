@@ -51,6 +51,10 @@ type arrivalRideRepo struct {
 	updateErr     error
 	statusUpdates []string
 	events        []*model.RideEvent
+	// lostToStatus simulates a concurrent transition committing between
+	// AdvanceStatus's read and its conditional write: the stored status moves
+	// to lostToStatus and the conditional write reports updated=false.
+	lostToStatus string
 }
 
 func (r *arrivalRideRepo) FindByID(id string) (*model.Ride, error) {
@@ -79,6 +83,11 @@ func (r *arrivalRideRepo) UpdateRideStatusFrom(rideID string, expectedFrom []str
 	defer r.mu.Unlock()
 	if r.updateErr != nil {
 		return false, r.updateErr
+	}
+	if r.lostToStatus != "" {
+		r.ride.Status = r.lostToStatus
+		r.lostToStatus = ""
+		return false, nil
 	}
 	matched := false
 	for _, from := range expectedFrom {
@@ -340,6 +349,47 @@ func TestEvaluateArrivalNearbyPushShape(t *testing.T) {
 	if msg.Data["type"] != "ride.nearby" || msg.Data["status"] != "accepted" ||
 		msg.Data["ride_id"] != repo.ride.ID || msg.Data["near_pickup"] != "true" {
 		t.Fatalf("push data = %+v, want ride.nearby/accepted/%s/near_pickup=true", msg.Data, repo.ride.ID)
+	}
+}
+
+// TestArrivalLostRaceIsLoggedAndSwallowed: a concurrent cancel wins accepted
+// before the geofence's conditional accepted->driver_arrived write. The
+// conflict is returned by AdvanceStatus, logged and swallowed by
+// EvaluateArrival, with no driver_arrived event/broadcast/push.
+func TestArrivalLostRaceIsLoggedAndSwallowed(t *testing.T) {
+	repo := acceptedArrivalRide()
+	repo.lostToStatus = "cancelled"
+	svc := newArrivalService(repo)
+	notifier := &recordingNotifier{}
+	svc.SetPushNotifier(notifier)
+	logs := captureLogs(t)
+
+	lat, lng := atMetres(60)
+	near, d := svc.EvaluateArrival(repo.ride, "driver-1", lat, lng)
+
+	if !near {
+		t.Error("near = false; the proximity fields must still be reported on a lost-race transition")
+	}
+	if d < 55 || d > 65 {
+		t.Errorf("distance = %.1f, want ~60 m", d)
+	}
+	if got := repo.updates(); len(got) != 0 {
+		t.Errorf("status updates = %v, want none on a lost race", got)
+	}
+	if got := repo.recordedEvents(); len(got) != 0 {
+		t.Errorf("events = %d, want none on a lost race", len(got))
+	}
+	if got := repo.ride.Status; got != "cancelled" {
+		t.Errorf("stored status = %q, want cancelled (must not clobber)", got)
+	}
+	if lines := logs.linesContaining("proximity arrival transition failed"); len(lines) != 1 {
+		t.Errorf("arrival lost-race log lines = %d, want 1: %v", len(lines), lines)
+	}
+	if lines := logs.linesContaining("ride status changed concurrently"); len(lines) != 1 {
+		t.Errorf("arrival lost-race log line missing conflict cause: %v", lines)
+	}
+	if msgs := notifier.snapshot(); len(msgs) != 0 {
+		t.Errorf("pushes on a lost race = %d, want 0", len(msgs))
 	}
 }
 

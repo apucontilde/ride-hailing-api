@@ -882,6 +882,10 @@ func (h *RideHandler) AdvanceStatus(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "BAD_REQUEST", "invalid status transition", err)
 			return
 		}
+		if errors.Is(err, service.ErrTransitionConflict) {
+			fail(c, http.StatusConflict, "CONFLICT", "ride state changed, please retry", err)
+			return
+		}
 		respondRepo(c, err, "ride not found", "ride state changed, please retry", "failed to update ride status")
 		return
 	}
@@ -948,19 +952,30 @@ func (h *RideHandler) RateRide(c *gin.Context) {
 //	@Security	BearerAuth
 //	@Param		id	path		string	true	"Ride ID"
 //	@Success	200	{object}	MessageResponse
-//	@Failure	400	{object}	ErrorResponse	"Cannot accept ride"
-//	@Failure	409	{object}	ErrorResponse	"Ride already taken"
-//	@Router		/api/v1/rides/{id}/accept [post]
+//	@Failure	404	{object}	ErrorResponse	"No active offer for this ride"
+//	@Failure	409	{object}	ErrorResponse	"Ride is no longer available"
+//	@Failure	422	{object}	ErrorResponse	"Invalid ride id"
+//	@Failure	500	{object}	ErrorResponse	"Failed to accept ride"
+//	@Router		/api/v1/driver/rides/{id}/accept [post]
 func (h *RideHandler) AcceptRide(c *gin.Context) {
 	id := c.Param("id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[rides] accept ride: invalid ride_id value=%q", id))
+		return
+	}
 	driverID, _ := c.Get("user_id")
 
-	if err := h.dispatchService.AcceptRide(id, driverID.(string)); err != nil {
-		if _, ok := err.(*service.DispatchConflictError); ok {
-			fail(c, http.StatusConflict, "CONFLICT", "ride already accepted", err)
-			return
+	if err := h.dispatchService.HandleAccept(driverID.(string), id); err != nil {
+		var conflict *service.DispatchConflictError
+		switch {
+		case errors.Is(err, service.ErrNoActiveOffer), errors.Is(err, service.ErrNotOffered):
+			fail(c, http.StatusNotFound, "NOT_FOUND", "no active offer for this ride", err)
+		case errors.Is(err, repository.ErrConflict), errors.As(err, &conflict):
+			fail(c, http.StatusConflict, "CONFLICT", "ride is no longer available", err)
+		default:
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to accept ride", err)
 		}
-		fail(c, http.StatusBadRequest, "BAD_REQUEST", "cannot accept ride", err)
 		return
 	}
 

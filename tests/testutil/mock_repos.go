@@ -1105,12 +1105,15 @@ func (m *MockRideRepo) FinalizeRideFare(rideID string, baseFare, distanceFare, t
 func (m *MockRideRepo) AssignDriver(rideID, driverID string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return err
+	}
 	r, ok := m.rides[rideID]
 	if !ok {
 		return fmt.Errorf("load ride: %w", repository.ErrNotFound)
 	}
 	if r.Status != "pending" {
-		return fmt.Errorf("update ride status: %w", repository.ErrConflict)
+		return fmt.Errorf("accept ride: %w: %w", repository.ErrConflict, sql.ErrNoRows)
 	}
 	now := time.Now()
 	r.DriverID = &driverID

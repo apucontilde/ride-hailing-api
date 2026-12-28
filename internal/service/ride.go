@@ -23,12 +23,24 @@ type PushNotifier interface {
 	NotifyUser(userID string, msg push.Message)
 }
 
+// OfferWithdrawer closes a parked dispatch offer on cancellation. It is a
+// local interface (both types live in package service) so RideService can call
+// DispatchService without an import cycle and without changing constructor
+// order (api_plans/[rides]_cancel_accept_race.md §3.1). A nil withdrawer is the
+// documented no-op for legacy/db-less harnesses.
+type OfferWithdrawer interface {
+	WithdrawOffer(rideID, reason string) (offeredDriverID string)
+}
+
 type RideService struct {
 	rideRepo    repository.RideRepository
 	userRepo    repository.UserRepository
 	hub         *websocket.Hub
 	fareService *FareService
 	push        PushNotifier
+	// offerWithdrawer is wired after DispatchService construction; nil is a
+	// no-op (see OfferWithdrawer).
+	offerWithdrawer OfferWithdrawer
 
 	// Earnings ledger (api_plans/[payout]_driver_earnings_and_withdraw.md).
 	// A completed ride credits the driver's ledger ONCE, net of the payout
@@ -73,6 +85,12 @@ func NewRideService(rideRepo repository.RideRepository, userRepo repository.User
 // compiling; a nil notifier is the documented "no push" mode.
 func (s *RideService) SetPushNotifier(n PushNotifier) {
 	s.push = n
+}
+
+// SetOfferWithdrawer installs the dispatch offer withdrawal seam (wired after
+// NewDispatchService in router.SetupWithRepos). Nil is a documented no-op.
+func (s *RideService) SetOfferWithdrawer(w OfferWithdrawer) {
+	s.offerWithdrawer = w
 }
 
 // SetEarnings installs the driver earnings ledger and the payout commission
@@ -178,6 +196,11 @@ var ErrDestinationLocked = errors.New("ride destination cannot be changed in cur
 // a genuine outage is 5xx, never 4xx; a failed money write never answers
 // success).
 var ErrInvalidTransition = errors.New("invalid ride status transition")
+
+// ErrTransitionConflict is the lost-race outcome of AdvanceStatus: another
+// transition committed between the read and the conditional write. It is a 409
+// state conflict, never an outage and never a 400 (api_plans/[rides]_cancel_accept_race.md §1.2).
+var ErrTransitionConflict = errors.New("ride status changed concurrently")
 
 // ErrPaymentMethodLocked: the ride is terminal (completed/cancelled) and its
 // payment did not fail, so its payment method can no longer be changed.
@@ -488,6 +511,10 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 	}
 
 	if ride.Status == "cancelled" {
+		// Idempotent repeat: no second event and no re-notification of the
+		// rider/assigned driver, but defensively close a phantom parked offer
+		// and notify only that new offered-driver recipient (plan §2.2).
+		s.notifyCancelledFromIdempotentRepeat(ride, actor)
 		return ride, nil
 	}
 	if !isCancellableRideStatus(ride.Status) {
@@ -506,6 +533,7 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 			return nil, ferr
 		}
 		if fresh.Status == "cancelled" {
+			s.notifyCancelledFromIdempotentRepeat(fresh, actor)
 			return fresh, nil
 		}
 		return nil, fmt.Errorf("%w: status=%s", ErrCannotCancel, fresh.Status)
@@ -528,7 +556,71 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 		return nil, err
 	}
 
-	msg := websocket.OutgoingMessage{
+	// Withdraw the parked offer AFTER the conditional write committed so the
+	// dispatch loop stops promptly and the offered driver is told; the offered
+	// driver also joins the terminal ride.updated fan-out below (plan §3.3/§4.4).
+	offeredDriverID := ""
+	if s.offerWithdrawer != nil {
+		offeredDriverID = s.offerWithdrawer.WithdrawOffer(rideID, websocket.OfferClosedReasonCancelled)
+	}
+
+	s.broadcastCancelled(fresh, actor, offeredDriverID)
+	return fresh, nil
+}
+
+// notifyCancelledFromIdempotentRepeat closes a phantom parked offer for an
+// already-cancelled ride without re-notifying the rider/assigned driver. If a
+// parked offer really existed, its driver is a new recipient and gets both
+// ride.offer_closed (from WithdrawOffer) and the terminal ride.updated.
+func (s *RideService) notifyCancelledFromIdempotentRepeat(fresh *model.Ride, actor string) {
+	if s.offerWithdrawer == nil {
+		return
+	}
+	offeredDriverID := s.offerWithdrawer.WithdrawOffer(fresh.ID, websocket.OfferClosedReasonCancelled)
+	if offeredDriverID == "" {
+		return
+	}
+	if offeredDriverID == fresh.RiderID {
+		return
+	}
+	if fresh.DriverID != nil && *fresh.DriverID == offeredDriverID {
+		return
+	}
+	msg := cancelledMessage(fresh.ID, actor)
+	s.hub.SendToUser(offeredDriverID, msg)
+	s.notifyOffline(offeredDriverID, pushMessageForStatus("cancelled", fresh.ID))
+}
+
+// broadcastCancelled sends the terminal ride.updated(cancelled) to the rider,
+// the post-write assigned driver (fresh.DriverID, never the pre-write copy),
+// and the currently-offered driver when distinct, deduplicated; pushes follow
+// the same recipient set (plan §4.4).
+func (s *RideService) broadcastCancelled(fresh *model.Ride, actor, offeredDriverID string) {
+	msg := cancelledMessage(fresh.ID, actor)
+	recipients := make([]string, 0, 3)
+	seen := make(map[string]bool, 3)
+	add := func(id string) {
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		recipients = append(recipients, id)
+	}
+	add(fresh.RiderID)
+	if fresh.DriverID != nil {
+		add(*fresh.DriverID)
+	}
+	add(offeredDriverID)
+
+	for _, id := range recipients {
+		s.hub.SendToUser(id, msg)
+		// A backgrounded rider (or driver) still needs to know their ride is off.
+		s.notifyOffline(id, pushMessageForStatus("cancelled", fresh.ID))
+	}
+}
+
+func cancelledMessage(rideID, actor string) websocket.OutgoingMessage {
+	return websocket.OutgoingMessage{
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
 			RideID:      rideID,
@@ -537,18 +629,6 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 			CancelledBy: actor,
 		},
 	}
-	s.hub.SendToUser(fresh.RiderID, msg)
-	if fresh.DriverID != nil {
-		s.hub.SendToUser(*fresh.DriverID, msg)
-	}
-
-	// A backgrounded rider (or driver) still needs to know their ride is off.
-	s.notifyOffline(fresh.RiderID, pushMessageForStatus("cancelled", rideID))
-	if fresh.DriverID != nil {
-		s.notifyOffline(*fresh.DriverID, pushMessageForStatus("cancelled", rideID))
-	}
-
-	return fresh, nil
 }
 
 func isCancellableRideStatus(status string) bool {
@@ -577,7 +657,8 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor string) (*model.Rid
 		return nil, err
 	}
 	if !updated {
-		return nil, fmt.Errorf("%w: ride status changed from %s before %s", repository.ErrConflict, ride.Status, newStatus)
+		return nil, fmt.Errorf("%w: %w: ride status changed from %s before %s",
+			ErrTransitionConflict, repository.ErrConflict, ride.Status, newStatus)
 	}
 
 	if err := s.rideRepo.CreateEvent(&model.RideEvent{

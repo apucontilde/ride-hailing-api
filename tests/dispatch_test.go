@@ -3,6 +3,7 @@ package tests
 import (
 	"net/http"
 	"testing"
+	"time"
 
 	"ride-hailing-api/tests/testutil"
 )
@@ -39,84 +40,49 @@ func TestDriverRideQueue(t *testing.T) {
 }
 
 func TestDriverAcceptAlreadyTaken(t *testing.T) {
-	riderReg := ts.PostJSON("/api/v1/auth/register", map[string]string{
-		"email":    "rider.taken@test.com",
-		"phone":    "+2929292929",
-		"password": "SecurePass1",
-	})
-	riderReg.AssertStatus(t, http.StatusCreated)
-
-	riderLogin := ts.PostJSON("/api/v1/auth/login", map[string]string{
-		"email":    "rider.taken@test.com",
-		"password": "SecurePass1",
-	})
-	var riderLoginResult struct {
-		AccessToken string `json:"access_token"`
+	srv := testutil.NewStrictTestServer(t)
+	if srv == nil {
+		return
 	}
-	testutil.ParseJSON(t, riderLogin.Body, &riderLoginResult)
+	defer srv.Close()
 
-	ts.PostJSON("/api/v1/auth/register", map[string]string{
-		"email":    "driver.taken1@test.com",
-		"phone":    "+3030303030",
-		"password": "SecurePass1",
-	})
-	driver1Login := ts.PostJSON("/api/v1/auth/login", map[string]string{
-		"email":    "driver.taken1@test.com",
-		"password": "SecurePass1",
-	})
-	var driver1LoginResult struct {
-		AccessToken string `json:"access_token"`
-	}
-	testutil.ParseJSON(t, driver1Login.Body, &driver1LoginResult)
-	driver1Token := driver1LoginResult.AccessToken
-	ts.DoRequest("POST", "/api/v1/driver/register", driver1Token, nil)
+	const seed = 930
+	riderToken := strictRider(t, srv, seed)
+	driver1Token := strictDriver(t, srv, seed)
+	driver2Token := strictDriver(t, srv, seed+1)
+	pickupLat, pickupLng, dropoffLat, dropoffLng, driverLat, driverLng := offerCoords(seed)
 
-	// Re-login after driver registration to get a JWT with role="driver"
-	driver1Login = ts.PostJSON("/api/v1/auth/login", map[string]string{
-		"email":    "driver.taken1@test.com",
-		"password": "SecurePass1",
-	})
-	testutil.ParseJSON(t, driver1Login.Body, &driver1LoginResult)
-	driver1Token = driver1LoginResult.AccessToken
+	srv.DoRequest("PUT", "/api/v1/driver/me/status", driver1Token,
+		map[string]string{"status": "online"}).AssertStatus(t, http.StatusOK)
+	srv.DoRequest("PUT", "/api/v1/geo/driver/location", driver1Token, map[string]float64{
+		"lat": driverLat, "lng": driverLng, "heading": 0, "speed": 0,
+	}).AssertStatus(t, http.StatusNoContent)
+	driver1Conn := srv.DialWS(t, driver1Token)
+	defer func() { _ = driver1Conn.Close() }()
 
-	ts.PostJSON("/api/v1/auth/register", map[string]string{
-		"email":    "driver.taken2@test.com",
-		"phone":    "+3131313131",
-		"password": "SecurePass1",
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
+		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
-	driver2Login := ts.PostJSON("/api/v1/auth/login", map[string]string{
-		"email":    "driver.taken2@test.com",
-		"password": "SecurePass1",
-	})
-	var driver2LoginResult struct {
-		AccessToken string `json:"access_token"`
-	}
-	testutil.ParseJSON(t, driver2Login.Body, &driver2LoginResult)
-	driver2Token := driver2LoginResult.AccessToken
-	ts.DoRequest("POST", "/api/v1/driver/register", driver2Token, nil)
-
-	// Re-login after driver registration to get a JWT with role="driver"
-	driver2Login = ts.PostJSON("/api/v1/auth/login", map[string]string{
-		"email":    "driver.taken2@test.com",
-		"password": "SecurePass1",
-	})
-	testutil.ParseJSON(t, driver2Login.Body, &driver2LoginResult)
-	driver2Token = driver2LoginResult.AccessToken
-
-	createResp := ts.DoRequest("POST", "/api/v1/rides", riderLoginResult.AccessToken, map[string]float64{
-		"pickup_lat":  40.7128,
-		"pickup_lng":  -74.0060,
-		"dropoff_lat": 40.7580,
-		"dropoff_lng": -73.9855,
-	})
+	createResp.AssertStatus(t, http.StatusCreated)
 	var createResult struct {
 		Ride struct{ ID string } `json:"ride"`
 	}
 	testutil.ParseJSON(t, createResp.Body, &createResult)
 	rideID := createResult.Ride.ID
 
-	ts.DoRequest("POST", "/api/v1/driver/rides/"+rideID+"/accept", driver1Token, nil).AssertStatus(t, http.StatusOK)
+	offer, err := testutil.TryReadWSMessage(driver1Conn, 5*time.Second)
+	if err != nil || offer == nil || offer["type"] != "ride.offer" {
+		t.Fatalf("expected ride.offer for driver1, got %v (err=%v)", offer, err)
+	}
 
-	secondAccept := ts.DoRequest("POST", "/api/v1/driver/rides/"+rideID+"/accept", driver2Token, nil)
-	secondAccept.AssertStatus(t, http.StatusConflict)
+	srv.DoRequest("POST", "/api/v1/driver/rides/"+rideID+"/accept", driver1Token, nil).
+		AssertStatus(t, http.StatusOK)
+
+	// A driver without a live offer cannot accept (no force-assign hole): the
+	// offered driver already consumed the offer, so driver2 gets 404.
+	secondAccept := srv.DoRequest("POST", "/api/v1/driver/rides/"+rideID+"/accept", driver2Token, nil)
+	secondAccept.AssertStatus(t, http.StatusNotFound)
+	secondAccept.AssertJSONHas(t, "error.code", "NOT_FOUND")
+	secondAccept.AssertJSONHas(t, "error.message", "no active offer for this ride")
 }

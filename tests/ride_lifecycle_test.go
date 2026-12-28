@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/gorilla/websocket"
 
@@ -404,13 +405,27 @@ func TestRideCancelBeforeAccept(t *testing.T) {
 		"dropoff_lng": -73.9855,
 	})
 	var createResult struct {
-		Ride struct{ ID string } `json:"ride"`
+		Ride struct {
+			ID        string    `json:"id"`
+			UpdatedAt time.Time `json:"updated_at"`
+		} `json:"ride"`
 	}
 	testutil.ParseJSON(t, createResp.Body, &createResult)
 
 	resp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/cancel", token, nil)
 	resp.AssertStatus(t, http.StatusOK)
 	resp.AssertJSONHas(t, "ride.status", "cancelled")
+	resp.AssertJSONHas(t, "ride.cancelled_at")
+	var cancelResult struct {
+		Ride struct {
+			UpdatedAt time.Time `json:"updated_at"`
+		} `json:"ride"`
+	}
+	testutil.ParseJSON(t, resp.Body, &cancelResult)
+	if !cancelResult.Ride.UpdatedAt.After(createResult.Ride.UpdatedAt) {
+		t.Fatalf("cancel updated_at = %v, want after create updated_at %v",
+			cancelResult.Ride.UpdatedAt, createResult.Ride.UpdatedAt)
+	}
 }
 
 func TestRideCurrentReturnsNullWhenIdle(t *testing.T) {
