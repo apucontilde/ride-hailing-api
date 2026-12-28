@@ -66,7 +66,7 @@ type PasswordResetToken struct {
 }
 
 // Favorite is one rider-scoped saved place
-// (api_plans/01_[favorites]_rider_favorites.md). RiderID is server-owned and
+// (api_plans/STATUS.md [favorites]). RiderID is server-owned and
 // never serialized; callers only ever see their own favorites.
 type Favorite struct {
 	ID        string    `db:"id" json:"id"`

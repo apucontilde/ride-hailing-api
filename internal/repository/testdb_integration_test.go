@@ -265,6 +265,32 @@ func createDriverEarningsTable(tb testing.TB, db *sqlx.DB) {
 		WHERE kind = 'withdrawal' AND idempotency_key <> ''`)
 }
 
+// createRiderFavoritesTable creates the TEMP `rider_favorites` mirroring
+// migration 033 — every CHECK and the partial unique
+// (rider_id, provider, place_id) index verbatim, because duplicate-save
+// conflict mapping and rider scoping are exactly what the repository SQL must
+// be tested against. Deliberately no FK to riders: the fixture inserts bare
+// rider UUIDs and no assertion relies on the cascade.
+func createRiderFavoritesTable(tb testing.TB, db *sqlx.DB) {
+	mustExec(tb, db, `CREATE TEMP TABLE rider_favorites (
+		id         UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+		rider_id   UUID        NOT NULL,
+		name       TEXT        NOT NULL CHECK (char_length(name) BETWEEN 1 AND 80),
+		address    TEXT        NOT NULL DEFAULT '' CHECK (char_length(address) <= 500),
+		lat        DOUBLE PRECISION NOT NULL CHECK (lat >= -90 AND lat <= 90),
+		lng        DOUBLE PRECISION NOT NULL CHECK (lng >= -180 AND lng <= 180),
+		provider   TEXT        NOT NULL DEFAULT '' CHECK (char_length(provider) <= 64),
+		place_id   TEXT        CHECK (place_id IS NULL OR char_length(place_id) BETWEEN 1 AND 255),
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`)
+	mustExec(tb, db, `CREATE INDEX idx_rider_favorites_rider_created
+		ON rider_favorites(rider_id, created_at DESC, id DESC)`)
+	mustExec(tb, db, `CREATE UNIQUE INDEX uq_rider_favorites_rider_place
+		ON rider_favorites(rider_id, provider, place_id)
+		WHERE place_id IS NOT NULL`)
+}
+
 // createSingleRegionRoadTables creates the id-PK (no region_id)
 // road_network_vertices_pgr / road_network_edges_pgr pair — the pre-013
 // single-extract shape that pgr_dijkstra's edges_sql and the native graph build

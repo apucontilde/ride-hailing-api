@@ -141,6 +141,20 @@ definitions:
                     $ref: '#/definitions/handler.Estimate'
                 type: array
         type: object
+    handler.FavoriteListResponse:
+        properties:
+            favorites:
+                items:
+                    $ref: '#/definitions/model.Favorite'
+                type: array
+        type: object
+    handler.FavoriteResponse:
+        properties:
+            favorite:
+                $ref: '#/definitions/model.Favorite'
+            message:
+                type: string
+        type: object
     handler.FeedbackResponse:
         properties:
             feedback:
@@ -489,6 +503,21 @@ definitions:
             - pickup_lat
             - pickup_lng
         type: object
+    handler.favoriteRequest:
+        properties:
+            address:
+                type: string
+            lat:
+                type: number
+            lng:
+                type: number
+            name:
+                type: string
+            place_id:
+                type: string
+            provider:
+                type: string
+        type: object
     handler.feedbackRequest:
         properties:
             message:
@@ -761,6 +790,27 @@ definitions:
             user_id:
                 type: string
         type: object
+    model.Favorite:
+        properties:
+            address:
+                type: string
+            created_at:
+                type: string
+            id:
+                type: string
+            lat:
+                type: number
+            lng:
+                type: number
+            name:
+                type: string
+            place_id:
+                type: string
+            provider:
+                type: string
+            updated_at:
+                type: string
+        type: object
     model.Feedback:
         properties:
             created_at:
@@ -871,7 +921,7 @@ definitions:
             payment_method_id:
                 description: |-
                     Payment lifecycle (migration 027,
-                    api_plans/[payments]_ride_payment_lifecycle.md). PaymentMethodID points
+                    api_plans/STATUS.md [payments]). PaymentMethodID points
                     at the rider's own rider_payment_methods row; nil keeps legacy/no-method
                     rides honest. PaymentStatus is an accounting state of the ride and is
                     never evidence that an external provider captured a charge: paid is
@@ -2381,40 +2431,128 @@ paths:
                 - promotions
     /api/v1/rider/favorites:
         get:
+            description: Returns the authenticated rider's saved places, newest first (created_at DESC, id DESC). Another rider's favorites are never visible.
             operationId: getRider-favorites
+            produces:
+                - application/json
             responses:
                 "200":
                     description: OK
+                    schema:
+                        $ref: '#/definitions/handler.FavoriteListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load favorites
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/rider/favorites
+            summary: List rider favorites
             tags:
                 - rider
         post:
+            consumes:
+                - application/json
+            description: Stores a rider-scoped saved place. name, lat and lng are required; address, provider and place_id are optional. Unknown fields (including rider_id) are rejected. Saving a duplicate (rider, provider, place_id) answers 409 CONFLICT; free-form favorites without place_id are not deduplicated.
             operationId: postRider-favorites
+            parameters:
+                - description: Favorite place to save
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.favoriteRequest'
+            produces:
+                - application/json
             responses:
-                "200":
-                    description: OK
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.FavoriteResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Favorite not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Favorite already exists
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to save favorite
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: POST /api/v1/rider/favorites
+            summary: Save a rider favorite
             tags:
                 - rider
     /api/v1/rider/favorites/{id}:
         delete:
+            description: Deletes one saved place owned by the authenticated rider. An unknown or another rider's favorite id answers 404 NOT_FOUND; a malformed id answers 422 VALIDATION_ERROR.
             operationId: deleteRider-favorites-ByID
             parameters:
-                - in: path
+                - description: Favorite ID (UUID)
+                  in: path
                   name: id
                   required: true
-                  schema:
-                    type: string
+                  type: string
+            produces:
+                - application/json
             responses:
                 "200":
                     description: OK
+                    schema:
+                        $ref: '#/definitions/handler.MessageResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Favorite not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Favorite conflict
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid favorite id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to delete favorite
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: DELETE /api/v1/rider/favorites/{id}
+            summary: Delete a rider favorite
             tags:
                 - rider
     /api/v1/rider/me:

@@ -130,9 +130,9 @@ Verify email/phone:
 | GET | `/api/v1/rider/me/preferences` | Yes, role rider | Persisted JSONB preferences (defaults to `{}`) |
 | PUT | `/api/v1/rider/me/preferences` | Yes, role rider | Persisted JSON object (max 16 KiB) |
 | GET | `/api/v1/rider/ratings` | Yes, role rider | Paginated ratings the rider submitted |
-| GET | `/api/v1/rider/favorites` | Yes, role rider | Persisted saved places for the authenticated rider |
-| POST | `/api/v1/rider/favorites` | Yes, role rider | Saves a place (`name`, `lat`/`lng` required); `201 Created` |
-| DELETE | `/api/v1/rider/favorites/:id` | Yes, role rider | Deletes an owned saved place |
+| GET | `/api/v1/rider/favorites` | Yes, role rider | Persisted saved places for the authenticated rider, newest first |
+| POST | `/api/v1/rider/favorites` | Yes, role rider | Saves a place (`name`, `lat`/`lng` required); `201 Created`; duplicate place `409` |
+| DELETE | `/api/v1/rider/favorites/:id` | Yes, role rider | Deletes an owned saved place; foreign/unknown id `404` |
 | GET | `/api/v1/rider/payment-methods` | Yes, role rider | Persisted non-sensitive payment-method metadata (newest first) |
 | POST | `/api/v1/rider/payment-methods` | Yes, role rider | Adds card/wallet display metadata (no PAN/CVV); `201 Created` |
 | DELETE | `/api/v1/rider/payment-methods/:id` | Yes, role rider | Deletes an owned method; `409 CONFLICT` when in use by an active/failed ride |
@@ -180,6 +180,59 @@ secrets are not accepted (unknown fields such as `card_number`/`cvv` are rejecte
   Another rider's id and an unknown id are both `404 NOT_FOUND`; a malformed id is `422`; a method
   referenced by an active ride or a pending/failed payment is `409 CONFLICT`.
 - Write failures are `500 INTERNAL` with an operation message; they never answer success.
+
+### Favorites
+
+`GET /api/v1/rider/favorites` returns the authenticated rider's saved places, newest first
+(`created_at DESC, id DESC`), scoped to the rider (`rider_id` is server-owned and never serialized):
+
+```json
+{
+  "favorites": [
+    {
+      "id": "…",
+      "name": "Home",
+      "lat": 9.93,
+      "lng": -84.08,
+      "address": "1 Main St",
+      "provider": "google",
+      "place_id": "place-1",
+      "created_at": "2026-12-28T00:00:00Z",
+      "updated_at": "2026-12-28T00:00:00Z"
+    }
+  ]
+}
+```
+
+`POST /api/v1/rider/favorites` requires `name`, `lat` and `lng`; `address`, `provider` and
+`place_id` are optional (`place_id` may be omitted or `null`). Unknown fields — including
+`rider_id` — are rejected:
+
+```json
+{
+  "name": "Home",
+  "address": "1 Main St",
+  "lat": 9.93,
+  "lng": -84.08,
+  "provider": "google",
+  "place_id": "place-1"
+}
+```
+
+- Success is `201 Created` with `{ "message": "favorite saved", "favorite": { … } }`, where
+  `favorite` echoes the persisted row (including `id`, `created_at` and `updated_at`).
+- `name` is required and limited to 80 characters; `address` ≤ 500, `provider` ≤ 64 and
+  `place_id` ≤ 255 characters. `lat` must be −90..90 and `lng` −180..180; zero coordinates are
+  valid.
+- Saving the same `(rider, provider, place_id)` twice answers `409 CONFLICT`
+  (`favorite already exists`); the same place for another rider or under a different provider is
+  distinct. Free-form favorites without `place_id` are not deduplicated.
+- Malformed JSON is `400 BAD_REQUEST`; validation failures are `422 VALIDATION_ERROR` naming the
+  public field.
+- `DELETE /api/v1/rider/favorites/:id` returns `200 { "message": "favorite deleted" }`. Another
+  rider's id and an unknown id are both `404 NOT_FOUND`; a malformed id is `422`.
+- Write failures are `500 INTERNAL` with an operation message; they never answer success. The
+  empty list is `{"favorites":[]}`, never `null`.
 
 ### Rider profile examples
 

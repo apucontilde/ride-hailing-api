@@ -5,6 +5,10 @@ import { hasKnownEta } from '../src/ws.js';
 import {
   errorResponseSchema,
   handlerEstimateSchema,
+  handlerFavoriteListResponseSchema,
+  handlerFavoriteRequestSchema,
+  handlerFavoriteResponseSchema,
+  handlerMessageResponseSchema,
   handlerNavigationRouteResponseSchema,
   handlerPaymentAttemptResponseSchema,
   handlerPaymentMethodListResponseSchema,
@@ -14,6 +18,7 @@ import {
   handlerRideRequestSchema,
   handlerTipResponseSchema,
   handlerUpdateRidePaymentMethodRequestSchema,
+  modelFavoriteSchema,
   modelRideSchema,
 } from '../src/generated/schemas.js';
 
@@ -92,6 +97,42 @@ describe('generated contract', () => {
 
     expect(handlerRideReceiptResponseSchema.parse({ receipt: { total: 12.5, tip_amount: 5 } }).receipt.tip_amount).toBe(5);
     expect(handlerRideReceiptResponseSchema.parse({ receipt: { total: 12.5 } }).receipt.tip_amount).toBeUndefined();
+  });
+
+  it('models typed rider favorites requests and responses', () => {
+    expect(handlerFavoriteRequestSchema.safeParse({ name: 'Home', lat: 9.93 }).success).toBe(false);
+    expect(handlerFavoriteRequestSchema.safeParse({ name: 'Home', lng: -84.08 }).success).toBe(false);
+    const minimal = handlerFavoriteRequestSchema.parse({ name: 'Home', lat: 9.93, lng: -84.08 });
+    expect(minimal.address).toBeUndefined();
+    expect(minimal.provider).toBeUndefined();
+    expect(minimal.place_id).toBeUndefined();
+    expect(handlerFavoriteRequestSchema.parse({
+      name: 'Home',
+      address: '1 Main St',
+      lat: 9.93,
+      lng: -84.08,
+      provider: 'google',
+      place_id: null,
+    }).place_id).toBeNull();
+
+    const favorite = {
+      id: 'fav-1',
+      name: 'Home',
+      lat: 9.93,
+      lng: -84.08,
+      address: '1 Main St',
+      provider: 'google',
+      place_id: 'place-1',
+      created_at: '2026-12-28T00:00:00Z',
+      updated_at: '2026-12-28T00:00:00Z',
+    };
+    expect(modelFavoriteSchema.parse(favorite).place_id).toBe('place-1');
+    expect(modelFavoriteSchema.parse({ ...favorite, provider: '', place_id: null }).place_id).toBeNull();
+    expect(handlerFavoriteListResponseSchema.safeParse({}).success).toBe(false);
+    expect(handlerFavoriteListResponseSchema.parse({ favorites: [favorite] }).favorites).toHaveLength(1);
+    expect(handlerFavoriteResponseSchema.parse({ message: 'favorite saved', favorite }).favorite.id).toBe('fav-1');
+    expect(handlerMessageResponseSchema.parse({ message: 'favorite deleted' }).message).toBe('favorite deleted');
+    expect(handlerMessageResponseSchema.safeParse({}).success).toBe(false);
   });
 
   it('only accepts positive finite sane ETAs, preserving 300 as unknown', () => {

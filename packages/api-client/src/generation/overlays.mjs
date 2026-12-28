@@ -157,6 +157,33 @@ export const definitionPatches = {
     ...definition,
     required: ['message', 'payment_method'],
   }),
+  'handler.MessageResponse': (definition) => ({
+    ...definition,
+    required: ['message'],
+  }),
+  // POST /api/v1/rider/favorites requires name, lat and lng; address, provider
+  // and place_id are optional, and explicit place_id: null is accepted.
+  'handler.favoriteRequest': (definition) => ({
+    ...patchProperties(definition, {
+      place_id: { 'x-nullable': true },
+    }),
+    required: ['name', 'lat', 'lng'],
+  }),
+  'handler.FavoriteListResponse': (definition) => ({
+    ...definition,
+    required: ['favorites'],
+  }),
+  'handler.FavoriteResponse': (definition) => ({
+    ...definition,
+    required: ['message', 'favorite'],
+  }),
+  // place_id is a pointer: JSON null when the favorite has no provider place.
+  'model.Favorite': (definition) => ({
+    ...patchProperties(definition, {
+      place_id: { 'x-nullable': true },
+    }),
+    required: ['id', 'name', 'lat', 'lng', 'address', 'provider', 'place_id', 'created_at', 'updated_at'],
+  }),
   'handler.PreferencesResponse': (definition) => ({
     ...definition,
     required: ['preferences'],

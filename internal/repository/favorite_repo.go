@@ -10,7 +10,7 @@ import (
 )
 
 // FavoriteRepository persists rider-scoped saved places
-// (api_plans/01_[favorites]_rider_favorites.md). Every query is scoped by the
+// (api_plans/STATUS.md [favorites]). Every query is scoped by the
 // calling rider: another rider's favorite id is indistinguishable from an
 // unknown one (ErrNotFound).
 type FavoriteRepository interface {

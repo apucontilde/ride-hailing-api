@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 e60464902c78e331…).
+// Source: docs/swagger.json (sha256 273065f06b5a5f8b…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -117,6 +117,30 @@ export const HandlerEstimatesPriceResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const ModelFavoriteSchema = z.object({
+  "address": z.string(),
+  "created_at": z.string(),
+  "id": z.string(),
+  "lat": z.number(),
+  "lng": z.number(),
+  "name": z.string(),
+  "place_id": z.string().nullable(),
+  "provider": z.string(),
+  "updated_at": z.string(),
+}).catchall(z.unknown());
+
+
+export const HandlerFavoriteListResponseSchema = z.object({
+  "favorites": z.array(ModelFavoriteSchema),
+}).catchall(z.unknown());
+
+
+export const HandlerFavoriteResponseSchema = z.object({
+  "favorite": ModelFavoriteSchema,
+  "message": z.string(),
+}).catchall(z.unknown());
+
+
 export const ModelFeedbackSchema = z.object({
   "created_at": z.string().optional(),
   "id": z.string().optional(),
@@ -165,7 +189,7 @@ export const HandlerLoginResponseSchema = z.object({
 
 
 export const HandlerMessageResponseSchema = z.object({
-  "message": z.string().optional(),
+  "message": z.string(),
 }).catchall(z.unknown());
 
 
@@ -449,6 +473,16 @@ export const HandlerEstimatePriceRequestSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerFavoriteRequestSchema = z.object({
+  "address": z.string().optional(),
+  "lat": z.number(),
+  "lng": z.number(),
+  "name": z.string(),
+  "place_id": z.string().nullable().optional(),
+  "provider": z.string().optional(),
+}).catchall(z.unknown());
+
+
 export const HandlerFeedbackRequestSchema = z.object({
   "message": z.string(),
   "ride_id": z.string().optional(),
@@ -629,6 +663,9 @@ export const handlerEstimateLegSchema = HandlerEstimateLegSchema;
 export const handlerEstimateSchema = HandlerEstimateSchema;
 export const handlerEstimatesETAResponseSchema = HandlerEstimatesETAResponseSchema;
 export const handlerEstimatesPriceResponseSchema = HandlerEstimatesPriceResponseSchema;
+export const modelFavoriteSchema = ModelFavoriteSchema;
+export const handlerFavoriteListResponseSchema = HandlerFavoriteListResponseSchema;
+export const handlerFavoriteResponseSchema = HandlerFavoriteResponseSchema;
 export const modelFeedbackSchema = ModelFeedbackSchema;
 export const handlerFeedbackResponseSchema = HandlerFeedbackResponseSchema;
 export const handlerGeocodeResponseSchema = HandlerGeocodeResponseSchema;
@@ -670,6 +707,7 @@ export const handlerChangeDestinationRequestSchema = HandlerChangeDestinationReq
 export const handlerDeviceRegisterRequestSchema = HandlerDeviceRegisterRequestSchema;
 export const handlerStopRequestSchema = HandlerStopRequestSchema;
 export const handlerEstimatePriceRequestSchema = HandlerEstimatePriceRequestSchema;
+export const handlerFavoriteRequestSchema = HandlerFavoriteRequestSchema;
 export const handlerFeedbackRequestSchema = HandlerFeedbackRequestSchema;
 export const handlerForgotPasswordRequestSchema = HandlerForgotPasswordRequestSchema;
 export const handlerLocationUpdateSchema = HandlerLocationUpdateSchema;

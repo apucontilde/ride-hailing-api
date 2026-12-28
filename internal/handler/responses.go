@@ -159,6 +159,20 @@ type PaymentMethodListResponse struct {
 	PaymentMethods []model.PaymentMethod `json:"payment_methods"`
 }
 
+// FavoriteListResponse is returned by GET /api/v1/rider/favorites. Favorites
+// are ordered newest first and always serialized as an array, empty when the
+// rider has none.
+type FavoriteListResponse struct {
+	Favorites []model.Favorite `json:"favorites"`
+}
+
+// FavoriteResponse is returned by POST /api/v1/rider/favorites. Favorite is
+// the persisted row (id/timestamps filled by the repository).
+type FavoriteResponse struct {
+	Message  string         `json:"message"`
+	Favorite model.Favorite `json:"favorite"`
+}
+
 // PaymentMethodResponse is returned by POST /api/v1/rider/payment-methods.
 type PaymentMethodResponse struct {
 	Message       string              `json:"message"`

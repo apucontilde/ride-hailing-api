@@ -102,7 +102,7 @@ func WithTipRepository(r repository.TipRepository) Option {
 }
 
 // WithFavoriteRepository injects the rider saved-places store
-// (api_plans/01_[favorites]_rider_favorites.md).
+// (api_plans/STATUS.md [favorites]).
 func WithFavoriteRepository(r repository.FavoriteRepository) Option {
 	return func(w *wiring) { w.favorites = r }
 }
@@ -270,6 +270,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rideService.SetPaymentChargeTimeout(cfg.PaymentChargeTimeout)
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	wsHub.SetDispatchHandler(dispatchService)
+	rideService.SetOfferWithdrawer(dispatchService)
 
 	// Handlers
 	healthHandler := handler.NewHealthHandler(db)

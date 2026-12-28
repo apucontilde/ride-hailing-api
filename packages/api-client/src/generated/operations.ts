@@ -121,9 +121,9 @@ export const OPERATIONS = {
     method: "DELETE",
     path: "/api/v1/rider/favorites/:id",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 403, 404, 409, 422, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerMessageResponseSchema,
   }),
   /** DELETE /api/v1/rider/me — spec operationId: deleteRider-me */
   deleteRiderMe: defineOperation({
@@ -407,9 +407,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rider/favorites",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 403, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerFavoriteListResponseSchema,
   }),
   /** GET /api/v1/rider/me — spec operationId: getRider-me */
   getRiderMe: defineOperation({
@@ -772,10 +772,11 @@ export const OPERATIONS = {
     specOperationId: "postRider-favorites",
     method: "POST",
     path: "/api/v1/rider/favorites",
-    successStatuses: [200],
-    errorStatuses: [],
+    successStatuses: [201],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
     auth: true,
-    response: z.unknown(),
+    requestBodySchema: schemas.HandlerFavoriteRequestSchema,
+    response: schemas.HandlerFavoriteResponseSchema,
   }),
   /** POST /api/v1/rider/payment-methods — spec operationId: postRider-payment-methods */
   postRiderPaymentMethods: defineOperation({
@@ -1030,7 +1031,7 @@ export class ApiClient {
   /** DELETE /api/v1/rider/favorites/{id} */
   deleteRiderFavoritesById(args: {
     "id": string,
-  }, init?: RequestInit): Promise<unknown> {
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.deleteRiderFavoritesById, { path: { "id": String(args.id) } }, init);
   }
 
@@ -1204,7 +1205,7 @@ export class ApiClient {
   }
 
   /** GET /api/v1/rider/favorites */
-  getRiderFavorites(init?: RequestInit): Promise<unknown> {
+  getRiderFavorites(init?: RequestInit): Promise<types.HandlerFavoriteListResponse> {
     return this.call(OPERATIONS.getRiderFavorites, {  }, init);
   }
 
@@ -1414,8 +1415,10 @@ export class ApiClient {
   }
 
   /** POST /api/v1/rider/favorites */
-  postRiderFavorites(init?: RequestInit): Promise<unknown> {
-    return this.call(OPERATIONS.postRiderFavorites, {  }, init);
+  postRiderFavorites(args: {
+    body: types.HandlerFavoriteRequest,
+  }, init?: RequestInit): Promise<types.HandlerFavoriteResponse> {
+    return this.call(OPERATIONS.postRiderFavorites, { body: args.body }, init);
   }
 
   /** POST /api/v1/rider/payment-methods */

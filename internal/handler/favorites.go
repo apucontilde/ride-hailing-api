@@ -33,7 +33,7 @@ type favoriteRequest struct {
 }
 
 // FavoritesHandler serves the rider-scoped saved-places routes
-// (api_plans/01_[favorites]_rider_favorites.md). Identity always comes from the
+// (api_plans/STATUS.md [favorites]). Identity always comes from the
 // verified actor, never the request body or path.
 type FavoritesHandler struct {
 	favorites repository.FavoriteRepository
@@ -116,7 +116,18 @@ func validateFavoriteRequest(req *favoriteRequest) (model.Favorite, string, erro
 	return fav, "", nil
 }
 
-// ListFavorites serves GET /api/v1/rider/favorites.
+// ListFavorites godoc
+//
+//	@Summary		List rider favorites
+//	@Description	Returns the authenticated rider's saved places, newest first (created_at DESC, id DESC). Another rider's favorites are never visible.
+//	@Tags			rider
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Success		200	{object}	FavoriteListResponse
+//	@Failure		401	{object}	ErrorResponse	"Authentication required"
+//	@Failure		403	{object}	ErrorResponse	"Rider access required"
+//	@Failure		500	{object}	ErrorResponse	"Failed to load favorites"
+//	@Router			/api/v1/rider/favorites [get]
 func (h *FavoritesHandler) ListFavorites(c *gin.Context) {
 	if h.favorites == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load favorites",
@@ -135,10 +146,27 @@ func (h *FavoritesHandler) ListFavorites(c *gin.Context) {
 	if favorites == nil {
 		favorites = []model.Favorite{}
 	}
-	c.JSON(http.StatusOK, gin.H{"favorites": favorites})
+	c.JSON(http.StatusOK, FavoriteListResponse{Favorites: favorites})
 }
 
-// CreateFavorite serves POST /api/v1/rider/favorites.
+// CreateFavorite godoc
+//
+//	@Summary		Save a rider favorite
+//	@Description	Stores a rider-scoped saved place. name, lat and lng are required; address, provider and place_id are optional. Unknown fields (including rider_id) are rejected. Saving a duplicate (rider, provider, place_id) answers 409 CONFLICT; free-form favorites without place_id are not deduplicated.
+//	@Tags			rider
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		favoriteRequest	true	"Favorite place to save"
+//	@Success		201		{object}	FavoriteResponse
+//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
+//	@Failure		401		{object}	ErrorResponse	"Authentication required"
+//	@Failure		403		{object}	ErrorResponse	"Rider access required"
+//	@Failure		404		{object}	ErrorResponse	"Favorite not found"
+//	@Failure		409		{object}	ErrorResponse	"Favorite already exists"
+//	@Failure		422		{object}	ErrorResponse	"Validation error"
+//	@Failure		500		{object}	ErrorResponse	"Failed to save favorite"
+//	@Router			/api/v1/rider/favorites [post]
 func (h *FavoritesHandler) CreateFavorite(c *gin.Context) {
 	if h.favorites == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to save favorite",
@@ -164,13 +192,28 @@ func (h *FavoritesHandler) CreateFavorite(c *gin.Context) {
 		respondRepo(c, err, "favorite not found", "favorite already exists", "failed to save favorite")
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{
-		"message":  "favorite saved",
-		"favorite": fav,
+	c.JSON(http.StatusCreated, FavoriteResponse{
+		Message:  "favorite saved",
+		Favorite: fav,
 	})
 }
 
-// DeleteFavorite serves DELETE /api/v1/rider/favorites/:id.
+// DeleteFavorite godoc
+//
+//	@Summary		Delete a rider favorite
+//	@Description	Deletes one saved place owned by the authenticated rider. An unknown or another rider's favorite id answers 404 NOT_FOUND; a malformed id answers 422 VALIDATION_ERROR.
+//	@Tags			rider
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id	path		string	true	"Favorite ID (UUID)"
+//	@Success		200	{object}	MessageResponse
+//	@Failure		401	{object}	ErrorResponse	"Authentication required"
+//	@Failure		403	{object}	ErrorResponse	"Rider access required"
+//	@Failure		404	{object}	ErrorResponse	"Favorite not found"
+//	@Failure		409	{object}	ErrorResponse	"Favorite conflict"
+//	@Failure		422	{object}	ErrorResponse	"Invalid favorite id"
+//	@Failure		500	{object}	ErrorResponse	"Failed to delete favorite"
+//	@Router			/api/v1/rider/favorites/{id} [delete]
 func (h *FavoritesHandler) DeleteFavorite(c *gin.Context) {
 	if h.favorites == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to delete favorite",
@@ -191,5 +234,5 @@ func (h *FavoritesHandler) DeleteFavorite(c *gin.Context) {
 		respondRepo(c, err, "favorite not found", "favorite conflict", "failed to delete favorite")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "favorite deleted"})
+	c.JSON(http.StatusOK, MessageResponse{Message: "favorite deleted"})
 }
