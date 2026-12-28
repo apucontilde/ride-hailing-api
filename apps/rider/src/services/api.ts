@@ -93,6 +93,7 @@ export class RiderApi {
   private readonly client: RiderApiClient;
   private readonly sessionStore: SessionStore;
   private refreshInFlight: Promise<boolean> | null = null;
+  private refreshSuspended = false;
 
   constructor(options: RiderApiOptions = {}) {
     this.sessionStore = options.session ?? session;
@@ -137,7 +138,24 @@ export class RiderApi {
   }
 
   private shouldRefresh<T>(operation: OperationDescriptor<T>): boolean {
-    return operation.auth && operation.id !== OPERATIONS.postAuthRefresh.id;
+    if (!operation.auth || this.refreshSuspended) return false;
+    return operation.id !== OPERATIONS.postAuthRefresh.id
+      && operation.id !== OPERATIONS.postAuthLogout.id;
+  }
+
+  /**
+   * Run sign-out teardown calls without letting a 401 rotate the refresh token
+   * mid-logout. A rotated token saved during teardown would be cleared locally
+   * while staying active on the server.
+   */
+  async withoutRefresh<T>(work: () => Promise<T>): Promise<T> {
+    const previous = this.refreshSuspended;
+    this.refreshSuspended = true;
+    try {
+      return await work();
+    } finally {
+      this.refreshSuspended = previous;
+    }
   }
 
   private refreshSession(): Promise<boolean> {
@@ -207,6 +225,18 @@ export class RiderApi {
 
   logout(refreshToken: string): Promise<HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthLogout, { body: { refresh_token: refreshToken } });
+  }
+
+  verifyEmail(code: string): Promise<HandlerMessageResponse> {
+    return this.call(OPERATIONS.postAuthVerifyEmail, { body: { code } });
+  }
+
+  verifyPhone(code: string): Promise<HandlerMessageResponse> {
+    return this.call(OPERATIONS.postAuthVerifyPhone, { body: { code } });
+  }
+
+  socialLogin(provider: string, token: string): Promise<HandlerLoginResponse> {
+    return this.call(OPERATIONS.postAuthSocial, { body: { provider, token } });
   }
 
   me(): Promise<HandlerRiderProfileResponse> {

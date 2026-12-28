@@ -12,6 +12,7 @@ import {
 import { apiFailureMessage, riderApi } from '../../services/api';
 import PaymentMethodsSection from '../payments/PaymentMethodsSection';
 import PreferencesSection from './PreferencesSection';
+import VerificationSection from './VerificationSection';
 import {
   PROFILE_NOT_PROVIDED,
   mergeProfileUpdate,
@@ -207,6 +208,16 @@ export default function ProfileScreen() {
               icon="check"
               onPress={() => void handleSave()}
               disabled={saving}
+            />
+
+            <VerificationSection
+              emailVerified={profile.emailVerified}
+              phoneVerified={profile.phoneVerified}
+              onVerified={(channel) => {
+                setProfile((current) => channel === 'email'
+                  ? { ...current, emailVerified: true }
+                  : { ...current, phoneVerified: true });
+              }}
             />
           </>
         ) : null}

@@ -36,6 +36,39 @@ describe('rider profile mapping', () => {
     expect(profileDisplay(undefined)).toBe('Not provided');
   });
 
+  it('reflects verification flags only when the profile API reports booleans', () => {
+    const verified = profileFromResponse({
+      user: {
+        email: 'rider@example.com',
+        role: 'rider',
+        email_verified: true,
+        phone_verified: false,
+      },
+      rider: {},
+    });
+    expect(verified.emailVerified).toBe(true);
+    expect(verified.phoneVerified).toBe(false);
+
+    const absent = profileFromResponse({
+      user: { email: 'rider@example.com', role: 'rider' },
+      rider: {},
+    });
+    expect(absent.emailVerified).toBeUndefined();
+    expect(absent.phoneVerified).toBeUndefined();
+
+    const malformed = profileFromResponse({
+      user: {
+        email: 'rider@example.com',
+        role: 'rider',
+        email_verified: 'yes',
+        phone_verified: 1,
+      } as never,
+      rider: {},
+    });
+    expect(malformed.emailVerified).toBeUndefined();
+    expect(malformed.phoneVerified).toBeUndefined();
+  });
+
   it('joins and splits the display name without losing extra name parts', () => {
     expect(joinProfileName(' Ana', ' Maria Lopez ')).toBe('Ana Maria Lopez');
     expect(joinProfileName(undefined, '')).toBe('');

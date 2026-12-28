@@ -22,6 +22,8 @@
 | Login | `rider-login-map`, `rider-login-error` | Live map on the sign-in screen + transient credential-failure toast |
 | Account | `rider-register`, `rider-register-email`, `rider-register-phone`, `rider-register-password`, `rider-register-submit` | Rider registration form |
 | Account | `rider-forgot-password`, `rider-forgot-email`, `rider-forgot-submit`, `rider-reset-token`, `rider-reset-password`, `rider-reset-submit` | Password reset request + reset form |
+| Account | `rider-social`, `rider-social-provider-<provider>`, `rider-social-token`, `rider-social-submit`, `rider-social-error` | Social provider token sign-in on login, rendered only for build-configured providers |
+| Verification | `rider-verify`, `rider-verify-email`, `rider-verify-phone`, `rider-verify-code`, `rider-verify-submit`, `rider-verify-error`, `rider-verify-success` | Email/phone code-entry verification in profile (no request/resend code endpoint) |
 | Home | `rider-home`, `rider-home-map` | Home screen + MapLibre host |
 | Home | `rider-pickup`, `rider-dropoff`, `rider-quote` | Pickup/dropoff labels + quote sheet |
 | Home | `rider-current-location`, `rider-route-summary`, `rider-nearby-drivers` | Current-location action, route summary, nearby-driver context |

@@ -14,6 +14,9 @@ export interface RiderProfileView {
   readonly phone: string;
   readonly role: string;
   readonly photoUrl: string;
+  /** Present only when the profile API actually reports a boolean flag. */
+  readonly emailVerified?: boolean;
+  readonly phoneVerified?: boolean;
 }
 
 export interface ProfileUpdateDraft {
@@ -43,11 +46,20 @@ export function profileDisplay(value: string | undefined): string {
 }
 
 /** Maps GET /rider/me into the fields the profile screen may display or edit. */
+function optionalBoolean(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
 export function profileFromResponse(
   response: HandlerRiderProfileResponse | undefined,
 ): RiderProfileView {
   const firstName = clean(response?.rider?.first_name);
   const lastName = clean(response?.rider?.last_name);
+  const rawUser = response?.user as
+    | { email_verified?: unknown; phone_verified?: unknown }
+    | undefined;
+  const emailVerified = optionalBoolean(rawUser?.email_verified);
+  const phoneVerified = optionalBoolean(rawUser?.phone_verified);
   return {
     firstName,
     lastName,
@@ -56,6 +68,8 @@ export function profileFromResponse(
     phone: clean(response?.user?.phone),
     role: clean(response?.user?.role),
     photoUrl: clean(response?.rider?.photo_url),
+    ...(emailVerified !== undefined ? { emailVerified } : {}),
+    ...(phoneVerified !== undefined ? { phoneVerified } : {}),
   };
 }
 

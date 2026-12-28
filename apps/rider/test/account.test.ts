@@ -5,6 +5,8 @@ import type {
   OperationDescriptor,
 } from '@ride-hailing/api-client';
 import { resetTokenFromResponse } from '../src/features/auth/resetToken';
+import { parseSocialProviders, socialProviderLabel } from '../src/features/auth/social';
+import { verificationSuccessMessage } from '../src/features/profile/verification';
 import { RiderApi } from '../src/services/api';
 
 interface FetchCall {
@@ -77,6 +79,9 @@ describe('rider account API facade', () => {
     await api.resetPassword('reset-token', 'NewPass1');
     await api.refresh('refresh-token');
     await api.logout('refresh-token');
+    await api.verifyEmail('123456');
+    await api.verifyPhone('654321');
+    await api.socialLogin('google', 'provider-token');
 
     expect(api.calls.map((call) => call.id)).toEqual([
       'postAuthRegister',
@@ -84,6 +89,9 @@ describe('rider account API facade', () => {
       'postAuthResetPassword',
       'postAuthRefresh',
       'postAuthLogout',
+      'postAuthVerifyEmail',
+      'postAuthVerifyPhone',
+      'postAuthSocial',
     ]);
     expect(api.calls[0]?.args.body).toEqual({
       email: 'rider@example.com',
@@ -97,6 +105,44 @@ describe('rider account API facade', () => {
     });
     expect(api.calls[3]?.args.body).toEqual({ refresh_token: 'refresh-token' });
     expect(api.calls[4]?.args.body).toEqual({ refresh_token: 'refresh-token' });
+    expect(api.calls[5]?.args.body).toEqual({ code: '123456' });
+    expect(api.calls[6]?.args.body).toEqual({ code: '654321' });
+    expect(api.calls[7]?.args.body).toEqual({
+      provider: 'google',
+      token: 'provider-token',
+    });
+  });
+});
+
+describe('social provider availability config', () => {
+  it('parses only explicitly configured providers with normalized names', () => {
+    expect(parseSocialProviders(undefined)).toEqual([]);
+    expect(parseSocialProviders('')).toEqual([]);
+    expect(parseSocialProviders('  ,  ')).toEqual([]);
+    expect(parseSocialProviders(' Google, apple-id , google, , DEV ')).toEqual([
+      'google',
+      'apple-id',
+      'dev',
+    ]);
+  });
+
+  it('labels configured providers without inventing unconfigured ones', () => {
+    expect(socialProviderLabel('google')).toBe('Google');
+    expect(socialProviderLabel('apple-id')).toBe('Apple');
+    expect(socialProviderLabel('dev')).toBe('Dev');
+    expect(socialProviderLabel('custom')).toBe('Custom');
+    expect(socialProviderLabel(' ')).toBe('');
+  });
+});
+
+describe('verification response mapping', () => {
+  it('renders the API confirmation verbatim with a 200-only fallback', () => {
+    expect(verificationSuccessMessage({ message: 'email verified' }, 'email'))
+      .toBe('email verified');
+    expect(verificationSuccessMessage({ message: '  phone verified  ' }, 'phone'))
+      .toBe('phone verified');
+    expect(verificationSuccessMessage({}, 'phone')).toBe('phone verified');
+    expect(verificationSuccessMessage(undefined, 'email')).toBe('email verified');
   });
 });
 
@@ -230,5 +276,149 @@ describe('rider API refresh rotation', () => {
     });
     expect(fetchMock.calls).toHaveLength(1);
     expect(fetchMock.calls[0]?.url).toContain('/api/v1/auth/refresh');
+  });
+
+  it('never refreshes a 401 logout or rotates tokens during sign-out teardown', async () => {
+    const session = createSessionStore(createMemoryStorage());
+    await session.save({ accessToken: 'old-access', refreshToken: 'old-refresh' });
+    const fetchMock = fakeFetch((call) => {
+      if (call.url.endsWith('/api/v1/auth/logout')) {
+        return jsonResponse(401, {
+          error: { code: 'UNAUTHORIZED', message: 'token expired' },
+        });
+      }
+      if (call.url.includes('/api/v1/devices/')) {
+        return jsonResponse(401, {
+          error: { code: 'UNAUTHORIZED', message: 'token expired' },
+        });
+      }
+      return jsonResponse(200, {
+        access_token: 'rotated-access',
+        refresh_token: 'rotated-refresh',
+      });
+    });
+
+    const api = new RiderApi({ session, fetch: fetchMock });
+    await expect(api.logout('old-refresh')).rejects.toMatchObject({ status: 401 });
+    expect(fetchMock.calls).toHaveLength(1);
+    expect(fetchMock.calls[0]?.url).toContain('/api/v1/auth/logout');
+
+    await api.withoutRefresh(async () => {
+      await expect(api.unregisterDevice('device-token')).rejects.toMatchObject({ status: 401 });
+    });
+    expect(fetchMock.calls).toHaveLength(2);
+    expect(fetchMock.calls[1]?.url).toContain('/api/v1/devices/device-token');
+    expect(session.current()).toEqual({
+      accessToken: 'old-access',
+      refreshToken: 'old-refresh',
+    });
+  });
+
+  it('preserves verification API errors verbatim and retries once after refresh', async () => {
+    const session = createSessionStore(createMemoryStorage());
+    await session.save({ accessToken: 'old-access', refreshToken: 'old-refresh' });
+    const fetchMock = fakeFetch((call) => {
+      if (call.url.endsWith('/api/v1/auth/refresh')) {
+        return jsonResponse(200, {
+          access_token: 'new-access',
+          refresh_token: 'new-refresh',
+        });
+      }
+      if (call.url.endsWith('/api/v1/auth/verify-email')) {
+        if (call.authorization === 'Bearer old-access') {
+          return jsonResponse(401, {
+            error: { code: 'UNAUTHORIZED', message: 'token expired' },
+          });
+        }
+        expect(call.authorization).toBe('Bearer new-access');
+        expect(call.body).toEqual({ code: '000000' });
+        return jsonResponse(400, {
+          error: {
+            code: 'BAD_REQUEST',
+            message: 'invalid or expired verification code',
+          },
+        });
+      }
+      if (call.url.endsWith('/api/v1/auth/verify-phone')) {
+        return jsonResponse(400, {
+          error: {
+            code: 'BAD_REQUEST',
+            message: 'invalid or expired verification code',
+          },
+        });
+      }
+      return jsonResponse(404, { error: { code: 'NOT_FOUND', message: 'unexpected' } });
+    });
+
+    const api = new RiderApi({ session, fetch: fetchMock });
+    await expect(api.verifyEmail('000000')).rejects.toMatchObject({
+      status: 400,
+      code: 'BAD_REQUEST',
+      message: 'invalid or expired verification code',
+    });
+    expect(fetchMock.calls.map((call) => call.url)).toEqual([
+      expect.stringContaining('/api/v1/auth/verify-email'),
+      expect.stringContaining('/api/v1/auth/refresh'),
+      expect.stringContaining('/api/v1/auth/verify-email'),
+    ]);
+    expect(session.current()).toEqual({
+      accessToken: 'new-access',
+      refreshToken: 'new-refresh',
+    });
+
+    await expect(api.verifyPhone('111111')).rejects.toMatchObject({
+      status: 400,
+      code: 'BAD_REQUEST',
+      message: 'invalid or expired verification code',
+    });
+  });
+
+  it('preserves social login 401/403/503 messages verbatim with provider and token', async () => {
+    const responses: Response[] = [
+      jsonResponse(401, { error: { code: 'UNAUTHORIZED', message: 'invalid social token' } }),
+      jsonResponse(403, {
+        error: { code: 'FORBIDDEN', message: 'social login is only available for riders' },
+      }),
+      jsonResponse(403, {
+        error: { code: 'FORBIDDEN', message: 'social email is not verified' },
+      }),
+      jsonResponse(503, {
+        error: { code: 'INTERNAL', message: 'social login is not configured' },
+      }),
+    ];
+    const fetchMock = fakeFetch((call) => {
+      expect(call.url).toContain('/api/v1/auth/social');
+      expect(call.method).toBe('POST');
+      expect(call.body).toEqual({ provider: 'google', token: 'provider-token' });
+      return responses.shift() ?? jsonResponse(500, {
+        error: { code: 'INTERNAL', message: 'unexpected' },
+      });
+    });
+    const api = new RiderApi({
+      session: createSessionStore(createMemoryStorage()),
+      fetch: fetchMock,
+    });
+
+    await expect(api.socialLogin('google', 'provider-token')).rejects.toMatchObject({
+      status: 401,
+      code: 'UNAUTHORIZED',
+      message: 'invalid social token',
+    });
+    await expect(api.socialLogin('google', 'provider-token')).rejects.toMatchObject({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'social login is only available for riders',
+    });
+    await expect(api.socialLogin('google', 'provider-token')).rejects.toMatchObject({
+      status: 403,
+      code: 'FORBIDDEN',
+      message: 'social email is not verified',
+    });
+    await expect(api.socialLogin('google', 'provider-token')).rejects.toMatchObject({
+      status: 503,
+      code: 'INTERNAL',
+      message: 'social login is not configured',
+    });
+    expect(fetchMock.calls).toHaveLength(4);
   });
 });

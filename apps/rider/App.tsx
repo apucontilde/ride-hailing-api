@@ -10,6 +10,7 @@ import LoginScreen from './src/features/auth/LoginScreen';
 import RegisterScreen from './src/features/auth/RegisterScreen';
 import ResetPasswordScreen from './src/features/auth/ResetPasswordScreen';
 import { resetTokenFromResponse } from './src/features/auth/resetToken';
+import { parseSocialProviders } from './src/features/auth/social';
 import HomeScreen from './src/features/home/HomeScreen';
 import { useLiveQuote } from './src/features/home/useLiveQuote';
 import HistoryScreen from './src/features/history/HistoryScreen';
@@ -84,6 +85,7 @@ import { rideSocket } from './src/services/socket';
 import type { RiderLocationStatus } from './src/features/home/HomeScreen';
 
 const NOT_A_RIDER = 'This account is not a rider.';
+const SOCIAL_PROVIDERS = parseSocialProviders(process.env.EXPO_PUBLIC_SOCIAL_PROVIDERS);
 
 type AuthScreen = 'login' | 'register' | 'forgot' | 'reset';
 
@@ -136,6 +138,9 @@ function RiderApp() {
   const [resetToken, setResetToken] = useState('');
   const [loginError, setLoginError] = useState<string | undefined>(undefined);
   const [loginBusy, setLoginBusy] = useState(false);
+  const [socialError, setSocialError] = useState<string | undefined>(undefined);
+  const [socialBusy, setSocialBusy] = useState(false);
+  const socialBusyRef = useRef(false);
   const [pushState, setPushState] = useState<PushRegistrationState>({ status: 'idle' });
   const pushTokenRef = useRef<string | undefined>(undefined);
   const pushGenerationRef = useRef(0);
@@ -578,6 +583,7 @@ function RiderApp() {
     setForgotSent(undefined);
     setResetToken('');
     setLoginError(undefined);
+    setSocialError(undefined);
   };
 
   const openAuthScreen = (screen: 'register' | 'forgot'): void => {
@@ -585,7 +591,40 @@ function RiderApp() {
     setAuthError(undefined);
     setAuthNotice(undefined);
     setLoginError(undefined);
+    setSocialError(undefined);
     if (screen === 'forgot') setForgotSent(undefined);
+  };
+
+  /**
+   * Shared sign-in completion for password and social auth: persist the token
+   * pair, re-check the API-owned rider role, then restore the active ride.
+   * Callers map thrown errors with their own public copy.
+   */
+  const finishSignIn = async (tokens: {
+    readonly access_token?: string;
+    readonly refresh_token?: string;
+  }): Promise<'ok' | 'missing' | 'not-rider'> => {
+    if (!tokens.access_token || !tokens.refresh_token) return 'missing';
+    await session.save({
+      accessToken: tokens.access_token,
+      refreshToken: tokens.refresh_token,
+    });
+    const profile = await riderApi.me();
+    if (profile.user?.role && profile.user.role !== 'rider') {
+      await session.clear();
+      return 'not-rider';
+    }
+    setAuthScreen('login');
+    setAuthError(undefined);
+    setAuthNotice(undefined);
+    setForgotSent(undefined);
+    setResetToken('');
+    setSocialError(undefined);
+    rideSocket.connect();
+    await restoreCurrentRide();
+    dispatch({ type: 'signedIn' });
+    void registerPushNotifications();
+    return 'ok';
   };
 
   const handleLogin = async (email: string, password: string): Promise<void> => {
@@ -593,33 +632,33 @@ function RiderApp() {
     setLoginError(undefined);
     try {
       const tokens = await riderApi.login(email, password);
-      if (!tokens.access_token || !tokens.refresh_token) {
-        setLoginError('The server did not return a session.');
-        return;
-      }
-      await session.save({
-        accessToken: tokens.access_token,
-        refreshToken: tokens.refresh_token,
-      });
-      const profile = await riderApi.me();
-      if (profile.user?.role && profile.user.role !== 'rider') {
-        await session.clear();
-        setLoginError(NOT_A_RIDER);
-        return;
-      }
-      setAuthScreen('login');
-      setAuthError(undefined);
-      setAuthNotice(undefined);
-      setForgotSent(undefined);
-      setResetToken('');
-      rideSocket.connect();
-      await restoreCurrentRide();
-      dispatch({ type: 'signedIn' });
-      void registerPushNotifications();
+      const outcome = await finishSignIn(tokens);
+      if (outcome === 'missing') setLoginError('The server did not return a session.');
+      if (outcome === 'not-rider') setLoginError(NOT_A_RIDER);
     } catch (cause) {
       setLoginError(loginFailureMessage(cause));
     } finally {
       setLoginBusy(false);
+    }
+  };
+
+  const handleSocialLogin = async (provider: string, token: string): Promise<void> => {
+    if (socialBusyRef.current) return;
+    socialBusyRef.current = true;
+    setSocialBusy(true);
+    setSocialError(undefined);
+    try {
+      const tokens = await riderApi.socialLogin(provider, token);
+      const outcome = await finishSignIn(tokens);
+      if (outcome === 'missing') setSocialError('The server did not return a session.');
+      if (outcome === 'not-rider') setSocialError(NOT_A_RIDER);
+    } catch (cause) {
+      // Verbatim API messages for 401/403/503 (invalid token, rider-only,
+      // unverified email, disabled account, provider not configured).
+      setSocialError(apiFailureMessage(cause));
+    } finally {
+      socialBusyRef.current = false;
+      setSocialBusy(false);
     }
   };
 
@@ -1065,17 +1104,20 @@ function RiderApp() {
     pushTokenRef.current = undefined;
     const refreshToken = session.refreshToken();
     try {
-      if (registeredToken) {
-        const unregistered = await unregisterPushDevice(riderApi, registeredToken);
-        if (!unregistered) console.error('Rider push device unregister failed');
-      }
-      if (refreshToken) {
-        try {
-          await riderApi.logout(refreshToken);
-        } catch (cause) {
-          console.error('Rider sign-out failed', cause);
+      // Teardown calls must never refresh/rotate tokens mid-sign-out.
+      await riderApi.withoutRefresh(async () => {
+        if (registeredToken) {
+          const unregistered = await unregisterPushDevice(riderApi, registeredToken);
+          if (!unregistered) console.error('Rider push device unregister failed');
         }
-      }
+        if (refreshToken) {
+          try {
+            await riderApi.logout(refreshToken);
+          } catch (cause) {
+            console.error('Rider sign-out failed', cause);
+          }
+        }
+      });
     } finally {
       try {
         await session.clear();
@@ -1098,6 +1140,9 @@ function RiderApp() {
       setResetToken('');
       setLoginError(undefined);
       setLoginBusy(false);
+      setSocialError(undefined);
+      setSocialBusy(false);
+      socialBusyRef.current = false;
       setRequestBusy(false);
       setSearchMode('dropoff');
       setPlaceQuery('');
@@ -1158,6 +1203,11 @@ function RiderApp() {
             busy={loginBusy || booting}
             appearancePreference={appearanceState.appearancePreference}
             onAppearanceChange={appearanceState.setAppearancePreference}
+            socialProviders={SOCIAL_PROVIDERS}
+            socialBusy={socialBusy}
+            socialError={socialError}
+            onSocial={(provider, token) => void handleSocialLogin(provider, token)}
+            onSocialErrorDismiss={() => setSocialError(undefined)}
           />
         )
       ) : (

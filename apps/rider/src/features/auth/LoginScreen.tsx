@@ -1,10 +1,19 @@
 import { useEffect, useState } from 'react';
 import { Text, View, useWindowDimensions } from 'react-native';
-import { AppearanceControl, Button, SectionHeader, TextField, Toast, useTheme } from '@poc/ui';
+import {
+  AppearanceControl,
+  Button,
+  ErrorRow,
+  SectionHeader,
+  TextField,
+  Toast,
+  useTheme,
+} from '@poc/ui';
 import type { AppearancePreference } from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
 import MapView from '../map/MapView';
 import { ensurePermission, currentPosition } from '../../services/location';
+import { socialProviderLabel } from './social';
 
 export interface LoginScreenProps {
   readonly onLogin: (email: string, password: string) => void;
@@ -16,6 +25,12 @@ export interface LoginScreenProps {
   readonly busy?: boolean;
   readonly appearancePreference: AppearancePreference;
   readonly onAppearanceChange: (preference: AppearancePreference) => void;
+  /** Only providers configured for this build are rendered; empty hides social. */
+  readonly socialProviders?: readonly string[];
+  readonly socialBusy?: boolean;
+  readonly socialError?: string;
+  readonly onSocial?: (provider: string, token: string) => void;
+  readonly onSocialErrorDismiss?: () => void;
 }
 
 const DEFAULT_CITIES: ReadonlyArray<{ lat: number; lng: number; label: string }> = [
@@ -46,12 +61,19 @@ export default function LoginScreen({
   busy = false,
   appearancePreference,
   onAppearanceChange,
+  socialProviders = [],
+  socialBusy = false,
+  socialError,
+  onSocial,
+  onSocialErrorDismiss,
 }: LoginScreenProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [socialProviderChoice, setSocialProviderChoice] = useState('');
+  const [socialToken, setSocialToken] = useState('');
   const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number }>(() => pickDefaultCity());
   const [mapKey, setMapKey] = useState(0);
 
@@ -138,6 +160,55 @@ export default function LoginScreen({
             onPress={onForgotPassword}
           />
         </View>
+        {socialProviders.length > 0 && onSocial ? (
+          <View testID="rider-social" style={{ gap: theme.space[2] }}>
+            <SectionHeader title="Social sign-in" eyebrow="RIDER" />
+            <View style={{ flexDirection: 'row', gap: theme.space[2], flexWrap: 'wrap' }}>
+              {socialProviders.map((provider) => {
+                const selected = (socialProviderChoice || socialProviders[0]) === provider;
+                return (
+                  <Button
+                    key={provider}
+                    testID={`rider-social-provider-${provider}`}
+                    label={socialProviderLabel(provider)}
+                    variant={selected ? 'secondary' : 'quiet'}
+                    onPress={() => {
+                      setSocialProviderChoice(provider);
+                      onSocialErrorDismiss?.();
+                    }}
+                    disabled={socialBusy}
+                  />
+                );
+              })}
+            </View>
+            <TextField
+              label="Provider token"
+              helperText="Paste a token issued by the selected provider for this build."
+              value={socialToken}
+              onChangeText={(value) => {
+                setSocialToken(value);
+                onSocialErrorDismiss?.();
+              }}
+              testID="rider-social-token"
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {socialError ? (
+              <ErrorRow
+                testID="rider-social-error"
+                message={socialError}
+                onRetry={onSocialErrorDismiss}
+                retryLabel="Dismiss"
+              />
+            ) : null}
+            <Button
+              testID="rider-social-submit"
+              label={socialBusy ? 'Signing in…' : 'Sign in with provider token'}
+              onPress={() => onSocial(socialProviderChoice || socialProviders[0] || '', socialToken.trim())}
+              disabled={socialBusy || socialToken.trim().length === 0}
+            />
+          </View>
+        ) : null}
         <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
       </View>
       <Toast testID="rider-login-error" message={error} tone="error" onDismiss={onErrorDismiss} />
