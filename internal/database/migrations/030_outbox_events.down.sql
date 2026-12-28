@@ -1,0 +1,14 @@
+-- 030_outbox_events.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To drop the outbox table by hand, reverse the dependency
+-- order:
+--
+-- DROP INDEX IF EXISTS idx_outbox_events_aggregate;
+-- DROP INDEX IF EXISTS uq_outbox_events_dedup_key;
+-- DROP INDEX IF EXISTS idx_outbox_events_processed;
+-- DROP INDEX IF EXISTS idx_outbox_events_unprocessed;
+-- DROP INDEX IF EXISTS idx_outbox_events_lease_expiry;
+-- DROP INDEX IF EXISTS idx_outbox_events_claimable;
+-- DROP TABLE IF EXISTS outbox_events;
