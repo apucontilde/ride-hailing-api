@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 
@@ -329,6 +330,12 @@ type NativeNavigationRepo struct {
 	elev     routing.CostWeights
 	elevOn   bool
 	minCover float64
+
+	// regionCache holds the operator-owned routing_regions registry snapshot
+	// (api_plans/[cache]_immutable_read_caches.md). It is invalidated by
+	// max-age or process restart; the PostGIS snap and live fleet state stay
+	// uncached.
+	regionCache *snapshotCache[[]model.RegionRef]
 }
 
 // NewNavigationRepo builds the native repo against the LOCAL pool only.
@@ -359,11 +366,12 @@ func newNativeRepo(db *sqlx.DB, pools *DatasourcePools, maxRegions int) *NativeN
 		maxRegions = 0
 	}
 	return &NativeNavigationRepo{
-		db:         db,
-		pools:      pools,
-		maxRegions: maxRegions,
-		graphs:     make(map[string]*regionGraphEntry),
-		loading:    make(map[string]*graphLoad),
+		db:          db,
+		pools:       pools,
+		maxRegions:  maxRegions,
+		graphs:      make(map[string]*regionGraphEntry),
+		loading:     make(map[string]*graphLoad),
+		regionCache: newRegionRegistryCache(),
 	}
 }
 
@@ -686,8 +694,25 @@ func loadRegionEdges(db *sqlx.DB, regionID string) ([]routing.Edge, error) {
 
 // RegisteredRegions satisfies the service's RegionSource capability
 // (structurally — repository never imports service).
+//
+// The routing_regions registry is operator-owned (written only by
+// scripts/import-road-network.sh or an operator), so it is served from an
+// immutable in-process snapshot bounded by regionRegistryCacheMaxAge. A load
+// failure is never cached. The returned slice is a fresh copy so callers cannot
+// mutate the snapshot.
 func (r *NativeNavigationRepo) RegisteredRegions() ([]model.RegionRef, error) {
-	return loadRegisteredRegions(r.db)
+	return r.regionCache.get(
+		"routing_regions",
+		func(time.Time) ([]model.RegionRef, time.Time, time.Time, error) {
+			regions, err := loadRegisteredRegions(r.db)
+			if err != nil {
+				return nil, time.Time{}, time.Time{}, err
+			}
+			return regions, time.Time{}, time.Time{}, nil
+		},
+		cloneRegionRefs,
+		alwaysUsable[[]model.RegionRef],
+	)
 }
 
 // Snap finds the nearest road vertex to a pin inside one region, in the pool

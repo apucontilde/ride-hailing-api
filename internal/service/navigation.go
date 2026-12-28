@@ -6,7 +6,9 @@ import (
 	"log"
 	"math"
 	"os"
+	"slices"
 	"sort"
+	"sync"
 
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
@@ -106,6 +108,31 @@ type NavigationService struct {
 	// to when no candidate covers a pin. "" = use the registry's
 	// default_region = TRUE row.
 	defaultRegionID string
+
+	// The routing_regions registry is tiny and operator-owned, and the same
+	// pins recur across vehicle classes and itinerary legs. This bounded cache
+	// holds the proximity-ordered candidate slice derived from the current
+	// registry snapshot (api_plans/[cache]_immutable_read_caches.md D2): the
+	// sort is done once per pin until the registry changes. Entries are
+	// validated against the registry rows themselves, so a refreshed repository
+	// snapshot is picked up immediately. Zero value is ready to use.
+	proximityMu      sync.Mutex
+	proximityEntries map[proximityPin]*proximityOrderEntry
+	proximityOrder   []proximityPin
+}
+
+// maxProximityOrderEntries bounds the per-process pin -> ordered-regions memo
+// so arbitrary request coordinates cannot grow memory without limit.
+const maxProximityOrderEntries = 512
+
+type proximityPin struct {
+	lat float64
+	lng float64
+}
+
+type proximityOrderEntry struct {
+	regions []model.RegionRef
+	ordered []model.RegionRef
 }
 
 func NewNavigationService(navRepo repository.NavigationRepository) *NavigationService {
@@ -390,7 +417,7 @@ func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, m
 		return nil, model.SnapResult{}, err
 	}
 
-	candidates := orderRegionsByProximity(regions, lat, lng)
+	candidates := s.orderedRegionsByProximity(regions, lat, lng)
 	attempted := make(map[string]bool, len(candidates))
 	for i := range candidates {
 		ref := candidates[i]
@@ -430,15 +457,66 @@ func (s *NavigationService) defaultRegion(candidates []model.RegionRef) (model.R
 	return model.RegionRef{}, false
 }
 
+// orderedRegionsByProximity memoizes orderRegionsByProximity per pin for the
+// current registry snapshot. The returned slice is shared read-only; callers
+// must not mutate it.
+func (s *NavigationService) orderedRegionsByProximity(regions []model.RegionRef, lat, lng float64) []model.RegionRef {
+	pin := proximityPin{lat: lat, lng: lng}
+	s.proximityMu.Lock()
+	if entry, ok := s.proximityEntries[pin]; ok && slices.Equal(entry.regions, regions) {
+		ordered := entry.ordered
+		s.proximityMu.Unlock()
+		return ordered
+	}
+	s.proximityMu.Unlock()
+
+	ordered := orderRegionsByProximity(regions, lat, lng)
+	snapshot := make([]model.RegionRef, len(regions))
+	copy(snapshot, regions)
+
+	s.proximityMu.Lock()
+	defer s.proximityMu.Unlock()
+	if s.proximityEntries == nil {
+		s.proximityEntries = make(map[proximityPin]*proximityOrderEntry)
+	}
+	if entry, ok := s.proximityEntries[pin]; ok && slices.Equal(entry.regions, regions) {
+		return entry.ordered
+	}
+	if _, exists := s.proximityEntries[pin]; !exists {
+		s.proximityOrder = append(s.proximityOrder, pin)
+	}
+	s.proximityEntries[pin] = &proximityOrderEntry{regions: snapshot, ordered: ordered}
+	for len(s.proximityEntries) > maxProximityOrderEntries && len(s.proximityOrder) > 0 {
+		victim := s.proximityOrder[0]
+		s.proximityOrder = s.proximityOrder[1:]
+		if victim == pin {
+			continue
+		}
+		delete(s.proximityEntries, victim)
+	}
+	return ordered
+}
+
 // orderRegionsByProximity sorts the registry rows by the distance from the
 // pin to each region's bbox center, nearest first. The sort is stable, so
-// equidistant regions keep the registry's own (region_id) order.
+// equidistant regions keep the registry's own (region_id) order. Distances are
+// computed once per region rather than on every comparator invocation.
 func orderRegionsByProximity(regions []model.RegionRef, lat, lng float64) []model.RegionRef {
-	ordered := make([]model.RegionRef, len(regions))
-	copy(ordered, regions)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return bboxCenterDistance(ordered[i], lat, lng) < bboxCenterDistance(ordered[j], lat, lng)
+	type candidate struct {
+		ref  model.RegionRef
+		dist float64
+	}
+	candidates := make([]candidate, len(regions))
+	for i, ref := range regions {
+		candidates[i] = candidate{ref: ref, dist: bboxCenterDistance(ref, lat, lng)}
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		return candidates[i].dist < candidates[j].dist
 	})
+	ordered := make([]model.RegionRef, len(candidates))
+	for i := range candidates {
+		ordered[i] = candidates[i].ref
+	}
 	return ordered
 }
 

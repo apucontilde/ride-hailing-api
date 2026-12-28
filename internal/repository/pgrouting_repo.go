@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jmoiron/sqlx"
 
@@ -86,6 +87,10 @@ type PGRoutingRepo struct {
 	db          *sqlx.DB
 	pools       *DatasourcePools
 	snapRadiusM float64
+
+	// regionCache holds the operator-owned routing_regions registry snapshot
+	// (api_plans/[cache]_immutable_read_caches.md).
+	regionCache *snapshotCache[[]model.RegionRef]
 }
 
 var _ NavigationRepository = (*PGRoutingRepo)(nil)
@@ -93,13 +98,13 @@ var _ NavigationRepository = (*PGRoutingRepo)(nil)
 // NewPGRoutingRepo builds the pgRouting-backed repo against the LOCAL pool only.
 // snapRadiusM <= 0 disables the covered-pin check (always snap).
 func NewPGRoutingRepo(db *sqlx.DB, snapRadiusM float64) *PGRoutingRepo {
-	return &PGRoutingRepo{db: db, snapRadiusM: snapRadiusM}
+	return &PGRoutingRepo{db: db, snapRadiusM: snapRadiusM, regionCache: newRegionRegistryCache()}
 }
 
 // NewPGRoutingRepoWithDatasources is NewPGRoutingRepo for the multi-city shape:
 // pools resolves each region's datasource to its own pool.
 func NewPGRoutingRepoWithDatasources(db *sqlx.DB, pools *DatasourcePools, snapRadiusM float64) *PGRoutingRepo {
-	return &PGRoutingRepo{db: db, pools: pools, snapRadiusM: snapRadiusM}
+	return &PGRoutingRepo{db: db, pools: pools, snapRadiusM: snapRadiusM, regionCache: newRegionRegistryCache()}
 }
 
 func (r *PGRoutingRepo) GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
@@ -155,9 +160,22 @@ func (r *PGRoutingRepo) snap(lat, lng float64) (snapRow, error) {
 }
 
 // RegisteredRegions satisfies the service's RegionSource capability
-// (structurally — repository never imports service).
+// (structurally — repository never imports service). Like the native repo it
+// serves the operator-owned registry from a bounded immutable snapshot; load
+// failures are never cached.
 func (r *PGRoutingRepo) RegisteredRegions() ([]model.RegionRef, error) {
-	return loadRegisteredRegions(r.db)
+	return r.regionCache.get(
+		"routing_regions",
+		func(time.Time) ([]model.RegionRef, time.Time, time.Time, error) {
+			regions, err := loadRegisteredRegions(r.db)
+			if err != nil {
+				return nil, time.Time{}, time.Time{}, err
+			}
+			return regions, time.Time{}, time.Time{}, nil
+		},
+		cloneRegionRefs,
+		alwaysUsable[[]model.RegionRef],
+	)
 }
 
 // Snap finds the nearest road vertex to a pin inside one region, in the pool
