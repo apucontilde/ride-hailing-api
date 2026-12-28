@@ -182,6 +182,22 @@
   `apps/rider/src/services/api.ts`, `apps/rider/test/favorites.test.ts`,
   `design/specs/e2e-contract.md`.
 
+### [tips] / [preferences]
+
+- **Post-trip tips:** receipt checks `GET /api/v1/version` (`features.tips` with optional fare
+  region), hides the entire tip entry when disabled/failed, offers API-derived preset and custom
+  positive amounts within the cap, submits via generated `POST /rides/:id/tip` with one ride-scoped
+  `Idempotency-Key`, treats 201/200 as stored success only from API data, shows API errors verbatim,
+  and never alters the final charge or blocks receipt Done — `apps/rider/src/features/tips/{tips.ts,TipSection.tsx}`,
+  `apps/rider/src/features/ride/ReceiptScreen.tsx`, `apps/rider/src/services/api.ts`,
+  `apps/rider/test/tips.test.ts`, `design/specs/e2e-contract.md`.
+- **Rider preferences:** profile loads/saves opaque JSON object preferences via generated
+  `GET/PUT /rider/me/preferences`, validates JSON syntax/object/16 KiB limit, shows API errors
+  verbatim, never fabricates defaults on malformed/failed reads, and guards stale/unmount updates —
+  `apps/rider/src/features/profile/{preferences.ts,PreferencesSection.tsx,ProfileScreen.tsx}`,
+  `apps/rider/src/services/api.ts`, `apps/rider/test/preferences.test.ts`,
+  `design/specs/e2e-contract.md`.
+
 ### [push]
 
 - **Rider push device registration:** real expo notification permission/token adapter, generated
@@ -203,8 +219,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 | `[places]_rider_place_details.md` | places | landed request screen; landed backend `GET /places/details` + geocode endpoints | Map-behind search context, real reverse geocode wiring, and real place details UI. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
-| `[preferences]_rider_preferences.md` | preferences | landed profile screen; backend persisted JSONB preferences landed | Rider preferences read/edit UI; backend `GET/PUT /rider/me/preferences` is no longer a stub. |
-| `[tips]_rider_tips.md` | tips | landed receipt/payments surfaces; backend tip endpoint + `[features]` opt-in capability landed | Optional post-trip tip entry, gated on `GET /api/v1/version` capability; hide entirely while tips are disabled. |
 | `[auth]_rider_account_flow.md` | auth | landed Expo rider thin loop | Register/forgot/reset password, verify email/phone after backend code validation, social sign-in after backend, single-flight refresh, and server logout. |
 | `[receipt]_rider_receipt_breakdown.md` | receipt | landed Expo rider thin loop | **Partial** — breakdown/history sharing landed; remaining: Retry action on completion receipt error row. |
 | `[map]_map_locator_button.md` | map | landed rider + driver thin loops; landed request screen | **Partial** — locator behavior/camera controls landed in both apps; remaining: extract duplicated app-local locator state machine/control into one shared `packages/` primitive and add Playwright coverage for both maps. |
