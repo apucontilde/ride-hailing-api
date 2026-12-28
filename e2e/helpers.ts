@@ -653,6 +653,36 @@ export function formatApiCents(currency: string, cents: number): string {
   return normalize(formatCents(cents, currency, 'en-US'));
 }
 
+// ---------------------------------------------------------------------------
+// Shared web geolocation primitives (plan [e2e]_web_location_injection)
+// ---------------------------------------------------------------------------
+
+export {
+  destinationPoint,
+  geoDistanceMeters,
+  holdLocation,
+  interpolateGreatCircle,
+  moveLocation,
+  nudgePosition,
+  openRolePair,
+  normalizeOrigin,
+  pinLocation,
+  pinPageLocation,
+  validatePosition,
+} from './web-geo';
+export type {
+  GeoOptions,
+  GeoPosition,
+  HoldOptions,
+  MoveOptions,
+  NudgeOptions,
+  PageGeolocation,
+  RolePage,
+  RolePair,
+  RolePairOptions,
+  RoleTarget,
+} from './web-geo';
+
 /**
  * Assert the visible money string equals the API amount rendered with the API
  * currency. Pass `cents` for the driver earnings ledger, `majorUnits` elsewhere.
