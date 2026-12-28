@@ -43,6 +43,30 @@ export { EmptyState } from './components/EmptyState';
 export type { EmptyStateProps, EmptyStateVariant } from './components/EmptyState';
 export { ErrorRow } from './components/ErrorRow';
 export type { ErrorRowProps, ErrorRowVariant } from './components/ErrorRow';
+export { RatingSheet } from './components/RatingSheet';
+export type { RatingSheetProps } from './components/RatingSheet';
+export {
+  RATING_SCORES,
+  RATING_COPY_DEFAULTS,
+  isValidRatingScore,
+  normalizeRatingComment,
+  ratingRequestBody,
+  canSubmitRating,
+  ratingSubmitSucceeded,
+  createRatingSubmitGate,
+  resolveRatingTestIDs,
+  ratingScoreTestID,
+  resolveRatingCopy,
+} from './components/rating';
+export type {
+  RatingScore,
+  RatingRequestBody,
+  RatingSubmitGate,
+  RatingTestIDs,
+  ResolvedRatingTestIDs,
+  RatingCopyProps,
+  ResolvedRatingCopy,
+} from './components/rating';
 export { Toast } from './components/Toast';
 export type { ToastProps, ToastTone } from './components/Toast';
 export { SectionHeader } from './components/SectionHeader';
