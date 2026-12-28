@@ -103,7 +103,6 @@ export const MissingDetails: Story = {
     dropoff: 'Dropoff details unavailable',
     estimate: 'Amount unavailable',
     etaLabel: 'ETA unavailable',
-    countdownLabel: 'Awaiting API expiry',
     mode: 'driver',
   },
 };

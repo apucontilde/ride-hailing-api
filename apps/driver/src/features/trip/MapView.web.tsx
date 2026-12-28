@@ -108,10 +108,28 @@ export default function MapViewWeb({ route, pickup, dropoff, driver, locatorTest
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready || !map.isStyleLoaded()) return undefined;
-    if (map.getLayer(ROUTE_LAYER_ID)) map.removeLayer(ROUTE_LAYER_ID);
-    if (map.getSource(ROUTE_SOURCE_ID)) map.removeSource(ROUTE_SOURCE_ID);
-    if (!line) return undefined;
+    const source = map.getSource(ROUTE_SOURCE_ID) as maplibregl.GeoJSONSource | undefined;
+    if (!line) {
+      if (map.getLayer(ROUTE_LAYER_ID)) map.removeLayer(ROUTE_LAYER_ID);
+      if (source) map.removeSource(ROUTE_SOURCE_ID);
+      return undefined;
+    }
 
+    // Refresh geometry in place while a route is live so location updates do
+    // not remove/re-add the line (and fade it) on every response.
+    if (source) {
+      source.setData(line.feature as unknown as GeoJSON.Feature);
+      if (map.getLayer(ROUTE_LAYER_ID)) {
+        map.setPaintProperty(ROUTE_LAYER_ID, 'line-color', line.layer.paint['line-color']);
+        map.setPaintProperty(ROUTE_LAYER_ID, 'line-width', line.layer.paint['line-width']);
+        map.setPaintProperty(ROUTE_LAYER_ID, 'line-dasharray', line.layer.paint['line-dasharray'] ?? null);
+      } else {
+        map.addLayer(line.layer as maplibregl.LayerSpecification);
+      }
+      return undefined;
+    }
+
+    if (map.getLayer(ROUTE_LAYER_ID)) map.removeLayer(ROUTE_LAYER_ID);
     map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: line.feature as unknown as GeoJSON.Feature });
     const layer = {
       ...line.layer,

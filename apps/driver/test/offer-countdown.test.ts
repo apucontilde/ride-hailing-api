@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { countdownStateFrom } from '../../../packages/ui/src/components/OfferCountdown';
+import {
+  OFFER_EXPIRY_UNAVAILABLE_ANNOUNCEMENT,
+  OFFER_EXPIRY_UNAVAILABLE_TEXT,
+  countdownStateFrom,
+  offerCountdownCopy,
+} from '../../../packages/ui/src/components/OfferCountdown';
 import { expiryFrom, formatCountdown, offerFromMessage, secondsRemaining } from '../src/core/offer';
 
 const NOW = Date.parse('2026-11-28T12:00:00.000Z');
@@ -28,12 +33,54 @@ describe('offer countdown', () => {
     expect(offer.totalSeconds).toBeUndefined();
   });
 
+  it('treats malformed expiry fields as missing rather than inventing a timer', () => {
+    expect(expiryFrom({ expires_at: 'not-a-date' }, NOW)).toBeUndefined();
+    expect(expiryFrom({ offer_timeout_seconds: '30' }, NOW)).toBeUndefined();
+    expect(expiryFrom({ expires_in_seconds: 0 }, NOW)).toBeUndefined();
+    expect(expiryFrom({ expires_in_seconds: -5 }, NOW)).toBeUndefined();
+    expect(expiryFrom({ expires_in_seconds: Number.NaN }, NOW)).toBeUndefined();
+  });
+
   it('exposes explicit 100, 50, and 0 countdown states', () => {
     expect(countdownStateFrom(30, 30)).toBe('100');
     expect(countdownStateFrom(18, 30)).toBe('100');
     expect(countdownStateFrom(15, 30)).toBe('50');
     expect(countdownStateFrom(0, 30)).toBe('0');
     expect(countdownStateFrom(undefined, undefined)).toBeUndefined();
+  });
+
+  it('keeps valid-expiry copy unchanged', () => {
+    expect(offerCountdownCopy('100', '00:18')).toEqual({
+      stateLabel: '100%',
+      countdownText: '00:18',
+      liveLabel: 'Ride offer: 100 percent of response time remaining.',
+    });
+    expect(offerCountdownCopy('50', '00:15')).toEqual({
+      stateLabel: '50%',
+      countdownText: '00:15',
+      liveLabel: 'Ride offer: 50 percent of response time remaining.',
+    });
+    expect(offerCountdownCopy('0', '00:00')).toEqual({
+      stateLabel: '0%',
+      countdownText: 'Offer expired',
+      liveLabel: 'Ride offer expired.',
+    });
+  });
+
+  it('shows the fixed honest phrase and matching announcement when expiry is unavailable', () => {
+    const copy = offerCountdownCopy(undefined, undefined);
+    expect(copy).toEqual({
+      stateLabel: OFFER_EXPIRY_UNAVAILABLE_TEXT,
+      countdownText: OFFER_EXPIRY_UNAVAILABLE_TEXT,
+      liveLabel: OFFER_EXPIRY_UNAVAILABLE_ANNOUNCEMENT,
+    });
+    expect(OFFER_EXPIRY_UNAVAILABLE_TEXT).toBe('Offer expiry unavailable');
+    expect(OFFER_EXPIRY_UNAVAILABLE_ANNOUNCEMENT).toBe('Offer expiry unavailable. Accept or pass.');
+    expect(Object.values(copy).join(' ')).not.toMatch(/waiting|server|api|countdown/i);
+
+    // Stale/protocol-facing caller labels never leak through the no-expiry state.
+    expect(offerCountdownCopy(undefined, 'Awaiting API expiry')).toEqual(copy);
+    expect(offerCountdownCopy(undefined, 'Waiting for countdown')).toEqual(copy);
   });
 
   it('does not invent coordinates from a partial pickup payload', () => {

@@ -60,7 +60,7 @@ export function OfferSheet({
           etaLabel={etaLabel(etaSeconds)}
           secondsRemaining={secondsRemaining}
           totalSeconds={offer.totalSeconds}
-          countdownLabel={total > 0 ? formatCountdown(remaining) : 'Awaiting API expiry'}
+          countdownLabel={total > 0 ? formatCountdown(remaining) : undefined}
           onAccept={onAccept}
           onPass={onPass}
           onDismiss={onDismiss}

@@ -6,7 +6,11 @@ import type { Density, TokenMode } from '../theme/types';
 import { Icon } from '../icons/Icon';
 import { Button } from './Button';
 import { SectionHeader } from './SectionHeader';
-import { countdownStateFrom, type OfferCountdownState } from './OfferCountdown';
+import {
+  countdownStateFrom,
+  offerCountdownCopy,
+  type OfferCountdownState,
+} from './OfferCountdown';
 
 export type OfferCardVariant = 'full' | 'compact';
 export type { OfferCountdownState } from './OfferCountdown';
@@ -77,17 +81,8 @@ export function OfferCard({
   const ratio = total > 0 ? Math.max(0, Math.min(1, remaining / total)) : 0;
   const derivedState = countdownStateFrom(remaining, total);
   const state = countdownState ?? derivedState;
-  const countdownText = state === '0'
-    ? 'Offer expired'
-    : countdownLabel ?? (total > 0 ? 'Waiting for countdown' : 'Awaiting API expiry');
-  const stateLabel = state === undefined ? 'Awaiting API expiry' : `${state}%`;
-  const liveLabel = state === '0'
-    ? 'Ride offer expired.'
-    : state === '50'
-      ? 'Ride offer: 50 percent of response time remaining.'
-      : state === '100'
-        ? 'Ride offer: 100 percent of response time remaining.'
-        : 'Ride offer countdown unavailable.';
+  const { countdownText, stateLabel, liveLabel } = offerCountdownCopy(state, countdownLabel);
+  const expiresUnavailable = state === undefined;
   const countdownStyle = {
     width: `${ratio * 100}%`,
     transitionProperty: 'width',
@@ -111,29 +106,43 @@ export function OfferCard({
       <SectionHeader title={title} eyebrow={eyebrow} density={density} mode={mode} />
 
       <View testID={countdownTestID} style={{ gap: t.space[2] }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: t.space[2] }}>
+        {expiresUnavailable ? (
           <Text
             accessibilityLabel={liveLabel}
             accessibilityLiveRegion="polite"
             style={{
               color: t.color.muted,
-              fontSize: t.font.micro,
-              ...numericText(t),
-            }}
-          >
-            {stateLabel}
-          </Text>
-          <Text
-            accessibilityLabel={`${liveLabel} ${countdownText}`}
-            style={{
-              color: state === '0' ? t.color.muted : t.color.fg,
-              fontSize: t.font.base * 2,
+              fontSize: t.font.base,
               ...numericText(t),
             }}
           >
             {countdownText}
           </Text>
-        </View>
+        ) : (
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: t.space[2] }}>
+            <Text
+              accessibilityLabel={liveLabel}
+              accessibilityLiveRegion="polite"
+              style={{
+                color: t.color.muted,
+                fontSize: t.font.micro,
+                ...numericText(t),
+              }}
+            >
+              {stateLabel}
+            </Text>
+            <Text
+              accessibilityLabel={`${liveLabel} ${countdownText}`}
+              style={{
+                color: state === '0' ? t.color.muted : t.color.fg,
+                fontSize: t.font.base * 2,
+                ...numericText(t),
+              }}
+            >
+              {countdownText}
+            </Text>
+          </View>
+        )}
         {total > 0 ? (
           <View style={{ height: t.space[1], backgroundColor: t.color.line, borderRadius: t.radius.sm }}>
             <View

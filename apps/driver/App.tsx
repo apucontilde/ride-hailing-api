@@ -34,6 +34,7 @@ import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
 import { ProfileScreen } from './src/features/profile/ProfileScreen';
 import { FeedbackScreen } from './src/features/support/FeedbackScreen';
 import { TripScreen } from './src/features/trip/TripScreen';
+import { routeEndpointsForStage } from './src/features/trip/routeTargets';
 import { useDriverRoute } from './src/features/trip/useDriverRoute';
 
 const LOCATION_POLL_MS = 2_500;
@@ -68,13 +69,8 @@ function DriverApp() {
   const stageRef = useRef<DriverStage>('none');
   const restoredIdRef = useRef<string | undefined>(undefined);
 
-  const routeFrom = driver ?? ride?.pickup ?? offer?.pickup;
-  const routeTo = stage === 'in_progress'
-    ? ride?.dropoff ?? offer?.dropoff
-    : stage === 'enroute' || stage === 'arrived'
-      ? ride?.pickup ?? offer?.pickup
-      : ride?.dropoff ?? offer?.dropoff;
-  const routeInfo = useDriverRoute(routeFrom, routeTo);
+  const routeEndpoints = routeEndpointsForStage(stage, driver, ride, offer);
+  const routeInfo = useDriverRoute(routeEndpoints?.from, routeEndpoints?.to);
   const etaSeconds = messageEta ?? routeInfo.etaSeconds;
   const remaining = offer?.expiresAtMs === undefined
     ? undefined
