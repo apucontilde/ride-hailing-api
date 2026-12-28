@@ -12,8 +12,9 @@ and plan files in that directory. Before doing anything, read
 - The routing series was `01` benchmarks+snap, `02` pgRouting infra, `03` engine swap, `04`
   region schema, `05` region resolution+import, `06` multi-city single stack, `07` intercity
   (deferred). As of the last audit, 01–06 are **landed**; the benchmark gate deliberately kept
-  `FEATURE_PGROUTING_ENABLED=false` / `region_features` per-region opt-in with native default.
-  `[routing]_intercity.md` remains deferred.
+  `FEATURE_PGROUTING_ENABLED=false` global-only opt-in with native default (per-region
+  `region_features` overrides are not supported for now). `[routing]_intercity.md` remains
+  deferred.
 - Orthogonal sub-series were flattened into tagged chains: `[elevation]` stages 01–05 (all
   open, plus `[elevation]_review.md`) and `[errors]` stages 01–03 (all open).
 - Hard invariants: `NavigationRepository` signature frozen; route cost stays meters; native

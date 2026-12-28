@@ -247,7 +247,7 @@ func TestEarningsWithdrawIdempotentReplay(t *testing.T) {
 }
 
 // TestEarningsWithdrawMissingKeyIs422: the Idempotency-Key header is required
-// on the withdrawal mutation (api_plans/[contract]_openapi_errors_and_idempotency.md);
+// on the withdrawal mutation (api_plans/STATUS.md [contract]);
 // a keyless request is rejected before any ledger write.
 func TestEarningsWithdrawMissingKeyIs422(t *testing.T) {
 	token := registerDriver(t, "driver.earn.nokey@test.com", "+7991000006")

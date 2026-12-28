@@ -216,6 +216,7 @@ func TestIdempotencyReplaySkipsLeaseAcquire(t *testing.T) {
 		loadStatus:      http.StatusOK,
 		loadContentType: "text/plain; charset=utf-8",
 		loadBody:        json.RawMessage(`"cached"`),
+		loadFingerprint: testRequestFingerprint(http.MethodPost, "/pay", "/pay", "{}"),
 	}
 	leases := newFakeLeaseStore()
 	ran := false

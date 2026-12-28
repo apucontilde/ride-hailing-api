@@ -5,6 +5,7 @@
 > `npm run design:parity`, `npm run visual:baselines`, `npm run build:apps && npm test`;
 > `npm run test:android` only on the native Windows emulator host (`AGENTS.md` fact 1).
 > Evidence is repo-relative `file:line`.
+> Production rollout checklist: [`docs/production-readiness.md`](../docs/production-readiness.md).
 
 ## Landed
 
@@ -157,6 +158,12 @@
   marker contract and tokenized car glyph; letter blocks are removed; route/locator/attribution
   behavior preserved — `packages/mapkit/src/markers.ts`, `packages/ui/src/icons/Icon.tsx`,
   `apps/driver/src/features/trip/MapView.{web,native}.tsx`, `packages/mapkit/test/markers.test.ts`.
+- **Initial map camera sync:** both driver maps center on the first real fix/endpoint once it
+  resolves instead of staying on the `(0, 0)` placeholder (web jumps once; native recreates the
+  camera once), while locator presses and user gestures remain authoritative; single-point
+  itinerary framing stays at locator zoom — `packages/mapkit/src/locator.ts` (`firstValidLocation`,
+  `mapFraming`), `apps/driver/src/features/trip/MapView.{web,native}.tsx`,
+  `apps/driver/test/locator.test.ts`, `packages/mapkit/test/locator.test.ts`.
 
 ### [trip]
 

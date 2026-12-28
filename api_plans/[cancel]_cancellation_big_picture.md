@@ -182,8 +182,8 @@ cancellation-fee attempts/retry, optional feature gate, and full contract/client
 - Metrics/tracing: preview/cancel outcomes by reason/actor/fee-vs-free/error class; cancellation-fee
   attempt outcomes/webhook/refund metrics and traces with request id; alert on failed/pending fee
   payments and outbox lag.
-- Contract: Swagger/client/guide/tests updates required for new preview/attempt fields; idempotency
-  registry classifies cancel already required and new fee-attempt route appropriately.
+- Contract: OpenAPI 3.1/client/guide/tests updates required for new preview/attempt fields;
+  idempotency registry classifies cancel already required and new fee-attempt route appropriately.
 
 ## Delivery chain / sequencing
 
@@ -208,4 +208,6 @@ cancellation-fee attempts/retry, optional feature gate, and full contract/client
 - Exact retry UX for failed cancellation-fee payment (ride receipt retry CTA vs next-ride
   block/reminder) and whether unpaid cancellation fees block future requests.
 - Availability of reason notes: optional always vs required for `other`/`safety`.
-- Production rollout specifics are tracked separately (production-readiness list; placement TBD).
+- Production rollout specifics are tracked in the standalone
+  [`docs/production-readiness.md`](../docs/production-readiness.md) checklist (linked from all
+  domain `STATUS.md` files).

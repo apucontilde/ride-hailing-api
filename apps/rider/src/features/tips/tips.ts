@@ -75,32 +75,17 @@ export function createTipSubmitGate(): TipSubmitGate {
 }
 
 /**
- * Reads GET /api/v1/version features.tips for the ride's fare region. Missing,
- * malformed, or disabled capability fails closed so the tip entry stays hidden.
+ * Reads the global GET /api/v1/version features.tips.enabled capability.
+ * Flags are global-only; missing, malformed, or disabled capability fails
+ * closed so the tip entry stays hidden.
  */
 export function resolveTipsCapability(
   response: HandlerVersionResponse | undefined | null,
-  regionId?: string,
 ): boolean {
   const features = response?.features;
   if (typeof features !== 'object' || features === null) return false;
   const tips = features.tips;
   if (typeof tips !== 'object' || tips === null) return false;
-  const region = typeof regionId === 'string' ? regionId.trim() : '';
-  if (region.length > 0) {
-    const stateRegion = typeof tips.region_id === 'string' ? tips.region_id.trim() : '';
-    if (
-      typeof tips.region_enabled === 'boolean'
-      && (stateRegion.length === 0 || stateRegion === region)
-    ) {
-      return tips.region_enabled;
-    }
-    const regions = tips.regions;
-    if (typeof regions === 'object' && regions !== null) {
-      const regionValue = regions[region];
-      if (typeof regionValue === 'boolean') return regionValue;
-    }
-  }
   return tips.enabled === true;
 }
 

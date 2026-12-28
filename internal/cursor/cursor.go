@@ -1,5 +1,6 @@
 // Package cursor implements the standard opaque keyset-pagination contract for
-// high-volume list endpoints (api_plans/[contract]_openapi_errors_and_idempotency.md).
+// new high-volume list endpoints (api_plans/STATUS.md [contract]; legacy page-based endpoints
+// remain page-based by decision).
 //
 // A cursor encodes (created_at DESC, id DESC) position as
 // base64url("RFC3339Nano UTC|id"). Clients must treat it as opaque; the wire

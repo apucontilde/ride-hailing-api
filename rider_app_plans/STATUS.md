@@ -4,6 +4,7 @@
 > Verify: `npm run verify`, `npm run test:unit`, `npm run lint`, `npm run design:parity`,
 > `npm run visual:baselines`, `npm run build:apps && npm test`; `npm run test:android` only on the
 > native Windows emulator host (`AGENTS.md` fact 1). Evidence is repo-relative `file:line`.
+> Production rollout checklist: [`docs/production-readiness.md`](../docs/production-readiness.md).
 
 ## Landed
 
@@ -211,6 +212,12 @@
   `rider-driver-marker`, locator, attribution and route behavior preserved —
   `packages/mapkit/src/markers.ts`, `packages/ui/src/icons/Icon.tsx`,
   `apps/rider/src/features/map/MapView.{web,native}.tsx`, `packages/mapkit/test/markers.test.ts`.
+- **Initial map camera sync:** both rider maps center on the first real location/endpoint as soon as
+  it resolves instead of staying on the `(0, 0)` placeholder; single-point framing centers at the
+  locator zoom rather than fitting to max zoom; locator press/gesture focus is preserved —
+  `packages/mapkit/src/locator.ts` (`firstValidLocation`, `mapFraming`),
+  `apps/rider/src/features/map/MapView.{web,native}.tsx`, `apps/rider/test/locator.test.ts`,
+  `packages/mapkit/test/locator.test.ts`.
 
 ### [payments]
 
@@ -252,8 +259,9 @@
 
 ### [tips] / [preferences]
 
-- **Post-trip tips:** receipt checks `GET /api/v1/version` (`features.tips` with optional fare
-  region), hides the entire tip entry when disabled/failed, offers API-derived preset and custom
+- **Post-trip tips:** receipt checks global `GET /api/v1/version` `features.tips.enabled`
+  (flags are global-only; no region query), hides the entire tip entry when disabled/failed,
+  offers API-derived preset and custom
   positive amounts within the cap, submits via generated `POST /rides/:id/tip` with one ride-scoped
   `Idempotency-Key`, treats 201/200 as stored success only from API data, shows API errors verbatim,
   and never alters the final charge or blocks receipt Done — `apps/rider/src/features/tips/{tips.ts,TipSection.tsx}`,

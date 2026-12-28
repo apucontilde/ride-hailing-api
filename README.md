@@ -86,6 +86,7 @@ After changing HTTP routes or DTOs, update annotations/DTOs and run the normal p
 hand-edit generated files:
 
 ```bash
+# swag parses the annotations (Swagger 2.0 input), then cmd/openapi converts it to OpenAPI 3.1.0
 swag init -g cmd/server/main.go --parseInternal --parseDependency --output docs --outputTypes json --quiet
 go run ./cmd/openapi docs/swagger.json
 npm run api:generate && npm run api:check
@@ -130,17 +131,24 @@ thin loops plus profile/history/safety/feedback/rating/payments/favorites/places
 rider account verification/social UI, screen-level a11y/200% text gates, and verified Android
 driver background tracking; `cmd/ridetool`, `cmd/payrecon`, `cmd/calibtool`.
 
+**Contract landed:** canonical OpenAPI 3.1.0 `docs/swagger.{json,yaml}` + generated client/Zod
+contract, versioned error registry, required-idempotency registry, request-fingerprint
+`409 IDEMPOTENCY_KEY_REUSED` conflicts with legacy-row invalidation, and shared cursor for
+promotions/admin lists (existing page-based history/ratings stay compatible by decision; new lists
+use cursor).
+
 **Remaining / deferred:** real payment processor/vendor settlement formats and configured-processor
-cancellation-fee attempts; pre-booking promo code on estimates/creation; full OpenAPI 3.1 document
-migration/idempotency payload-fingerprint conflicts and remaining list migration to shared cursor;
-elevation duration-model calibration (blocked on real probe data), Valle Central region import
-(needs confirmed basin polygon), production push provider, driver documents/vehicle,
-heatmap/isochrone/driver queue/rider-info stubs, CI/CD. Authoritative plan state lives in
+cancellation-fee attempts; pre-booking promo code on estimates/creation; elevation duration-model
+calibration (blocked on real probe data), Valle Central region import (needs confirmed basin
+polygon), production push provider, driver documents/vehicle, heatmap/isochrone/driver
+queue/rider-info stubs, CI/CD. Authoritative plan state lives in
 [`api_plans/STATUS.md`](api_plans/STATUS.md), [`rider_app_plans/STATUS.md`](rider_app_plans/STATUS.md),
-and [`driver_app_plans/STATUS.md`](driver_app_plans/STATUS.md).
+and [`driver_app_plans/STATUS.md`](driver_app_plans/STATUS.md); production rollout items are tracked
+in [`docs/production-readiness.md`](docs/production-readiness.md).
 
 **Docs map:** [`AGENTS.md`](AGENTS.md) (operating rules/env facts), [`RIDER_API_GUIDE.md`](RIDER_API_GUIDE.md)
-(HTTP/WS contract), `design/specs/` (design + E2E selector contract), `cmd/ridetool/README.md`.
+(HTTP/WS contract), [`docs/production-readiness.md`](docs/production-readiness.md) (production
+checklist), `design/specs/` (design + E2E selector contract), `cmd/ridetool/README.md`.
 
 ## Windows, no Docker
 
@@ -349,4 +357,5 @@ country-wide graph; a `500`/straight-line fallback means it didn't load.
   real calibration traces.
 - **Platform remaining:** production push provider, external OTel/OTLP exporter, and admin/support
   account provisioning (existing JWT role/database rows only).
-- See the domain `STATUS.md` files for authoritative open plans, evidence, and known bugs.
+- See the domain `STATUS.md` files for authoritative open plans, evidence, and known bugs; see
+  [`docs/production-readiness.md`](docs/production-readiness.md) for the production launch checklist.

@@ -19,7 +19,7 @@ set -e
 #
 # pgRouting is OPT-IN: the production routing default is the in-process native
 # A* engine, and pgRouting is selected per region only when the default-off
-# FEATURE_PGROUTING_ENABLED/region_features flag is enabled and the extension
+# global FEATURE_PGROUTING_ENABLED flag is enabled and the extension
 # exists. The migrations do not require the extension. Set
 # ENABLE_PGROUTING=true to install it (for pgRouting-enabled regions or parity
 # work). A reused volume that already has pgRouting installed is left as-is.

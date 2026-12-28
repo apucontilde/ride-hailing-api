@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Regenerates the OpenAPI spec from the Go annotations in the codebase.
 #
-# Uses swaggo/swag to parse the swagger annotations and Go types, then runs
-# cmd/openapi to reconcile the output against the routes actually registered
-# in the router so the spec always matches the code.
+# Uses swaggo/swag to parse the annotations and Go types (Swagger 2.0 input),
+# then runs cmd/openapi to reconcile the output against the routes actually
+# registered in the router and convert it to a canonical OpenAPI 3.1.0
+# document so the spec always matches the code.
 #
 # Output:
-#   docs/swagger.json
-#   docs/swagger.yaml
+#   docs/swagger.json  (OpenAPI 3.1.0)
+#   docs/swagger.yaml  (OpenAPI 3.1.0)
 #
 # Override the pinned swag version with SWAG_VERSION if needed.
 set -euo pipefail

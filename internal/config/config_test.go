@@ -152,9 +152,8 @@ func TestRoutingSnapRadiusConfigFromEnv(t *testing.T) {
 }
 
 // Shared opt-in feature flags (api_plans/STATUS.md [features]):
-// both features ship OFF by default, and parsing fails CLOSED for unset,
-// empty, garbage, or non-true values. Region overrides live in region_features,
-// not env.
+// all flags ship OFF by default, parsing fails CLOSED for unset, empty,
+// garbage, or non-true values, and flags are global-only (no region overrides).
 func TestFeatureFlagsConfigFromEnv(t *testing.T) {
 	cases := []struct {
 		name           string

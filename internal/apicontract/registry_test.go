@@ -96,9 +96,12 @@ func TestSwaggerMatchesContracts(t *testing.T) {
 		t.Fatalf("read docs/swagger.json: %v", err)
 	}
 	var spec struct {
-		Swagger     string         `json:"swagger"`
-		OpenAPI     string         `json:"openapi"`
-		Paths       map[string]any `json:"paths"`
+		Swagger    string         `json:"swagger"`
+		OpenAPI    string         `json:"openapi"`
+		Paths      map[string]any `json:"paths"`
+		Components struct {
+			Schemas map[string]any `json:"schemas"`
+		} `json:"components"`
 		Definitions map[string]any `json:"definitions"`
 		XRegistry   struct {
 			Version string `json:"version"`
@@ -114,10 +117,16 @@ func TestSwaggerMatchesContracts(t *testing.T) {
 		} `json:"x-idempotency-registry"`
 	}
 	if err := json.Unmarshal(raw, &spec); err != nil {
-		t.Fatalf("decode swagger: %v", err)
+		t.Fatalf("decode openapi: %v", err)
 	}
-	if spec.Swagger != "2.0" && spec.OpenAPI == "" {
-		t.Fatalf("spec has neither swagger nor openapi version")
+	if spec.OpenAPI != "3.1.0" {
+		t.Fatalf("openapi = %q, want 3.1.0", spec.OpenAPI)
+	}
+	if spec.Swagger != "" || spec.Definitions != nil {
+		t.Fatal("spec still carries Swagger 2.0 top-level fields")
+	}
+	if len(spec.Components.Schemas) == 0 {
+		t.Fatal("spec is missing components.schemas")
 	}
 
 	// x-error-registry matches the Go registry exactly.
@@ -139,7 +148,7 @@ func TestSwaggerMatchesContracts(t *testing.T) {
 	}
 
 	// ErrorDetail.code enum is the registry code list.
-	defs, _ := spec.Definitions["handler.ErrorDetail"].(map[string]any)
+	defs, _ := spec.Components.Schemas["handler.ErrorDetail"].(map[string]any)
 	props, _ := defs["properties"].(map[string]any)
 	codeProp, _ := props["code"].(map[string]any)
 	enumRaw, _ := codeProp["enum"].([]any)

@@ -32,6 +32,7 @@ const specHash = sha256(readFileSync(join(ROOT, 'docs', 'swagger.json'), 'utf8')
 const overlayHash = sha256(readFileSync(join(HERE, '..', 'src', 'generation', 'overlays.mjs'), 'utf8'));
 if (manifest.sourceSha256 !== specHash) problems.push('docs/swagger.json changed since generation');
 if (manifest.overlaysSha256 !== overlayHash) problems.push('overlays.mjs changed since generation');
+if (manifest.specVersion !== '3.1.0') problems.push(`manifest specVersion = ${manifest.specVersion}, want 3.1.0`);
 
 function expectContains(file, needle) {
   let content;
@@ -96,6 +97,11 @@ if (!Array.isArray(manifest.idempotencyRequiredOperations) || manifest.idempoten
 }
 expectContains('generated/operations.ts', 'idempotencyKeyRequired: true');
 const spec = JSON.parse(readFileSync(join(ROOT, 'docs', 'swagger.json'), 'utf8'));
+if (spec.openapi !== '3.1.0') problems.push(`docs/swagger.json openapi = ${spec.openapi ?? 'missing'}, want 3.1.0`);
+if (spec.swagger || spec.definitions) problems.push('docs/swagger.json still carries Swagger 2.0 top-level fields');
+if (!spec.components?.schemas || Object.keys(spec.components.schemas).length === 0) {
+  problems.push('docs/swagger.json is missing components.schemas');
+}
 const registry = spec['x-error-registry'];
 if (!registry || registry.version !== manifest.errorRegistryVersion) {
   problems.push('x-error-registry version missing or mismatched with generated manifest');
@@ -120,6 +126,23 @@ if (!Array.isArray(idemRoutes)) {
     }
   }
 }
+// Every request body and response schema must use OpenAPI 3.1 content maps,
+// never Swagger 2.0 top-level `schema`/`definitions`.
+for (const [path, item] of Object.entries(spec.paths ?? {})) {
+  for (const [method, op] of Object.entries(item ?? {})) {
+    if (!op || typeof op !== 'object') continue;
+    const params = Array.isArray(op.parameters) ? op.parameters : [];
+    if (params.some((param) => param?.in === 'body')) {
+      problems.push(`Swagger 2.0 body parameter remains on ${method.toUpperCase()} ${path}`);
+    }
+    for (const [code, response] of Object.entries(op.responses ?? {})) {
+      if (response && typeof response === 'object' && 'schema' in response) {
+        problems.push(`Swagger 2.0 response schema remains on ${method.toUpperCase()} ${path} ${code}`);
+      }
+    }
+  }
+}
+
 // No synthesized/untyped route may remain (except the documented WebSocket 101 upgrade).
 for (const [path, item] of Object.entries(spec.paths ?? {})) {
   for (const [method, op] of Object.entries(item ?? {})) {
@@ -130,8 +153,9 @@ for (const [path, item] of Object.entries(spec.paths ?? {})) {
     if (path === '/ws') continue;
     const success = Object.entries(op.responses ?? {}).find(([code]) => /^2\d\d$/.test(code));
     const noContent = success && success[0] === '204';
-    if (!success || (!noContent && !(success[1]?.schema))) {
-      problems.push(`success response missing schema on ${method.toUpperCase()} ${path}`);
+    const successSchema = success && Object.values(success[1]?.content ?? {}).some((media) => media?.schema);
+    if (!success || (!noContent && !successSchema)) {
+      problems.push(`success response missing content schema on ${method.toUpperCase()} ${path}`);
     }
   }
 }

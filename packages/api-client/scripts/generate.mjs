@@ -168,11 +168,39 @@ function descriptionComment(text) {
   return `/**\n${lines.map((line) => ` * ${line}`).join('\n')}\n */\n`;
 }
 
+function isNullSchema(schema) {
+  if (!schema || typeof schema !== 'object') return false;
+  return schema.type === 'null' || (Array.isArray(schema.type) && schema.type.length === 1 && schema.type[0] === 'null');
+}
+
 function schemaExpr(schema, ctx) {
-  const expr = schemaExprInner(schema, ctx);
-  return schema && typeof schema === 'object' && (schema['x-nullable'] === true || schema.nullable === true)
-    ? `${expr}.nullable()`
-    : expr;
+  if (!schema || typeof schema !== 'object') return 'z.unknown()';
+
+  // OpenAPI 3.1 expresses nullability as a type union or `anyOf`/`oneOf` with
+  // a null branch. Collapse the common two-branch form to Zod `.nullable()`.
+  const union = Array.isArray(schema.anyOf) ? schema.anyOf : Array.isArray(schema.oneOf) ? schema.oneOf : null;
+  if (union && union.length > 0) {
+    const nonNull = union.filter((part) => !isNullSchema(part));
+    const hasNull = nonNull.length !== union.length;
+    if (nonNull.length === 0) return 'z.null()';
+    let expr = nonNull.length === 1 ? schemaExpr(nonNull[0], ctx) : `z.union([${nonNull.map((part) => schemaExpr(part, ctx)).join(', ')}])`;
+    return hasNull ? `${expr}.nullable()` : expr;
+  }
+
+  const rawType = schema.type;
+  const typeList = Array.isArray(rawType) ? rawType : null;
+  const nullable = (typeList && typeList.includes('null')) || schema['x-nullable'] === true || schema.nullable === true;
+  const nonNullTypes = typeList ? typeList.filter((type) => type !== 'null') : null;
+  let expr;
+  if (nonNullTypes && nonNullTypes.length === 1) {
+    expr = schemaExprInner({ ...schema, type: nonNullTypes[0] }, ctx);
+  } else if (nonNullTypes && nonNullTypes.length > 1) {
+    const parts = nonNullTypes.map((type) => schemaExprInner({ ...schema, type }, ctx));
+    expr = parts.length === 1 ? parts[0] : `z.union([${parts.join(', ')}])`;
+  } else {
+    expr = schemaExprInner(schema, ctx);
+  }
+  return nullable ? `${expr}.nullable()` : expr;
 }
 
 function schemaExprInner(schema, ctx) {
@@ -236,7 +264,8 @@ function schemaExprInner(schema, ctx) {
 }
 
 function tsType(param) {
-  const type = param.type ?? param.schema?.type ?? 'string';
+  const rawType = param.schema?.type ?? param.type ?? 'string';
+  const type = Array.isArray(rawType) ? (rawType.find((entry) => entry !== 'null') ?? 'string') : rawType;
   if (type === 'number' || type === 'integer') return 'number';
   if (type === 'boolean') return 'boolean';
   if (type === 'array') return 'Array<unknown>';
@@ -252,7 +281,8 @@ function bodyType(param) {
 }
 
 function applyOverlays(spec) {
-  const definitions = { ...(spec.definitions ?? {}), ...overlayDefinitions };
+  const components = spec.components ?? {};
+  const definitions = { ...(components.schemas ?? {}), ...overlayDefinitions };
   for (const [name, patch] of Object.entries(definitionPatches)) {
     if (!definitions[name]) throw new Error(`definition patch targets unknown definition: ${name}`);
     definitions[name] = patch(definitions[name]);
@@ -284,13 +314,17 @@ function applyOverlays(spec) {
       if (!hasError) {
         responses.default = {
           description: 'Error envelope (injected by client generation, not a server change)',
-          schema: { $ref: '#/definitions/handler.ErrorResponse' },
+          content: {
+            'application/json': {
+              schema: { $ref: '#/components/schemas/handler.ErrorResponse' },
+            },
+          },
         };
         errorDefaults += 1;
       }
     }
   }
-  return { spec: { ...spec, definitions }, patched, errorDefaults };
+  return { spec: { ...spec, components: { ...components, schemas: definitions } }, patched, errorDefaults };
 }
 
 function operationsFrom(spec) {
@@ -314,21 +348,31 @@ function operationsFrom(spec) {
   return list;
 }
 
+function responseSchema(response) {
+  const content = response?.content;
+  if (!content || typeof content !== 'object') return null;
+  const media = content['application/json'] ?? Object.values(content).find((entry) => entry?.schema);
+  return media?.schema ?? null;
+}
+
 function successOf(operation) {
   const codes = Object.entries(operation.responses ?? {})
     .filter(([code]) => /^2\d\d$/.test(code))
     .map(([code, response]) => ({ code: Number(code), response }))
     .sort((a, b) => a.code - b.code);
-  const withSchema = codes.find((entry) => entry.response?.schema);
+  const withSchema = codes.find((entry) => responseSchema(entry.response));
   return {
     statuses: codes.map((entry) => entry.code),
-    schema: withSchema?.response.schema ?? null,
+    schema: responseSchema(withSchema?.response),
   };
 }
 
 function requestParts(operation) {
   const params = Array.isArray(operation.parameters) ? operation.parameters : [];
-  const body = params.find((param) => param.in === 'body');
+  const requestBody = operation.requestBody;
+  const bodyContent = requestBody?.content ?? {};
+  const bodyMedia = bodyContent['application/json'] ?? Object.values(bodyContent).find((entry) => entry?.schema);
+  const body = bodyMedia?.schema ? { schema: bodyMedia.schema, required: requestBody.required === true } : null;
   const pathParams = params.filter((param) => param.in === 'path');
   const queryParams = paramFilter(params, 'query');
   const headerParams = paramFilter(params, 'header');
@@ -564,8 +608,15 @@ function refOrInlineType(schema, ctx) {
   // z.infer types live in types.ts; qualify them so method signatures compile
   // in operations.ts instead of referencing bare, unimported type names.
   if (schema?.$ref) return `types.${refName(schema.$ref)}`;
-  // Inline success schemas are rare in this spec. `unknown` is the honest type
-  // until the server declares a named definition (no invented contract).
+  const rawType = schema?.type;
+  const type = Array.isArray(rawType) ? rawType.find((entry) => entry !== 'null') : rawType;
+  if (type === 'string') return 'string';
+  if (type === 'number' || type === 'integer') return 'number';
+  if (type === 'boolean') return 'boolean';
+  if (type === 'array') return 'Array<unknown>';
+  if (type === 'object') return 'Record<string, unknown>';
+  // Inline untyped success schemas stay `unknown` until the server declares a
+  // named definition (no invented contract).
   void ctx;
   return 'unknown';
 }
@@ -574,9 +625,11 @@ export function generate(specText = readFileSync(SPEC_PATH, 'utf8')) {
   const specHash = sha256(specText);
   const overlayHash = sha256(readFileSync(OVERLAY_PATH, 'utf8'));
   const parsed = JSON.parse(specText);
-  if (parsed.swagger !== '2.0') throw new Error(`expected Swagger 2.0 spec, got ${parsed.swagger ?? parsed.openapi ?? 'unknown'}`);
+  if (!String(parsed.openapi ?? '').startsWith('3.1')) {
+    throw new Error(`expected OpenAPI 3.1 spec, got ${parsed.openapi ?? parsed.swagger ?? 'unknown'}`);
+  }
   const { spec, patched, errorDefaults } = applyOverlays(parsed);
-  const definitions = spec.definitions ?? {};
+  const definitions = spec.components?.schemas ?? {};
   const ctx = { cyclic: cyclicDefinitions(definitions) };
   const order = definitionOrder(definitions);
   assertNoEagerForwardRefs(definitions, order, ctx.cyclic);
@@ -594,7 +647,7 @@ export function generate(specText = readFileSync(SPEC_PATH, 'utf8')) {
       source: 'docs/swagger.json',
       sourceSha256: specHash,
       overlaysSha256: overlayHash,
-      specVersion: '2.0',
+      specVersion: parsed.openapi,
       definitionCount: Object.keys(definitions).length,
       operationCount: ops.length,
       errorRegistryVersion: errorRegistry.version ?? null,

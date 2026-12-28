@@ -203,7 +203,7 @@ export const OPERATIONS = {
     successStatuses: [200],
     errorStatuses: [401, 403, 422, 500],
     auth: true,
-    response: z.unknown(),
+    response: z.string(),
   }),
   /** GET /api/v1/admin/cancellation-fee-policies — spec operationId: getAdmin-cancellation-fee-policies */
   getAdminCancellationFeePolicies: defineOperation({
@@ -1530,7 +1530,7 @@ export class ApiClient {
     "to"?: string,
     "cursor"?: string,
     "limit"?: number,
-  }, init?: RequestInit): Promise<unknown> {
+  }, init?: RequestInit): Promise<string> {
     return this.call(OPERATIONS.getAdminAuditLogsExport, { query: { "actor_id": args.actor_id, "action": args.action, "resource_type": args.resource_type, "resource_id": args.resource_id, "request_id": args.request_id, "outcome": args.outcome, "from": args.from, "to": args.to, "cursor": args.cursor, "limit": args.limit } }, init);
   }
 

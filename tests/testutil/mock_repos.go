@@ -655,6 +655,14 @@ func (m *MockRideRepo) CreateRide(ride *model.Ride) error {
 	defer m.mu.Unlock()
 	id := newID()
 	now := time.Now()
+	// Windows clock resolution can return the same instant for quickly seeded
+	// rides; keep test timestamps strictly monotonic so history ordering is
+	// deterministic instead of map-iteration dependent.
+	for _, existing := range m.rides {
+		if !now.After(existing.CreatedAt) {
+			now = existing.CreatedAt.Add(time.Nanosecond)
+		}
+	}
 	ride.ID = id
 	ride.Status = "pending"
 	if ride.PaymentStatus == "" {

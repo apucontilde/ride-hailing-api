@@ -37,24 +37,26 @@ type fakeStore struct {
 	loadStatus      int
 	loadContentType string
 	loadBody        json.RawMessage
+	loadFingerprint string
 	loadErr         error
 	// storeErr fails Store; storeDropped makes Store report a losing
 	// ON CONFLICT DO NOTHING insert.
 	storeErr     error
 	storeDropped bool
 
-	countCalls  int
-	countKey    string
-	countUser   string
-	loadCalls   int
-	loadKey     string
-	loadUser    string
-	storeCalls  int
-	storeKey    string
-	storeUser   string
-	storeStatus int
-	storeCT     string
-	storeBody   []byte
+	countCalls       int
+	countKey         string
+	countUser        string
+	loadCalls        int
+	loadKey          string
+	loadUser         string
+	storeCalls       int
+	storeKey         string
+	storeUser        string
+	storeStatus      int
+	storeCT          string
+	storeBody        []byte
+	storeFingerprint string
 }
 
 func (f *fakeStore) Count(key, userID string) (int, error) {
@@ -63,19 +65,24 @@ func (f *fakeStore) Count(key, userID string) (int, error) {
 	return f.count, f.countErr
 }
 
-func (f *fakeStore) Load(key, userID string) (int, string, json.RawMessage, error) {
+func (f *fakeStore) Load(key, userID string) (int, string, json.RawMessage, string, error) {
 	f.loadCalls++
 	f.loadKey, f.loadUser = key, userID
-	return f.loadStatus, f.loadContentType, f.loadBody, f.loadErr
+	return f.loadStatus, f.loadContentType, f.loadBody, f.loadFingerprint, f.loadErr
 }
 
-func (f *fakeStore) Store(key, userID string, status int, contentType string, body []byte) (bool, error) {
+func (f *fakeStore) Store(key, userID string, status int, contentType string, body []byte, fingerprint string) (bool, error) {
 	f.storeCalls++
-	f.storeKey, f.storeUser, f.storeStatus, f.storeCT, f.storeBody = key, userID, status, contentType, body
+	f.storeKey, f.storeUser, f.storeStatus, f.storeCT, f.storeBody, f.storeFingerprint = key, userID, status, contentType, body, fingerprint
 	if f.storeErr != nil {
 		return false, f.storeErr
 	}
 	return !f.storeDropped, nil
+}
+
+func testRequestFingerprint(method, target, routePath, body string) string {
+	req := httptest.NewRequest(method, target, strings.NewReader(body))
+	return idempotencyRequestFingerprint(req, routePath, []byte(body))
 }
 
 // captureLogs redirects the standard logger for the duration of the test, so a
@@ -186,7 +193,10 @@ func TestIdempotencyNilStoreIsInert(t *testing.T) {
 // handler must NOT run (running it would double-charge a retry).
 func TestIdempotencyReplaysStoredResponse(t *testing.T) {
 	stored := json.RawMessage(`{"ride":{"id":"r-1"},"stored":true}`)
-	store := &fakeStore{count: 1, loadStatus: http.StatusCreated, loadContentType: "application/json; charset=utf-8", loadBody: stored}
+	store := &fakeStore{
+		count: 1, loadStatus: http.StatusCreated, loadContentType: "application/json; charset=utf-8",
+		loadBody: stored, loadFingerprint: testRequestFingerprint(http.MethodPost, "/x", "/x", ""),
+	}
 	w, ran := runIdempotency(t, store, "key-1", "ok", `{"ride":{"id":"r-2"}}`)
 
 	if *ran != 0 {
@@ -256,9 +266,10 @@ func TestIdempotencyImplausibleStoredStatusReRunsHandler(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			store := &fakeStore{
-				count:      1,
-				loadStatus: tc.status,
-				loadBody:   json.RawMessage(`{"stale":true}`),
+				count:           1,
+				loadStatus:      tc.status,
+				loadBody:        json.RawMessage(`{"stale":true}`),
+				loadFingerprint: testRequestFingerprint(http.MethodPost, "/x", "/x", ""),
 			}
 			w, ran := runIdempotency(t, store, "key-1", "ok", `{"fresh":true}`)
 
@@ -443,6 +454,7 @@ func TestIdempotencyReplayReturnsTheOriginalBody(t *testing.T) {
 		loadStatus:      first.storeStatus,
 		loadContentType: first.storeCT,
 		loadBody:        append(json.RawMessage(nil), first.storeBody...),
+		loadFingerprint: first.storeFingerprint,
 	}
 	w2, ran2 := runIdempotency(t, second, "key-replay", "created", `{"ride":{"id":"ride-99"}}`)
 
@@ -739,6 +751,7 @@ func TestIdempotencyNonJSONReplayIsFaithful(t *testing.T) {
 				loadStatus:      first.storeStatus,
 				loadContentType: first.storeCT,
 				loadBody:        append(json.RawMessage(nil), first.storeBody...),
+				loadFingerprint: first.storeFingerprint,
 			}
 			r2 := gin.New()
 			r2.Use(func(c *gin.Context) { c.Set("user_id", "user-1"); c.Next() })

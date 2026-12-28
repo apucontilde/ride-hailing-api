@@ -1,10 +1,11 @@
 // Tooling-only patches applied IN MEMORY by scripts/generate.mjs.
 //
-// Nothing here changes docs/swagger.json, cmd/openapi, a Go handler, or the
-// wire contract. It only fills response shapes that the source spec declares
-// as an untyped object even though RIDER_API_GUIDE.md documents them exactly.
-// Every other untyped response stays `unknown` on purpose: inventing a shape
-// here would be a contract change and needs its own api_plans plan.
+// Nothing here changes docs/swagger.json (an OpenAPI 3.1 document), cmd/openapi,
+// a Go handler, or the wire contract. It only fills response shapes that the
+// source spec declares as an untyped object even though RIDER_API_GUIDE.md
+// documents them exactly. Every other untyped response stays `unknown` on
+// purpose: inventing a shape here would be a contract change and needs its own
+// api_plans plan.
 
 export const definitions = {
   'client.Earnings': {
@@ -46,7 +47,7 @@ export const definitions = {
   },
   'client.EarningsSummary': {
     type: 'object',
-    properties: { earnings: { $ref: '#/definitions/client.Earnings' } },
+    properties: { earnings: { $ref: '#/components/schemas/client.Earnings' } },
     required: ['earnings'],
   },
   'client.WithdrawalResponse': {
@@ -64,17 +65,30 @@ export const definitions = {
         },
         required: ['id', 'kind', 'amount_cents', 'status', 'currency', 'created_at'],
       },
-      earnings: { $ref: '#/definitions/client.Earnings' },
+      earnings: { $ref: '#/components/schemas/client.Earnings' },
     },
     required: ['withdrawal', 'earnings'],
   },
 };
 
+function applyNullable(schema) {
+  if (Array.isArray(schema.type)) {
+    return schema.type.includes('null') ? schema : { ...schema, type: [...schema.type, 'null'] };
+  }
+  if (typeof schema.type === 'string') {
+    return { ...schema, type: [schema.type, 'null'] };
+  }
+  return { ...schema, anyOf: [schema, { type: 'null' }] };
+}
+
 function patchProperties(definition, patches) {
   if (!definition) return definition;
   const properties = { ...(definition.properties ?? {}) };
-  for (const [name, patch] of Object.entries(patches)) {
-    properties[name] = { ...(properties[name] ?? {}), ...patch };
+  for (const [name, rawPatch] of Object.entries(patches)) {
+    const { nullable, ...patch } = rawPatch ?? {};
+    let merged = { ...(properties[name] ?? {}), ...patch };
+    if (nullable === true) merged = applyNullable(merged);
+    properties[name] = merged;
   }
   return { ...definition, properties };
 }
@@ -91,43 +105,43 @@ function patchNestedProperties(definition, parent, patches) {
   };
 }
 
-// Swagger 2.0 has no `nullable` keyword, but the guide documents SQL NULLs on
-// these fields. Marking them x-nullable in memory keeps the generated schemas
-// honest without changing the wire contract or the Go structs.
+// The OpenAPI 3.1 document expresses nullability with JSON Schema type unions
+// (`type: ["string", "null"]`). These overlays keep the documented SQL NULL
+// fields honest where swag's Go-to-schema emitter still drops pointer
+// nullability, without changing the wire contract or the Go structs.
 export const definitionPatches = {
-  // The Go handler always sends {"error":{"code","message"}}. Swagger 2.0
-  // marked every field optional, so the generated envelope accepted bodies
-  // like {"message":"nope"}; require the fields the wire contract guarantees.
+  // The Go handler always sends {"error":{"code","message"}}. Swag emits the
+  // fields as optional, so the generated envelope would accept bodies like
+  // {"message":"nope"}; require the fields the wire contract guarantees.
   'handler.ErrorDetail': (definition) => ({ ...definition, required: ['code', 'message'] }),
   'handler.ErrorResponse': (definition) => ({ ...definition, required: ['error'] }),
-  'handler.RideWithStopsResponse': (definition) => patchProperties(definition, { ride: { 'x-nullable': true } }),
+  'handler.RideWithStopsResponse': (definition) => patchProperties(definition, { ride: { nullable: true } }),
   // Every pointer field in internal/model.Ride is emitted as JSON null when
-  // unset. Swagger 2.0 cannot express that, so the generator overlay has to
-  // declare all of them nullable; otherwise a successful POST /rides fails
+  // unset. Declare them nullable; otherwise a successful POST /rides fails
   // response validation on accepted_at/driver_id/etc. and the rider UI shows
   // a network error for a ride that was actually created.
   'model.Ride': (definition) => patchProperties(definition, {
-    driver_id: { 'x-nullable': true },
-    fare_region_id: { 'x-nullable': true },
-    fare_rate_id: { 'x-nullable': true },
-    fare_currency: { 'x-nullable': true },
-    grade_uplift_pct: { 'x-nullable': true },
-    grade_ascent_m: { 'x-nullable': true },
-    actual_distance_m: { 'x-nullable': true },
-    actual_duration_s: { 'x-nullable': true },
-    payment_method_id: { 'x-nullable': true },
+    driver_id: { nullable: true },
+    fare_region_id: { nullable: true },
+    fare_rate_id: { nullable: true },
+    fare_currency: { nullable: true },
+    grade_uplift_pct: { nullable: true },
+    grade_ascent_m: { nullable: true },
+    actual_distance_m: { nullable: true },
+    actual_duration_s: { nullable: true },
+    payment_method_id: { nullable: true },
     payment_status: { enum: ['pending', 'paid', 'failed'] },
-    payment_paid_at: { 'x-nullable': true },
-    payment_failed_at: { 'x-nullable': true },
-    requested_at: { 'x-nullable': true },
-    accepted_at: { 'x-nullable': true },
-    driver_arrived_at: { 'x-nullable': true },
-    started_at: { 'x-nullable': true },
-    completed_at: { 'x-nullable': true },
-    cancelled_at: { 'x-nullable': true },
+    payment_paid_at: { nullable: true },
+    payment_failed_at: { nullable: true },
+    requested_at: { nullable: true },
+    accepted_at: { nullable: true },
+    driver_arrived_at: { nullable: true },
+    started_at: { nullable: true },
+    completed_at: { nullable: true },
+    cancelled_at: { nullable: true },
     // Additive cancellation snapshot pointers (migration 046).
-    cancellation_fee_policy_id: { 'x-nullable': true },
-    cancellation_assessed_at: { 'x-nullable': true },
+    cancellation_fee_policy_id: { nullable: true },
+    cancellation_assessed_at: { nullable: true },
   }),
   // Optional cancellation reason/note body on POST /rides/:id/cancel and the
   // driver cancel route. All fields are optional; an absent/empty body is valid.
@@ -150,7 +164,7 @@ export const definitionPatches = {
   // POST /rides accepts an optional payment_method_id (and null/omitted means
   // no linked method).
   'handler.rideRequest': (definition) => patchProperties(definition, {
-    payment_method_id: { 'x-nullable': true },
+    payment_method_id: { nullable: true },
   }),
   // PUT /rides/:id/payment requires payment_method_id, but the value itself is
   // nullable: explicit null unlinks the method while a missing key is a 422.
@@ -158,28 +172,28 @@ export const definitionPatches = {
   // expectation" (same as omitted).
   'handler.updateRidePaymentMethodRequest': (definition) => ({
     ...patchProperties(definition, {
-      payment_method_id: { 'x-nullable': true },
-      expected_version: { 'x-nullable': true },
+      payment_method_id: { nullable: true },
+      expected_version: { nullable: true },
     }),
     required: ['payment_method_id'],
   }),
   // Optional expected_version guards for the versioned aggregate writes. The
   // Go fields are *int64, so JSON null decodes as nil (equivalent to omitted).
   'handler.changeDestinationRequest': (definition) => patchProperties(definition, {
-    expected_version: { 'x-nullable': true },
+    expected_version: { nullable: true },
   }),
   'handler.updateDriverRequest': (definition) => patchProperties(definition, {
-    expected_version: { 'x-nullable': true },
+    expected_version: { nullable: true },
   }),
   'handler.updateRiderRequest': (definition) => patchProperties(definition, {
-    expected_version: { 'x-nullable': true },
+    expected_version: { nullable: true },
   }),
   'handler.updateStatusRequest': (definition) => patchProperties(definition, {
-    expected_version: { 'x-nullable': true },
+    expected_version: { nullable: true },
   }),
   'handler.tipRequest': (definition) => ({
     ...patchProperties(definition, {
-      payment_method_id: { 'x-nullable': true },
+      payment_method_id: { nullable: true },
     }),
     required: ['amount'],
   }),
@@ -203,7 +217,7 @@ export const definitionPatches = {
   // and place_id are optional, and explicit place_id: null is accepted.
   'handler.favoriteRequest': (definition) => ({
     ...patchProperties(definition, {
-      place_id: { 'x-nullable': true },
+      place_id: { nullable: true },
     }),
     required: ['name', 'lat', 'lng'],
   }),
@@ -218,7 +232,7 @@ export const definitionPatches = {
   // place_id is a pointer: JSON null when the favorite has no provider place.
   'model.Favorite': (definition) => ({
     ...patchProperties(definition, {
-      place_id: { 'x-nullable': true },
+      place_id: { nullable: true },
     }),
     required: ['id', 'name', 'lat', 'lng', 'address', 'provider', 'place_id', 'created_at', 'updated_at'],
   }),
@@ -239,12 +253,10 @@ export const definitionPatches = {
   // additive integer-minor-unit breakdown (always an object with a non-null
   // lines array; legacy rides synthesize a zero-tax/fee breakdown).
   'handler.RideReceiptResponse': (definition) => patchNestedProperties(definition, 'receipt', {
-    tip_amount: { 'x-nullable': true },
+    tip_amount: { nullable: true },
   }),
   'handler.RideReceiptBreakdown': (definition) => ({
-    ...patchProperties(definition, {
-      lines: { 'x-nullable': false },
-    }),
+    ...definition,
     required: [
       'currency',
       'minor_unit_exponent',
@@ -283,37 +295,37 @@ export const definitionPatches = {
   // Payment-method display metadata pointers are null when absent.
   'model.PaymentMethod': (definition) => ({
     ...patchProperties(definition, {
-      exp_month: { 'x-nullable': true },
-      exp_year: { 'x-nullable': true },
+      exp_month: { nullable: true },
+      exp_year: { nullable: true },
     }),
     required: ['id', 'method_type', 'brand', 'last4', 'exp_month', 'exp_year', 'created_at'],
   }),
   'model.RideTip': (definition) => ({
     ...patchProperties(definition, {
-      payment_id: { 'x-nullable': true },
+      payment_id: { nullable: true },
     }),
     required: ['id', 'ride_id', 'amount', 'currency', 'created_at'],
   }),
   // Payment domain DTOs (api_plans/[payments]_payment_domain_model.md):
   // pointer timestamp/method fields serialize JSON null when absent.
   'handler.PaymentPublicView': (definition) => patchProperties(definition, {
-    method: { 'x-nullable': true },
-    paid_at: { 'x-nullable': true },
-    failed_at: { 'x-nullable': true },
+    method: { nullable: true },
+    paid_at: { nullable: true },
+    failed_at: { nullable: true },
   }),
   'handler.PaymentAttemptPublicView': (definition) => patchProperties(definition, {
-    method: { 'x-nullable': true },
-    finished_at: { 'x-nullable': true },
+    method: { nullable: true },
+    finished_at: { nullable: true },
   }),
   'handler.PaymentDisputePublicView': (definition) => patchProperties(definition, {
-    resolved_at: { 'x-nullable': true },
+    resolved_at: { nullable: true },
   }),
   'model.PaymentDispute': (definition) => patchProperties(definition, {
-    resolved_at: { 'x-nullable': true },
+    resolved_at: { nullable: true },
   }),
   'model.PaymentReconciliationRecord': (definition) => patchProperties(definition, {
-    payment_id: { 'x-nullable': true },
-    attempt_id: { 'x-nullable': true },
+    payment_id: { nullable: true },
+    attempt_id: { nullable: true },
   }),
   'handler.PaymentRefundRequest': (definition) => ({
     ...definition,
@@ -339,14 +351,14 @@ export const definitionPatches = {
   // ride_id is nullable for legacy/quote rows and redemption is omitted on
   // pure quote evaluations.
   'handler.PromotionView': (definition) => patchProperties(definition, {
-    effective_to: { 'x-nullable': true },
+    effective_to: { nullable: true },
   }),
   'handler.PromotionRedemptionView': (definition) => patchProperties(definition, {
-    ride_id: { 'x-nullable': true },
+    ride_id: { nullable: true },
   }),
   'handler.ApplyPromotionResponse': (definition) => ({
     ...patchProperties(definition, {
-      redemption: { 'x-nullable': true },
+      redemption: { nullable: true },
     }),
     required: ['message', 'redeemed', 'promotion', 'base_fare_cents', 'discount_cents', 'final_fare_cents', 'currency'],
   }),
@@ -360,7 +372,7 @@ export const definitionPatches = {
   // omitempty and absent on the last page.
   'handler.AuditLogEntry': (definition) => ({
     ...patchProperties(definition, {
-      actor_id: { 'x-nullable': true },
+      actor_id: { nullable: true },
     }),
     required: [
       'id',
@@ -389,7 +401,11 @@ export const operations = {
     responses: {
       '200': {
         description: "Ledger summary in integer cents (RIDER_API_GUIDE.md 'Driver Earnings')",
-        schema: { $ref: '#/definitions/client.EarningsSummary' },
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/client.EarningsSummary' },
+          },
+        },
       },
     },
   },
@@ -397,7 +413,11 @@ export const operations = {
     responses: {
       '200': {
         description: 'Recorded ledger debit (negative amount_cents) plus updated summary',
-        schema: { $ref: '#/definitions/client.WithdrawalResponse' },
+        content: {
+          'application/json': {
+            schema: { $ref: '#/components/schemas/client.WithdrawalResponse' },
+          },
+        },
       },
     },
   },
@@ -405,10 +425,6 @@ export const operations = {
 
 // Recorded in src/generated/manifest.json so the gap stays visible in review.
 export const KNOWN_SPEC_GAPS = [
-  {
-    id: 'swagger-2',
-    detail: 'docs/swagger.json remains Swagger 2.0 because swag emits 2.0 and the zero-dependency generator consumes it directly; the contract extensions x-error-registry, x-idempotency-registry and x-cursor-pagination plus required/nullable/enum metadata are already OpenAPI-3.1-shaped and the 3.1 document migration is phased until generator parity.',
-  },
   {
     id: 'synthesized-operations',
     detail: 'cmd/openapi completes the legacy unannotated routes through explicit contractOverrides with typed response schemas (StubResponse/RideWithStopsResponse/RideListResponse/MessageResponse and the WebSocket 101 upgrade); no synthesized "200 OK without schema" operation remains.',
@@ -428,10 +444,6 @@ export const KNOWN_SPEC_GAPS = [
   {
     id: 'untyped-objects',
     detail: 'Some definitions declare {} properties (RideListResponse.rides, GeocodeResponse.place, PlacesResponse.places, QueueResponse.queue). Generated Zod schemas preserve them as z.unknown().',
-  },
-  {
-    id: 'nullable-fields',
-    detail: 'Swagger 2.0 cannot express SQL NULL. x-nullable is injected in memory for the documented null ride / fare-audit fields so generated schemas accept them.',
   },
   {
     id: 'operation-ids',

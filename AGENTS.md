@@ -34,8 +34,9 @@ Operating rules for agents working in this repo. Read before changing anything.
   reference docs they cite (`plan-management`, `rider-map`, `road-routing`). They are **plain repo
   markdown** — the plan workflow is described by the files themselves, not by any external tool.
 - **Docs**: `RIDER_API_GUIDE.md` (API contract), `design/specs/` (approved design language, flows,
-  E2E selector contract), `USER_STORIES.md` (historical API story audit — its Flutter app-tier
-  columns are retired), `data-population-plan.md`, `places_search.md`. `RIDER_APP_API_PLAN.md` and
+  E2E selector contract), `docs/production-readiness.md` (standalone production checklist linked
+  from the domain `STATUS.md` files), `USER_STORIES.md` (historical API story audit — its Flutter
+  app-tier columns are retired), `data-population-plan.md`, `places_search.md`. `RIDER_APP_API_PLAN.md` and
   `DRIVER_APP_PLAN.md` were retired with the Flutter tree; git history is the archive.
 
 ## Quick commands
@@ -226,10 +227,11 @@ Same-DB regions (`datasource` NULL) behave as stage 05.
 
 ## Cross-cutting invariants
 
-- **Contract sync is part of the change:** update Swagger annotations/DTOs, regenerate
-  `docs/swagger.{json,yaml}` via `swag init` + `cmd/openapi`, regenerate the client with
-  `npm run api:generate`, update `RIDER_API_GUIDE.md`/tests, and pass `npm run api:check`. Never
-  hand-edit generated output.
+- **Contract sync is part of the change:** update annotations/DTOs, regenerate the canonical
+  **OpenAPI 3.1** `docs/swagger.{json,yaml}` via `swag init` + `cmd/openapi` (which converts swag's
+  Swagger 2.0 output to 3.1.0), regenerate the client with `npm run api:generate`, update
+  `RIDER_API_GUIDE.md`/tests, and pass `npm run api:check`. Never hand-edit generated output.
+  Production rollout checklist: `docs/production-readiness.md`.
 - **Authorization/security:** use the centralized `internal/authz` actor/object policies; never
   leak foreign-object existence (hidden 404); keep driver projections free of payment method id,
   provider data, failure detail, and rider tip amount; never expose raw provider text/PAN/CVV.

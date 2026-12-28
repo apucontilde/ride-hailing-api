@@ -23,7 +23,9 @@ Every non-2xx response body is the same envelope:
 
 - `message` is **user-facing** and safe to render verbatim. It never contains SQL, driver
   text, Go identifiers, or internal hints.
-- The canonical, versioned error-code registry is `x-error-registry` in `docs/swagger.json`,
+- The canonical contract is the OpenAPI 3.1 document `docs/swagger.json` / `docs/swagger.yaml`
+  (the filenames are kept for tooling compatibility). The versioned error-code registry is
+  `x-error-registry` in `docs/swagger.json`,
   generated from `internal/apicontract/registry.go`, embedded in the generated TypeScript
   client (`@ride-hailing/api-client` `ERROR_REGISTRY`), and mirrored in the table below. Every
   emitted code must be registered before use; `ApiError.isRetryable` follows the registry's
@@ -104,7 +106,8 @@ no whitespace/control characters). Missing or malformed keys are rejected before
 runs with `422 VALIDATION_ERROR` (`"Idempotency-Key header is required"` / `"Invalid
 Idempotency-Key"`) and the standard error envelope. The router enforces the requirement centrally
 from `x-idempotency-registry` / `internal/apicontract`; headers are also declared per operation
-in Swagger and the generated `OPERATIONS` descriptor sets `idempotencyKeyRequired: true`.
+in the OpenAPI 3.1 document and the generated `OPERATIONS` descriptor sets
+`idempotencyKeyRequired: true`.
 
 Required routes (15):
 
@@ -126,18 +129,21 @@ Required routes (15):
 | DELETE | `/api/v1/rider/payment-methods/:id` |
 | POST | `/api/v1/driver/earnings/withdraw` |
 
-Replay semantics (unchanged byte-faithful replay): keys are scoped by `(user_id, key)`; a stored
-successful (`200`/`201`) response replays the original status, body and `Content-Type` without
-re-running the handler. Failed responses are not stored, so a retry after a 4xx/5xx re-runs the
-handler. Stored responses are honored for 24 hours (`idempotencyKeyTTL`); in-flight duplicates on
-a `STATE_BACKEND=postgres` deployment receive deterministic `409 CONFLICT` `"request already in
-progress"` while the 60-second lease is held. A key is intended for one logical operation: reusing
-the same key for another route or a different request payload conflicts (registered as
-`409 IDEMPOTENCY_KEY_REUSED`; promotion/detail services enforce their own key-conflict checks).
-Optional-key routes (e.g. `POST /api/v1/promotions/apply` and admin writes/ops hooks, which accept
-the key from the header or a body `idempotency_key` field and require an operator reason) keep
-their historical behavior when no header is sent. Store failures are best-effort/audited and never
-change a successful response.
+Replay semantics: keys are scoped by `(user_id, key)` and every stored response is bound to a
+canonical request fingerprint (HTTP method, matched route, concrete path, canonical query string
+and normalized JSON body — key order/whitespace-insensitive; non-JSON bodies are compared as exact
+bytes). A stored successful (`200`/`201`) response replays the original status, body and
+`Content-Type` without re-running the handler only when the fingerprint matches. Failed responses
+are not stored, so a retry after a 4xx/5xx re-runs the handler. Stored responses are honored for 24
+hours (`idempotencyKeyTTL`); in-flight duplicates on a `STATE_BACKEND=postgres` deployment receive
+deterministic `409 CONFLICT` `"request already in progress"` while the 60-second lease is held.
+Reusing the same key for another route, concrete path, query or payload — or a legacy stored row
+with no fingerprint — answers `409 IDEMPOTENCY_KEY_REUSED` and never re-runs the handler; use a
+fresh `Idempotency-Key` for a new logical operation (promotion/detail services enforce their own
+key-conflict checks). Optional-key routes (e.g. `POST /api/v1/promotions/apply` and admin
+writes/ops hooks, which accept the key from the header or a body `idempotency_key` field and require
+an operator reason) keep their historical behavior when no header is sent. Store failures are
+best-effort/audited and never change a successful response.
 
 ## Cursor pagination
 
@@ -153,11 +159,13 @@ High-volume lists use the standard opaque keyset contract (OpenAPI extension
   or parse them.
 - Ordering is stable `(created_at DESC, id DESC)`; the cursor encodes the last row's UTC
   RFC3339Nano timestamp and id as base64url (`created_at|id`).
-- Existing implementations: `GET /api/v1/promotions` (default 20, max 50) and
-  `GET /api/v1/admin/audit-logs` (default 50, max 200) are cursor-paginated with `next_cursor`.
-  Ride history and submitted ratings retain page-based `page`/`per_page`/`total`/`total_pages`
-  (`page` default 1, `per_page` default 20, max 50) during the unreleased transition; new list
-  endpoints should use the shared cursor helper/contract.
+- Existing implementations: `GET /api/v1/promotions` (default 20, max 50),
+  `GET /api/v1/admin/audit-logs` (default 50, max 200), and the admin payments/users/rides/
+  promotions lists are cursor-paginated with `next_cursor`.
+- **Legacy exception (decided):** existing page-based endpoints — rider/driver ride history and
+  submitted ratings — keep `page`/`per_page`/`total`/`total_pages` (`page` default 1, `per_page`
+  default 20, max 50) unchanged for compatibility. New list endpoints must use the shared cursor
+  contract; do not migrate legacy page endpoints merely for uniformity.
 
 ## Public Endpoints
 
@@ -1326,7 +1334,8 @@ endpoints are bounded and cursor-paginated (`limit`, opaque `cursor`, `next_curs
 
 Rider/driver tokens are denied; foreign/unknown resources return hidden `404`; support writes are
 denied even with stray scopes. Admin/support accounts are provisioned through existing JWT
-role-claim/database rows (no account-provisioning API yet). Full schemas are in Swagger/client.
+role-claim/database rows (no account-provisioning API yet). Full schemas are in the OpenAPI 3.1
+document and generated client.
 
 ## WebSocket
 

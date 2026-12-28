@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json x-error-registry (version 1.0, sha256 7f2d27aae55e4b92…).
+// Source: docs/swagger.json x-error-registry (version 1.0, sha256 9ef410b6810ccfde…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 export const ERROR_REGISTRY_VERSION = "1.0";

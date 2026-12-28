@@ -89,22 +89,8 @@ describe('tips capability gating', () => {
     expect(resolveTipsCapability(version({ enabled: true }))).toBe(true);
   });
 
-  it('uses the resolved region capability when a region is known', () => {
+  it('ignores stale per-region fields and uses the global enabled flag only', () => {
     const response: HandlerVersionResponse = {
-      version: '0.1.0',
-      features: {
-        tips: {
-          enabled: false,
-          regions: { 'cr-sj': true },
-          region_id: 'cr-sj',
-          region_enabled: true,
-        },
-      },
-    };
-    expect(resolveTipsCapability(response, 'cr-sj')).toBe(true);
-    expect(resolveTipsCapability(response, 'cr-lc')).toBe(false);
-
-    const disabledInRegion: HandlerVersionResponse = {
       version: '0.1.0',
       features: {
         tips: {
@@ -112,33 +98,23 @@ describe('tips capability gating', () => {
           regions: { 'cr-sj': false },
           region_id: 'cr-sj',
           region_enabled: false,
-        },
+        } as never,
       },
     };
-    expect(resolveTipsCapability(disabledInRegion, 'cr-sj')).toBe(false);
-    expect(resolveTipsCapability(disabledInRegion, 'cr-other')).toBe(true);
-    expect(resolveTipsCapability(disabledInRegion)).toBe(true);
-  });
+    expect(resolveTipsCapability(response)).toBe(true);
 
-  it('falls back to the regions map and global default only when region_enabled is absent', () => {
-    const regionsOnly: HandlerVersionResponse = {
-      version: '0.1.0',
-      features: { tips: { enabled: false, regions: { 'cr-sj': true } } },
-    };
-    expect(resolveTipsCapability(regionsOnly, 'cr-sj')).toBe(true);
-    expect(resolveTipsCapability(regionsOnly, 'cr-lc')).toBe(false);
-
-    const mismatchedRegion: HandlerVersionResponse = {
+    const disabled: HandlerVersionResponse = {
       version: '0.1.0',
       features: {
         tips: {
-          enabled: true,
-          region_id: 'other-region',
-          region_enabled: false,
-        },
+          enabled: false,
+          regions: { 'cr-sj': true },
+          region_id: 'cr-sj',
+          region_enabled: true,
+        } as never,
       },
     };
-    expect(resolveTipsCapability(mismatchedRegion, 'cr-sj')).toBe(true);
+    expect(resolveTipsCapability(disabled)).toBe(false);
   });
 });
 
@@ -258,27 +234,24 @@ describe('tips API facade', () => {
     const api = new RecordingApi();
 
     await api.version();
-    await api.version('cr-sj');
     await api.tip('ride-1', { amount: 5 }, 'tip-key-1');
     await api.preferences();
     await api.updatePreferences({ theme: 'dark' });
 
     expect(api.calls.map((call) => call.id)).toEqual([
       'getVersion',
-      'getVersion',
       'postRidesByIdTip',
       'getRiderMePreferences',
       'putRiderMePreferences',
     ]);
     expect(api.calls[0]?.args).toEqual({});
-    expect(api.calls[1]?.args).toEqual({ query: { region_id: 'cr-sj' } });
-    expect(api.calls[2]?.args).toEqual({
+    expect(api.calls[1]?.args).toEqual({
       body: { amount: 5 },
       path: { id: 'ride-1' },
       headers: { 'Idempotency-Key': 'tip-key-1' },
     });
-    expect(api.calls[3]?.args).toEqual({});
-    expect(api.calls[4]?.args).toEqual({ body: { theme: 'dark' } });
+    expect(api.calls[2]?.args).toEqual({});
+    expect(api.calls[3]?.args).toEqual({ body: { theme: 'dark' } });
   });
 
   it('treats both 201 Created and 200 replay as a stored tip and sends Idempotency-Key', async () => {
@@ -321,28 +294,16 @@ describe('tips API facade', () => {
     expect(storedTipFromResponse(undefined)).toBeUndefined();
   });
 
-  it('reads the feature capability from GET /api/v1/version with optional region query', async () => {
-    const fetchMock = fakeFetch((call) => {
-      expect(call.url).toContain('/api/v1/version');
-      if (call.url.includes('region_id=cr-sj')) {
-        return jsonResponse(200, {
-          version: '0.1.0',
-          features: {
-            tips: { enabled: false, region_id: 'cr-sj', region_enabled: true },
-          },
-        });
-      }
-      return jsonResponse(200, {
-        version: '0.1.0',
-        features: { tips: { enabled: false } },
-      });
-    });
+  it('reads the global feature capability from GET /api/v1/version without a region query', async () => {
+    const fetchMock = fakeFetch(() => jsonResponse(200, {
+      version: '0.1.0',
+      features: { tips: { enabled: true } },
+    }));
     const api = new RiderApi({ fetch: fetchMock });
 
-    const regional = await api.version('cr-sj');
-    const global = await api.version();
-    expect(resolveTipsCapability(regional, 'cr-sj')).toBe(true);
-    expect(resolveTipsCapability(global)).toBe(false);
-    expect(fetchMock.calls).toHaveLength(2);
+    const response = await api.version();
+    expect(resolveTipsCapability(response)).toBe(true);
+    expect(fetchMock.calls).toHaveLength(1);
+    expect(fetchMock.calls[0]?.url).not.toContain('region_id');
   });
 });

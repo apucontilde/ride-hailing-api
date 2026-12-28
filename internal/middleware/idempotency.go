@@ -61,18 +61,20 @@ func newIdempotencyLeaseOwner(base string) string {
 // Store) are unreachable through a real *sqlx.DB without fault injection.
 type idempotencyStore interface {
 	Count(key, userID string) (int, error)
-	// Load returns the stored status, the Content-Type the handler wrote, and
-	// the body as it sits in the JSONB column.
-	Load(key, userID string) (int, string, json.RawMessage, error)
+	// Load returns the stored status, the Content-Type the handler wrote, the
+	// body as it sits in the JSONB column, and the request fingerprint. Legacy
+	// rows have an empty fingerprint and are never replayed.
+	Load(key, userID string) (int, string, json.RawMessage, string, error)
 	// Store reports whether the row was written; false with a nil error means
 	// the pair was already recorded.
-	Store(key, userID string, status int, contentType string, body []byte) (bool, error)
+	Store(key, userID string, status int, contentType string, body []byte, fingerprint string) (bool, error)
 }
 
 // sqlIdempotencyStore is the production idempotencyStore, backed by the
-// idempotency_keys table (migration 007; scoped by migration 017). Its unique
-// key is (key, user_id), so two users may reuse the same key without colliding
-// or reading back each other's replay.
+// idempotency_keys table (migration 007; scoped by migration 017; request
+// fingerprints added by migration 047). Its unique key is (key, user_id), so two
+// users may reuse the same key without colliding or reading back each other's
+// replay.
 type sqlIdempotencyStore struct {
 	db *sqlx.DB
 }
@@ -85,7 +87,7 @@ func (s *sqlIdempotencyStore) Count(key, userID string) (int, error) {
 	return count, err
 }
 
-func (s *sqlIdempotencyStore) Load(key, userID string) (int, string, json.RawMessage, error) {
+func (s *sqlIdempotencyStore) Load(key, userID string) (int, string, json.RawMessage, string, error) {
 	// One row read: a failure of any column must abort the replay, because a
 	// zero status, a nil body or a missing content type would answer the client
 	// with a lie. A single scan cannot half-succeed, so the property the old
@@ -95,19 +97,20 @@ func (s *sqlIdempotencyStore) Load(key, userID string) (int, string, json.RawMes
 		Status      int             `db:"response_status"`
 		ContentType string          `db:"response_content_type"`
 		Body        json.RawMessage `db:"response_body"`
+		Fingerprint string          `db:"request_fingerprint"`
 	}
 	if err := s.db.Get(&row,
-		"SELECT response_status, response_content_type, response_body FROM idempotency_keys WHERE key = $1 AND user_id = $2 AND created_at > NOW() - make_interval(secs => $3)",
+		"SELECT response_status, response_content_type, response_body, COALESCE(request_fingerprint, '') AS request_fingerprint FROM idempotency_keys WHERE key = $1 AND user_id = $2 AND created_at > NOW() - make_interval(secs => $3)",
 		key, userID, idempotencyKeyTTL.Seconds()); err != nil {
-		return 0, "", nil, err
+		return 0, "", nil, "", err
 	}
-	return row.Status, row.ContentType, row.Body, nil
+	return row.Status, row.ContentType, row.Body, row.Fingerprint, nil
 }
 
-func (s *sqlIdempotencyStore) Store(key, userID string, status int, contentType string, body []byte) (bool, error) {
+func (s *sqlIdempotencyStore) Store(key, userID string, status int, contentType string, body []byte, fingerprint string) (bool, error) {
 	res, err := s.db.Exec(
-		"INSERT INTO idempotency_keys (key, user_id, response_status, response_content_type, response_body) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (key, user_id) DO NOTHING",
-		key, userID, status, contentType, string(body),
+		"INSERT INTO idempotency_keys (key, user_id, response_status, response_content_type, response_body, request_fingerprint) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (key, user_id) DO NOTHING",
+		key, userID, status, contentType, string(body), fingerprint,
 	)
 	if err != nil {
 		return false, err
@@ -255,11 +258,24 @@ func idempotencyWithOptions(store idempotencyStore, opts idempotencyOptions) gin
 		userID, _ := c.Get("user_id")
 		userIDStr, _ := userID.(string)
 
+		bodyBytes, bodyErr := readAndRestoreRequestBody(c.Request)
+		if bodyErr != nil {
+			abortIdempotencyBadRequest(c, "Malformed request body", bodyErr)
+			return
+		}
+		fingerprint := idempotencyRequestFingerprint(c.Request, c.FullPath(), bodyBytes)
+
 		if count, err := store.Count(key, userIDStr); err == nil && count > 0 {
-			status, contentType, body, readErr := store.Load(key, userIDStr)
+			status, contentType, body, storedFingerprint, readErr := store.Load(key, userIDStr)
 			switch {
 			case readErr != nil:
 				log.Printf("idempotency: stored response for key %q unreadable (%v); re-running handler", key, readErr)
+			case storedFingerprint == "" || storedFingerprint != fingerprint:
+				// A legacy row without a fingerprint, a different route, a
+				// different path/query, or a different normalized body is a key
+				// reuse conflict: never replay or execute it under another request.
+				abortIdempotencyConflict(c, key)
+				return
 			case status < 100 || status > 599:
 				// gin treats WriteHeader(0) as a no-op, so replaying an
 				// out-of-range status would answer a silent, bodyless 200.
@@ -342,7 +358,7 @@ func idempotencyWithOptions(store idempotencyStore, opts idempotencyOptions) gin
 		// Best-effort: the store is a replay cache, not part of the transaction,
 		// so a failed INSERT must never change a response the client is due.
 		contentType := cw.contentType()
-		stored, err := store.Store(storedKey, userIDStr, status, contentType, replayableBody(cw.body()))
+		stored, err := store.Store(storedKey, userIDStr, status, contentType, replayableBody(cw.body()), fingerprint)
 		switch {
 		case err != nil:
 			log.Printf("idempotency: failed to store response for key %q: %v", storedKey, err)
@@ -353,6 +369,27 @@ func idempotencyWithOptions(store idempotencyStore, opts idempotencyOptions) gin
 			log.Printf("WARNING: idempotency: key %q already recorded for this user, response not stored; a retry will re-run the handler", storedKey)
 		}
 	}
+}
+
+func abortIdempotencyConflict(c *gin.Context, key string) {
+	c.Set("error_code", apicontract.CodeIdempotencyKeyReused)
+	_ = c.Error(fmt.Errorf("idempotency: key %q reused with a different request fingerprint", key))
+	c.AbortWithStatusJSON(http.StatusConflict, gin.H{
+		"error": gin.H{
+			"code":    apicontract.CodeIdempotencyKeyReused,
+			"message": "Idempotency-Key was already used for a different request",
+		},
+	})
+}
+
+func abortIdempotencyBadRequest(c *gin.Context, message string, cause error) {
+	c.Set("error_code", apicontract.CodeBadRequest)
+	if cause != nil {
+		_ = c.Error(cause)
+	}
+	c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{
+		"error": gin.H{"code": apicontract.CodeBadRequest, "message": message},
+	})
 }
 
 // abortIdempotencyValidation writes the standard error envelope for a

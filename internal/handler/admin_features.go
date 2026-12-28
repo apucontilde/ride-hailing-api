@@ -16,7 +16,7 @@ type AdminFeaturesResponse struct {
 // AdminListFeatures godoc
 //
 //	@Summary		Inspect global feature flags
-//	@Description	Scoped admin/support read (features:read or features:write) of every global feature flag's env default. Feature flags are global-only; per-region overrides are not supported for now. Audited.
+//	@Description	Scoped admin/support read (features:read) of every global feature flag's env default. Feature flags are global-only; per-region overrides are not supported for now. Audited.
 //	@Tags			admin-features
 //	@Produce		json
 //	@Security		BearerAuth

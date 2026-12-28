@@ -4,6 +4,7 @@
 > stable contract; `/estimates/price` is a `POST` with an ordered `stops` body (hard cutover from
 > `GET`). Owner: `api-planner`.
 > Verify: `make test` / `make lint` / `make test-integration` / `gofmt -w <files> && go vet ./...`.
+> Production rollout checklist: [`docs/production-readiness.md`](../docs/production-readiness.md).
 
 > Evidence cites files + symbols; line numbers are kept only where re-verified 2026-11-28 (they rot
 > fastest in this tree). Landed claims are those already adversarially confirmed; a condensation pass
@@ -146,7 +147,7 @@
   `internal/handler/{expected_version.go,ride.go,rider.go,driver.go,rider_services.go}`,
   `internal/router/router.go`, `cmd/server/main.go`; tests
   `internal/repository/consistency_integration_test.go`, `ride_repo_test.go`,
-  `tests/testutil/*`; Swagger/client/guide synced in `8700569`.
+  `tests/testutil/*`; OpenAPI/client/guide synced in `8700569`.
 
 ### [fare]
 - Region-scoped, versioned pricing engine (migration 019): `fare_regions` (currency + IANA
@@ -199,7 +200,7 @@
   trigger) and nullable booked ride breakdown/rule snapshot columns with a reconciliation CHECK;
   rides snapshot booked rules so completion/receipts never adopt later rules, legacy rides derive
   a reconciling zero-tax/fee breakdown once at the receipt boundary, and cross-currency mismatches
-  fail closed; additive receipt `breakdown` integer fields + `lines[]` DTO, Swagger/client/guide
+  fail closed; additive receipt `breakdown` integer fields + `lines[]` DTO, OpenAPI/client/guide
   synced (`8700569`) — `internal/model/{fare_money.go,fare_tax_fee.go}`,
   `internal/repository/{fare_repo.go,fare_tax_fee_repo.go}`, `internal/service/fare.go`,
   `internal/service/ride.go`, `internal/handler/{responses.go,ride.go}`, migration `043`; tests
@@ -248,7 +249,7 @@
   `POST /api/v1/rides/:id/payment/attempts` (no body, `Idempotency-Key` honored), old
   `/payment-method` and `/payment/retry` routes removed, tip `201` first create / `200` replay —
   `internal/router/router.go:382-385`, `internal/handler/ride.go`, `internal/handler/tip.go:146-150`;
-  real Swagger annotations/DTOs, regenerated `docs/swagger.{json,yaml}`, overlays/generated client,
+  real swag annotations/DTOs, regenerated `docs/swagger.{json,yaml}`, overlays/generated client,
   typed receipt `tip_amount` + WS `payment_status`, `PAYMENT_UNAVAILABLE` non-retryable in
   `packages/api-client/src/client.ts:57-62`, and `RIDER_API_GUIDE.md` updated — tests
   `packages/api-client/test/contract.test.ts`, `tests/ride_payment_test.go`,
@@ -286,7 +287,7 @@
   delete are rider-scoped, foreign/unknown delete is `404`, duplicate place is `409`, strict JSON
   binding rejects unknown fields — `internal/repository/favorite_repo.go`,
   `internal/handler/favorites.go`, `internal/router/router.go:326-328`, `tests/favorites_test.go`.
-- Typed contract + DB-backed coverage: real Swagger annotations/DTOs, regenerated Swagger and
+- Typed contract + DB-backed coverage: real swag annotations/DTOs, regenerated OpenAPI 3.1 and
   generated client (`getRiderFavorites` typed, `postRiderFavorites` body typed, delete typed),
   and integration tests for SQL ordering/scoping/conflicts plus legacy-`007`-table migration
   compatibility — `internal/handler/favorites.go`, `internal/handler/responses.go`,
@@ -304,7 +305,7 @@
   row/advisory locks, outbox event and explicit cents breakdown), standard error envelopes
   (`404`/`409`/`422`), policy-neutral admin Create/Update/Archive service/repository hooks (no
   admin routes yet by design), adapted `WELCOME10` seed row (legacy rows inert/empty region), and
-  regenerated Swagger/client/overlay docs — `internal/database/migrations/042_rider_promotions.up.sql`,
+  regenerated OpenAPI/client/overlay docs — `internal/database/migrations/042_rider_promotions.up.sql`,
   `internal/model/promotion.go`, `internal/repository/promotion_repo.go`,
   `internal/service/promotion.go`, `internal/handler/promotion.go`, `internal/router/router.go`,
   `scripts/seed.sql`, `packages/api-client/**`, `RIDER_API_GUIDE.md`; tests
@@ -372,38 +373,53 @@
   async push spans root; contract/client sync for `/admin/audit-logs` pending follow-up.
 
 ### [contract]
-- **Error registry + idempotency + cursor contract:** versioned Go error registry (11 canonical
-  codes/statuses/retryability/message-shape/metadata schemas) surfaced through handler error
-  details, generated client `ERROR_REGISTRY`/`ApiError.isRetryable`, OpenAPI `x-error-registry`,
-  and guide; centralized idempotency route classification (15 required money/state routes reject
-  missing/malformed keys with `422 VALIDATION_ERROR`, optional admin header/body routes
-  documented; replay semantics unchanged; admin mutations classified); shared opaque cursor codec
-  (`internal/cursor` + handler parser) and limit validation; OpenAPI reconciliation fills typed
-  schemas/error envelopes/idempotency headers and removes synthesized/untyped operations
-  (117 operations, 147 client schemas) with cancellations and admin ops synced; shared contract
-  tests/gates — `internal/apicontract/**`, `internal/cursor/**`, `internal/handler/{cursor.go,respond.go}`,
-  `internal/middleware/idempotency.go`, `cmd/openapi/main.go`, `docs/swagger.{json,yaml}`,
-  `packages/api-client/**`, `RIDER_API_GUIDE.md`; tests `internal/apicontract/registry_test.go`,
-  `internal/cursor/cursor_test.go`, `internal/handler/cursor_test.go`,
-  `internal/middleware/idempotency_required_test.go`, `tests/contract_idempotency_test.go`.
-  Partial: full OpenAPI 3.1 document migration remains phased behind Swagger 2.0; same-key/
-  different-payload cross-route fingerprint enforcement (`IDEMPOTENCY_KEY_REUSED` registered only);
-  ride history/ratings/admin lists not yet all migrated to shared `internal/cursor`.
+- **OpenAPI 3.1 contract + error registry + idempotency fingerprint + cursor policy (landed):**
+  - Canonical `docs/swagger.{json,yaml}` are **OpenAPI 3.1.0**. `swag init` remains the annotation
+    parser; `cmd/openapi` converts its Swagger 2.0 document in place (`toOpenAPI31`) and reconciles
+    live routes with `components.schemas`, `servers`, `http` bearer `securitySchemes`,
+    `requestBody.content`, response `content`, JSON Schema type-union nullability, CSV
+    `contentMediaType`, and the `x-error-registry`/`x-idempotency-registry`/`x-cursor-pagination`
+    extensions. The zero-dependency generator consumes 3.1 directly and `npm run api:check` rejects
+    Swagger 2.0 fields/content; generated client is in sync (115 operations, 145 schemas) —
+    `cmd/openapi/{main.go,oas31.go}`, `packages/api-client/scripts/{generate.mjs,check-generated.mjs}`,
+    `packages/api-client/src/generation/overlays.mjs`, `internal/apicontract/registry_test.go`.
+  - Versioned Go error registry (11 canonical codes/statuses/retryability/message-shape/metadata
+    schemas) shared by handlers, generated client `ERROR_REGISTRY`/`ApiError.isRetryable`,
+    OpenAPI `x-error-registry`, and guide; centralized required-idempotency route classification
+    (`IdempotencyPolicyVersion=1.1`: 15 required money/state routes reject missing/malformed keys
+    with `422 VALIDATION_ERROR`, optional admin header/body routes documented) —
+    `internal/apicontract/{registry.go,idempotency.go}`, `internal/handler/respond.go`.
+  - **Idempotency request fingerprints:** migration `047_idempotency_request_fingerprint` adds
+    `request_fingerprint` and invalidates legacy rows. The middleware hashes method + matched route
+    + concrete path + canonical query + normalized JSON body (raw bytes for non-JSON), stores it
+    with the response, replays only on a matching fingerprint, and returns
+    `409 IDEMPOTENCY_KEY_REUSED` for a different request or legacy row (never re-runs the handler) —
+    `internal/middleware/{idempotency.go,idempotency_fingerprint.go}`; unit tests
+    `idempotency_fingerprint_test.go`/`idempotency_test.go`/`idempotency_required_test.go`, DB-backed
+    `idempotency_integration_test.go` (replay, payload/route conflict, legacy rejection).
+  - **Cursor policy:** shared opaque keyset codec (`internal/cursor`) + handler parser and limit
+    validation power promotions + admin list endpoints. Decision: existing page-based ride
+    history and ratings stay on `page`/`per_page` unchanged (documented legacy exception); **new
+    list endpoints must use the shared cursor contract**. Shared contract tests/gates —
+    `internal/cursor/**`, `internal/handler/{cursor.go,respond.go}`, `internal/apicontract/**`,
+    `tests/contract_idempotency_test.go`, `RIDER_API_GUIDE.md`.
 
 ### [admin]
 - **Scoped admin/support operations APIs:** explicit scopes/policies (`rides/users/payments/
-  features/promotions/cancellations/audit:read|write`; support read-only, admin write, rider/
-  driver denied even with stray scopes) under `/api/v1/admin`: ride list/detail/filter + audited
-  admin cancel/status overrides using existing atomic CAS/cancel/outbox paths; payment list/detail/
-  webhook/reconciliation safe projections + existing refunds/disputes/reconciliation/ops-report;
-  user list/detail masked PII + status/verification mutation with reason/idempotency/optional
-  expected-version CAS and self-suspend block; audit-logs query + bounded CSV export; feature
-  overrides list/set/delete with shared resolver invalidation; promotions and cancellation reason/
-  fee-policy catalog CRUD/archive hooks; all reads/mutations/denials/failures audited and
-  high-risk mutations idempotent/cursor-paginated; route authz manifest updated, Swagger/client/
-  guide synced (117 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
-  `internal/repository/admin_*_repo.go`/`admin_cursor.go`, `internal/features/admin.go`,
-  `internal/authz/{actor.go,policy.go}`, `internal/router/{router.go,route_authz_test.go}`; tests
+  features/promotions/cancellations/audit:read|write` with `features:read` only; support read-only,
+  admin write, rider/driver denied even with stray scopes) under `/api/v1/admin`: ride
+  list/detail/filter + audited admin cancel/status overrides using existing atomic
+  CAS/cancel/outbox paths; payment list/detail/webhook/reconciliation safe projections + existing
+  refunds/disputes/reconciliation/ops-report; user list/detail masked PII + status/verification
+  mutation with reason/idempotency/optional expected-version CAS and self-suspend block;
+  audit-logs query + bounded CSV export; read-only global feature-flag inspection (per-region
+  override routes removed; flags are global-only); promotions and cancellation reason/fee-policy
+  catalog CRUD/archive hooks; all reads/mutations/denials/failures audited and high-risk mutations
+  idempotent/cursor-paginated; route authz manifest updated, OpenAPI 3.1/client/guide synced
+  (115 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
+  `internal/repository/admin_*_repo.go`/`admin_cursor.go`,
+  `internal/features/features.go`, `internal/authz/{actor.go,policy.go}`,
+  `internal/router/{router.go,route_authz_test.go}`; tests
   `internal/authz/admin_policy_test.go`, `tests/admin_ops_test.go`,
   `internal/repository/admin_ops_integration_test.go`. Residual: admin/support accounts remain
   JWT-role/database provisioned (no provisioning API); no separate `ops_finance` role.
@@ -445,8 +461,8 @@
   `internal/handler/{ride,ride_decline,geo,platform,rider_services,favorites,tip,rider,driver,payment_domain}.go`,
   `internal/router/route_authz_test.go`; tests `internal/authz/*test.go`,
   `tests/ride_receipt_authz_test.go`, `tests/authz_payment_test.go`, `tests/authz_remaining_test.go`,
-  `internal/service/advance_authz_test.go`. Swagger/client sync for new UUID-validation/409
-  behavior remains part of the contract-hardening plan.
+  `internal/service/advance_authz_test.go`. OpenAPI/client sync for new UUID-validation/409
+  behavior is covered by `[contract]`.
 - **Verification + social hardening:** single-use hash-only verification codes with TTL, constant-
   time checks, max-attempt consumption (migration 040), and `AUTH_DEV_ISSUE_CODES` decoupled from
   `DEBUG_LOGGING`; OIDC/JWKS social providers with issuer/audience/alg/key-rotation checks, HS256
@@ -629,6 +645,11 @@
 - **Deletion:** block while referenced by an active ride or any `pending`/`failed` payment (including completed rides).
 - **Driver:** show read-only rider payment status on the driver receipt (`driver_app_plans/STATUS.md [payments]`).
 - **WebSocket:** HTTP response only; no payment-method/retry broadcasts.
+- **Contract/OpenAPI:** canonical `docs/swagger.{json,yaml}` are OpenAPI 3.1.0 (converted from swag
+  output by `cmd/openapi`); idempotency keys are bound to method+route+path+query+normalized JSON
+  fingerprint and mismatches/legacy rows answer `409 IDEMPOTENCY_KEY_REUSED`; existing page-based
+  history/ratings stay page-based, new list endpoints must use the shared cursor contract.
+  Production rollout checklist: [`docs/production-readiness.md`](../docs/production-readiness.md).
 - **Tips:** accounting-only, immutable one-tip-per-ride policy, `10000` cap, USD fallback;
   **opt-in default off** via global-only `FEATURE_TIPS_ENABLED=false` and `GET /api/v1/version`.
 - **pgRouting:** follows the same global-only opt-in feature-flag pattern
@@ -707,9 +728,8 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[contract]_openapi_errors_and_idempotency.md` | contract | **Partial** — error registry, required idempotency routes, shared cursor codec, typed OpenAPI reconciliation and admin/cancellation contract sync landed; remaining: phased OpenAPI 3.1 document migration, same-key/different-payload fingerprint enforcement (`IDEMPOTENCY_KEY_REUSED`), migrate remaining list endpoints to shared cursor |
-| `[cancel]_cancellation_big_picture.md` | cancel | landed payment/cancellation foundation | **Open chain head** — end-to-end cancellation experience/architecture, decisions, sequencing and app/API handoff | 
-| `01_[cancel]_api_cancellation_fees.md` | cancel | `[cancel]_cancellation_big_picture.md` | **Open stage 01** — read-only cancellation options/preview endpoint, configured-processor cancellation-fee attempts/retry/late-failure, contract/docs/tests (foundation already landed in `[rides]`) |
+| `[cancel]_cancellation_big_picture.md` | cancel | **Open chain head** — end-to-end cancellation experience/architecture, decisions, sequencing and app/API handoff |
+| `01_[cancel]_api_cancellation_fees.md` | cancel | **Open stage 01** — read-only cancellation options/preview endpoint, configured-processor cancellation-fee attempts/retry/late-failure, contract/docs/tests (foundation already landed in `[rides]`) |
 | `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |
 
 **Deferred follow-ups (no plan file yet):**

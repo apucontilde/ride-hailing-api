@@ -77,8 +77,8 @@ var (
 )
 
 // NewCompositeNavigationRepo wraps the native and pgRouting engines behind the
-// per-region feature-flag gate. pgrouting may be nil (tests) in which case
-// every region uses native.
+// global pgrouting feature-flag gate. pgrouting may be nil (tests) in which
+// case every region uses native.
 func NewCompositeNavigationRepo(native *NativeNavigationRepo, pgrouting *PGRoutingRepo, flags features.Resolver) *CompositeNavigationRepo {
 	repo := &CompositeNavigationRepo{
 		flags: flags,

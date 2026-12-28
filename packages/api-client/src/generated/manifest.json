@@ -1,9 +1,9 @@
 {
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/swagger.json",
-  "sourceSha256": "7f2d27aae55e4b92200dfc305eff7ebce227876663df2b11c68cfdb3e184770a",
-  "overlaysSha256": "a11ff6f0991f0f93203247e4fdc5888069730cfc1fcb45097cad4b00c32b2fa6",
-  "specVersion": "2.0",
+  "sourceSha256": "9ef410b6810ccfdeceaff137829bd042a9cc3a80ef468f0a317f0b825fa0af95",
+  "overlaysSha256": "2217b44e70ecc0adaa8262ed86e8299ff7c7862d0309d95e6a189c75f69093c9",
+  "specVersion": "3.1.0",
   "definitionCount": 145,
   "operationCount": 115,
   "errorRegistryVersion": "1.0",
@@ -30,10 +30,6 @@
   "cyclicDefinitionRefs": [],
   "knownGaps": [
     {
-      "id": "swagger-2",
-      "detail": "docs/swagger.json remains Swagger 2.0 because swag emits 2.0 and the zero-dependency generator consumes it directly; the contract extensions x-error-registry, x-idempotency-registry and x-cursor-pagination plus required/nullable/enum metadata are already OpenAPI-3.1-shaped and the 3.1 document migration is phased until generator parity."
-    },
-    {
       "id": "synthesized-operations",
       "detail": "cmd/openapi completes the legacy unannotated routes through explicit contractOverrides with typed response schemas (StubResponse/RideWithStopsResponse/RideListResponse/MessageResponse and the WebSocket 101 upgrade); no synthesized \"200 OK without schema\" operation remains."
     },
@@ -52,10 +48,6 @@
     {
       "id": "untyped-objects",
       "detail": "Some definitions declare {} properties (RideListResponse.rides, GeocodeResponse.place, PlacesResponse.places, QueueResponse.queue). Generated Zod schemas preserve them as z.unknown()."
-    },
-    {
-      "id": "nullable-fields",
-      "detail": "Swagger 2.0 cannot express SQL NULL. x-nullable is injected in memory for the documented null ride / fare-audit fields so generated schemas accept them."
     },
     {
       "id": "operation-ids",

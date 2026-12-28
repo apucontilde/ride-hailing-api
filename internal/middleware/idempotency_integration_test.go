@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -163,12 +164,11 @@ func TestIdempotencyJSONReplayIsFaithfulThroughPostgres(t *testing.T) {
 	}
 }
 
-// TestIdempotencyOldRawJSONRowReplaysThroughPostgres covers the back-compat
-// branch against REAL Postgres: a pre-change row stored a JSON body as a raw
-// JSON document in the JSONB column. It cannot unmarshal into a string, so
-// replayBody returns it verbatim; JSONB canonicalises it, so the replayed VALUE
-// is asserted rather than the exact bytes (the middleware must not fail).
-func TestIdempotencyOldRawJSONRowReplaysThroughPostgres(t *testing.T) {
+// TestIdempotencyLegacyRowWithoutFingerprintIsRejectedThroughPostgres proves
+// that a legacy row recorded without a request fingerprint is never replayed:
+// the middleware answers 409 IDEMPOTENCY_KEY_REUSED and does not run the
+// handler, forcing a fresh key. (Migration 047 also deletes legacy rows.)
+func TestIdempotencyLegacyRowWithoutFingerprintIsRejectedThroughPostgres(t *testing.T) {
 	db, err := sqlx.Connect("postgres", config.Load().DatabaseURL())
 	if err != nil {
 		t.Skipf("no database available (need `docker compose up -d`): %v", err)
@@ -178,18 +178,18 @@ func TestIdempotencyOldRawJSONRowReplaysThroughPostgres(t *testing.T) {
 		t.Fatalf("RunMigrations: %v", err)
 	}
 
-	user := insertStoreTestUser(t, db, "022-old-json")
+	user := insertStoreTestUser(t, db, "047-legacy")
 	t.Cleanup(func() {
 		db.Exec(`DELETE FROM idempotency_keys WHERE user_id = $1`, user)
 		db.Exec(`DELETE FROM users WHERE id = $1`, user)
 	})
 
-	const key = "022-old-json-key"
+	const key = "047-legacy-key"
 	if _, err := db.Exec(
-		`INSERT INTO idempotency_keys (key, user_id, response_status, response_content_type, response_body) VALUES ($1,$2,$3,$4,$5)`,
-		key, user, http.StatusCreated, "application/json; charset=utf-8", `{"ride":{"id":"old"}}`,
+		`INSERT INTO idempotency_keys (key, user_id, response_status, response_content_type, response_body, request_fingerprint) VALUES ($1,$2,$3,$4,$5,$6)`,
+		key, user, http.StatusCreated, "application/json; charset=utf-8", `{"ride":{"id":"old"}}`, nil,
 	); err != nil {
-		t.Fatalf("insert old-shape row: %v", err)
+		t.Fatalf("insert legacy row: %v", err)
 	}
 
 	gin.SetMode(gin.TestMode)
@@ -208,20 +208,86 @@ func TestIdempotencyOldRawJSONRowReplaysThroughPostgres(t *testing.T) {
 	r.ServeHTTP(w, req)
 
 	if ran != 0 {
-		t.Errorf("handler ran %d times, want 0: the old row must replay", ran)
+		t.Errorf("handler ran %d times, want 0: legacy rows must not replay", ran)
 	}
-	if w.Code != http.StatusCreated {
-		t.Errorf("status = %d, want the stored 201", w.Code)
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409 (body=%s)", w.Code, w.Body.String())
 	}
-	var gotVal, wantVal interface{}
-	if err := json.Unmarshal(w.Body.Bytes(), &gotVal); err != nil {
-		t.Fatalf("replayed old row %q is not JSON: %v", w.Body.String(), err)
+	var envelope struct {
+		Error struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"error"`
 	}
-	if err := json.Unmarshal([]byte(`{"ride":{"id":"old"}}`), &wantVal); err != nil {
-		t.Fatalf("want not JSON: %v", err)
+	if err := json.Unmarshal(w.Body.Bytes(), &envelope); err != nil {
+		t.Fatalf("decode envelope: %v", err)
 	}
-	if fmt.Sprint(gotVal) != fmt.Sprint(wantVal) {
-		t.Errorf("replayed value = %v, want %v", gotVal, wantVal)
+	if envelope.Error.Code != "IDEMPOTENCY_KEY_REUSED" {
+		t.Errorf("error code = %q, want IDEMPOTENCY_KEY_REUSED", envelope.Error.Code)
+	}
+}
+
+// TestIdempotencyFingerprintReplayAndConflictThroughPostgres exercises the
+// complete DB-backed contract: semantically equivalent JSON retries replay the
+// stored response, a different payload/route with the same key conflicts with
+// 409 IDEMPOTENCY_KEY_REUSED, and the conflict never re-runs the handler.
+func TestIdempotencyFingerprintReplayAndConflictThroughPostgres(t *testing.T) {
+	db, err := sqlx.Connect("postgres", config.Load().DatabaseURL())
+	if err != nil {
+		t.Skipf("no database available (need `docker compose up -d`): %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := database.RunMigrations(db); err != nil {
+		t.Fatalf("RunMigrations: %v", err)
+	}
+
+	user := insertStoreTestUser(t, db, "047-fingerprint")
+	t.Cleanup(func() {
+		db.Exec(`DELETE FROM idempotency_keys WHERE user_id = $1`, user)
+		db.Exec(`DELETE FROM users WHERE id = $1`, user)
+	})
+
+	const key = "047-fingerprint-key"
+	gin.SetMode(gin.TestMode)
+	store := &sqlIdempotencyStore{db: db}
+	ran := 0
+	handler := func(c *gin.Context) {
+		ran++
+		c.JSON(http.StatusCreated, gin.H{"ride": gin.H{"id": "r-1"}})
+	}
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("user_id", user); c.Next() })
+	r.Use(idempotencyWithStore(store))
+	r.POST("/x", handler)
+	r.POST("/y", handler)
+
+	request := func(path, body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		return w
+	}
+
+	first := request("/x", `{"a":1,"b":2}`)
+	if first.Code != http.StatusCreated || ran != 1 {
+		t.Fatalf("first = (%d, ran=%d), want (201, 1)", first.Code, ran)
+	}
+	retry := request("/x", " { \"b\": 2, \"a\": 1 } ")
+	if retry.Code != http.StatusCreated || retry.Body.String() != first.Body.String() || ran != 1 {
+		t.Fatalf("equivalent retry = (%d, ran=%d, body=%s), want stored replay", retry.Code, ran, retry.Body.String())
+	}
+	conflict := request("/x", `{"a":1,"b":3}`)
+	if conflict.Code != http.StatusConflict || ran != 1 {
+		t.Fatalf("different payload = (%d, ran=%d), want (409, 1)", conflict.Code, ran)
+	}
+	if !strings.Contains(conflict.Body.String(), `"code":"IDEMPOTENCY_KEY_REUSED"`) {
+		t.Errorf("conflict body = %s", conflict.Body.String())
+	}
+	routeConflict := request("/y", `{"a":1,"b":2}`)
+	if routeConflict.Code != http.StatusConflict || ran != 1 {
+		t.Fatalf("different route = (%d, ran=%d), want (409, 1)", routeConflict.Code, ran)
 	}
 }
 
@@ -251,32 +317,35 @@ func TestSQLIdempotencyStoreScopesKeysPerUser(t *testing.T) {
 	const key = "017-shared-key"
 	bodyA := []byte(`{"owner":"a"}`)
 	bodyB := []byte(`{"owner":"b"}`)
+	fingerprintA := "v1:user-a"
+	fingerprintB := "v1:user-b"
 
-	storedA, err := store.Store(key, userA, 201, "application/json", bodyA)
+	storedA, err := store.Store(key, userA, 201, "application/json", bodyA, fingerprintA)
 	if err != nil || !storedA {
 		t.Fatalf("Store for user A = (%v, %v), want (true, nil): the first use must be recorded", storedA, err)
 	}
 	// The same key for a DIFFERENT user must also be recorded, not swallowed by
 	// the old global-key conflict.
-	storedB, err := store.Store(key, userB, 201, "application/json", bodyB)
+	storedB, err := store.Store(key, userB, 201, "application/json", bodyB, fingerprintB)
 	if err != nil || !storedB {
 		t.Fatalf("Store for user B = (%v, %v), want (true, nil): a different user's key must not collide", storedB, err)
 	}
 
 	for _, tc := range []struct {
-		name string
-		user string
-		want []byte
+		name        string
+		user        string
+		want        []byte
+		fingerprint string
 	}{
-		{"user A", userA, bodyA},
-		{"user B", userB, bodyB},
+		{"user A", userA, bodyA, fingerprintA},
+		{"user B", userB, bodyB, fingerprintB},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			count, err := store.Count(key, tc.user)
 			if err != nil || count != 1 {
 				t.Fatalf("Count = (%d, %v), want (1, nil)", count, err)
 			}
-			status, ct, body, err := store.Load(key, tc.user)
+			status, ct, body, fingerprint, err := store.Load(key, tc.user)
 			if err != nil {
 				t.Fatalf("Load: %v", err)
 			}
@@ -285,6 +354,9 @@ func TestSQLIdempotencyStoreScopesKeysPerUser(t *testing.T) {
 			}
 			if ct != "application/json" {
 				t.Errorf("Content-Type = %q, want application/json", ct)
+			}
+			if fingerprint != tc.fingerprint {
+				t.Errorf("fingerprint = %q, want %q", fingerprint, tc.fingerprint)
 			}
 			var got, want interface{}
 			if err := json.Unmarshal(body, &got); err != nil {

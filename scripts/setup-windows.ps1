@@ -14,7 +14,7 @@
 
   pgRouting is NOT required either: the shipped default routing engine is the
   in-process Go engine, and pgRouting is gated per region by the default-off
-  `FEATURE_PGROUTING_ENABLED`/`region_features` flag. The migrations and the
+  the global `FEATURE_PGROUTING_ENABLED` flag. The migrations and the
   default boot path never create or drop the pgRouting extension; it is only
   needed when you explicitly opt a region into pgRouting.
 

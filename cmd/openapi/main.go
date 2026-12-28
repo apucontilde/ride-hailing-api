@@ -47,6 +47,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "openapi: invalid JSON in %s: %v\n", specPath, jsonErr)
 		os.Exit(1)
 	}
+	spec = toOpenAPI31(spec)
 
 	paths, ok := spec["paths"].(map[string]any)
 	if !ok {
@@ -135,7 +136,7 @@ func main() {
 		}
 	}
 
-	// swag --parseDependency qualifies definition keys with the full package
+	// swag --parseDependency qualifies schema keys with the full package
 	// path (e.g. internal_handler, ride-hailing-api_internal_model). Restore
 	// the historical short namespaces (handler./model./features.) used by the
 	// generated client overlays and existing consumers.
@@ -197,7 +198,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("openapi: reconciled %d operations with %s and %s\n", len(runtimeList), specPath, yamlPath)
+	fmt.Printf("openapi: reconciled %d operations into OpenAPI %s (%s and %s)\n", len(runtimeList), openAPIVersion, specPath, yamlPath)
 }
 
 var publicRoutes = map[string]bool{
@@ -271,10 +272,14 @@ func tagFor(path string) string {
 	return "default"
 }
 
-// normalizeDefinitionNamespaces restores the legacy short definition prefixes
+// normalizeDefinitionNamespaces restores the legacy short schema prefixes
 // after swag --parseDependency emits fully-qualified package paths.
 func normalizeDefinitionNamespaces(spec map[string]any) {
-	definitions, _ := spec["definitions"].(map[string]any)
+	components, _ := spec["components"].(map[string]any)
+	if components == nil {
+		return
+	}
+	definitions, _ := components["schemas"].(map[string]any)
 	if definitions == nil {
 		return
 	}
@@ -295,16 +300,16 @@ func normalizeDefinitionNamespaces(spec map[string]any) {
 			normalized[short] = value
 		}
 	}
-	spec["definitions"] = normalized
+	components["schemas"] = normalized
 	var rewrite func(any)
 	rewrite = func(node any) {
 		switch v := node.(type) {
 		case map[string]any:
 			for key, child := range v {
-				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/definitions/") {
-					old := strings.TrimPrefix(ref, "#/definitions/")
+				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/components/schemas/") {
+					old := strings.TrimPrefix(ref, "#/components/schemas/")
 					if short, ok := rename[old]; ok {
-						v[key] = "#/definitions/" + short
+						v[key] = "#/components/schemas/" + short
 					}
 				} else {
 					rewrite(child)
@@ -312,10 +317,10 @@ func normalizeDefinitionNamespaces(spec map[string]any) {
 			}
 		case []any:
 			for i, child := range v {
-				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/definitions/") {
-					old := strings.TrimPrefix(ref, "#/definitions/")
+				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/components/schemas/") {
+					old := strings.TrimPrefix(ref, "#/components/schemas/")
 					if short, ok := rename[old]; ok {
-						v[i] = "#/definitions/" + short
+						v[i] = "#/components/schemas/" + short
 					}
 				} else {
 					rewrite(child)
@@ -341,31 +346,31 @@ type contractOverride struct {
 
 var contractOverrides = map[string]contractOverride{
 	"GET /api/v1/driver/me/documents": {
-		Summary: "List driver documents (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "List driver documents (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
 	},
 	"POST /api/v1/driver/me/documents": {
-		Summary: "Submit driver documents (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "Submit driver documents (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
 	},
 	"GET /api/v1/driver/me/vehicle": {
-		Summary: "Get driver vehicle (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "Get driver vehicle (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
 	},
 	"PUT /api/v1/driver/me/vehicle": {
-		Summary: "Update driver vehicle (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "Update driver vehicle (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
 	},
 	"GET /api/v1/geo/isochrone": {
-		Summary: "Get an isochrone (placeholder)", SchemaRef: "#/definitions/handler.StubResponse", Tags: []string{"geo"},
+		Summary: "Get an isochrone (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"geo"},
 	},
 	"GET /api/v1/driver/rides/current": {
-		Summary: "Get the driver's current ride", SchemaRef: "#/definitions/handler.RideWithStopsResponse", Tags: []string{"rides"},
+		Summary: "Get the driver's current ride", SchemaRef: "#/components/schemas/handler.RideWithStopsResponse", Tags: []string{"rides"},
 	},
 	"GET /api/v1/driver/rides/history": {
-		Summary: "List driver ride history", SchemaRef: "#/definitions/handler.RideListResponse", Tags: []string{"rides"},
+		Summary: "List driver ride history", SchemaRef: "#/components/schemas/handler.RideListResponse", Tags: []string{"rides"},
 	},
 	"GET /api/v1/driver/rides/{id}": {
-		Summary: "Get a ride for the assigned driver", SchemaRef: "#/definitions/handler.RideWithStopsResponse", Tags: []string{"rides"},
+		Summary: "Get a ride for the assigned driver", SchemaRef: "#/components/schemas/handler.RideWithStopsResponse", Tags: []string{"rides"},
 	},
 	"POST /api/v1/driver/rides/{id}/rate": {
-		Summary: "Rate a completed ride as the driver", SchemaRef: "#/definitions/handler.MessageResponse", Tags: []string{"rides"},
+		Summary: "Rate a completed ride as the driver", SchemaRef: "#/components/schemas/handler.MessageResponse", Tags: []string{"rides"},
 	},
 	"GET /ws": {
 		Summary: "Open a WebSocket connection", Description: "Protocol upgrade to WebSocket (101 Switching Protocols). Message shapes are documented in RIDER_API_GUIDE.md `## WebSocket`.",
@@ -423,7 +428,7 @@ func applyContractOverrides(paths map[string]any) {
 			responses[status] = resp
 		}
 		if override.SchemaRef != "" {
-			resp["schema"] = map[string]any{"$ref": override.SchemaRef}
+			setJSONResponseSchema(resp, override.SchemaRef)
 		}
 		if desc, _ := resp["description"].(string); desc == "" || desc == "OK" {
 			resp["description"] = override.Summary
@@ -431,8 +436,38 @@ func applyContractOverrides(paths map[string]any) {
 	}
 }
 
+func setJSONResponseSchema(resp map[string]any, ref string) {
+	content, _ := resp["content"].(map[string]any)
+	if content == nil {
+		content = map[string]any{}
+		resp["content"] = content
+	}
+	entry, _ := content["application/json"].(map[string]any)
+	if entry == nil {
+		entry = map[string]any{}
+		content["application/json"] = entry
+	}
+	entry["schema"] = map[string]any{"$ref": ref}
+}
+
+func responseHasSchema(resp map[string]any) bool {
+	content, _ := resp["content"].(map[string]any)
+	if len(content) == 0 {
+		return false
+	}
+	for _, raw := range content {
+		if entry, ok := raw.(map[string]any); ok {
+			if _, exists := entry["schema"]; exists {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func applyErrorContract(spec map[string]any, paths map[string]any) {
-	definitions, _ := spec["definitions"].(map[string]any)
+	components, _ := spec["components"].(map[string]any)
+	definitions, _ := components["schemas"].(map[string]any)
 	if detail, ok := definitions["handler.ErrorDetail"].(map[string]any); ok {
 		detail["required"] = []any{"code", "message"}
 		if props, ok := detail["properties"].(map[string]any); ok {
@@ -469,8 +504,8 @@ func applyErrorContract(spec map[string]any, paths map[string]any) {
 				if resp == nil {
 					continue
 				}
-				if _, ok := resp["schema"]; !ok {
-					resp["schema"] = map[string]any{"$ref": "#/definitions/handler.ErrorResponse"}
+				if !responseHasSchema(resp) {
+					setJSONResponseSchema(resp, "#/components/schemas/handler.ErrorResponse")
 				}
 			}
 			hasFailure := false
@@ -481,18 +516,20 @@ func applyErrorContract(spec map[string]any, paths map[string]any) {
 				}
 			}
 			if !hasFailure {
-				responses["500"] = map[string]any{
+				internal := map[string]any{
 					"description": "Internal failure (standard error envelope)",
-					"schema":      map[string]any{"$ref": "#/definitions/handler.ErrorResponse"},
 				}
+				setJSONResponseSchema(internal, "#/components/schemas/handler.ErrorResponse")
+				responses["500"] = internal
 			}
 			auth, _ := op["security"].([]any)
 			if len(auth) > 0 {
 				if _, ok := responses["401"]; !ok {
-					responses["401"] = map[string]any{
+					unauthorized := map[string]any{
 						"description": "Authentication required",
-						"schema":      map[string]any{"$ref": "#/definitions/handler.ErrorResponse"},
 					}
+					setJSONResponseSchema(unauthorized, "#/components/schemas/handler.ErrorResponse")
+					responses["401"] = unauthorized
 				}
 			}
 		}
@@ -522,7 +559,7 @@ func applyIdempotencyContract(paths map[string]any) {
 			if param["in"] == "header" && param["name"] == "Idempotency-Key" {
 				param["required"] = policy.Required
 				param["description"] = description
-				param["type"] = "string"
+				param["schema"] = map[string]any{"type": "string"}
 				found = true
 			}
 		}
@@ -530,7 +567,7 @@ func applyIdempotencyContract(paths map[string]any) {
 			params = append(params, map[string]any{
 				"name":        "Idempotency-Key",
 				"in":          "header",
-				"type":        "string",
+				"schema":      map[string]any{"type": "string"},
 				"required":    policy.Required,
 				"description": description,
 			})
@@ -541,10 +578,11 @@ func applyIdempotencyContract(paths map[string]any) {
 		if policy.Required {
 			responses := ensureResponseMap(op)
 			if _, ok := responses["422"]; !ok {
-				responses["422"] = map[string]any{
+				validation := map[string]any{
 					"description": "Validation error (including missing/malformed Idempotency-Key)",
-					"schema":      map[string]any{"$ref": "#/definitions/handler.ErrorResponse"},
 				}
+				setJSONResponseSchema(validation, "#/components/schemas/handler.ErrorResponse")
+				responses["422"] = validation
 			}
 		}
 	}

@@ -7,7 +7,7 @@ import (
 
 // Idempotency policy version. Bump when a route is added to or removed from
 // the required-key set, or when validation/replay semantics change.
-const IdempotencyPolicyVersion = "1.0"
+const IdempotencyPolicyVersion = "1.1"
 
 // IdempotencyKeyMaxLength is the maximum accepted length of an
 // Idempotency-Key header value.

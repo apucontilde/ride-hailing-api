@@ -18,7 +18,6 @@ import TipSection from '../tips/TipSection';
 
 export interface ReceiptScreenProps {
   readonly rideId?: string;
-  readonly fareRegionId?: string | null;
   readonly receipt?: HandlerRideReceiptResponse;
   readonly receiptError: string | undefined;
   readonly ratingOpen: boolean;
@@ -34,7 +33,6 @@ export interface ReceiptScreenProps {
 
 export default function ReceiptScreen({
   rideId,
-  fareRegionId,
   receipt,
   receiptError,
   ratingOpen,
@@ -131,7 +129,6 @@ export default function ReceiptScreen({
         <TipSection
           key={rideId}
           rideId={rideId}
-          fareRegionId={fareRegionId}
           receipt={receipt?.receipt}
           receiptResolved={receipt?.receipt !== undefined || receiptError !== undefined}
         />

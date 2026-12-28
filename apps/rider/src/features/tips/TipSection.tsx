@@ -27,20 +27,18 @@ import {
 
 export interface TipSectionProps {
   readonly rideId?: string | undefined;
-  readonly fareRegionId?: string | null | undefined;
   readonly receipt?: TipReceiptLike | undefined;
   /** True once the receipt request settled (success or error), so gating waits for context. */
   readonly receiptResolved: boolean;
 }
 
 /**
- * Optional post-trip tip entry on the completed receipt. Hidden unless GET
- * /api/v1/version reports the tips capability for the ride's fare region; all
+ * Optional post-trip tip entry on the completed receipt. Hidden unless the
+ * global GET /api/v1/version features.tips.enabled capability is on; all
  * amounts and state are API-confirmed and the receipt's final charge is untouched.
  */
 export default function TipSection({
   rideId,
-  fareRegionId,
   receipt,
   receiptResolved,
 }: TipSectionProps) {
@@ -64,9 +62,6 @@ export default function TipSection({
     };
   }, []);
 
-  const receiptRegion = typeof receipt?.region_id === 'string' ? receipt.region_id.trim() : '';
-  const regionId = receiptRegion.length > 0 ? receiptRegion : (fareRegionId?.trim() ?? '');
-
   useEffect(() => {
     const requestId = capabilityRequestRef.current + 1;
     capabilityRequestRef.current = requestId;
@@ -76,11 +71,10 @@ export default function TipSection({
     }
     let alive = true;
     setCapability('loading');
-    const region = regionId.length > 0 ? regionId : undefined;
-    riderApi.version(region)
+    riderApi.version()
       .then((response) => {
         if (!alive || requestId !== capabilityRequestRef.current) return;
-        setCapability(resolveTipsCapability(response, region) ? 'enabled' : 'disabled');
+        setCapability(resolveTipsCapability(response) ? 'enabled' : 'disabled');
       })
       .catch(() => {
         if (!alive || requestId !== capabilityRequestRef.current) return;
@@ -90,7 +84,7 @@ export default function TipSection({
     return () => {
       alive = false;
     };
-  }, [rideId, receiptResolved, regionId]);
+  }, [rideId, receiptResolved]);
 
   const serverStored = storedTipFromReceipt(receipt);
   const sentView = sent ?? serverStored;

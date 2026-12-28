@@ -73,14 +73,14 @@ type snapRow struct {
 // graph and no cache — scoped to the region the resolver picked and run against
 // THAT region's datasource pool (api_plans/04/05/06).
 //
-// This engine is OPT-IN per region via the shared `pgrouting` feature flag, not
+// This engine is OPT-IN globally via the shared `pgrouting` feature flag, not
 // provisional. `native` is the intentional permanent production default (the
 // benchmark evidence is recorded in api_plans/STATUS.md under [routing]
 // decisions): the in-process A* engine answers the shared benchmark workset's
 // one-hop case in ~1.4 us against pgr_dijkstra's ~224 ms, and matches it on the
 // long path while also supporting the elevation cost model (pgr_dijkstra reads
 // road_network_edges_pgr.cost, which stays pure meters). What this repo is
-// still FOR: operator opt-in per region through region_features, engine-parity
+// still FOR: operator opt-in with FEATURE_PGROUTING_ENABLED=true, engine-parity
 // and validation work, and being the opt-in target the composite repo only
 // selects when the extension exists on that region's datasource pool.
 type PGRoutingRepo struct {

@@ -11,9 +11,9 @@ npm run api:generate   # regenerate src/generated/* from docs/swagger.json
 npm run api:check      # verify checked-in output, hash and contract invariants
 ```
 
-`scripts/generate.mjs` uses only Node built-ins. It reads the Swagger 2.0
-document, applies **tooling-only** overlays from `src/generation/overlays.mjs`,
-and writes:
+`scripts/generate.mjs` uses only Node built-ins. It reads the OpenAPI 3.1
+document (`docs/swagger.json`), applies **tooling-only** overlays from
+`src/generation/overlays.mjs`, and writes:
 
 - `src/generated/schemas.ts` — one Zod schema per definition, declared in
   dependency order (cyclic components use `z.lazy`), plus lower-camel aliases
@@ -25,7 +25,7 @@ and writes:
   an `OPERATIONS` descriptor per route (method, MSW-style `:param` path,
   success/error statuses, auth flag, request/response schemas) and an
   `ApiClient` class with one typed method per operation. `ApiClientBase`
-  substitutes both `:param` and Swagger `{param}` segments before fetching.
+  substitutes both `:param` and OpenAPI `{param}` segments before fetching.
 - `src/generated/manifest.json` — source/overlay hashes, counts and known gaps.
 
 Never hand-edit `src/generated/**`; `api:check` compares byte-for-byte.
@@ -46,15 +46,15 @@ Never hand-edit `src/generated/**`; `api:check` compares byte-for-byte.
 
 Recorded in the manifest (`knownGaps`) and in `src/generation/overlays.mjs`:
 
-1. `docs/swagger.json` is Swagger 2.0, not OpenAPI 3.x — read directly.
-2. `cmd/openapi` synthesizes some operations with `200 OK` and no response
-   schema; those methods are typed `unknown` rather than inventing a shape.
-3. Error responses are missing on many operations; generation injects a
+1. `cmd/openapi` completes legacy operations through explicit typed
+   `contractOverrides` (no synthesized schema-less `200 OK` operation remains;
+   the WebSocket 101 upgrade is the only schema-less response).
+2. Error responses are missing on some operations; generation injects a
    `default` response using `handler.ErrorResponse` **in memory only**.
-4. Money units are not annotated in the spec; documented in code/helpers.
-5. WebSocket messages have no schemas; hand-written from the API guide.
-6. `{}` properties (`rides`, `place`, `places`, `queue`) become `z.unknown()`.
-7. Raw operationIds contain `-`/`ByID`; method names are camelCased and both
+3. Money units are not annotated in the spec; documented in code/helpers.
+4. WebSocket messages have no schemas; hand-written from the API guide.
+5. `{}` properties (`rides`, `place`, `places`, `queue`) become `z.unknown()`.
+6. Raw operationIds contain `-`/`ByID`; method names are camelCased and both
    IDs are retained in `OPERATIONS`.
 
 No server route, response shape or Go code was changed to make generation work.

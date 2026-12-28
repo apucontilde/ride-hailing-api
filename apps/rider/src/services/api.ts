@@ -247,12 +247,8 @@ export class RiderApi {
     return this.call(OPERATIONS.putRiderMe, { body: input });
   }
 
-  version(regionId?: string): Promise<HandlerVersionResponse> {
-    const trimmed = regionId?.trim();
-    return this.call(
-      OPERATIONS.getVersion,
-      trimmed !== undefined && trimmed.length > 0 ? { query: { region_id: trimmed } } : {},
-    );
+  version(): Promise<HandlerVersionResponse> {
+    return this.call(OPERATIONS.getVersion);
   }
 
   preferences(): Promise<HandlerPreferencesResponse> {
