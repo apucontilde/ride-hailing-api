@@ -202,7 +202,6 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `rider_app_plans/02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (this `STATUS.md` and `rider_app_plans/STATUS.md`); owner-locked stage label retained after head landing | **Partial — implementation landed 2026-12-28** (`backgroundLocation.native.ts`, `backgroundTracking.ts`, `locationPublish.ts`, permissions/config, first-run notice, offline stop, resume re-publish; 16 unit tests). **Remaining:** Windows Android-host emulator verification checklist (merged manifest permissions, background/lock-screen fixes, offline stop, resume re-publish, denied permission notice/settings, screenshots/API log) + adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
-| `rider_app_plans/[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness | Automated adb emulator location injection for the Android suite; the driver-side emulator/companion half is covered by reference from the rider-owned plan. |
 
 ## Decisions & invariants
 

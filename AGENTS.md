@@ -108,7 +108,9 @@ required per-region deploy step. Money is cents internally, major units on the r
      `plugins/withCleartextTraffic.js`; delete the stale Metro bundle
      (`android/app/build/generated/assets/createBundleReleaseJsAndAssets/index.android.bundle`)
      before each rebuild. APKs inline `EXPO_PUBLIC_API_BASE_URL=http://10.0.2.2:8099`; Maestro's
-     `api.js` uses `http://127.0.0.1:8099`. No EAS, no store signing.
+     `api.js` uses `http://127.0.0.1:8099`. No EAS, no store signing. Paired-emulator location
+     injection/track tooling: `scripts/android-geo.ps1`, `scripts/android-two-emulator.ps1`,
+     `npm run test:android:pair`, and `e2e/maestro/README.md` (host-side checklist; native Windows only).
    - A WSL harness can run the web gates but **cannot** close the emulator gates. From WSL, native
      Windows commands need `cmd.exe /c "pushd \\wsl.localhost\Ubuntu-22.04\home\ricardo\repos\ride-hailing-api && <cmd>"`.
 2. **`golangci-lint` IS available** — v2.14.0 at `~/go/bin/golangci-lint` (WSL) and at

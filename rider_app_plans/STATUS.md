@@ -219,6 +219,13 @@
 
 ### [e2e]
 
+- **Android location injection:** shared PowerShell helpers for lng-first `adb emu geo fix` (`set`/
+  `nudge`/`move`/`hold`/`discover`), two-AVD role→serial resolution, host-side ride-status track
+  loop (approach pickup / hold / optional complete), paired-emulator Maestro runner
+  (`test:android:pair`, preserves single-emulator `test:android`), pure script test harness and
+  `e2e/maestro/README.md` setup/checklist — `scripts/android-{geo,devices,geo-track,geo-lib,geo-tests,two-emulator}.ps1`,
+  `package.json`, `e2e/package.json`, `e2e/maestro/README.md`. Native paired-emulator execution
+  remains on the Windows Android host checklist.
 - **Web location injection:** shared geolocation helpers (`pinLocation`/`nudgePosition`/
   `moveLocation`/`holdLocation`), two-context two-live-UI ride spec exercising rider + driver web
   apps over real dispatch/geofence/completion, and `e2e/web-geo.mjs` CDP CLI
@@ -262,7 +269,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | **Partial — implementation landed 2026-12-28** (driver foreground service/background location, coupled permissions/runtime notification request, first-run notice/settings, offline stop, resume re-publish; 16 unit tests). **Remaining:** Windows Android-host on-device verification checklist + adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
-| `[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness; shared by both apps (`driver-core.yaml` referenced, not duplicated) | Automated adb emulator GPS injection: `scripts/android-geo.ps1` (`set`/`nudge`/`move`/`hold`, lng-first `adb emu geo fix`), two-AVD role→serial config, host-side counterpart track loop synced to ride status, `test:android:pair` runner, Maestro README docs; single-emulator `npm run test:android` unchanged. |
 
 
 ## Decisions & invariants
