@@ -84,7 +84,7 @@ After changing HTTP routes or DTOs, update annotations/DTOs and run the normal p
 hand-edit generated files:
 
 ```bash
-swag init -g cmd/server/main.go --parseInternal --output docs --outputTypes json --quiet
+swag init -g cmd/server/main.go --parseInternal --parseDependency --output docs --outputTypes json --quiet
 go run ./cmd/openapi docs/swagger.json
 npm run api:generate && npm run api:check
 ```
@@ -110,21 +110,30 @@ make seed-fares # required per-region fare card
 
 ## Current capabilities and remaining work
 
-**Landed:** auth/JWT sessions; places autocomplete/geocode/details; dispatch + offer/accept race
-safety; server-owned proximity arrival geofence; ride lifecycle/cancel/accept hardening; native A*
-routing + opt-in pgRouting; versioned regional fares, actuals recompute, driver earnings/withdraw
+**Landed:** auth/JWT sessions with hardened verification + OIDC/JWKS social login; places
+autocomplete/geocode/details; dispatch + offer/accept race safety; accept-time proximity arrival;
+cancellation reason catalog + versioned fee policies (pending fee ledger, configured-processor
+charging remains partial); native A* routing + opt-in pgRouting; versioned regional fares, actuals
+recompute, tax/fee/currency minor-unit precision + receipt breakdown, driver earnings/withdraw
 ledger; payment-method metadata, preferences, favorites, tips (accounting-only/opt-in), durable
-payment attempts/CAS and recovery, payment-domain ledger/webhooks/refunds/disputes/reconciliation,
-and scoped admin payment ops hooks; audit/outbox foundations; per-region feature flags; in-process
-immutable routing/fare read caches; shared UI/map/rating primitives; Expo rider/driver thin loops plus
-profile/history/safety/feedback/rating/payments/favorites screens and driver background tracking
-(implementation; native Android host verification pending); `cmd/ridetool`.
+payment attempts/CAS and recovery, payment-domain ledger/webhooks/refunds/disputes/reconciliation;
+promotions/promo codes with idempotent ledger redemptions and ride/receipt discount reconciliation
+(pre-booking promo contract remains partial); scoped admin/support ops APIs (rides/payments/users/
+audits/feature flags/catalog); versioned optimistic concurrency + transactional outbox relay;
+error registry + required idempotency keys + cursor helpers; structured logs/tracing/metrics +
+append-only audit logs; per-region feature flags; in-process immutable routing/fare read caches;
+HTTP cache-control/ETag semantics; gzip compression + connection-pool budget; optional Postgres
+multi-instance shared state (no Redis); shared UI/map/locator/rating primitives; Expo rider/driver
+thin loops plus profile/history/safety/feedback/rating/payments/favorites/places/details screens,
+rider account verification/social UI, screen-level a11y/200% text gates, and verified Android
+driver background tracking; `cmd/ridetool`, `cmd/payrecon`, `cmd/calibtool`.
 
-**Remaining / deferred:** real payment processor, ledger/webhooks/refunds/reconciliation (stage 05);
-promotions/promo codes; cancellation fees/reasons; tax/fees/currency rules; admin/support ops APIs;
-production push provider; OIDC/JWKS social hardening and verification UI; driver documents/vehicle;
-heatmap/isochrone/driver queue/rider-info stubs; shared multi-instance state (Postgres-first, no
-Redis), observability/audit wiring, HTTP cache semantics; CI/CD. Authoritative plan state lives in
+**Remaining / deferred:** real payment processor/vendor settlement formats and configured-processor
+cancellation-fee attempts; pre-booking promo code on estimates/creation; full OpenAPI 3.1 document
+migration/idempotency payload-fingerprint conflicts and remaining list migration to shared cursor;
+elevation duration-model calibration (blocked on real probe data), Valle Central region import
+(needs confirmed basin polygon), production push provider, driver documents/vehicle,
+heatmap/isochrone/driver queue/rider-info stubs, CI/CD. Authoritative plan state lives in
 [`api_plans/STATUS.md`](api_plans/STATUS.md), [`rider_app_plans/STATUS.md`](rider_app_plans/STATUS.md),
 and [`driver_app_plans/STATUS.md`](driver_app_plans/STATUS.md).
 
@@ -333,9 +342,9 @@ country-wide graph; a `500`/straight-line fallback means it didn't load.
   are landed; external vendor adapter selection, vendor settlement formats and automatic
   cancellation-fee charging remain open. Production stays honestly `pending` with no configured
   processor.
-- **Rider/driver extras still open:** promotions/promo codes, rider tips/preferences/places UI
-  polish, map locator shared primitive, driver background tracking on-device validation, social
-  OAuth/OIDC hardening and verification UI, admin/support APIs, analytics screens, CI/CD.
-- **Platform:** multi-instance shared state (Postgres-first, **no Redis**), observability/audit
-  wiring, HTTP cache semantics, and production push provider.
+- **Rider/driver extras still open:** pre-booking promotions quote integration and rider promo UI,
+  analytics screens, CI/CD; routing/elevation data items remain gated on confirmed basin input /
+  real calibration traces.
+- **Platform remaining:** production push provider, external OTel/OTLP exporter, and admin/support
+  account provisioning (existing JWT role/database rows only).
 - See the domain `STATUS.md` files for authoritative open plans, evidence, and known bugs.

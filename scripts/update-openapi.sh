@@ -60,7 +60,7 @@ echo "==> Formatting swagger annotations"
 "${SWAG_BIN}" fmt -g cmd/server/main.go
 
 echo "==> Generating spec from annotations"
-"${SWAG_BIN}" init -g cmd/server/main.go --parseInternal --output "${DOCS_DIR}" --outputTypes json --quiet
+"${SWAG_BIN}" init -g cmd/server/main.go --parseInternal --parseDependency --output "${DOCS_DIR}" --outputTypes json --quiet
 
 echo "==> Syncing spec with registered routes"
 "${GO_BIN}" run ./cmd/openapi "${DOCS_DIR}/swagger.json"
