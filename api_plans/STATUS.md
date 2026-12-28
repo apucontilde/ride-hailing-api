@@ -258,6 +258,25 @@
   `packages/api-client/src/generation/overlays.mjs`, `packages/api-client/test/contract.test.ts`,
   `docs/swagger.{json,yaml}`, `RIDER_API_GUIDE.md`.
 
+### [promotions]
+- **Rider promotions domain (partial — quote/ride/receipt discount integration remaining):**
+  self-healing migration `042` evolves the legacy `promotions` table with region/currency scope,
+  integer-cent fixed/percentage discounts, caps/min-fare/vehicle/new-rider/effective-window and
+  max/per-rider limits, plus a race-safe `promotion_redemptions` ledger with unique ride and
+  idempotency constraints; rider-only `GET /api/v1/promotions` (cursor pagination) and idempotent
+  `POST /api/v1/promotions/apply` (quote evaluation without redemption, or ride redemption with
+  row/advisory locks, outbox event and explicit cents breakdown), standard error envelopes
+  (`404`/`409`/`422`), policy-neutral admin Create/Update/Archive service/repository hooks (no
+  admin routes yet by design), adapted `WELCOME10` seed row (legacy rows inert/empty region), and
+  regenerated Swagger/client/overlay docs — `internal/database/migrations/042_rider_promotions.up.sql`,
+  `internal/model/promotion.go`, `internal/repository/promotion_repo.go`,
+  `internal/service/promotion.go`, `internal/handler/promotion.go`, `internal/router/router.go`,
+  `scripts/seed.sql`, `packages/api-client/**`, `RIDER_API_GUIDE.md`; tests
+  `internal/model/promotion_test.go`, `internal/service/promotion_test.go`,
+  `internal/repository/promotion_integration_test.go`, `tests/promotions_test.go`. Remaining:
+  wire discount breakdown into estimate/ride/completion/receipt/payment through the landed
+  redemption/outbox ledger; admin HTTP exposure belongs to `01_[admin]_admin_ops_apis.md`.
+
 ### [perf]
 - **Response compression + pool budget:** gzip responses ≥2048 bytes via `gin-contrib/gzip`
   with explicit `/ws` bypass, `Vary: Accept-Encoding` guaranteed (existing CORS `Origin`
@@ -542,7 +561,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[ops]_observability_and_audit.md` | ops | **Open** — structured logs/tracing/metrics/alerts and append-only audit logs for sensitive payment/admin/auth actions |
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
 | `[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
-| `[promotions]_rider_promotions.md` | promotions | **Open** — persisted region-aware promotions/promo codes, idempotent redemption, fare/discount breakdown, admin management hook |
+| `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, admin service hooks landed; remaining: consume redemption/outbox seam in estimate/ride/completion/receipt/payment discount breakdown (admin HTTP stays in admin plan) |
 | `[fare]_tax_fees_currency.md` | fare | **Open** — versioned tax/fee rules, currency minor-unit precision/rounding, receipt reconciliation, fail-closed currency checks |
 
 **Deferred follow-ups (no plan file yet):**
