@@ -233,6 +233,7 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | --- | --- | --- | --- |
 | `03_[cancel]_driver_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Driver cancellation sheet/reasons/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
 | `02_[cursor]_driver_page_lists_to_cursor.md` | cursor | `api_plans/[cursor]_page_lists_to_cursor.md` | Driver trip-history cursor pagination (`limit`/`cursor`/`has_more`), load-more/error/retry/stale guards, generated schema/facade/tests/selectors; no page params. |
+| `02_[features]_driver_arrival_geofence_flag.md` | features | `api_plans/[features]_arrival_geofence_flag.md` | Consume global `features.arrival_geofence.enabled`; enabled server-geofence flow unchanged, disabled explicit manual arrival fallback, error/race convergence; tests/selectors. |
 
 ## Decisions & invariants
 

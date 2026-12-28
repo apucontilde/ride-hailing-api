@@ -305,6 +305,8 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen (gated by global `features.promotions.enabled`); wait for pre-booking promo API contract. |
 | `02_[cancel]_rider_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Rider cancellation options/fee-preview sheet, reason/note, conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
 | `01_[cursor]_rider_page_lists_to_cursor.md` | cursor | `api_plans/[cursor]_page_lists_to_cursor.md` | Rider history cursor pagination (`limit`/`cursor`/`has_more`), load-more/error/retry/stale guards, generated schema/facade/tests/selectors; no page params. |
+| `[legacy]_shared_package_aliases.md` | legacy | Remove `LEGACY_DRIVER_TOKENS`, mapkit marker aliases, `RatingSheet.submittedScore`, and legacy token `value`/`type` syntax; migrate shared consumers/stories/tests. |
+| `01_[features]_rider_arrival_geofence_flag.md` | features | `api_plans/[features]_arrival_geofence_flag.md` | Consume global `features.arrival_geofence.enabled`, gate arrival-specific rider UI/copy, fail closed, no client arrival synthesis; tests/selectors. |
 
 
 ## Decisions & invariants
