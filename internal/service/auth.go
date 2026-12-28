@@ -1,11 +1,15 @@
 package service
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/big"
+	"strings"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -20,6 +24,13 @@ type AuthService struct {
 	cfg      *config.Config
 	userRepo repository.UserRepository
 }
+
+// SocialIdentity and SocialTokenVerifier are aliases for the config seam so
+// tests and embedding code can inject a verifier without importing config
+// internals. The built-in verifier checks provider JWTs against the
+// env-configured issuer/audience/secret (SOCIAL_PROVIDERS).
+type SocialIdentity = config.SocialIdentity
+type SocialTokenVerifier = config.SocialTokenVerifier
 
 // ErrTokenRevoke marks a repository failure while revoking a token. Every
 // other error in this file is a client mistake and is answered 4xx; a failure
@@ -47,8 +58,36 @@ var ErrInvalidRefreshToken = errors.New("invalid or expired refresh token")
 // falls through to a 500 with the driver error in the log, not the body.
 var ErrInvalidResetToken = errors.New("invalid or expired reset token")
 
+// Verification-code sentinels. ErrInvalidVerificationCode covers unknown,
+// wrong, expired, already-consumed, and replayed codes; only it maps to 400.
+// Any repository failure (including a failed consume/update write) falls
+// through to a 500.
+var (
+	ErrInvalidVerificationCode    = errors.New("invalid or expired verification code")
+	ErrVerificationIssuanceOff    = errors.New("verification code issuance is disabled")
+	ErrInvalidVerificationChannel = errors.New("invalid verification channel")
+)
+
+// Social-login sentinels.
+var (
+	ErrSocialProviderNotConfigured = errors.New("social provider is not configured")
+	ErrInvalidSocialProvider       = errors.New("invalid social provider")
+	ErrInvalidSocialToken          = errors.New("invalid social token")
+	ErrSocialRoleEscalation        = errors.New("social login is only available for rider accounts")
+	ErrAccountDisabled             = errors.New("account is disabled")
+)
+
 func NewAuthService(cfg *config.Config, userRepo repository.UserRepository) *AuthService {
 	return &AuthService{cfg: cfg, userRepo: userRepo}
+}
+
+// SetSocialTokenVerifier installs the social provider-verification seam. It is
+// primarily for tests and embedded integrations; production uses the built-in
+// env-configured JWT verifier when this is nil.
+func (s *AuthService) SetSocialTokenVerifier(verifier SocialTokenVerifier) {
+	if s.cfg != nil {
+		s.cfg.Auth.SocialVerifier = verifier
+	}
 }
 
 type TokenClaims struct {
@@ -296,24 +335,314 @@ func (s *AuthService) ResetPassword(tokenStr, newPassword string) error {
 	return s.userRepo.UpdateUser(user)
 }
 
-func (s *AuthService) VerifyEmail(userID, code string) error {
-	_ = code
-	user, err := s.userRepo.FindByID(userID)
-	if err != nil {
-		return err
+// IssueVerificationCode is the explicit dev/test issuance hook: there is no
+// email/SMS delivery worker in this repo, so development and tests obtain a
+// fresh random code here. It is disabled unless DEBUG_LOGGING=true or the
+// env-gated AUTH_DEV_ISSUE_CODES=true is set, and no HTTP route exposes the
+// raw code. Production responses never include or log it.
+func (s *AuthService) IssueVerificationCode(userID, channel string) (string, error) {
+	if s.cfg == nil || (!s.cfg.DebugLogging && !s.cfg.Auth.DevIssueCodes) {
+		return "", ErrVerificationIssuanceOff
 	}
-	user.EmailVerified = true
-	return s.userRepo.UpdateUser(user)
+	if channel != model.VerificationChannelEmail && channel != model.VerificationChannelPhone {
+		return "", ErrInvalidVerificationChannel
+	}
+	if _, err := s.userRepo.FindByID(userID); err != nil {
+		return "", err
+	}
+	code, err := generateVerificationCode()
+	if err != nil {
+		return "", fmt.Errorf("failed to generate verification code: %w", err)
+	}
+	ttl := s.cfg.Auth.VerificationCodeTTL
+	if ttl <= 0 {
+		ttl = 10 * time.Minute
+	}
+	record := &model.VerificationCode{
+		UserID:    userID,
+		Channel:   channel,
+		CodeHash:  hashToken(code),
+		ExpiresAt: time.Now().Add(ttl),
+	}
+	if err := s.userRepo.CreateVerificationCode(record); err != nil {
+		return "", fmt.Errorf("failed to store verification code: %w", err)
+	}
+	return code, nil
+}
+
+func (s *AuthService) VerifyEmail(userID, code string) error {
+	return s.verifyCode(userID, model.VerificationChannelEmail, code)
 }
 
 func (s *AuthService) VerifyPhone(userID, code string) error {
-	_ = code
+	return s.verifyCode(userID, model.VerificationChannelPhone, code)
+}
+
+func (s *AuthService) verifyCode(userID, channel, code string) error {
 	user, err := s.userRepo.FindByID(userID)
 	if err != nil {
 		return err
 	}
-	user.PhoneVerified = true
-	return s.userRepo.UpdateUser(user)
+
+	stored, err := s.userRepo.FindLatestVerificationCode(userID, channel)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrInvalidVerificationCode
+		}
+		return fmt.Errorf("failed to load verification code: %w", err)
+	}
+
+	if !time.Now().Before(stored.ExpiresAt) {
+		return ErrInvalidVerificationCode
+	}
+	if subtle.ConstantTimeCompare([]byte(hashToken(code)), []byte(stored.CodeHash)) != 1 {
+		return ErrInvalidVerificationCode
+	}
+
+	// Consume before mutating the user: a failed consume (including a lost
+	// single-use race) must never mark the user verified.
+	if err := s.userRepo.ConsumeVerificationCode(stored.ID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return ErrInvalidVerificationCode
+		}
+		return fmt.Errorf("failed to consume verification code: %w", err)
+	}
+
+	switch channel {
+	case model.VerificationChannelEmail:
+		user.EmailVerified = true
+	case model.VerificationChannelPhone:
+		user.PhoneVerified = true
+	default:
+		return ErrInvalidVerificationChannel
+	}
+	if err := s.userRepo.UpdateUser(user); err != nil {
+		return fmt.Errorf("failed to update user verification: %w", err)
+	}
+	return nil
+}
+
+// SocialLogin verifies a provider token through the configured seam, finds or
+// creates the rider account linked to the provider subject/email, and returns
+// the same token pair shape as Login. Non-rider accounts are rejected rather
+// than promoted or silently merged.
+func (s *AuthService) SocialLogin(provider, token string) (*TokenPair, *model.User, error) {
+	provider = strings.ToLower(strings.TrimSpace(provider))
+	if provider == "" {
+		return nil, nil, ErrInvalidSocialProvider
+	}
+	if strings.TrimSpace(token) == "" {
+		return nil, nil, ErrInvalidSocialToken
+	}
+
+	identity, err := s.verifySocialToken(provider, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	if identity == nil || strings.TrimSpace(identity.Subject) == "" {
+		return nil, nil, ErrInvalidSocialToken
+	}
+	if identity.Provider != "" && strings.ToLower(strings.TrimSpace(identity.Provider)) != provider {
+		return nil, nil, ErrInvalidSocialToken
+	}
+
+	email := strings.ToLower(strings.TrimSpace(identity.Email))
+	var user *model.User
+
+	if linked, findErr := s.userRepo.FindSocialIdentity(provider, identity.Subject); findErr == nil {
+		user, err = s.userRepo.FindByID(linked.UserID)
+		if err != nil {
+			return nil, nil, fmt.Errorf("failed to load user: %w", err)
+		}
+	} else if !errors.Is(findErr, repository.ErrNotFound) {
+		return nil, nil, fmt.Errorf("failed to load social identity: %w", findErr)
+	}
+
+	if user == nil && email != "" {
+		existing, findErr := s.userRepo.FindByEmail(email)
+		switch {
+		case findErr == nil:
+			if existing.Role != "rider" {
+				return nil, nil, ErrSocialRoleEscalation
+			}
+			if linkErr := s.linkSocialIdentity(provider, identity.Subject, existing.ID, email); linkErr != nil {
+				return nil, nil, linkErr
+			}
+			user = existing
+		case errors.Is(findErr, repository.ErrNotFound):
+		default:
+			return nil, nil, fmt.Errorf("failed to load user by email: %w", findErr)
+		}
+	}
+
+	if user == nil {
+		user, err = s.createSocialRider(provider, identity, email)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if user.Role != "rider" {
+		return nil, nil, ErrSocialRoleEscalation
+	}
+	if user.Status == "deleted" || user.Status == "suspended" {
+		return nil, nil, ErrAccountDisabled
+	}
+
+	tokens, refreshModel, err := s.generateTokenPair(user.ID, user.Role)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.userRepo.CreateRefreshToken(refreshModel); err != nil {
+		return nil, nil, fmt.Errorf("failed to store refresh token: %w", err)
+	}
+	return tokens, user, nil
+}
+
+func (s *AuthService) createSocialRider(provider string, identity *SocialIdentity, email string) (*model.User, error) {
+	if email == "" {
+		email = syntheticSocialEmail(provider, identity.Subject)
+	}
+	phone := strings.TrimSpace(identity.Phone)
+	if phone == "" {
+		phone = syntheticSocialPhone(provider, identity.Subject)
+	}
+
+	randomPassword, err := generateRandomToken(32)
+	if err != nil {
+		return nil, fmt.Errorf("failed to generate social password: %w", err)
+	}
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte(randomPassword), bcrypt.DefaultCost)
+	if err != nil {
+		return nil, fmt.Errorf("failed to hash password: %w", err)
+	}
+
+	user := &model.User{
+		Email:         email,
+		Phone:         phone,
+		PasswordHash:  string(passwordHash),
+		Role:          "rider",
+		Status:        "active",
+		EmailVerified: identity.EmailVerified && email != "",
+		PhoneVerified: identity.PhoneVerified && phone != "",
+	}
+	if err := s.userRepo.CreateUser(user); err != nil {
+		return nil, fmt.Errorf("failed to create user: %w", err)
+	}
+	if err := s.userRepo.CreateRider(&model.Rider{UserID: user.ID, Status: "idle"}); err != nil {
+		return nil, fmt.Errorf("failed to create rider profile: %w", err)
+	}
+	if err := s.linkSocialIdentity(provider, identity.Subject, user.ID, email); err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+func (s *AuthService) linkSocialIdentity(provider, subject, userID, email string) error {
+	identity := &model.SocialIdentity{
+		Provider: provider,
+		Subject:  subject,
+		UserID:   userID,
+		Email:    email,
+	}
+	if err := s.userRepo.CreateSocialIdentity(identity); err != nil {
+		if errors.Is(err, repository.ErrConflict) {
+			existing, findErr := s.userRepo.FindSocialIdentity(provider, subject)
+			if findErr == nil && existing.UserID == userID {
+				return nil
+			}
+		}
+		return fmt.Errorf("failed to link social identity: %w", err)
+	}
+	return nil
+}
+
+func (s *AuthService) verifySocialToken(provider, token string) (*SocialIdentity, error) {
+	if s.cfg == nil {
+		return nil, ErrSocialProviderNotConfigured
+	}
+	if s.cfg.Auth.SocialVerifier != nil {
+		identity, err := s.cfg.Auth.SocialVerifier.Verify(context.Background(), provider, token)
+		if err != nil {
+			if errors.Is(err, ErrSocialProviderNotConfigured) || errors.Is(err, ErrInvalidSocialToken) {
+				return nil, err
+			}
+			return nil, fmt.Errorf("%w: %v", ErrInvalidSocialToken, err)
+		}
+		return identity, nil
+	}
+
+	providerCfg, ok := s.cfg.Auth.SocialProviders[provider]
+	if !ok || strings.TrimSpace(providerCfg.Issuer) == "" || strings.TrimSpace(providerCfg.Secret) == "" {
+		return nil, ErrSocialProviderNotConfigured
+	}
+	return verifySocialJWT(provider, token, providerCfg)
+}
+
+type socialJWTClaims struct {
+	jwt.RegisteredClaims
+	Email         string `json:"email"`
+	EmailVerified bool   `json:"email_verified"`
+	Phone         string `json:"phone"`
+	PhoneVerified bool   `json:"phone_verified"`
+}
+
+func verifySocialJWT(provider, token string, providerCfg config.SocialProviderConfig) (*SocialIdentity, error) {
+	claims := &socialJWTClaims{}
+	options := []jwt.ParserOption{
+		jwt.WithValidMethods([]string{
+			jwt.SigningMethodHS256.Alg(),
+			jwt.SigningMethodHS384.Alg(),
+			jwt.SigningMethodHS512.Alg(),
+		}),
+		jwt.WithIssuer(providerCfg.Issuer),
+		jwt.WithExpirationRequired(),
+	}
+	if strings.TrimSpace(providerCfg.Audience) != "" {
+		options = append(options, jwt.WithAudience(providerCfg.Audience))
+	}
+
+	parsed, err := jwt.ParseWithClaims(token, claims, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+		}
+		return []byte(providerCfg.Secret), nil
+	}, options...)
+	if err != nil || !parsed.Valid || strings.TrimSpace(claims.Subject) == "" {
+		return nil, ErrInvalidSocialToken
+	}
+	return &SocialIdentity{
+		Provider:      provider,
+		Subject:       claims.Subject,
+		Email:         claims.Email,
+		EmailVerified: claims.EmailVerified,
+		Phone:         claims.Phone,
+		PhoneVerified: claims.PhoneVerified,
+	}, nil
+}
+
+func generateVerificationCode() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+func syntheticSocialEmail(provider, subject string) string {
+	sum := sha256.Sum256([]byte(provider + ":" + subject))
+	return "social-" + hex.EncodeToString(sum[:8]) + "@social.invalid"
+}
+
+func syntheticSocialPhone(provider, subject string) string {
+	sum := sha256.Sum256([]byte(provider + ":" + subject))
+	return "social-" + hex.EncodeToString(sum[:8])
+}
+
+// HashVerificationCode exposes the storage hash for tests and dev tooling; the
+// raw code itself is never stored.
+func HashVerificationCode(code string) string {
+	return hashToken(code)
 }
 
 func hashToken(token string) string {

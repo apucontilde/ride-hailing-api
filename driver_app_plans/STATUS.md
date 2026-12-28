@@ -81,17 +81,19 @@
 - **Driver System/Light/Dark appearance:** shared theme provider resolves and persists manual
   overrides, follows the device under System, and applies the result across the driver root/status
   bar — `packages/theme/src/provider.tsx:54-94`, `apps/driver/App.tsx:385-388,466-487`.
-- **Complete driver light/dark token sets + settings control:** alias-only role/appearance sources,
-  56 px touch targets, role-agnostic shared control, and stable driver selectors —
+- **Complete driver light/dark token sets + login/menu appearance control:** alias-only
+  role/appearance sources, 56 px touch targets, role-agnostic shared control, and stable driver
+  selectors; the online screen has no inline appearance options —
   `packages/tokens/src/driver-light.json:1-25`, `packages/tokens/src/driver-dark.json:1-25`,
   `packages/ui/src/components/AppearanceControl.tsx:18-54`,
-  `apps/driver/src/features/online/OnlineScreen.tsx:64-72`,
-  `design/specs/e2e-contract.md:42-46`.
+  `apps/driver/src/features/auth/LoginScreen.tsx:130`,
+  `apps/driver/src/features/menu/AppMenu.tsx:62-67`,
+  `design/specs/e2e-contract.md:53-55`.
 - **Theme gates:** light/dark contrast and parity plus four-mode visual baselines and Playwright
   persistence/system tests — `packages/tokens/scripts/check-contrast.mjs:12-51,59-94`,
   `packages/tokens/scripts/check-parity.mjs:14-43,94-121`,
   `scripts/visual-baselines.mjs:22-23,215-225,227-247,271-280`,
-  `e2e/specs/driver-core.spec.ts:127-149`.
+  `e2e/specs/driver-core.spec.ts:133-160`.
 
 ### [menu]
 
@@ -99,16 +101,22 @@
   `SidebarMenu` primitives (token-only drawer, explicit Close, disabled `Planned` item rows,
   appearance + sign-out footer) are mounted on every authenticated driver stage except login/boot;
   the driver composition supplies Online & offers (available), Earnings, Trip history, Profile,
-  and Feedback (planned), with stage-driven auto-close and session-clearing sign out —
-  `packages/ui/src/components/SidebarMenu.tsx:30,89-104`, `packages/ui/src/index.ts:48-52`,
-  `apps/driver/src/features/menu/AppMenu.tsx:22-77`, `apps/driver/App.tsx:76-78,412-434,539-547`,
-  `design/specs/e2e-contract.md:51-52,57-60`, `design/specs/flows.md:54-60`; proposed 2026-12-27.
+  and Feedback (planned), with stage-driven auto-close and session-clearing sign out. The
+  shared `TopBar` layout row keeps the menu trigger in the trailing slot (driver has no
+  screen-level Back) —
+  `packages/ui/src/components/TopBar.tsx:24-85`,
+  `packages/ui/src/components/SidebarMenu.tsx:30,89-104`, `packages/ui/src/index.ts:50-57`,
+  `apps/driver/src/features/menu/AppMenu.tsx:11-18,29-77`,
+  `apps/driver/App.tsx:76-78,412-434,463-548`, `design/specs/e2e-contract.md:34-36,53-55,59-64`,
+  `design/specs/flows.md:54-61`; proposed 2026-12-27.
 
 ## Known bugs & issues
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
 | 18 | **Online driver goes dark when backgrounded.** Foreground-only Expo loop publishes fixes while the app is active; the Android foreground service, coupled background/foreground-service permissions, runtime `POST_NOTIFICATIONS`, first-run notice, and resume re-publish remain open. Retired Flutter WIP code is not ported — git history is the archive. | `apps/driver/App.tsx:222-282` (foreground lifecycle); `rider_app_plans/02_[expo]_background_tracking.md` | medium | `02_[expo]_background_tracking.md` |
+| 19 | **Driver payment-status surface is an unresolved decision.** The driver receipt shows fare/earnings only and does not surface `payment_status`/`payment_failure_reason`; decide whether drivers should see a rider's failed-payment state and add a driver plan if so. | `apps/driver/src/features/payment/ReceiptScreen.tsx:19-119`, `apps/driver/src/core/receipt.ts:3-45`; `internal/model/ride.go:62-68`; `api_plans/[payments]_ride_payment_lifecycle.md` | low | `[payments]` / driver plan gap |
+| 20 | **Stale landed claim: "Go API unchanged".** The uncommitted payment lifecycle/API work changes Go handlers, routes, models, and migrations; this `[expo]` line is no longer true for the current tree. | `driver_app_plans/STATUS.md` (`[expo]` section); `internal/handler/ride.go`, `internal/router/router.go` | low | docs cleanup |
 
 Harness drift (not a product bug): HTTP accept answers the ride but not the WS offer channel —
 dispatch can log `offer_timeout` 30 s later; Maestro's companion driver is pushed through HTTP and the
@@ -125,6 +133,10 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | `[history]_driver_trip_history.md` | history | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-history`: `GET /driver/rides/history` + receipt detail. |
 | `[profile]_driver_profile.md` | profile | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-profile`: `GET`/`PUT /driver/me` profile view + edit. |
 | `[support]_driver_feedback.md` | support | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-feedback`: `POST /platform/feedback` form. |
+| `rider_app_plans/[map]_map_locator_button.md` | map | landed rider + driver thin loops | Shared bottom-right map locator button for both apps: first press focuses current location, next press (when current-focused and an itinerary exists) frames the whole trip; consumed by reference from the rider plan. |
+| `rider_app_plans/[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness | Automated adb emulator location injection for the Android suite; the driver-side emulator/companion half is covered by reference from the rider-owned plan. |
+| `rider_app_plans/[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers | Automated browser geolocation for both Expo web apps; driver web spec/helper half consumed by reference from the rider-owned plan. |
+| `[payments]_driver_receipt_payment_status.md` | payments | landed Expo driver thin loop; ride API `payment_status` field | Read-only rider payment status/failure row on the driver receipt; no driver payment controls or earnings changes. |
 
 ## Decisions & invariants
 

@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon } from '../icons/Icon';
 
 export type ToastTone = 'error' | 'info';
 
@@ -72,9 +73,17 @@ export function Toast({
           borderRadius: t.radius.md,
           paddingHorizontal: density === 'compact' ? t.space[2] : t.space[3],
           paddingVertical: t.space[2],
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: t.space[2],
         }}
       >
-        <Text style={{ color: t.color.fg, fontSize: t.font.base }}>{message}</Text>
+        <Icon
+          name={tone === 'error' ? 'alert-circle' : 'info'}
+          size={t.font.heading}
+          color={t.color.fg}
+        />
+        <Text style={{ color: t.color.fg, fontSize: t.font.base, flex: 1 }}>{message}</Text>
       </View>
     </View>
   );

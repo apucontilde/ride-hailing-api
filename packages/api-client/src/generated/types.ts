@@ -64,6 +64,7 @@ export type HandlerRideRequest = z.infer<typeof schemas.HandlerRideRequestSchema
 export type HandlerSocialLoginRequest = z.infer<typeof schemas.HandlerSocialLoginRequestSchema>;
 export type HandlerSosRequest = z.infer<typeof schemas.HandlerSosRequestSchema>;
 export type HandlerUpdateDriverRequest = z.infer<typeof schemas.HandlerUpdateDriverRequestSchema>;
+export type HandlerUpdateRidePaymentMethodRequest = z.infer<typeof schemas.HandlerUpdateRidePaymentMethodRequestSchema>;
 export type HandlerUpdateRideStatusRequest = z.infer<typeof schemas.HandlerUpdateRideStatusRequestSchema>;
 export type HandlerUpdateRiderRequest = z.infer<typeof schemas.HandlerUpdateRiderRequestSchema>;
 export type HandlerUpdateStatusRequest = z.infer<typeof schemas.HandlerUpdateStatusRequestSchema>;

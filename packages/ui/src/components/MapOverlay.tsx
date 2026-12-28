@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { Text, View, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon } from '../icons/Icon';
 
 export type MapOverlayTone = 'ready' | 'estimate' | 'error';
 
@@ -52,7 +53,16 @@ export function MapOverlay({
         ...(floating ? floatStyle : {}),
       }}
     >
-      {caption ? <Text style={{ color: t.color.fg, fontSize: t.font.base * textScale }}>{caption}</Text> : null}
+      {caption ? (
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
+          <Icon
+            name={tone === 'error' ? 'alert-circle' : tone === 'estimate' ? 'info' : 'check-circle'}
+            size={t.font.heading}
+            color={t.color.fg}
+          />
+          <Text style={{ color: t.color.fg, fontSize: t.font.base * textScale, flex: 1 }}>{caption}</Text>
+        </View>
+      ) : null}
       {children}
     </View>
   );

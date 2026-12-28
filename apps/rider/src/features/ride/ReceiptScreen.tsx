@@ -1,50 +1,107 @@
 import { ScrollView, Text, View } from 'react-native';
 import type { HandlerRideReceiptResponse } from '@ride-hailing/api-client';
-import { Button, ErrorRow, SectionHeader, numericText, useTheme } from '@poc/ui';
-import { formatApiMoney } from './format';
+import { Button, ErrorRow, SectionHeader, TierRow, numericText, useTheme } from '@poc/ui';
+import { RatingSheet } from './RatingSheet';
+import { receiptBreakdown } from './receiptBreakdown';
 import { riderStatusCopy } from './state';
 
 export interface ReceiptScreenProps {
   readonly receipt?: HandlerRideReceiptResponse;
-  readonly rateError: string | undefined;
-  readonly rated: boolean;
+  readonly receiptError: string | undefined;
+  readonly ratingOpen: boolean;
+  readonly ratingBusy: boolean;
+  readonly ratingError: string | undefined;
+  readonly ratedScore: number | undefined;
   readonly onRate: () => void;
+  readonly onSubmitRating: (score: number, comment?: string) => Promise<boolean>;
   readonly onDone: () => void;
 }
 
 export default function ReceiptScreen({
   receipt,
-  rateError,
-  rated,
+  receiptError,
+  ratingOpen,
+  ratingBusy,
+  ratingError,
+  ratedScore,
   onRate,
+  onSubmitRating,
   onDone,
 }: ReceiptScreenProps) {
   const theme = useTheme();
-  const total = formatApiMoney(receipt?.receipt?.total, receipt?.receipt?.currency);
+  const breakdown = receiptBreakdown(receipt?.receipt);
   const statusCopy = riderStatusCopy('completed');
+  const hasContext = breakdown.context !== undefined;
 
   return (
     <View testID="rider-receipt" style={{ flex: 1, backgroundColor: theme.color.bg, padding: theme.space[4], gap: theme.space[3] }}>
       <SectionHeader title={statusCopy.primary} eyebrow={statusCopy.eyebrow} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2] }}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[3] }}>
         <View style={{ gap: theme.space[1] }}>
           <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Final charge</Text>
           <View testID="rider-receipt-total">
-            <Text style={{ color: theme.color.fg, fontSize: theme.font.base, ...numericText(theme) }}>
-              {total}
+            <Text style={{ color: theme.color.fg, fontSize: theme.font.title, ...numericText(theme) }}>
+              {breakdown.total}
             </Text>
           </View>
         </View>
-        {rateError ? <ErrorRow message={rateError} /> : null}
+        {breakdown.rows.length > 0 || hasContext ? (
+          <View style={{ gap: theme.space[2] }}>
+            {breakdown.rows.length > 0 ? (
+              <View
+                style={{
+                  backgroundColor: theme.color.surface,
+                  borderColor: theme.color.line,
+                  borderWidth: theme.border.width,
+                  borderRadius: theme.radius.md,
+                }}
+              >
+                {breakdown.rows.map((row) => (
+                  <TierRow
+                    key={row.testID}
+                    testID={row.testID}
+                    label={row.label}
+                    total={row.value}
+                    variant="static"
+                    density="compact"
+                  />
+                ))}
+              </View>
+            ) : null}
+            {breakdown.context ? (
+              <Text style={{ color: theme.color.muted, fontSize: theme.font.meta }}>
+                {breakdown.context}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+        {receiptError ? <ErrorRow message={receiptError} /> : null}
+        {ratingOpen ? (
+          <RatingSheet
+            busy={ratingBusy}
+            error={ratingError}
+            submittedScore={ratedScore}
+            onSubmit={onSubmitRating}
+          />
+        ) : null}
       </ScrollView>
       <View style={{ gap: theme.space[2] }}>
         <Button
           testID="rider-receipt-rate"
-          label={rated ? 'Rated 5 of 5' : 'Rate driver 5 of 5'}
+          label={
+            ratedScore !== undefined
+              ? `Rated ${ratedScore} of 5`
+              : ratingOpen
+                ? 'Close rating'
+                : 'Rate driver'
+          }
+          icon={ratedScore !== undefined ? 'check' : ratingOpen ? 'x' : 'star'}
+          iconFilled={ratedScore !== undefined}
           variant="secondary"
           onPress={onRate}
+          disabled={ratedScore !== undefined}
         />
-        <Button testID="rider-receipt-done" label="Done" onPress={onDone} />
+        <Button testID="rider-receipt-done" label="Done" icon="check" onPress={onDone} />
       </View>
     </View>
   );

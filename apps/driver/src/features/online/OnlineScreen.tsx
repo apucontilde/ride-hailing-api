@@ -1,6 +1,5 @@
 import { SafeAreaView, View } from 'react-native';
-import { AppearanceControl, Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
-import type { AppearancePreference } from '@poc/theme';
+import { Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
 import type { LatLng } from '../../core/model';
 import MapView from '../trip/MapView';
@@ -21,8 +20,6 @@ interface OnlineScreenProps {
   readonly nearPickup: boolean;
   readonly onToggle: () => void;
   readonly onRetryRoute: () => void;
-  readonly appearancePreference: AppearancePreference;
-  readonly onAppearanceChange: (preference: AppearancePreference) => void;
 }
 
 export function OnlineScreen({
@@ -40,8 +37,6 @@ export function OnlineScreen({
   offerActive = false,
   onToggle,
   onRetryRoute,
-  appearancePreference,
-  onAppearanceChange,
 }: OnlineScreenProps) {
   const theme = useTheme();
   const statusLabel = online ? 'Online' : 'Offline';
@@ -49,7 +44,13 @@ export function OnlineScreen({
   return (
     <SafeAreaView testID="driver-online" style={{ flex: 1, backgroundColor: theme.color.bg }}>
       <View testID="driver-map" style={{ flex: 1, minHeight: theme.size.touchMin }}>
-        <MapView route={route} pickup={pickup} dropoff={dropoff} driver={driver} />
+        <MapView
+          route={route}
+          pickup={pickup}
+          dropoff={dropoff}
+          driver={driver}
+          locatorTestID="driver-map-locator"
+        />
       </View>
       <View style={{ gap: theme.space[3], padding: theme.space[3], backgroundColor: theme.color.bg }}>
         <View style={{ gap: theme.space[2] }}>
@@ -62,18 +63,13 @@ export function OnlineScreen({
           <View testID="driver-online-toggle">
             <Button
               label={busy ? 'Updating…' : online ? 'Go offline' : 'Go online'}
+              icon="power"
               onPress={onToggle}
               disabled={busy}
               density="comfortable"
             />
           </View>
         </View>
-        <AppearanceControl
-          value={appearancePreference}
-          onChange={onAppearanceChange}
-          testID="driver-settings"
-          choiceTestIDPrefix="driver-appearance"
-        />
         <RouteHonesty
           route={route}
           routeError={routeError}
@@ -88,6 +84,7 @@ export function OnlineScreen({
           <EmptyState
             title="Waiting for offers"
             message="Keep the app open. Accept or pass explicitly when an offer arrives."
+            icon="inbox"
             variant="compact"
             density="comfortable"
           />
@@ -95,6 +92,7 @@ export function OnlineScreen({
           <EmptyState
             title="You're offline"
             message="Go online to receive ride offers."
+            icon="power"
             variant="compact"
             density="comfortable"
           />

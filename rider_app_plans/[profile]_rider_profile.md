@@ -20,6 +20,9 @@ Replace the `Planned` `rider-menu-item-profile` drawer row with an account profi
   validation errors rendered from `error.message` and a success announcement.
 - Keep appearance selection in the shared menu footer / existing control; do not duplicate a
   second appearance preference surface inside the profile form.
+- The old Home `Appearance` placeholder (`rider-profile-settings`) has been removed; profile is
+  reached from the sidebar menu rather than as a fake shortcut on the request screen.
+- Defer any preference fields to `[preferences]_rider_preferences.md`; do not invent them here.
 
 ## Selectors
 

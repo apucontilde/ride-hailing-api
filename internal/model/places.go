@@ -16,6 +16,9 @@ type NearbyPlaceResult struct {
 }
 
 type PlaceSeed struct {
+	// ID is optional; production inserts let the places table generate a UUID,
+	// while the in-memory harness preserves a caller-supplied id when seeding.
+	ID       string
 	OSMType  string
 	OSMID    int64
 	Name     string

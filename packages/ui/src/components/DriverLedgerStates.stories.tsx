@@ -3,6 +3,7 @@ import { SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { bodyText } from '../theme/style';
 import { Button } from './Button';
+import { IconButton } from './IconButton';
 import { Sheet } from './Sheet';
 import { TextField } from './TextField';
 import { TierRow } from './TierRow';
@@ -91,14 +92,15 @@ function DriverLedgerState({
           <View style={{ flexDirection: 'row', gap: theme.space[2] }}>
             {[1, 2, 3, 4, 5].map((value) => (
               <View key={value} style={{ flex: 1 }}>
-                <Button
-                  label={String(value)}
+                <IconButton
+                  name="star"
+                  filled
+                  selected={value === 5}
                   variant={value === 5 ? 'primary' : 'quiet'}
                   density="compact"
                   mode="driver"
                   textScale={textScale}
                   accessibilityLabel={`${String(value)} of 5 stars`}
-                  accessibilityState={{ selected: value === 5 }}
                 />
               </View>
             ))}
@@ -113,6 +115,7 @@ function DriverLedgerState({
           />
           <Button
             label="Submit rating"
+            icon="check"
             density="comfortable"
             mode="driver"
             textScale={textScale}
@@ -123,6 +126,7 @@ function DriverLedgerState({
         <View style={{ padding: theme.space[3] }}>
           <Button
             label="Rate rider"
+            icon="star"
             density="comfortable"
             mode="driver"
             textScale={textScale}

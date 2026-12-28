@@ -1,7 +1,7 @@
 ---
 tag: history
 status: open
-depends_on: ["landed sidebar menu scaffold (STATUS.md)", "landed Expo rider thin loop (STATUS.md)"]
+depends_on: ["landed sidebar menu scaffold (STATUS.md)", "landed Expo rider thin loop (STATUS.md)", "[receipt]_rider_receipt_breakdown.md"]
 ---
 
 # Rider: Ride history
@@ -18,8 +18,8 @@ Replace the `Planned` `rider-menu-item-history` drawer row with a working histor
   loading state, an API-error state + Retry, and an empty state.
 - Rows show the ride's status, date, pickup/dropoff labels, and final charge in the API currency
   (no hardcoded symbol, no whole-unit rounding); unknown ETA stays `ETA unavailable`.
-- Selecting a row opens its `GET /api/v1/rides/:id/receipt` detail/receipt view without mutating
-  the active ride or the current quote.
+- Selecting a row opens its `GET /api/v1/rides/:id/receipt` detail/receipt view (shared with
+  `[receipt]_rider_receipt_breakdown.md`) without mutating the active ride or the current quote.
 
 ## Selectors
 

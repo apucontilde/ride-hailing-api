@@ -73,6 +73,7 @@ export const API_PATHS = {
   postRiderPaymentMethods: "/api/v1/rider/payment-methods",
   postRides: "/api/v1/rides",
   postRidesByIdCancel: "/api/v1/rides/:id/cancel",
+  postRidesByIdPaymentRetry: "/api/v1/rides/:id/payment/retry",
   postRidesByIdRate: "/api/v1/rides/:id/rate",
   postRidesByIdTip: "/api/v1/rides/:id/tip",
   postSos: "/api/v1/sos",
@@ -87,6 +88,7 @@ export const API_PATHS = {
   putRiderMePreferences: "/api/v1/rider/me/preferences",
   putRiderMeStatus: "/api/v1/rider/me/status",
   putRidesByIdDestination: "/api/v1/rides/:id/destination",
+  putRidesByIdPaymentMethod: "/api/v1/rides/:id/payment-method",
 } as const;
 
 export const OPERATIONS = {
@@ -372,9 +374,9 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/places/details",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [404, 422, 500],
     auth: true,
-    response: schemas.HandlerPlacesResponseSchema,
+    response: schemas.HandlerGeocodeResponseSchema,
   }),
   /** GET /api/v1/places/geocode — spec operationId: getPlaces-geocode */
   getPlacesGeocode: defineOperation({
@@ -598,10 +600,10 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/auth/social",
     successStatuses: [200],
-    errorStatuses: [422],
+    errorStatuses: [401, 403, 422, 503],
     auth: false,
     requestBodySchema: schemas.HandlerSocialLoginRequestSchema,
-    response: schemas.HandlerMessageResponseSchema,
+    response: schemas.HandlerLoginResponseSchema,
   }),
   /** POST /api/v1/auth/verify-email — spec operationId: postAuth-verify-email */
   postAuthVerifyEmail: defineOperation({
@@ -809,6 +811,17 @@ export const OPERATIONS = {
     auth: true,
     response: schemas.HandlerRideResponseSchema,
   }),
+  /** POST /api/v1/rides/{id}/payment/retry — spec operationId: postRides-ByID-payment-retry */
+  postRidesByIdPaymentRetry: defineOperation({
+    id: "postRidesByIdPaymentRetry",
+    specOperationId: "postRides-ByID-payment-retry",
+    method: "POST",
+    path: "/api/v1/rides/:id/payment/retry",
+    successStatuses: [200],
+    errorStatuses: [404, 409, 422, 503],
+    auth: true,
+    response: schemas.HandlerRideResponseSchema,
+  }),
   /** POST /api/v1/rides/{id}/rate — spec operationId: postRides-ByID-rate */
   postRidesByIdRate: defineOperation({
     id: "postRidesByIdRate",
@@ -830,7 +843,7 @@ export const OPERATIONS = {
     successStatuses: [200],
     errorStatuses: [],
     auth: true,
-    response: schemas.HandlerStubResponseSchema,
+    response: z.unknown(),
   }),
   /** POST /api/v1/sos — spec operationId: postSos */
   postSos: defineOperation({
@@ -973,6 +986,18 @@ export const OPERATIONS = {
     auth: true,
     requestBodySchema: schemas.HandlerChangeDestinationRequestSchema,
     response: schemas.HandlerRideWithStopsResponseSchema,
+  }),
+  /** PUT /api/v1/rides/{id}/payment-method — spec operationId: putRides-ByID-payment-method */
+  putRidesByIdPaymentMethod: defineOperation({
+    id: "putRidesByIdPaymentMethod",
+    specOperationId: "putRides-ByID-payment-method",
+    method: "PUT",
+    path: "/api/v1/rides/:id/payment-method",
+    successStatuses: [200],
+    errorStatuses: [400, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerUpdateRidePaymentMethodRequestSchema,
+    response: schemas.HandlerRideResponseSchema,
   }),
 } as const;
 
@@ -1155,8 +1180,10 @@ export class ApiClient {
   }
 
   /** GET /api/v1/places/details */
-  getPlacesDetails(init?: RequestInit): Promise<types.HandlerPlacesResponse> {
-    return this.call(OPERATIONS.getPlacesDetails, {  }, init);
+  getPlacesDetails(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerGeocodeResponse> {
+    return this.call(OPERATIONS.getPlacesDetails, { query: { "id": args.id } }, init);
   }
 
   /** GET /api/v1/places/geocode */
@@ -1284,7 +1311,7 @@ export class ApiClient {
   /** POST /api/v1/auth/social */
   postAuthSocial(args: {
     body: types.HandlerSocialLoginRequest,
-  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
+  }, init?: RequestInit): Promise<types.HandlerLoginResponse> {
     return this.call(OPERATIONS.postAuthSocial, { body: args.body }, init);
   }
 
@@ -1405,6 +1432,13 @@ export class ApiClient {
     return this.call(OPERATIONS.postRidesByIdCancel, { path: { "id": String(args.id) } }, init);
   }
 
+  /** POST /api/v1/rides/{id}/payment/retry */
+  postRidesByIdPaymentRetry(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerRideResponse> {
+    return this.call(OPERATIONS.postRidesByIdPaymentRetry, { path: { "id": String(args.id) } }, init);
+  }
+
   /** POST /api/v1/rides/{id}/rate */
   postRidesByIdRate(args: {
     "id": string,
@@ -1416,7 +1450,7 @@ export class ApiClient {
   /** POST /api/v1/rides/{id}/tip */
   postRidesByIdTip(args: {
     "id": string,
-  }, init?: RequestInit): Promise<types.HandlerStubResponse> {
+  }, init?: RequestInit): Promise<unknown> {
     return this.call(OPERATIONS.postRidesByIdTip, { path: { "id": String(args.id) } }, init);
   }
 
@@ -1500,6 +1534,14 @@ export class ApiClient {
     body: types.HandlerChangeDestinationRequest,
   }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.putRidesByIdDestination, { body: args.body, path: { "id": String(args.id) } }, init);
+  }
+
+  /** PUT /api/v1/rides/{id}/payment-method */
+  putRidesByIdPaymentMethod(args: {
+    "id": string,
+    body: types.HandlerUpdateRidePaymentMethodRequest,
+  }, init?: RequestInit): Promise<types.HandlerRideResponse> {
+    return this.call(OPERATIONS.putRidesByIdPaymentMethod, { body: args.body, path: { "id": String(args.id) } }, init);
   }
 
   private call<T>(operation: OperationDescriptor<T>, args: CallArgs, init?: RequestInit): Promise<T> {

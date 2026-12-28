@@ -21,6 +21,43 @@ function slug(value: string, index: number): string {
   return normalized.length > 0 ? normalized : `place-${index + 1}`;
 }
 
+export interface GeocodePlace {
+  readonly id: string;
+  readonly name: string;
+  readonly address?: string;
+  readonly lat?: number;
+  readonly lng?: number;
+}
+
+/**
+ * Reverse-geocode responses are `{ place: unknown | null }`. Return undefined
+ * for null/malformed places so callers never invent an address for a pin.
+ */
+export function normalizeGeocodePlace(raw: unknown): GeocodePlace | undefined {
+  if (!isRecord(raw)) return undefined;
+  const name = typeof raw.name === 'string' && raw.name.trim().length > 0 ? raw.name.trim() : undefined;
+  const address = typeof raw.address === 'string' && raw.address.trim().length > 0
+    ? raw.address.trim()
+    : undefined;
+  if (name === undefined && address === undefined) return undefined;
+  const resolvedName = name ?? address ?? '';
+  const lat = raw.lat ?? raw.latitude;
+  const lng = raw.lng ?? raw.longitude;
+  return {
+    id: asId(raw.id, slug(resolvedName, 0)),
+    name: resolvedName,
+    // Preserve an absent address as undefined rather than copying the name.
+    ...(address === undefined ? {} : { address }),
+    ...(typeof lat === 'number' && Number.isFinite(lat) ? { lat } : {}),
+    ...(typeof lng === 'number' && Number.isFinite(lng) ? { lng } : {}),
+  };
+}
+
+export function geocodePlaceLabel(place: GeocodePlace | undefined): string | undefined {
+  if (place === undefined) return undefined;
+  return place.address ?? place.name;
+}
+
 /** The generated schema leaves `places` unknown; normalize defensively at the app edge. */
 export function normalizePlaces(raw: unknown): PlaceResult[] {
   if (!Array.isArray(raw)) return [];

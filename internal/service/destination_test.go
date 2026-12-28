@@ -52,6 +52,12 @@ func (s *stubRideRepo) SetRideActuals(string, *int, *float64) error { return nil
 func (s *stubRideRepo) FinalizeRideFare(string, float64, float64, float64, float64, *float64) (bool, error) {
 	return false, nil
 }
+func (s *stubRideRepo) UpdateRidePaymentMethod(string, *string) error {
+	return nil
+}
+func (s *stubRideRepo) UpdateRidePaymentStatus(string, string, string, time.Time) error {
+	return nil
+}
 func (s *stubRideRepo) AssignDriver(string, string) error  { return nil }
 func (s *stubRideRepo) CreateEvent(*model.RideEvent) error { return nil }
 func (s *stubRideRepo) CreateRating(*model.Rating) error   { return nil }

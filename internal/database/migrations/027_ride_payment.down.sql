@@ -1,0 +1,13 @@
+-- 027_ride_payment.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To drop the columns by hand, reverse the dependency order:
+--
+-- DROP INDEX IF EXISTS idx_rides_payment_method;
+-- ALTER TABLE rides
+--     DROP COLUMN IF EXISTS payment_failure_reason,
+--     DROP COLUMN IF EXISTS payment_failed_at,
+--     DROP COLUMN IF EXISTS payment_paid_at,
+--     DROP COLUMN IF EXISTS payment_status,
+--     DROP COLUMN IF EXISTS payment_method_id;

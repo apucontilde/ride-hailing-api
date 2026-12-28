@@ -1,9 +1,11 @@
 package config
 
 import (
+	"context"
 	"math"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -112,6 +114,58 @@ type Config struct {
 	// driver_earnings_and_withdraw.md). Money is integer cents everywhere in
 	// this subsystem — the earnings endpoints never deal in major units.
 	Payout Payout
+
+	// Auth configures email/phone verification codes and provider-backed social
+	// login (api_plans/[auth]_verification_and_social.md).
+	Auth AuthConfig
+}
+
+// AuthConfig holds authentication settings that are safe to vary by
+// deployment. Secrets are supplied through environment variables and are never
+// logged or included in responses.
+type AuthConfig struct {
+	// VerificationCodeTTL is how long a verification code remains valid.
+	// Defaults to 10 minutes when non-positive.
+	VerificationCodeTTL time.Duration
+	// DevIssueCodes enables the explicit Go-only dev/test issuance hook. It is
+	// env-gated via AUTH_DEV_ISSUE_CODES and also honoured for DEBUG_LOGGING
+	// local runs; no HTTP route exposes raw codes.
+	DevIssueCodes bool
+	// SocialProviders maps a normalized provider name (e.g. "google") to its
+	// JWT verification settings, loaded from SOCIAL_<PROVIDER>_* env vars.
+	SocialProviders map[string]SocialProviderConfig
+	// SocialVerifier is an optional provider-verification seam. When non-nil
+	// it overrides the built-in JWT verifier; tests and embedding code use it
+	// to inject a deterministic verifier without touching provider secrets.
+	SocialVerifier SocialTokenVerifier
+}
+
+// SocialProviderConfig is the JWT verification configuration for one named
+// social provider. Tokens must be signed with Secret and carry Issuer (and,
+// when set, Audience) plus a non-empty subject.
+type SocialProviderConfig struct {
+	Issuer   string
+	Audience string
+	Secret   string
+}
+
+// SocialIdentity is the verified identity returned by a social provider token
+// verifier. It contains only claims needed to find or create the local rider.
+type SocialIdentity struct {
+	Provider      string
+	Subject       string
+	Email         string
+	EmailVerified bool
+	Phone         string
+	PhoneVerified bool
+}
+
+// SocialTokenVerifier verifies a provider-issued token for provider and
+// returns the authenticated identity. Implementations must reject invalid,
+// expired, or wrong-audience tokens; they are the security boundary for
+// POST /api/v1/auth/social.
+type SocialTokenVerifier interface {
+	Verify(ctx context.Context, provider, token string) (*SocialIdentity, error)
 }
 
 // Payout configures the driver earnings ledger. Withdrawals are RECORDED
@@ -353,7 +407,46 @@ func Load() *Config {
 			Currency:         getEnv("PAYOUT_CURRENCY", DefaultPayoutCurrency),
 			CommissionRate:   payoutCommissionFromEnv(),
 		},
+
+		Auth: AuthConfig{
+			VerificationCodeTTL: getDuration("AUTH_VERIFICATION_CODE_TTL", 10*time.Minute),
+			DevIssueCodes:       getEnv("AUTH_DEV_ISSUE_CODES", "false") == "true",
+			SocialProviders:     socialProvidersFromEnv(),
+		},
 	}
+}
+
+// socialProvidersFromEnv parses SOCIAL_PROVIDERS (comma-separated names) and
+// each provider's SOCIAL_<PROVIDER>_ISSUER / _AUDIENCE / _SECRET settings.
+// Provider names are normalized to lower-case; non-alphanumeric characters
+// become '_' in the env key (e.g. "apple-id" -> SOCIAL_APPLE_ID_SECRET).
+func socialProvidersFromEnv() map[string]SocialProviderConfig {
+	providers := make(map[string]SocialProviderConfig)
+	raw := os.Getenv("SOCIAL_PROVIDERS")
+	if raw == "" {
+		return providers
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		name := strings.ToLower(strings.TrimSpace(entry))
+		if name == "" {
+			continue
+		}
+		var key strings.Builder
+		for _, r := range strings.ToUpper(name) {
+			if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+				key.WriteRune(r)
+			} else {
+				key.WriteRune('_')
+			}
+		}
+		prefix := "SOCIAL_" + key.String()
+		providers[name] = SocialProviderConfig{
+			Issuer:   os.Getenv(prefix + "_ISSUER"),
+			Audience: os.Getenv(prefix + "_AUDIENCE"),
+			Secret:   os.Getenv(prefix + "_SECRET"),
+		}
+	}
+	return providers
 }
 
 func (c *Config) DatabaseURL() string {

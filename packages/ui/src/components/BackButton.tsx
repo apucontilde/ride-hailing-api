@@ -1,6 +1,7 @@
-import { Pressable, Text } from 'react-native';
+import { Pressable } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon } from '../icons/Icon';
 
 export type BackButtonVariant = 'bordered' | 'plain';
 
@@ -40,7 +41,7 @@ export function BackButton({
         padding: density === 'compact' ? t.space[1] : t.space[2],
       }}
     >
-      <Text style={{ color: t.color.fg, fontSize: t.font.base }}>{'←'}</Text>
+      <Icon name="arrow-left" size={t.size.marker} color={t.color.fg} />
     </Pressable>
   );
 }

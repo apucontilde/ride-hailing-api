@@ -1,29 +1,44 @@
-import { toApiFailure } from '@poc/core';
+import { toApiFailure, type SessionStore } from '@poc/core';
 import {
   ApiClientBase,
   OPERATIONS,
   type CallArgs,
+  type HandlerDeviceResponse,
   type HandlerEstimatesPriceResponse,
+  type HandlerGeocodeResponse,
   type HandlerLoginResponse,
+  type HandlerMessageResponse,
   type HandlerNavigationRouteResponse,
+  type HandlerNearbyDriversResponse,
   type HandlerPlacesResponse,
+  type HandlerRegisterResponse,
   type HandlerRideReceiptResponse,
+  type HandlerRideResponse,
   type HandlerRideWithStopsResponse,
   type HandlerRiderProfileResponse,
+  type HandlerTokenPair,
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
+import { stopsForApi } from '../features/ride/itinerary';
+import { ratingRequestBody } from '../features/ride/rating';
+import type { PushPlatform } from './pushCore';
 import { session } from './session';
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:8099';
 
-/**
- * The generated client is the only HTTP transport. The token provider is read
- * per request so a login on this same process is picked up without rebuilding.
- */
-const client = new ApiClientBase({
-  baseUrl: API_BASE_URL,
-  token: session.tokenProvider(),
-});
+export type ForgotPasswordResponse = HandlerMessageResponse & {
+  readonly reset_token?: string;
+};
+
+export interface RiderApiClient {
+  call<T>(operation: OperationDescriptor<T>, args?: CallArgs, init?: RequestInit): Promise<T>;
+}
+
+export interface RiderApiOptions {
+  readonly client?: RiderApiClient;
+  readonly session?: SessionStore;
+  readonly fetch?: typeof fetch;
+}
 
 export interface ApiPoint {
   readonly lat: number;
@@ -34,6 +49,7 @@ export interface ApiPoint {
 export interface RideRequestInput {
   readonly pickup: ApiPoint;
   readonly dropoff: ApiPoint;
+  readonly stops?: readonly ApiPoint[];
   readonly vehicleType?: string;
 }
 
@@ -41,13 +57,103 @@ export function apiFailureMessage(error: unknown): string {
   return toApiFailure(error).message;
 }
 
-/** Generated-operation facade: every call goes through ApiClientBase.call. */
+/**
+ * Generated-operation facade: every call goes through ApiClientBase.call.
+ *
+ * A 401 on an authenticated operation triggers one single-flight refresh and
+ * one retry with the rotated access token. The refresh call itself never
+ * recurses, and a failed refresh clears the local session.
+ */
 export class RiderApi {
+  private readonly client: RiderApiClient;
+  private readonly sessionStore: SessionStore;
+  private refreshInFlight: Promise<boolean> | null = null;
+
+  constructor(options: RiderApiOptions = {}) {
+    this.sessionStore = options.session ?? session;
+    this.client = options.client ?? new ApiClientBase({
+      baseUrl: API_BASE_URL,
+      token: this.sessionStore.tokenProvider(),
+      fetch: options.fetch,
+    });
+  }
+
   async call<T>(operation: OperationDescriptor<T>, args: CallArgs = {}): Promise<T> {
     try {
-      return await client.call(operation, args);
+      return await this.callWithRefresh(operation, args);
     } catch (error) {
       throw toApiFailure(error);
+    }
+  }
+
+  private async callWithRefresh<T>(
+    operation: OperationDescriptor<T>,
+    args: CallArgs,
+  ): Promise<T> {
+    const tokenBefore = this.sessionStore.accessToken();
+    try {
+      return await this.client.call(operation, args);
+    } catch (error) {
+      const failure = toApiFailure(error);
+      if (failure.status !== 401 || !this.shouldRefresh(operation)) throw failure;
+
+      const currentToken = this.sessionStore.accessToken();
+      const refreshed = currentToken !== undefined && currentToken !== tokenBefore
+        ? true
+        : await this.refreshSession();
+      if (!refreshed) throw failure;
+
+      try {
+        return await this.client.call(operation, args);
+      } catch (retryError) {
+        throw toApiFailure(retryError);
+      }
+    }
+  }
+
+  private shouldRefresh<T>(operation: OperationDescriptor<T>): boolean {
+    return operation.auth && operation.id !== OPERATIONS.postAuthRefresh.id;
+  }
+
+  private refreshSession(): Promise<boolean> {
+    if (this.refreshInFlight === null) {
+      this.refreshInFlight = this.performRefresh().finally(() => {
+        this.refreshInFlight = null;
+      });
+    }
+    return this.refreshInFlight;
+  }
+
+  private async performRefresh(): Promise<boolean> {
+    const refreshToken = this.sessionStore.refreshToken();
+    if (!refreshToken) {
+      await this.clearSession();
+      return false;
+    }
+    try {
+      const pair = await this.call(OPERATIONS.postAuthRefresh, {
+        body: { refresh_token: refreshToken },
+      });
+      if (!pair.access_token || !pair.refresh_token) {
+        await this.clearSession();
+        return false;
+      }
+      await this.sessionStore.save({
+        accessToken: pair.access_token,
+        refreshToken: pair.refresh_token,
+      });
+      return true;
+    } catch {
+      await this.clearSession();
+      return false;
+    }
+  }
+
+  private async clearSession(): Promise<void> {
+    try {
+      await this.sessionStore.clear();
+    } catch {
+      // Best effort: storage failures must not hide the auth failure.
     }
   }
 
@@ -55,8 +161,39 @@ export class RiderApi {
     return this.call(OPERATIONS.postAuthLogin, { body: { email, password } });
   }
 
+  register(email: string, phone: string, password: string): Promise<HandlerRegisterResponse> {
+    return this.call(OPERATIONS.postAuthRegister, { body: { email, phone, password } });
+  }
+
+  async forgotPassword(email: string): Promise<ForgotPasswordResponse> {
+    const response = await this.call(OPERATIONS.postAuthForgotPassword, { body: { email } });
+    return response as ForgotPasswordResponse;
+  }
+
+  resetPassword(token: string, newPassword: string): Promise<HandlerMessageResponse> {
+    return this.call(OPERATIONS.postAuthResetPassword, {
+      body: { token, new_password: newPassword },
+    });
+  }
+
+  refresh(refreshToken: string): Promise<HandlerTokenPair> {
+    return this.call(OPERATIONS.postAuthRefresh, { body: { refresh_token: refreshToken } });
+  }
+
+  logout(refreshToken: string): Promise<HandlerMessageResponse> {
+    return this.call(OPERATIONS.postAuthLogout, { body: { refresh_token: refreshToken } });
+  }
+
   me(): Promise<HandlerRiderProfileResponse> {
     return this.call(OPERATIONS.getRiderMe);
+  }
+
+  registerDevice(platform: PushPlatform, token: string): Promise<HandlerDeviceResponse> {
+    return this.call(OPERATIONS.postDevices, { body: { platform, token } });
+  }
+
+  async unregisterDevice(token: string): Promise<void> {
+    await this.call(OPERATIONS.deleteDevicesById, { path: { token } });
   }
 
   route(from: ApiPoint, to: ApiPoint): Promise<HandlerNavigationRouteResponse> {
@@ -70,13 +207,20 @@ export class RiderApi {
     });
   }
 
-  price(from: ApiPoint, to: ApiPoint, vehicleType?: string): Promise<HandlerEstimatesPriceResponse> {
+  price(
+    from: ApiPoint,
+    to: ApiPoint,
+    stops: readonly ApiPoint[] = [],
+    vehicleType?: string,
+  ): Promise<HandlerEstimatesPriceResponse> {
     const body: Record<string, unknown> = {
       pickup_lat: from.lat,
       pickup_lng: from.lng,
       dropoff_lat: to.lat,
       dropoff_lng: to.lng,
     };
+    const itinerary = stopsForApi(stops);
+    if (itinerary.length > 0) body.stops = itinerary;
     if (vehicleType !== undefined) body.vehicle_type = vehicleType;
     return this.call(OPERATIONS.postEstimatesPrice, { body });
   }
@@ -85,6 +229,16 @@ export class RiderApi {
     return this.call(OPERATIONS.putGeoRiderLocation, {
       body: { lat: location.lat, lng: location.lng },
     });
+  }
+
+  nearbyDrivers(point: ApiPoint): Promise<HandlerNearbyDriversResponse> {
+    return this.call(OPERATIONS.getGeoNearbyDrivers, {
+      query: { lat: point.lat, lng: point.lng, radius: 5000, limit: 20 },
+    });
+  }
+
+  geocode(lat: number, lng: number): Promise<HandlerGeocodeResponse> {
+    return this.call(OPERATIONS.getPlacesGeocode, { query: { lat, lng } });
   }
 
   places(query: string, near: ApiPoint): Promise<HandlerPlacesResponse> {
@@ -100,6 +254,8 @@ export class RiderApi {
       dropoff_lat: input.dropoff.lat,
       dropoff_lng: input.dropoff.lng,
     };
+    const itinerary = stopsForApi(input.stops ?? []);
+    if (itinerary.length > 0) body.stops = itinerary;
     if (input.pickup.label !== undefined) body.pickup_address = input.pickup.label;
     if (input.dropoff.label !== undefined) body.dropoff_address = input.dropoff.label;
     if (input.vehicleType !== undefined) body.vehicle_type = input.vehicleType;
@@ -129,9 +285,13 @@ export class RiderApi {
     return this.call(OPERATIONS.getRidesByIdReceipt, { path: { id: rideId } });
   }
 
-  rate(rideId: string, score: number): Promise<unknown> {
+  cancelRide(rideId: string): Promise<HandlerRideResponse> {
+    return this.call(OPERATIONS.postRidesByIdCancel, { path: { id: rideId } });
+  }
+
+  rate(rideId: string, score: number, comment?: string): Promise<HandlerMessageResponse> {
     return this.call(OPERATIONS.postRidesByIdRate, {
-      body: { score },
+      body: ratingRequestBody(score, comment),
       path: { id: rideId },
     });
   }

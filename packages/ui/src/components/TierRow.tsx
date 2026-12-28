@@ -2,6 +2,7 @@ import { Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { bodyText, metaText, numericText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon } from '../icons/Icon';
 import { StatusChip } from './StatusChip';
 
 export type TierRowVariant = 'selectable' | 'static';
@@ -71,9 +72,9 @@ export function TierRow({
           {total}
         </Text>
         {selected ? (
-          <Text accessibilityLabel="Selected" style={{ color: t.color.action, fontWeight: t.font.strong, ...bodyText(t) }}>
-            ✓
-          </Text>
+          <View accessibilityLabel="Selected" accessibilityRole="image">
+            <Icon name="check" size={t.font.body} color={t.color.action} />
+          </View>
         ) : null}
         {badge ? <StatusChip label={badge} tone={selected ? 'accent' : 'neutral'} density="compact" mode={mode} textScale={textScale} /> : null}
       </View>

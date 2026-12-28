@@ -771,6 +771,9 @@
         "dropoff_lng": {
           "type": "number"
         },
+        "payment_method_id": {
+          "type": "string"
+        },
         "pickup_address": {
           "type": "string"
         },
@@ -858,6 +861,14 @@
           "type": "string"
         },
         "photo_url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "handler.updateRidePaymentMethodRequest": {
+      "properties": {
+        "payment_method_id": {
           "type": "string"
         }
       },
@@ -1059,6 +1070,22 @@
           "type": "number"
         },
         "id": {
+          "type": "string"
+        },
+        "payment_failed_at": {
+          "type": "string"
+        },
+        "payment_failure_reason": {
+          "type": "string"
+        },
+        "payment_method_id": {
+          "description": "Payment lifecycle (migration 027,\napi_plans/[payments]_ride_payment_lifecycle.md). PaymentMethodID points\nat the rider's own rider_payment_methods row; nil keeps legacy/no-method\nrides honest. PaymentStatus is an accounting state of the ride and is\nnever evidence that an external provider captured a charge: paid is\nwritten only after a processor success, failed records a declined/errored\nattempt plus a public-safe failure reason.",
+          "type": "string"
+        },
+        "payment_paid_at": {
+          "type": "string"
+        },
+        "payment_status": {
           "type": "string"
         },
         "pickup_address": {
@@ -1459,7 +1486,7 @@
         "consumes": [
           "application/json"
         ],
-        "description": "Placeholder for OAuth-based social login. Not yet implemented.",
+        "description": "Verifies a provider-issued token, finds or creates the rider account, and returns the same token pair and user summary as login.",
         "operationId": "postAuth-social",
         "parameters": [
           {
@@ -1479,7 +1506,19 @@
           "200": {
             "description": "OK",
             "schema": {
-              "$ref": "#/definitions/handler.MessageResponse"
+              "$ref": "#/definitions/handler.LoginResponse"
+            }
+          },
+          "401": {
+            "description": "Invalid social token",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "403": {
+            "description": "Account is not a rider",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
             }
           },
           "422": {
@@ -1487,9 +1526,15 @@
             "schema": {
               "$ref": "#/definitions/handler.ErrorResponse"
             }
+          },
+          "503": {
+            "description": "Social provider is not configured",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
           }
         },
-        "summary": "Social login (stub)",
+        "summary": "Log in with a social provider token",
         "tags": [
           "auth"
         ]
@@ -3158,6 +3203,15 @@
     "/api/v1/places/details": {
       "get": {
         "operationId": "getPlaces-details",
+        "parameters": [
+          {
+            "description": "Place ID (UUID)",
+            "in": "query",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          }
+        ],
         "produces": [
           "application/json"
         ],
@@ -3165,7 +3219,25 @@
           "200": {
             "description": "OK",
             "schema": {
-              "$ref": "#/definitions/handler.PlacesResponse"
+              "$ref": "#/definitions/handler.GeocodeResponse"
+            }
+          },
+          "404": {
+            "description": "Place not found",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "422": {
+            "description": "Invalid place id",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "500": {
+            "description": "Query failed",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
             }
           }
         },
@@ -3174,7 +3246,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Get place details (stub)",
+        "summary": "Get place details",
         "tags": [
           "places"
         ]
@@ -3957,6 +4029,142 @@
         ]
       }
     },
+    "/api/v1/rides/{id}/payment-method": {
+      "put": {
+        "consumes": [
+          "application/json"
+        ],
+        "description": "Links a rider-owned payment method to a ride that is still open\n(pending, accepted, driver_arrived or in_progress), or to a ride\nwhose payment previously failed so the rider can recover. The\npayment lifecycle resets to pending and any prior failure is\ncleared. Completed/cancelled rides without a failed payment are locked.",
+        "operationId": "putRides-ByID-payment-method",
+        "parameters": [
+          {
+            "description": "Ride ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "description": "Payment method",
+            "in": "body",
+            "name": "body",
+            "required": true,
+            "schema": {
+              "$ref": "#/definitions/handler.updateRidePaymentMethodRequest"
+            }
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/handler.RideResponse"
+            }
+          },
+          "400": {
+            "description": "Malformed request body",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "404": {
+            "description": "Ride or payment method not found",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "409": {
+            "description": "Payment method can no longer be changed",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "500": {
+            "description": "Failed to update payment method",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Change a ride's payment method",
+        "tags": [
+          "rides"
+        ]
+      }
+    },
+    "/api/v1/rides/{id}/payment/retry": {
+      "post": {
+        "description": "Attempts the external charge again for a completed ride that is\nnot already paid, usually after the rider changed the payment\nmethod. A processor decline is recorded as payment_status=failed\nand returned on the ride; no fake success is ever written.",
+        "operationId": "postRides-ByID-payment-retry",
+        "parameters": [
+          {
+            "description": "Ride ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "produces": [
+          "application/json"
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "schema": {
+              "$ref": "#/definitions/handler.RideResponse"
+            }
+          },
+          "404": {
+            "description": "Ride not found",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "409": {
+            "description": "Payment cannot be retried",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "422": {
+            "description": "Invalid ride id",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          },
+          "503": {
+            "description": "Payment processing is unavailable",
+            "schema": {
+              "$ref": "#/definitions/handler.ErrorResponse"
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Retry a failed ride payment",
+        "tags": [
+          "rides"
+        ]
+      }
+    },
     "/api/v1/rides/{id}/rate": {
       "post": {
         "consumes": [
@@ -4067,22 +4275,17 @@
         "operationId": "postRides-ByID-tip",
         "parameters": [
           {
-            "description": "Ride ID",
             "in": "path",
             "name": "id",
             "required": true,
-            "type": "string"
+            "schema": {
+              "type": "string"
+            }
           }
-        ],
-        "produces": [
-          "application/json"
         ],
         "responses": {
           "200": {
-            "description": "OK",
-            "schema": {
-              "$ref": "#/definitions/handler.StubResponse"
-            }
+            "description": "OK"
           }
         },
         "security": [
@@ -4090,7 +4293,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Tip a driver (stub)",
+        "summary": "POST /api/v1/rides/{id}/tip",
         "tags": [
           "rides"
         ]

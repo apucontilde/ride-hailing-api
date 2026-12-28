@@ -138,15 +138,18 @@ test.describe('driver core loop — Expo web', () => {
       await page.emulateMedia({ colorScheme: 'light' });
       await login(page, 'driver', await createAccount(request, uniqueCredentials('driver')));
 
-      await expect(tid(page, 'driver-settings')).toBeVisible();
-      await tid(page, 'driver-appearance-light').click();
+      await tid(page, 'driver-menu-open').click();
+      await expect(tid(page, 'driver-menu-appearance-settings')).toBeVisible();
+      await tid(page, 'driver-menu-appearance-light').click();
       await expect(tid(page, 'driver-app-root')).toHaveAttribute('data-appearance', 'light');
 
       await page.reload();
-      await expect(tid(page, 'driver-settings')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-online')).toBeVisible({ timeout: 45_000 });
       await expect(tid(page, 'driver-app-root')).toHaveAttribute('data-appearance', 'light');
+      await tid(page, 'driver-menu-open').click();
+      await expect(tid(page, 'driver-menu-appearance-settings')).toBeVisible();
 
-      await tid(page, 'driver-appearance-system').click();
+      await tid(page, 'driver-menu-appearance-system').click();
       await page.emulateMedia({ colorScheme: 'dark' });
       await expect(tid(page, 'driver-app-root')).toHaveAttribute('data-appearance', 'dark');
     } finally {

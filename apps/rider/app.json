@@ -15,6 +15,7 @@
     },
     "plugins": [
       "@maplibre/maplibre-react-native",
+      "expo-notifications",
       "expo-secure-store",
       "../../plugins/withCleartextTraffic.js"
     ]

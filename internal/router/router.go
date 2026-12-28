@@ -27,11 +27,18 @@ func (d swaggerDoc) ReadDoc() string { return string(d) }
 
 // wiring carries the store/provider overrides a db-less harness injects.
 type wiring struct {
-	deviceTokens repository.DeviceTokenRepository
-	feedback     repository.FeedbackRepository
-	fare         repository.FareRepository
-	earnings     repository.EarningsRepository
-	pushProvider push.Provider
+	deviceTokens   repository.DeviceTokenRepository
+	feedback       repository.FeedbackRepository
+	fare           repository.FareRepository
+	earnings       repository.EarningsRepository
+	paymentMethods repository.PaymentMethodRepository
+	preferences    repository.PreferencesRepository
+	tips           repository.TipRepository
+	pushProvider   push.Provider
+	// paymentProcessor is the optional external-charge seam for ride payment
+	// completion/retry (api_plans/[payments]_ride_payment_lifecycle.md). nil is
+	// the honest no-provider default; tests inject a deterministic processor.
+	paymentProcessor service.PaymentProcessor
 }
 
 // Option customises SetupWithRepos for the harnesses that boot the real router
@@ -64,9 +71,33 @@ func WithEarningsRepository(r repository.EarningsRepository) Option {
 	return func(w *wiring) { w.earnings = r }
 }
 
+// WithPaymentMethodRepository injects the rider payment-method store
+// (api_plans/[payments]_rider_payment_methods.md).
+func WithPaymentMethodRepository(r repository.PaymentMethodRepository) Option {
+	return func(w *wiring) { w.paymentMethods = r }
+}
+
+// WithPreferencesRepository injects the rider preferences store
+// (api_plans/[preferences]_rider_preferences.md).
+func WithPreferencesRepository(r repository.PreferencesRepository) Option {
+	return func(w *wiring) { w.preferences = r }
+}
+
+// WithTipRepository injects the ride-tip store
+// (api_plans/[tips]_rider_tips.md).
+func WithTipRepository(r repository.TipRepository) Option {
+	return func(w *wiring) { w.tips = r }
+}
+
 // WithPushProvider injects the delivery provider (a recording mock under test).
 func WithPushProvider(p push.Provider) Option {
 	return func(w *wiring) { w.pushProvider = p }
+}
+
+// WithPaymentProcessor injects the ride-charge seam. Production leaves it nil
+// (no external provider is configured); db-less harnesses inject a fake.
+func WithPaymentProcessor(p service.PaymentProcessor) Option {
+	return func(w *wiring) { w.paymentProcessor = p }
 }
 
 func Setup(cfg *config.Config, db *sqlx.DB) *gin.Engine {
@@ -123,6 +154,21 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		earningsRepo = repository.NewEarningsRepo(db, cfg.Payout.Currency)
 	}
 
+	// Rider services (payments/preferences/tips) live on the MAIN database.
+	// Db-less harnesses inject in-memory stores through Options.
+	paymentMethodRepo := configured.paymentMethods
+	if paymentMethodRepo == nil && db != nil {
+		paymentMethodRepo = repository.NewPaymentMethodRepo(db)
+	}
+	preferencesRepo := configured.preferences
+	if preferencesRepo == nil && db != nil {
+		preferencesRepo = repository.NewPreferencesRepo(db)
+	}
+	tipRepo := configured.tips
+	if tipRepo == nil && db != nil {
+		tipRepo = repository.NewTipRepo(db)
+	}
+
 	// Push is ancillary: with no credentials configured this is the
 	// log-and-continue no-op, so delivery can never fail a ride transition.
 	pushProvider := configured.pushProvider
@@ -169,6 +215,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// Driver earnings ledger: a completed ride credits the driver once, net
 	// of the payout commission (api_plans/[payout]).
 	rideService.SetEarnings(earningsRepo, cfg.Payout.CommissionRate)
+	// Rider payment lifecycle (api_plans/[payments]_ride_payment_lifecycle.md):
+	// ownership validation on create/update + optional completion charge seam.
+	rideService.SetPaymentMethodRepository(paymentMethodRepo)
+	rideService.SetPaymentProcessor(configured.paymentProcessor)
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	wsHub.SetDispatchHandler(dispatchService)
 
@@ -179,9 +229,11 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	driverHandler := handler.NewDriverHandlerWithGeo(userRepo, geoRepo)
 	geoHandler := handler.NewGeoHandler(geoRepo, rideRepo, wsHub, rideService)
 	rideHandler := handler.NewRideHandler(rideService, dispatchService, rideRepo, cfg.RideMaxStops)
+	rideHandler.SetTipRepository(tipRepo)
 	platformHandler := handler.NewPlatformHandler(navService, fareService, placesRepo,
 		deviceRepo, feedbackRepo, cfg.PlacesMaxRadiusM, cfg.PlacesDefaultLimit,
 		cfg.RideMaxStops)
+	platformHandler.SetRiderServicesRepositories(paymentMethodRepo, preferencesRepo)
 	earningsHandler := handler.NewEarningsHandler(earningsRepo, cfg.Payout.MinWithdrawCents)
 
 	// Middleware
@@ -216,15 +268,15 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rider.PUT("/me", riderHandler.UpdateProfile)
 	rider.PUT("/me/status", riderHandler.UpdateStatus)
 	rider.DELETE("/me", riderHandler.DeleteAccount)
-	rider.GET("/me/preferences", platformHandler.StubPayment)
-	rider.PUT("/me/preferences", platformHandler.StubPayment)
+	rider.GET("/me/preferences", platformHandler.GetPreferences)
+	rider.PUT("/me/preferences", platformHandler.PutPreferences)
 	rider.GET("/ratings", rideHandler.GetRatings)
 	rider.GET("/favorites", platformHandler.StubPayment)
 	rider.POST("/favorites", platformHandler.StubPayment)
 	rider.DELETE("/favorites/:id", platformHandler.StubPayment)
-	rider.GET("/payment-methods", platformHandler.StubPayment)
-	rider.POST("/payment-methods", platformHandler.StubPayment)
-	rider.DELETE("/payment-methods/:id", platformHandler.StubPayment)
+	rider.GET("/payment-methods", platformHandler.ListPaymentMethods)
+	rider.POST("/payment-methods", platformHandler.CreatePaymentMethod)
+	rider.DELETE("/payment-methods/:id", platformHandler.DeletePaymentMethod)
 
 	// Driver register (no role check — user must register first)
 	r.POST("/api/v1/driver/register", authMw, driverHandler.Register)
@@ -275,8 +327,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rides.GET("/:id/receipt", rideHandler.GetRideReceipt)
 	rides.POST("/:id/cancel", rideHandler.CancelRide)
 	rides.POST("/:id/rate", rideHandler.RateRide)
-	rides.POST("/:id/tip", rideHandler.TipDriver)
+	rides.POST("/:id/tip", middleware.RequireRole("rider"), idempotencyMw, rideHandler.TipDriver)
 	rides.PUT("/:id/destination", middleware.RequireRole("rider"), rideHandler.UpdateDestination)
+	rides.PUT("/:id/payment-method", middleware.RequireRole("rider"), rideHandler.UpdatePaymentMethod)
+	rides.POST("/:id/payment/retry", middleware.RequireRole("rider"), rideHandler.RetryPayment)
 
 	// Navigation
 	nav := r.Group("/api/v1/navigation")

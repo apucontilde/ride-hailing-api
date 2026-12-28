@@ -1,13 +1,27 @@
-import { useEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
 import { Text, View } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
 import { ROUTE_LAYER_ID, ROUTE_SOURCE_ID, webMapOptions, webRouteLine } from '@poc/mapkit/web';
 import { useTheme } from '@poc/ui';
+import { LocatorControl } from './LocatorControl';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature } from './routeGeoJson';
+import {
+  hasLocatorItinerary,
+  isValidLocation,
+  locatorCopy,
+  locatorItineraryPoints,
+  resolveLocatorPress,
+  type LocatorFocus,
+  type LocatorPoint,
+  type LocatorPressResult,
+} from './locator';
+import { useRiderLocation } from './useRiderLocation';
 import type { MapPoint, RiderMapProps } from './types';
+
+const LOCATOR_ZOOM = 15;
 
 export default function MapView({
   route,
@@ -15,6 +29,8 @@ export default function MapView({
   dropoff,
   driver,
   stops,
+  currentLocation,
+  locatorTestID,
   testID,
   driverMarkerTestID,
 }: RiderMapProps) {
@@ -27,6 +43,19 @@ export default function MapView({
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRefs = useRef<maplibregl.Marker[]>([]);
   const [ready, setReady] = useState(false);
+  const riderLocation = useRiderLocation(currentLocation);
+  const [locatorFocus, setLocatorFocusState] = useState<LocatorFocus>('idle');
+  const locatorFocusRef = useRef<LocatorFocus>('idle');
+  const resolvingRef = useRef(false);
+  const setLocatorFocus = useCallback((next: LocatorFocus): void => {
+    locatorFocusRef.current = next;
+    setLocatorFocusState(next);
+  }, []);
+  const hasLocation = isValidLocation(riderLocation.location);
+  const currentPoint = hasLocation ? riderLocation.location : undefined;
+  const hasItinerary = hasLocatorItinerary(pickup, dropoff);
+  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
+  const lastEndpointKeyRef = useRef(endpointKey);
 
   const styleUrl = webOptions.style;
   const backgroundColor = webOptions.backgroundColor;
@@ -71,8 +100,39 @@ export default function MapView({
   }, [styleUrl, backgroundColor, attributionControl, attributionCompact]);
 
   useEffect(() => {
+    if (lastEndpointKeyRef.current === endpointKey) return;
+    lastEndpointKeyRef.current = endpointKey;
+    setLocatorFocus('idle');
+  }, [endpointKey, setLocatorFocus]);
+
+  useEffect(() => {
+    if (hasLocation || locatorFocus === 'idle') return;
+    setLocatorFocus('idle');
+  }, [hasLocation, locatorFocus, setLocatorFocus]);
+
+  useEffect(() => {
     const map = mapRef.current;
     if (!map || !ready) return;
+    const onUserGesture = (event: maplibregl.MapLibreEvent): void => {
+      if (!event.originalEvent) return;
+      setLocatorFocus('idle');
+    };
+    map.on('dragstart', onUserGesture);
+    map.on('zoomstart', onUserGesture);
+    map.on('rotatestart', onUserGesture);
+    return () => {
+      map.off('dragstart', onUserGesture);
+      map.off('zoomstart', onUserGesture);
+      map.off('rotatestart', onUserGesture);
+    };
+  }, [ready, setLocatorFocus]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    // Route/endpoint auto-fit must not pull the camera away from an intentional
+    // locator focus; the next locator press or itinerary change re-enables it.
+    if (locatorFocusRef.current !== 'idle') return;
     const points: MapPoint[] = [];
     if (pickup) points.push(pickup);
     if (dropoff) points.push(dropoff);
@@ -203,6 +263,73 @@ export default function MapView({
     markers.outline,
   ]);
 
+  const applyLocatorResult = (result: LocatorPressResult, point: LocatorPoint | undefined): void => {
+    setLocatorFocus(result.focus);
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    if (result.action === 'center-current') {
+      if (!isValidLocation(point)) return;
+      map.flyTo({
+        center: [point.lng, point.lat],
+        zoom: LOCATOR_ZOOM,
+        duration: 600,
+        essential: true,
+      });
+      return;
+    }
+    if (result.action === 'fit-itinerary') {
+      const points = locatorItineraryPoints({
+        pickup,
+        stops,
+        dropoff,
+        driver,
+        route: route.status === 'error' ? [] : route.coordinates,
+      });
+      const first = points[0];
+      if (!first) return;
+      const bounds = points.reduce(
+        (current, itineraryPoint) => current.extend([itineraryPoint.lng, itineraryPoint.lat]),
+        new maplibregl.LngLatBounds([first.lng, first.lat], [first.lng, first.lat]),
+      );
+      map.fitBounds(bounds, {
+        padding: theme.space[4],
+        duration: 600,
+        maxZoom: LOCATOR_ZOOM,
+      });
+    }
+  };
+
+  const handleLocatorPress = (): void => {
+    if (riderLocation.pending || resolvingRef.current) return;
+    if (!hasLocation) {
+      resolvingRef.current = true;
+      void riderLocation.resolve(true)
+        .then((fix) => {
+          if (!fix) return;
+          const result = resolveLocatorPress(locatorFocusRef.current, {
+            hasLocation: true,
+            hasItinerary,
+          });
+          applyLocatorResult(result, fix);
+        })
+        .finally(() => {
+          resolvingRef.current = false;
+        });
+      return;
+    }
+    const result = resolveLocatorPress(locatorFocusRef.current, {
+      hasLocation: true,
+      hasItinerary,
+    });
+    applyLocatorResult(result, currentPoint);
+  };
+
+  const copy = locatorCopy(
+    locatorFocus,
+    { hasLocation, hasItinerary },
+    { locationStatus: riderLocation.status, pending: riderLocation.pending },
+  );
+
   return (
     <View testID={testID} style={{ flex: 1, backgroundColor: backgroundColor }}>
       <View ref={hostRef as unknown as Ref<View>} style={{ flex: 1 }} />
@@ -220,6 +347,9 @@ export default function MapView({
           {MAP_ATTRIBUTION}
         </Text>
       </View>
+      {locatorTestID ? (
+        <LocatorControl testID={locatorTestID} copy={copy} onPress={handleLocatorPress} />
+      ) : null}
     </View>
   );
 }

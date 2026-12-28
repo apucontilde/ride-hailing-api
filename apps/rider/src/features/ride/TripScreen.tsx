@@ -11,6 +11,7 @@ import {
 import type { ApiPoint } from '../../services/api';
 import type { MapPoint } from '../map/types';
 import MapView from '../map/MapView';
+import { CancelRideControl } from './CancelRideControl';
 import { isUnknownEta, riderStatusCopy } from './state';
 
 export interface TripScreenProps {
@@ -22,6 +23,9 @@ export interface TripScreenProps {
   readonly status: string | undefined;
   readonly etaSeconds: number | undefined;
   readonly error: string | undefined;
+  readonly cancelBusy: boolean;
+  readonly cancelError: string | undefined;
+  readonly onCancel: () => void;
   readonly onChangeDestination: () => void;
   readonly onRetryRoute: () => void;
 }
@@ -35,6 +39,9 @@ export default function TripScreen({
   status,
   etaSeconds,
   error,
+  cancelBusy,
+  cancelError,
+  onCancel,
   onChangeDestination,
   onRetryRoute,
 }: TripScreenProps) {
@@ -52,6 +59,7 @@ export default function TripScreen({
       <View style={{ flex: 58 }}>
         <MapView
           testID="rider-trip-map"
+          locatorTestID="rider-map-locator"
           route={routeState}
           pickup={{ ...pickup, label: pickup.label ?? 'Pickup' }}
           dropoff={{ ...dropoff, label: dropoff.label ?? 'Dropoff' }}
@@ -88,15 +96,22 @@ export default function TripScreen({
           ) : null}
           {error ? (
             <View style={{ gap: theme.space[2] }}>
-              <Button testID="rider-route-retry" label="Retry" onPress={onRetryRoute} />
+              <Button testID="rider-route-retry" label="Retry" icon="refresh" onPress={onRetryRoute} />
             </View>
           ) : null}
+          <CancelRideControl
+            status={status}
+            busy={cancelBusy}
+            error={cancelError}
+            onCancel={onCancel}
+          />
         </ScrollView>
         {!error ? (
           <View style={{ paddingTop: theme.space[2], paddingBottom: theme.space[3] }}>
             <Button
               testID="rider-change-destination"
               label="Change destination"
+              icon="route"
               variant="secondary"
               onPress={onChangeDestination}
             />

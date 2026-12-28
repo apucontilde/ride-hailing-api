@@ -13,6 +13,10 @@ export {
   microLabelText,
 } from './theme/style';
 
+export { Icon, ICON_NAMES } from './icons/Icon';
+export type { IconName, IconProps } from './icons/Icon';
+export { IconButton } from './components/IconButton';
+export type { IconButtonProps, IconButtonVariant } from './components/IconButton';
 export { AppearanceControl } from './components/AppearanceControl';
 export type { AppearanceControlProps } from './components/AppearanceControl';
 export { Button } from './components/Button';
@@ -53,3 +57,5 @@ export type {
   SidebarMenuItem,
   SidebarMenuProps,
 } from './components/SidebarMenu';
+export { TopBar } from './components/TopBar';
+export type { TopBarProps } from './components/TopBar';

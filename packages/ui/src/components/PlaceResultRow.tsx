@@ -2,6 +2,7 @@ import { Pressable, Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { bodyText, metaText } from '../theme/style';
 import type { TokenMode } from '../theme/types';
+import { Icon } from '../icons/Icon';
 
 export interface PlaceResultRowProps {
   name: string;
@@ -43,19 +44,13 @@ export function PlaceResultRow({ name, address, onPress, testID, mode }: PlaceRe
           justifyContent: 'center',
         }}
       >
-        <View
-          style={{
-            width: t.size.marker / 2,
-            height: t.size.marker / 2,
-            borderRadius: t.radius.sm,
-            backgroundColor: t.color.action,
-          }}
-        />
+        <Icon name="map-pin" size={t.font.body} color={t.color.action} />
       </View>
       <View style={{ flex: 1, gap: t.space[1] }}>
         <Text style={{ color: t.color.fg, fontWeight: t.font.strong, ...bodyText(t) }}>{name}</Text>
         {address ? <Text style={{ color: t.color.muted, ...metaText(t) }}>{address}</Text> : null}
       </View>
+      <Icon name="chevron-right" size={t.font.body} color={t.color.muted} />
     </Pressable>
   );
 }

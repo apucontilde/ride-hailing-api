@@ -25,6 +25,13 @@ function DriverTripState({ stage, estimate, error, nearPickup }: DriverTripState
       : stage === 'in_progress'
         ? 'Complete trip'
         : 'Rate rider';
+  const actionIcon = stage === 'enroute'
+    ? 'refresh'
+    : stage === 'arrived'
+      ? 'play'
+      : stage === 'in_progress'
+        ? 'flag'
+        : 'star';
 
   return (
     <View style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}>
@@ -63,7 +70,7 @@ function DriverTripState({ stage, estimate, error, nearPickup }: DriverTripState
             </Sheet>
           )}
         </ScrollView>
-        <Button label={actionLabel} density="comfortable" />
+        <Button label={actionLabel} icon={actionIcon} density="comfortable" />
       </View>
     </View>
   );

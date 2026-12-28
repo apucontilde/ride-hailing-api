@@ -14,6 +14,7 @@ import (
 type PlacesRepository interface {
 	FindNearbyPlaces(lat, lng, radiusM float64, query string, limit int) ([]model.NearbyPlaceResult, error)
 	ReverseGeocode(lat, lng, radiusM float64) (*model.NearbyPlaceResult, error)
+	FindPlaceByID(id string) (*model.Place, error)
 	CountPlaces() (int, error)
 	BulkInsert(places []model.PlaceSeed) (int, error)
 }
@@ -67,6 +68,22 @@ func (r *PlacesRepo) ReverseGeocode(lat, lng, radiusM float64) (*model.NearbyPla
 		return nil, wrapDB("reverse geocode", err)
 	}
 	return result, nil
+}
+
+// FindPlaceByID looks a single place up by its primary key. A syntactically
+// valid UUID that matches no row is mapped by wrapDB to ErrNotFound.
+func (r *PlacesRepo) FindPlaceByID(id string) (*model.Place, error) {
+	place := &model.Place{}
+	query := `
+		SELECT id, name, category, address,
+		       ST_X(location::GEOMETRY) AS lng,
+		       ST_Y(location::GEOMETRY) AS lat
+		FROM places
+		WHERE id = $1`
+	if err := r.db.Get(place, query, id); err != nil {
+		return nil, wrapDB("find place by id", err)
+	}
+	return place, nil
 }
 
 func (r *PlacesRepo) CountPlaces() (int, error) {

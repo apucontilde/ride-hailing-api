@@ -120,15 +120,15 @@ Verify email/phone:
 | PUT | `/api/v1/rider/me` | Yes, role rider | Updates rider profile; phone is optional |
 | PUT | `/api/v1/rider/me/status` | Yes, role rider | Updates rider status |
 | DELETE | `/api/v1/rider/me` | Yes, role rider | Soft-deletes the account |
-| GET | `/api/v1/rider/me/preferences` | Yes, role rider | Stub |
-| PUT | `/api/v1/rider/me/preferences` | Yes, role rider | Stub |
+| GET | `/api/v1/rider/me/preferences` | Yes, role rider | Persisted JSONB preferences (defaults to `{}`) |
+| PUT | `/api/v1/rider/me/preferences` | Yes, role rider | Persisted JSON object (max 16 KiB) |
 | GET | `/api/v1/rider/ratings` | Yes, role rider | Paginated ratings the rider submitted |
 | GET | `/api/v1/rider/favorites` | Yes, role rider | Stub |
 | POST | `/api/v1/rider/favorites` | Yes, role rider | Stub |
 | DELETE | `/api/v1/rider/favorites/:id` | Yes, role rider | Stub |
-| GET | `/api/v1/rider/payment-methods` | Yes, role rider | Stub |
-| POST | `/api/v1/rider/payment-methods` | Yes, role rider | Stub |
-| DELETE | `/api/v1/rider/payment-methods/:id` | Yes, role rider | Stub |
+| GET | `/api/v1/rider/payment-methods` | Yes, role rider | Persisted non-sensitive payment-method metadata (newest first) |
+| POST | `/api/v1/rider/payment-methods` | Yes, role rider | Adds card/wallet display metadata (no PAN/CVV) |
+| DELETE | `/api/v1/rider/payment-methods/:id` | Yes, role rider | Deletes an owned method; `409 CONFLICT` when in use by an active/failed ride |
 
 ### Rider profile examples
 
@@ -263,8 +263,10 @@ the replay middleware is bypassed).
 | GET | `/api/v1/rides/:id/receipt` | Yes | Returns fare breakdown |
 | POST | `/api/v1/rides/:id/cancel` | Yes | Cancels ride when state allows it |
 | POST | `/api/v1/rides/:id/rate` | Yes | Rates the other party |
-| POST | `/api/v1/rides/:id/tip` | Yes | Stub |
+| POST | `/api/v1/rides/:id/tip` | Yes, role rider | Records an idempotent tip on a completed ride |
 | PUT | `/api/v1/rides/:id/destination` | Yes, role rider | Changes the destination of a ride that is still open |
+| PUT | `/api/v1/rides/:id/payment-method` | Yes, role rider | Changes the linked payment method while open or after a failed payment |
+| POST | `/api/v1/rides/:id/payment/retry` | Yes, role rider | Retries the optional charge for a completed unpaid/failed ride; `503 PAYMENT_UNAVAILABLE` if no processor is configured |
 
 ### Create ride body
 
@@ -277,13 +279,17 @@ the replay middleware is bypassed).
   "pickup_address": "Av. Paulista, 1000",
   "dropoff_address": "Rua Augusta, 500",
   "vehicle_type": "sedan",
+  "payment_method_id": "<optional rider-owned payment method uuid>",
   "stops": [
     { "lat": -23.5555, "lng": -46.6444, "address": "Shopping Paulista" }
   ]
 }
 ```
 
-`vehicle_type` defaults to `sedan`.
+`vehicle_type` defaults to `sedan`. `payment_method_id` is optional; when present it must belong to
+the authenticated rider (`404 NOT_FOUND` otherwise). Rides carry additive `payment_method_id`,
+`payment_status` (`pending`/`paid`/`failed`), `payment_paid_at`, `payment_failed_at`, and
+`payment_failure_reason` fields. A nil charge processor leaves completed rides honestly `pending`.
 
 ### Multi-stop rides
 

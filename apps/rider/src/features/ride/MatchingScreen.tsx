@@ -9,6 +9,7 @@ import {
 } from '@poc/ui';
 import type { ApiPoint } from '../../services/api';
 import MapView from '../map/MapView';
+import { CancelRideControl } from './CancelRideControl';
 import { isUnknownEta, riderStatusCopy } from './state';
 
 export interface MatchingScreenProps {
@@ -18,6 +19,9 @@ export interface MatchingScreenProps {
   readonly status: string | undefined;
   readonly etaSeconds: number | undefined;
   readonly error: string | undefined;
+  readonly cancelBusy: boolean;
+  readonly cancelError: string | undefined;
+  readonly onCancel: () => void;
   readonly onRetryRoute: () => void;
 }
 
@@ -28,6 +32,9 @@ export default function MatchingScreen({
   status,
   etaSeconds,
   error,
+  cancelBusy,
+  cancelError,
+  onCancel,
   onRetryRoute,
 }: MatchingScreenProps) {
   const theme = useTheme();
@@ -43,6 +50,7 @@ export default function MatchingScreen({
       <View style={{ flex: 58 }}>
         <MapView
           testID="rider-matching-map"
+          locatorTestID="rider-map-locator"
           route={routeState}
           pickup={{ ...pickup, label: pickup.label ?? 'Pickup' }}
           dropoff={{ ...dropoff, label: dropoff.label ?? 'Dropoff' }}
@@ -72,9 +80,15 @@ export default function MatchingScreen({
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2] }}>
           {error ? (
             <View style={{ gap: theme.space[2] }}>
-              <Button testID="rider-route-retry" label="Retry" onPress={onRetryRoute} />
+              <Button testID="rider-route-retry" label="Retry" icon="refresh" onPress={onRetryRoute} />
             </View>
           ) : null}
+          <CancelRideControl
+            status={status}
+            busy={cancelBusy}
+            error={cancelError}
+            onCancel={onCancel}
+          />
         </ScrollView>
       </View>
     </View>

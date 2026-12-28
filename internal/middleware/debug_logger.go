@@ -23,7 +23,7 @@ type fieldPattern struct {
 var sensitivePatterns []fieldPattern
 
 func init() {
-	fields := []string{`password`, `new_password`, `refresh_token`, `reset_token`, `token`, `access_token`}
+	fields := []string{`password`, `new_password`, `refresh_token`, `reset_token`, `token`, `access_token`, `code`}
 	for _, f := range fields {
 		sensitivePatterns = append(sensitivePatterns, fieldPattern{
 			re:    regexp.MustCompile(`"` + f + `"\s*:\s*"[^"]*"`),

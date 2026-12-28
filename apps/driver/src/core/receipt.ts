@@ -1,3 +1,5 @@
+import { asRecord } from './model';
+
 /** Receipt amounts are MAJOR units; earnings are INTEGER CENTS. Keep them apart. */
 
 export interface ReceiptSnapshot {
@@ -42,6 +44,76 @@ export function receiptFrom(value: unknown): ReceiptSnapshot {
     timeMajor: numberField(receipt.time_fare),
     surgeMultiplier: numberField(receipt.surge_multiplier),
     gradeUpliftPct: numberField(receipt.grade_uplift_pct),
+  };
+}
+
+export type RidePaymentStatus = 'pending' | 'paid' | 'failed' | 'unknown';
+
+export interface RidePaymentSnapshot {
+  readonly status: RidePaymentStatus;
+  /** Only a fixed public failure code, never raw server/provider text. */
+  readonly failureReason?: string;
+}
+
+export interface PaymentStatusCopy {
+  readonly status: string;
+  readonly failure?: string;
+  readonly failed: boolean;
+}
+
+const PAYMENT_STATUS_COPY: Readonly<Record<RidePaymentStatus, string>> = {
+  pending: 'Payment pending',
+  paid: 'Paid',
+  failed: 'Payment failed',
+  unknown: 'Not reported',
+};
+
+const PAYMENT_FAILURE_MESSAGES = new Map<string, string>([
+  ['card_declined', 'Card declined'],
+  ['expired_card', 'Card expired'],
+  ['insufficient_funds', 'Insufficient funds'],
+  ['processing_error', 'Payment processing error'],
+  ['payment_failed', 'Payment could not be completed'],
+]);
+
+const PAYMENT_FAILURE_FALLBACK = 'Payment could not be completed';
+
+export function publicPaymentFailureCode(value: unknown): string | undefined {
+  return typeof value === 'string' && PAYMENT_FAILURE_MESSAGES.has(value) ? value : undefined;
+}
+
+/**
+ * Payment state comes from the ride detail, never from the fare receipt. Missing,
+ * legacy, or malformed values stay explicitly unknown — never inferred as paid.
+ */
+export function paymentStatusFromRide(value: unknown): RidePaymentSnapshot {
+  const root = asRecord(value);
+  const ride = asRecord(root?.ride) ?? root;
+  const raw = ride?.payment_status;
+  if (raw !== 'pending' && raw !== 'paid' && raw !== 'failed') {
+    return { status: 'unknown' };
+  }
+  const failureReason = raw === 'failed'
+    ? publicPaymentFailureCode(ride?.payment_failure_reason)
+    : undefined;
+  return failureReason ? { status: raw, failureReason } : { status: raw };
+}
+
+export function paymentStatusCopy(snapshot: RidePaymentSnapshot | null | undefined): PaymentStatusCopy {
+  const status = snapshot?.status ?? 'unknown';
+  if (status === 'failed') {
+    const failure = snapshot?.failureReason !== undefined
+      ? PAYMENT_FAILURE_MESSAGES.get(snapshot.failureReason)
+      : undefined;
+    return {
+      status: PAYMENT_STATUS_COPY.failed,
+      failed: true,
+      failure: failure ?? PAYMENT_FAILURE_FALLBACK,
+    };
+  }
+  return {
+    status: PAYMENT_STATUS_COPY[status] ?? PAYMENT_STATUS_COPY.unknown,
+    failed: false,
   };
 }
 

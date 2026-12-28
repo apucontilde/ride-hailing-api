@@ -1,6 +1,7 @@
 import { SafeAreaView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import {
   Button,
+  Icon,
   Sheet,
   TripStateRail,
   bodyText,
@@ -63,7 +64,13 @@ export function TripScreen({
         }}
       >
         <View testID="driver-map" style={{ flex: 58, minHeight: theme.size.touchMin }}>
-          <MapView route={route} pickup={ride?.pickup} dropoff={ride?.dropoff} driver={driver} />
+          <MapView
+            route={route}
+            pickup={ride?.pickup}
+            dropoff={ride?.dropoff}
+            driver={driver}
+            locatorTestID="driver-map-locator"
+          />
         </View>
         <View
           style={{
@@ -95,13 +102,19 @@ export function TripScreen({
               </Text>
             ) : null}
             <Sheet density="comfortable" variant="flat">
-              <View style={{ gap: theme.space[1] }}>
-                <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
-                  Pickup · {ride?.pickupAddress ?? 'Pickup unavailable'}
-                </Text>
-                <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
-                  Dropoff · {ride?.dropoffAddress ?? 'Dropoff unavailable'}
-                </Text>
+              <View style={{ gap: theme.space[2] }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}>
+                  <Icon name="circle-dot" size={theme.font.heading} color={theme.color.action} />
+                  <Text style={{ color: theme.color.muted, ...bodyText(theme), flex: 1 }}>
+                    Pickup · {ride?.pickupAddress ?? 'Pickup unavailable'}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}>
+                  <Icon name="map-pin" size={theme.font.heading} color={theme.color.muted} />
+                  <Text style={{ color: theme.color.muted, ...bodyText(theme), flex: 1 }}>
+                    Dropoff · {ride?.dropoffAddress ?? 'Dropoff unavailable'}
+                  </Text>
+                </View>
               </View>
             </Sheet>
             <RouteHonesty
@@ -128,6 +141,7 @@ export function TripScreen({
               <View testID="driver-trip-location-status">
                 <Button
                   label={busy ? 'Refreshing…' : 'Refresh location'}
+                  icon="refresh"
                   onPress={onLocationStatus}
                   variant="secondary"
                   disabled={busy}
@@ -139,6 +153,7 @@ export function TripScreen({
               <View testID="driver-trip-start">
                 <Button
                   label={busy ? 'Starting…' : 'Start trip'}
+                  icon="play"
                   onPress={onStart}
                   disabled={busy}
                   density="comfortable"
@@ -149,6 +164,7 @@ export function TripScreen({
               <View testID="driver-trip-complete">
                 <Button
                   label={busy ? 'Completing…' : 'Complete trip'}
+                  icon="flag"
                   onPress={onComplete}
                   disabled={busy}
                   density="comfortable"

@@ -28,8 +28,8 @@ implementation. `driver-menu-open` remains visible on this stage.
 ## Invariants
 
 - Online/offline toggling stays exclusively on the online screen's `driver-online-toggle`.
-- Appearance control stays in the existing settings surface and the menu footer; no duplicate
-  preference state in the profile form.
+- Appearance control stays in the menu footer (login keeps the pre-auth control); no duplicate
+  preference state in the profile form or on the online screen.
 - An incoming `ride.offer` still surfaces over the current section; opening profile must not
   swallow WS events or duplicate listeners.
 

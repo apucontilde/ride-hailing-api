@@ -9,7 +9,7 @@
 
 ### [theme]
 
-- **Rider light/dark appearance:** shared appearance state resolves System/Light/Dark and persists manual override; complete rider dark tokens and shared AppearanceControl cover settings/profile UI; rider root, status bar, web root, login/home/search/matching/trip/receipt/error states consume the selected UI theme — `packages/theme/src/provider.tsx:54-94`, `packages/theme/src/tokens.ts:43-56`, `packages/tokens/src/rider-dark.json:1-25`, `packages/ui/src/components/AppearanceControl.tsx:18-62`, `apps/rider/App.tsx:351-490`, `design/specs/e2e-contract.md:31`, `e2e/specs/rider-core.spec.ts:75-99`; landed 2026-12-16.
+- **Rider light/dark appearance:** shared appearance state resolves System/Light/Dark and persists manual override; complete rider dark tokens and shared AppearanceControl cover login and the menu footer; rider root, status bar, web root, login/home/search/matching/trip/receipt/error states consume the selected UI theme — `packages/theme/src/provider.tsx:54-94`, `packages/theme/src/tokens.ts:43-56`, `packages/tokens/src/rider-dark.json:1-25`, `packages/ui/src/components/AppearanceControl.tsx:18-62`, `apps/rider/src/features/auth/LoginScreen.tsx:118`, `apps/rider/src/features/menu/AppMenu.tsx:72-77`, `apps/rider/src/features/home/HomeScreen.tsx:96`, `design/specs/e2e-contract.md:34,36`, `e2e/specs/rider-core.spec.ts:75-99`; landed 2026-12-16, request-ride appearance removed 2026-12-27.
 
 ### [design]
 
@@ -75,16 +75,28 @@
   `SidebarMenu` primitives (token-only drawer, explicit Close, disabled `Planned` item rows,
   appearance + sign-out footer) are mounted on every authenticated rider stage except login;
   the rider composition supplies Home (available), Ride history, Profile, Safety & SOS, and
-  Feedback (planned), with stage-driven auto-close and session-clearing sign out —
-  `packages/ui/src/components/SidebarMenu.tsx:30,89-104`, `packages/ui/src/index.ts:48-52`,
-  `apps/rider/src/features/menu/AppMenu.tsx:17-81`, `apps/rider/App.tsx:96-98,415-445,553-567`,
-  `design/specs/e2e-contract.md:32-33,57-60`, `design/specs/flows.md:54-60`; proposed 2026-12-27.
+  Feedback (planned), with stage-driven auto-close and session-clearing sign out. The shared
+  `TopBar` layout row puts Back in the leading slot (only rider search) and the menu trigger
+  in the trailing slot so they never overlap —
+  `packages/ui/src/components/TopBar.tsx:24-85`,
+  `packages/ui/src/components/SidebarMenu.tsx:30,89-104`, `packages/ui/src/index.ts:50-57`,
+  `apps/rider/src/features/menu/AppMenu.tsx:13-25,37-87`,
+  `apps/rider/App.tsx:96-98,414-445,458-572`, `design/specs/e2e-contract.md:34-36,53-55,59-64`,
+  `design/specs/flows.md:54-61`; proposed 2026-12-27.
 
 ## Known bugs & issues
 
-None recorded in the Expo rider thin loop. The only open app-domain work is driver-owned Android
-background tracking (`02_[expo]_background_tracking.md`, a cross-domain pointer here); it is not a
-rider defect. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app bug
+| # | Issue | Evidence | Severity | Owner |
+| --- | --- | --- | --- | --- |
+| R1 | **Generated client cannot drive the new payment-method, preferences, or tip flows.** Those operations are untyped (return `unknown`) or take no request body, so the rider app plans cannot consume them as written. | `packages/api-client/src/generated/operations.ts:140-149,425-438,779-782,838-839,956-957,1040-1043,1214-1219,1417-1418,1451-1454,1520-1521`; `api_plans/STATUS.md` #36 | high | `[payments]_rider_payment_methods.md`, `[preferences]_rider_preferences.md`, `[tips]_rider_tips.md` |
+| R2 | **`503 PAYMENT_UNAVAILABLE` is treated as retryable by the shared client.** `ApiError.isRetryable` returns true for every 5xx, while the payment recovery plan requires showing retry as unavailable for this code. | `packages/api-client/src/client.ts:56-59`; `RIDER_API_GUIDE.md:21-36,269`; `[payments]_ride_payment_failure_recovery.md` | medium | `[payments]_ride_payment_failure_recovery.md` |
+| R3 | **Open-plan rows are stale for implemented backend surfaces.** `[places]_rider_place_details.md` and `[preferences]_rider_preferences.md` still say the backend details/preferences endpoints are stubs or `StubPayment`, and the plan files repeat those stale claims. | `rider_app_plans/STATUS.md:105,110`; `rider_app_plans/[places]_rider_place_details.md`; `rider_app_plans/[preferences]_rider_preferences.md` | medium | `[places]`, `[preferences]` |
+| R4 | **Request schema rejects `payment_method_id: null`** even though the API accepts null/omitted; generated code requires clients to omit the field rather than send null, and the nullable overlay is missing. | `packages/api-client/src/generated/schemas.ts` (`handlerRideRequestSchema`); `packages/api-client/src/generation/overlays.mjs:92-109`; `api_plans/STATUS.md` #37 | low | `[payments]_rider_payment_methods.md` |
+| R5 | **Flow contract skip list is stale.** `design/specs/flows.md` still says the POC skip list excludes payment methods, tips, and place geocode/details, contradicting the open app plans. | `design/specs/flows.md:118` | low | `[payments]` / `[tips]` / `[places]` |
+
+The only open app-domain work is driver-owned Android background tracking
+(`02_[expo]_background_tracking.md`, a cross-domain pointer here); it is not a rider defect. E2E
+requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app bug
 (`design/specs/e2e-contract.md:8-14`).
 
 ## Open plans
@@ -93,14 +105,32 @@ rider defect. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisi
 | --- | --- | --- | --- |
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | Driver-only foreground service, coupled permissions/runtime notification request, first-run notice, resume re-publish, and on-device checklist. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
-| `[history]_rider_ride_history.md` | history | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-history`: `GET /rides/history` list + receipt detail. |
+| `[history]_rider_ride_history.md` | history | landed sidebar menu scaffold (`STATUS.md`); `[receipt]` | `rider-menu-item-history`: `GET /rides/history` list + receipt detail. |
 | `[profile]_rider_profile.md` | profile | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-profile`: `GET`/`PUT /rider/me` profile view + edit. |
 | `[safety]_rider_safety_sos.md` | safety | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-safety`: explicit-confirm `POST /platform/sos`. |
 | `[support]_rider_feedback.md` | support | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-feedback`: `POST /platform/feedback` form. |
+| `[request]_rider_request_ride_screen.md` | request | landed Expo rider thin loop | Complete request-ride screen: current location, empty initial destination, clear/swap, ordered stops, reverse geocode, route summary, nearby drivers, tier breakdown, selected-tier confirm label. |
+| `[places]_rider_place_details.md` | places | `[request]`; `GET /places/details` is a backend stub | Map-behind search context, real reverse geocode wiring, and real place details only after a backend `api_plans` plan lands. |
+| `[favorites]_rider_favorites.md` | favorites | `[request]`; `api_plans 01_[favorites]_rider_favorites.md` | Saved places on the request screen and place picker; wait for persisted favorites API. |
+| `[payments]_rider_payment_methods.md` | payments | `[profile]`; `[request]`; backend `api_plans` payment endpoints landed | Payment-method list/add/delete and request-screen selection that sends `payment_method_id` on ride create. |
+| `[payments]_ride_payment_failure_recovery.md` | payments | `[payments]`; backend `api_plans [payments]_ride_payment_lifecycle.md` landed | Active-ride payment-method change before completion, failed-payment state on trip/receipt, and explicit change + retry recovery. |
+| `[promotions]_rider_promotions.md` | promotions | `[request]`; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
+| `[preferences]_rider_preferences.md` | preferences | `[profile]`; rider preference endpoints are `StubPayment` | Rider preferences read/edit; requires a backend `api_plans` plan. |
+| `[tips]_rider_tips.md` | tips | `[receipt]`; `[payments]`; backend tip endpoint + `[features]_opt_in_feature_flags.md` (opt-in capability) | Optional post-trip tip entry, gated on `GET /api/v1/version` capability; hide entirely while tips are disabled. |
+| `[auth]_rider_account_flow.md` | auth | landed Expo rider thin loop | Register/forgot/reset password, verify email/phone after backend code validation, social sign-in after backend, single-flight refresh, and server logout. |
+| `[push]_rider_notification_devices.md` | push | landed Expo rider thin loop | Push permission and real device-token register/unregister via `/devices`; no fake tokens. |
+| `[cancel]_rider_cancel_ride.md` | cancel | landed Expo rider thin loop | Cancel matching/trip rides with explicit confirmation and server-authoritative state. |
+| `[rating]_rider_rating.md` | rating | `[receipt]` | Replace hardcoded 5-of-5 receipt rating with score + optional comment, duplicate guards, and history read-back. |
+| `[receipt]_rider_receipt_breakdown.md` | receipt | landed Expo rider thin loop | Render the full API receipt breakdown and share the receipt detail with history. |
+| `[map]_map_locator_button.md` | map | landed rider + driver thin loops; `[request]` | Shared bottom-right map locator button for both apps: first press focuses current location, next press (when current-focused and an itinerary exists) frames the whole trip; same control/state machine in rider and driver maps. |
+| `[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness; shared by both apps (`driver-core.yaml` referenced, not duplicated) | Automated adb emulator GPS injection: `scripts/android-geo.ps1` (`set`/`nudge`/`move`/`hold`, lng-first `adb emu geo fix`), two-AVD role→serial config, host-side counterpart track loop synced to ride status, `test:android:pair` runner, Maestro README docs; single-emulator `npm run test:android` unchanged. |
+| `[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers; shared by both apps | Automated browser geolocation for both Expo web apps: shared `pinLocation`/`nudgePosition`/`moveLocation`/`holdLocation` helpers, two-context two-live-UI ride spec, `e2e/web-geo.mjs` CDP CLI for manual sessions (`list`/`set`/`nudge`/`move`/`hold`), DevTools Sensors recipe + secure-context docs. |
 
 ## Decisions & invariants
 
-- The thin loop is the definition of done; full Flutter parity is explicitly **not** in scope.
+- The landed thin loop is the baseline; previously skipped rider request-ride, account, and
+  ride-completion capabilities are now tracked as open plans below and are not considered
+  implemented until their plan lands.
 - No client-synthesized straight route on any error; `is_estimate` keeps API geometry behind a
   banner; a 5xx is retryable, never a user-facing "bad input".
 - `eta_seconds === 300` (or missing/non-positive) means unknown; never render a fake ETA.
@@ -116,12 +146,14 @@ rider defect. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisi
 - Do not recreate Flutter files or Flutter-era plans. New rider work gets a plan in this directory
   per `skills/plan-management/SKILL.md`.
 
-## Skip list (thin-loop non-goals, not bugs)
+## Skip list (remaining non-goals, not bugs)
 
-Payment methods, tips, promos, place geocode/details, isochrone/heatmap, social login,
-verify-email/phone, real device-token delivery, driver queue/rider stubs, iOS verification, store
-signing, and full parity with the retired Flutter screens. Re-verify against `internal/router/router.go`
-before loosening any row.
+Remaining thin-loop non-goals: driver isochrone/heatmap, driver queue/rider stubs, iOS verification,
+store signing, and unspecified Flutter parity beyond the open plans above. Payment methods, tips,
+promos, place geocode/details, favorites, preferences, social login, verify-email/phone, real
+device-token delivery, request-ride screen completeness, cancel/rating/receipt, and the rider
+account flow are now covered by open plans and are no longer skipped. Re-verify against
+`internal/router/router.go` before loosening any row.
 
 ## Verification
 

@@ -3,6 +3,7 @@ import { Text, View, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { numericText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon } from '../icons/Icon';
 import { Button } from './Button';
 import { SectionHeader } from './SectionHeader';
 import { countdownStateFrom, type OfferCountdownState } from './OfferCountdown';
@@ -149,16 +150,27 @@ export function OfferCard({
         ) : null}
       </View>
 
-      <View style={{ gap: t.space[1] }}>
-        <Text style={{ color: t.color.fg, fontSize: t.font.base, ...numericText(t) }}>{pickup}</Text>
+      <View style={{ gap: t.space[2] }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
+          <Icon name="circle-dot" size={t.font.heading} color={t.color.action} />
+          <Text style={{ color: t.color.fg, fontSize: t.font.base, flex: 1, ...numericText(t) }}>{pickup}</Text>
+        </View>
         {variant === 'compact' ? null : (
-          <Text style={{ color: t.color.muted, fontSize: t.font.base, ...numericText(t) }}>{dropoff}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
+            <Icon name="map-pin" size={t.font.heading} color={t.color.muted} />
+            <Text style={{ color: t.color.muted, fontSize: t.font.base, flex: 1, ...numericText(t) }}>{dropoff}</Text>
+          </View>
         )}
       </View>
 
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: t.space[3] }}>
-        <View testID={etaTestID}>
-          {etaLabel ? <Text style={{ color: t.color.muted, fontSize: t.font.base, ...numericText(t) }}>{etaLabel}</Text> : null}
+        <View testID={etaTestID} style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[1] }}>
+          {etaLabel ? (
+            <>
+              <Icon name="clock" size={t.font.body} color={t.color.muted} />
+              <Text style={{ color: t.color.muted, fontSize: t.font.base, ...numericText(t) }}>{etaLabel}</Text>
+            </>
+          ) : null}
         </View>
         <Text style={{ color: t.color.fg, fontSize: t.font.base, ...numericText(t) }}>{estimate}</Text>
       </View>
@@ -168,6 +180,7 @@ export function OfferCard({
       {state === '0' ? (
         <Button
           label={dismissLabel}
+          icon="x"
           onPress={onDismiss}
           variant="secondary"
           density={density}
@@ -179,6 +192,7 @@ export function OfferCard({
           <View style={{ flex: 1 }}>
             <Button
               label={passLabel}
+              icon="x"
               onPress={onPass}
               variant="secondary"
               density={density}
@@ -190,6 +204,7 @@ export function OfferCard({
           <View style={{ flex: 1 }}>
             <Button
               label={acceptLabel}
+              icon="check"
               onPress={onAccept}
               variant="primary"
               density={density}

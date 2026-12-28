@@ -1,17 +1,30 @@
-import { useEffect, useMemo, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Text, View } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
 import { ROUTE_LAYER_ID, ROUTE_SOURCE_ID, webMapOptions, webRouteLine } from '@poc/mapkit/web';
 import { useTheme } from '@poc/ui';
+import { LocatorControl } from './LocatorControl';
 import { mapKitTokens } from '../../theme/mapTokens';
+import {
+  hasLocatorItinerary,
+  isValidLocation,
+  locatorBounds,
+  locatorCopy,
+  locatorItineraryPoints,
+  resolveLocatorPress,
+  type LocatorFocus,
+  type LocatorPoint,
+  type LocatorPressResult,
+} from './locator';
 import type { MapViewProps } from './mapTypes';
 
 const DEFAULT_ZOOM = 13;
+const LOCATOR_ZOOM = 15;
 
 /** MapLibre GL JS; only API geometry is ever added to the route source. */
-export default function MapViewWeb({ route, pickup, dropoff, driver }: MapViewProps) {
+export default function MapViewWeb({ route, pickup, dropoff, driver, locatorTestID }: MapViewProps) {
   const theme = useTheme();
   const tokens = useMemo(() => mapKitTokens(theme), [theme]);
   const markers = useMemo(() => markerColors(tokens), [tokens]);
@@ -21,6 +34,17 @@ export default function MapViewWeb({ route, pickup, dropoff, driver }: MapViewPr
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRefs = useRef<maplibregl.Marker[]>([]);
   const [ready, setReady] = useState(false);
+  const [locatorFocus, setLocatorFocusState] = useState<LocatorFocus>('idle');
+  const locatorFocusRef = useRef<LocatorFocus>('idle');
+  const setLocatorFocus = useCallback((next: LocatorFocus): void => {
+    locatorFocusRef.current = next;
+    setLocatorFocusState(next);
+  }, []);
+  const hasLocation = isValidLocation(driver);
+  const currentPoint = hasLocation ? driver : undefined;
+  const hasItinerary = hasLocatorItinerary(pickup, dropoff);
+  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
+  const lastEndpointKeyRef = useRef(endpointKey);
 
   const coordinateKey = route.status === 'error'
     ? 'error'
@@ -52,6 +76,34 @@ export default function MapViewWeb({ route, pickup, dropoff, driver }: MapViewPr
       setReady(false);
     };
   }, [options.style, options.backgroundColor, options.attributionControl, options.attributionCompact]);
+
+  useEffect(() => {
+    if (lastEndpointKeyRef.current === endpointKey) return;
+    lastEndpointKeyRef.current = endpointKey;
+    setLocatorFocus('idle');
+  }, [endpointKey, setLocatorFocus]);
+
+  useEffect(() => {
+    if (hasLocation || locatorFocus === 'idle') return;
+    setLocatorFocus('idle');
+  }, [hasLocation, locatorFocus, setLocatorFocus]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    const onUserGesture = (event: maplibregl.MapLibreEvent): void => {
+      if (!event.originalEvent) return;
+      setLocatorFocus('idle');
+    };
+    map.on('dragstart', onUserGesture);
+    map.on('zoomstart', onUserGesture);
+    map.on('rotatestart', onUserGesture);
+    return () => {
+      map.off('dragstart', onUserGesture);
+      map.off('zoomstart', onUserGesture);
+      map.off('rotatestart', onUserGesture);
+    };
+  }, [ready, setLocatorFocus]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -110,6 +162,53 @@ export default function MapViewWeb({ route, pickup, dropoff, driver }: MapViewPr
     };
   }, [ready, pickup?.lat, pickup?.lng, dropoff?.lat, dropoff?.lng, driver?.lat, driver?.lng, markers, theme]);
 
+  const applyLocatorResult = (result: LocatorPressResult, point: LocatorPoint | undefined): void => {
+    setLocatorFocus(result.focus);
+    const map = mapRef.current;
+    if (!map || !ready) return;
+    if (result.action === 'center-current') {
+      if (!isValidLocation(point)) return;
+      map.flyTo({
+        center: [point.lng, point.lat],
+        zoom: LOCATOR_ZOOM,
+        duration: 600,
+        essential: true,
+      });
+      return;
+    }
+    if (result.action === 'fit-itinerary') {
+      const points = locatorItineraryPoints({
+        pickup,
+        dropoff,
+        driver,
+        route: route.status === 'error' ? [] : route.coordinates,
+      });
+      const bounds = locatorBounds(points);
+      if (!bounds) return;
+      map.fitBounds(
+        new maplibregl.LngLatBounds(
+          [bounds.west, bounds.south],
+          [bounds.east, bounds.north],
+        ),
+        { padding: theme.space[4], duration: 600, maxZoom: LOCATOR_ZOOM },
+      );
+    }
+  };
+
+  const handleLocatorPress = (): void => {
+    const result = resolveLocatorPress(locatorFocusRef.current, {
+      hasLocation,
+      hasItinerary,
+    });
+    applyLocatorResult(result, currentPoint);
+  };
+
+  const copy = locatorCopy(
+    locatorFocus,
+    { hasLocation, hasItinerary },
+    { locationStatus: hasLocation ? 'ready' : 'error' },
+  );
+
   return (
     <View style={{ flex: 1, backgroundColor: options.backgroundColor }}>
       <View ref={hostRef as Ref<View>} style={{ flex: 1 }} />
@@ -127,6 +226,9 @@ export default function MapViewWeb({ route, pickup, dropoff, driver }: MapViewPr
           {MAP_ATTRIBUTION}
         </Text>
       </View>
+      {locatorTestID ? (
+        <LocatorControl testID={locatorTestID} copy={copy} onPress={handleLocatorPress} />
+      ) : null}
     </View>
   );
 }

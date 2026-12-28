@@ -1,0 +1,11 @@
+-- 026_auth_verification_social.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To reverse by hand:
+--
+-- DROP INDEX IF EXISTS idx_social_identities_user;
+-- DROP TABLE IF EXISTS social_identities;
+-- DROP INDEX IF EXISTS idx_verification_codes_user_channel_created;
+-- DROP INDEX IF EXISTS idx_verification_codes_user_channel_consumed;
+-- DROP TABLE IF EXISTS verification_codes;

@@ -7,6 +7,15 @@ const config: StorybookConfig = {
   framework: { name: '@storybook/react-vite', options: {} },
   viteFinal: async (viteConfig) => {
     viteConfig.resolve ??= {};
+    // Platform-specific sources (react-native-svg's `.web.*` files) resolve
+    // the same way Metro resolves them for Expo web.
+    viteConfig.resolve.extensions = [
+      '.web.tsx',
+      '.web.ts',
+      '.web.jsx',
+      '.web.js',
+      ...(viteConfig.resolve.extensions ?? ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json']),
+    ];
     const current = viteConfig.resolve.alias;
     const entries = Array.isArray(current)
       ? current

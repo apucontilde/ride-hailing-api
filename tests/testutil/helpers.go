@@ -87,6 +87,9 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 	cfg.RateLimitLogin = 9999
 	cfg.RateLimitGeneral = 9999
 	cfg.RateLimitRide = 9999
+	// Tests are a development harness: enable the explicit Go-only
+	// verification-code issuance hook (no HTTP route exposes raw codes).
+	cfg.Auth.DevIssueCodes = true
 
 	userRepo := NewMockUserRepo()
 	rideRepo := NewMockRideRepo()

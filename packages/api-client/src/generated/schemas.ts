@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 5a4475fcd15a96d0…).
+// Source: docs/swagger.json (sha256 83e325ec37950d9f…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -286,6 +286,11 @@ export const ModelRideSchema = z.object({
   "grade_ascent_m": z.number().nullable().optional(),
   "grade_uplift_pct": z.number().nullable().optional(),
   "id": z.string().optional(),
+  "payment_failed_at": z.string().nullable().optional(),
+  "payment_failure_reason": z.string().optional(),
+  "payment_method_id": z.string().nullable().optional(),
+  "payment_paid_at": z.string().nullable().optional(),
+  "payment_status": z.string().optional(),
   "pickup_address": z.string().optional(),
   "pickup_lat": z.number().optional(),
   "pickup_lng": z.number().optional(),
@@ -453,6 +458,7 @@ export const HandlerRideRequestSchema = z.object({
   "dropoff_address": z.string().optional(),
   "dropoff_lat": z.number(),
   "dropoff_lng": z.number(),
+  "payment_method_id": z.string().optional(),
   "pickup_address": z.string().optional(),
   "pickup_lat": z.number(),
   "pickup_lng": z.number(),
@@ -477,6 +483,11 @@ export const HandlerUpdateDriverRequestSchema = z.object({
   "first_name": z.string().optional(),
   "last_name": z.string().optional(),
   "photo_url": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerUpdateRidePaymentMethodRequestSchema = z.object({
+  "payment_method_id": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -600,6 +611,7 @@ export const handlerRideRequestSchema = HandlerRideRequestSchema;
 export const handlerSocialLoginRequestSchema = HandlerSocialLoginRequestSchema;
 export const handlerSosRequestSchema = HandlerSosRequestSchema;
 export const handlerUpdateDriverRequestSchema = HandlerUpdateDriverRequestSchema;
+export const handlerUpdateRidePaymentMethodRequestSchema = HandlerUpdateRidePaymentMethodRequestSchema;
 export const handlerUpdateRideStatusRequestSchema = HandlerUpdateRideStatusRequestSchema;
 export const handlerUpdateRiderRequestSchema = HandlerUpdateRiderRequestSchema;
 export const handlerUpdateStatusRequestSchema = HandlerUpdateStatusRequestSchema;

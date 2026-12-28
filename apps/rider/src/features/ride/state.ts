@@ -48,8 +48,8 @@ export interface RiderStatusCopyOptions {
 
 export function latestRiderDestination(
   latest: MapPoint | undefined,
-  fallback: MapPoint,
-): MapPoint {
+  fallback: MapPoint | undefined,
+): MapPoint | undefined {
   return latest ?? fallback;
 }
 
@@ -62,6 +62,36 @@ export function riderRouteRetryReset(): {
     routeState: { status: 'error' },
     etaSeconds: undefined,
     rideEta: undefined,
+  };
+}
+
+/** The server state machine allows rider cancellation only in these states. */
+export function canCancelRide(status: string | undefined): boolean {
+  return status === 'pending' || status === 'accepted' || status === 'driver_arrived';
+}
+
+export interface RiderCancelReset {
+  readonly ride: null;
+  readonly rideStops: readonly MapPoint[];
+  readonly rideStatus: undefined;
+  readonly rideEta: undefined;
+  readonly driver: undefined;
+  readonly tripRouteError: undefined;
+  readonly requestError: undefined;
+  readonly pendingDestination: undefined;
+}
+
+/** Ride-local state cleared only after the server confirms a cancellation. */
+export function riderCancelReset(): RiderCancelReset {
+  return {
+    ride: null,
+    rideStops: [],
+    rideStatus: undefined,
+    rideEta: undefined,
+    driver: undefined,
+    tripRouteError: undefined,
+    requestError: undefined,
+    pendingDestination: undefined,
   };
 }
 

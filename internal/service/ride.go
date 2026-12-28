@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -38,6 +39,14 @@ type RideService struct {
 	earnings             repository.EarningsRepository
 	payoutCommissionRate float64
 
+	// Rider payment lifecycle (api_plans/[payments]_ride_payment_lifecycle.md).
+	// paymentMethods validates ownership of a rider-supplied payment method id;
+	// paymentProcessor is the optional external-charge seam. nil means "no
+	// provider configured" (the honest POC default): no charge is attempted and
+	// a ride remains payment_status=pending rather than fabricating a success.
+	paymentMethods   repository.PaymentMethodRepository
+	paymentProcessor PaymentProcessor
+
 	// Proximity arrival geofence (api_plans/[arrival]_proximity_arrival_geofence.md).
 	// arrival is the config; the zero value (Enabled=false) is "off". The nearby
 	// map is process-local and mutex-guarded (plan §3 D9): stage 1 is single-pod,
@@ -68,6 +77,35 @@ func (s *RideService) SetPushNotifier(n PushNotifier) {
 func (s *RideService) SetEarnings(repo repository.EarningsRepository, commissionRate float64) {
 	s.earnings = repo
 	s.payoutCommissionRate = commissionRate
+}
+
+// PaymentProcessor is the external-charge seam used when a ride completes with
+// a linked payment method. Returning an error records payment_status=failed
+// (with a public-safe reason) and never fakes a successful charge.
+type PaymentProcessor interface {
+	Charge(ride *model.Ride, paymentMethodID string) error
+}
+
+// PaymentFailureError lets a processor supply a short public-safe failure
+// reason (e.g. "card_declined"). Anything not marked with this type is
+// persisted as the generic "payment_failed" reason while the raw error is
+// logged server-side only.
+type PaymentFailureError struct {
+	Reason string
+}
+
+func (e *PaymentFailureError) Error() string { return e.Reason }
+
+// SetPaymentMethodRepository installs the rider-scoped store used to validate
+// payment_method_id ownership on create/update.
+func (s *RideService) SetPaymentMethodRepository(repo repository.PaymentMethodRepository) {
+	s.paymentMethods = repo
+}
+
+// SetPaymentProcessor installs the optional external-charge seam. A nil
+// processor leaves every completion payment_status=pending.
+func (s *RideService) SetPaymentProcessor(p PaymentProcessor) {
+	s.paymentProcessor = p
 }
 
 // notifyOffline fires a push for userID only when they have no live WebSocket.
@@ -138,6 +176,24 @@ var ErrDestinationLocked = errors.New("ride destination cannot be changed in cur
 // a genuine outage is 5xx, never 4xx; a failed money write never answers
 // success).
 var ErrInvalidTransition = errors.New("invalid ride status transition")
+
+// ErrPaymentMethodLocked: the ride is terminal (completed/cancelled) and its
+// payment did not fail, so its payment method can no longer be changed.
+var ErrPaymentMethodLocked = errors.New("ride payment method can no longer be changed")
+
+// ErrPaymentRetryNotAllowed: a retry was requested for a ride that is not
+// completed, is already paid, or has no payment method to charge.
+var ErrPaymentRetryNotAllowed = errors.New("ride payment cannot be retried")
+
+// ErrPaymentProcessorUnavailable: no external charge processor is configured,
+// so a retry cannot be honestly attempted. Handlers answer 503, never a fake
+// success.
+var ErrPaymentProcessorUnavailable = errors.New("payment processor is unavailable")
+
+// ErrPaymentMethodRepoUnavailable is a wiring/configuration failure: the
+// service was asked to validate a payment method without a payment-method
+// repository. It is a 5xx, never a client validation error.
+var ErrPaymentMethodRepoUnavailable = errors.New("payment method repository is not configured")
 
 // ErrNotRideRider: the ride exists but belongs to somebody else. Modelled as
 // its own sentinel so the handler can report it without inventing a third
@@ -286,7 +342,14 @@ type StopInput struct {
 }
 
 func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffLat, dropoffLng float64,
-	pickupAddr, dropoffAddr, vehicleType, idempotencyKey string, stops []model.RideStop) (*model.Ride, error) {
+	pickupAddr, dropoffAddr, vehicleType, idempotencyKey string, stops []model.RideStop,
+	paymentMethodID *string) (*model.Ride, error) {
+
+	if paymentMethodID != nil {
+		if err := s.validatePaymentMethodOwnership(riderID, *paymentMethodID); err != nil {
+			return nil, err
+		}
+	}
 
 	// Price the ordered itinerary pickup → intermediate stops… → dropoff, so a
 	// rider who adds waypoints is quoted the trip the driver actually drives
@@ -340,6 +403,8 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 		FareCurrency:    &fareCurrency,
 		GradeUpliftPct:  &gradeUpliftPct,
 		GradeAscentM:    gradeAscentM,
+		PaymentMethodID: paymentMethodID,
+		PaymentStatus:   model.PaymentStatusPending,
 		Stops:           stops,
 	}
 
@@ -470,6 +535,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor string) (*model.Rid
 	// status (see the credit block for the full rationale). It is only ever
 	// set on the completed transition.
 	var creditErr error
+	var paymentErr error
 	if newStatus == "completed" {
 		// Actuals (migration 021, api_plans/[tracking]_actual_trip_distance.md).
 		// Duration is derived from the status timestamps; driven distance is
@@ -545,6 +611,17 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor string) (*model.Rid
 			ride.QuotedGradeUpliftPct = bookedGradeUplift
 		}
 
+		// Payment lifecycle (api_plans/[payments]_ride_payment_lifecycle.md):
+		// attempt the optional external charge after the final fare is known.
+		// A decline is recorded as payment_status=failed and does NOT undo the
+		// completed ride or its driver credit; the rider can update the method
+		// and retry. A persistence failure is surfaced below like a credit error
+		// so a failed write never answers success.
+		if perr := s.processPayment(ride, now); perr != nil {
+			paymentErr = perr
+			log.Printf("ride %s: completed but payment outcome could not be persisted: %v", rideID, perr)
+		}
+
 		// Credit the driver's earnings ledger (api_plans/[payout]_
 		// driver_earnings_and_withdraw.md). amount_cents is integer cents,
 		// net of PAYOUT_COMMISSION_RATE — the float fare is converted ONCE,
@@ -601,6 +678,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor string) (*model.Rid
 			Fare:            fare,
 			ActualDurationS: actualDuration,
 			ActualDistanceM: actualDistance,
+			PaymentStatus:   ride.PaymentStatus,
 		}
 	}
 	s.hub.SendToUser(ride.RiderID, msg)
@@ -615,12 +693,13 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor string) (*model.Rid
 		s.notifyOffline(*ride.DriverID, pushMessageForStatus(newStatus, rideID))
 	}
 
-	// The credit failure is reported LAST: the committed status was already
-	// broadcast and pushed above, and the request still answers 5xx so the
-	// failure is never mistaken for success (api_plans/STATUS.md [payout]
-	// invariant: a failed write never answers success).
-	if creditErr != nil {
-		return nil, creditErr
+	// Write failures (driver credit, payment outcome) are reported LAST: the
+	// committed status was already broadcast and pushed above, and the request
+	// still answers 5xx so the failure is never mistaken for success
+	// (api_plans/STATUS.md [payout] invariant: a failed write never answers
+	// success).
+	if err := errors.Join(creditErr, paymentErr); err != nil {
+		return nil, err
 	}
 
 	return ride, nil
@@ -683,6 +762,125 @@ func (s *RideService) ChangeDestination(rideID, riderID string, dest model.RideS
 	}
 
 	return ride, nil
+}
+
+// validatePaymentMethodOwnership checks that paymentMethodID belongs to riderID.
+// Unknown and other-rider ids collapse into repository.ErrPaymentMethodNotFound
+// so the handler answers the same 404 without leaking existence.
+func (s *RideService) validatePaymentMethodOwnership(riderID, paymentMethodID string) error {
+	if s.paymentMethods == nil {
+		return ErrPaymentMethodRepoUnavailable
+	}
+	if _, err := s.paymentMethods.FindByRiderAndID(riderID, paymentMethodID); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("%w: %w", repository.ErrPaymentMethodNotFound, err)
+		}
+		return err
+	}
+	return nil
+}
+
+// UpdatePaymentMethod links a new rider-owned payment method to a ride that is
+// still open, or to any ride whose payment previously failed so the rider can
+// recover. The lifecycle resets to pending and old failure/paid metadata is
+// cleared; completed/cancelled rides without a failed payment are locked.
+func (s *RideService) UpdatePaymentMethod(rideID, riderID, paymentMethodID string) (*model.Ride, error) {
+	ride, err := s.rideRepo.FindByID(rideID)
+	if err != nil {
+		return nil, err
+	}
+	if ride.RiderID != riderID {
+		return nil, ErrNotRideRider
+	}
+	if ride.PaymentStatus != model.PaymentStatusFailed &&
+		(ride.Status == "completed" || ride.Status == "cancelled") {
+		return nil, fmt.Errorf("%w: status=%s payment_status=%s",
+			ErrPaymentMethodLocked, ride.Status, ride.PaymentStatus)
+	}
+	if err := s.validatePaymentMethodOwnership(riderID, paymentMethodID); err != nil {
+		return nil, err
+	}
+	id := paymentMethodID
+	if err := s.rideRepo.UpdateRidePaymentMethod(rideID, &id); err != nil {
+		return nil, err
+	}
+
+	ride.PaymentMethodID = &id
+	ride.PaymentStatus = model.PaymentStatusPending
+	ride.PaymentPaidAt = nil
+	ride.PaymentFailedAt = nil
+	ride.PaymentFailureReason = ""
+	ride.UpdatedAt = time.Now()
+	return ride, nil
+}
+
+// RetryPayment attempts the external charge again for a completed ride that is
+// not already paid (typically payment_status=failed after the rider updated
+// the method). A processor decline/failure is persisted as failed and returned
+// as a ride outcome; only a missing processor or a persistence failure errors.
+func (s *RideService) RetryPayment(rideID, riderID string) (*model.Ride, error) {
+	ride, err := s.rideRepo.FindByID(rideID)
+	if err != nil {
+		return nil, err
+	}
+	if ride.RiderID != riderID {
+		return nil, ErrNotRideRider
+	}
+	if ride.Status != "completed" {
+		return nil, fmt.Errorf("%w: ride is not completed", ErrPaymentRetryNotAllowed)
+	}
+	if ride.PaymentStatus == model.PaymentStatusPaid {
+		return nil, fmt.Errorf("%w: payment is already paid", ErrPaymentRetryNotAllowed)
+	}
+	if ride.PaymentMethodID == nil || *ride.PaymentMethodID == "" {
+		return nil, fmt.Errorf("%w: payment method is required", ErrPaymentRetryNotAllowed)
+	}
+	if s.paymentProcessor == nil {
+		return nil, ErrPaymentProcessorUnavailable
+	}
+	if err := s.processPayment(ride, time.Now()); err != nil {
+		return nil, err
+	}
+	return ride, nil
+}
+
+// processPayment runs the optional charge seam once and persists its outcome on
+// the ride. A nil processor or nil method is the honest no-op POC state.
+func (s *RideService) processPayment(ride *model.Ride, now time.Time) error {
+	if s.paymentProcessor == nil || ride.PaymentMethodID == nil || *ride.PaymentMethodID == "" {
+		return nil
+	}
+	if err := s.paymentProcessor.Charge(ride, *ride.PaymentMethodID); err != nil {
+		reason := paymentFailureReason(err)
+		log.Printf("ride %s: payment failed (reason=%s): %v", ride.ID, reason, err)
+		if uerr := s.rideRepo.UpdateRidePaymentStatus(ride.ID, model.PaymentStatusFailed, reason, now); uerr != nil {
+			return fmt.Errorf("failed to record failed payment: %w", uerr)
+		}
+		ride.PaymentStatus = model.PaymentStatusFailed
+		ride.PaymentPaidAt = nil
+		ride.PaymentFailedAt = &now
+		ride.PaymentFailureReason = reason
+		return nil
+	}
+	if uerr := s.rideRepo.UpdateRidePaymentStatus(ride.ID, model.PaymentStatusPaid, "", now); uerr != nil {
+		return fmt.Errorf("failed to record paid payment: %w", uerr)
+	}
+	ride.PaymentStatus = model.PaymentStatusPaid
+	ride.PaymentPaidAt = &now
+	ride.PaymentFailedAt = nil
+	ride.PaymentFailureReason = ""
+	return nil
+}
+
+func paymentFailureReason(err error) string {
+	var pe *PaymentFailureError
+	if errors.As(err, &pe) {
+		reason := strings.TrimSpace(pe.Reason)
+		if reason != "" && len(reason) <= 64 {
+			return reason
+		}
+	}
+	return "payment_failed"
 }
 
 func (s *RideService) Rate(rideID, raterRole, raterID, rateeID string, score int, comment string) error {

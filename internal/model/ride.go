@@ -54,6 +54,19 @@ type Ride struct {
 	ActualDurationS *int     `db:"actual_duration_s" json:"actual_duration_s"`
 	ActualDistanceM *float64 `db:"actual_distance_m" json:"actual_distance_m"`
 
+	// Payment lifecycle (migration 027,
+	// api_plans/[payments]_ride_payment_lifecycle.md). PaymentMethodID points
+	// at the rider's own rider_payment_methods row; nil keeps legacy/no-method
+	// rides honest. PaymentStatus is an accounting state of the ride and is
+	// never evidence that an external provider captured a charge: paid is
+	// written only after a processor success, failed records a declined/errored
+	// attempt plus a public-safe failure reason.
+	PaymentMethodID      *string    `db:"payment_method_id" json:"payment_method_id"`
+	PaymentStatus        string     `db:"payment_status" json:"payment_status"`
+	PaymentPaidAt        *time.Time `db:"payment_paid_at" json:"payment_paid_at"`
+	PaymentFailedAt      *time.Time `db:"payment_failed_at" json:"payment_failed_at"`
+	PaymentFailureReason string     `db:"payment_failure_reason" json:"payment_failure_reason"`
+
 	// Quote-vs-final split (migration 022,
 	// api_plans/01_[fare]_actuals_recompute_on_completion.md). On completion the
 	// pre-completion money columns (BaseFare/…/TotalFare) are copied here and

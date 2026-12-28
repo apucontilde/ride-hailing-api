@@ -95,7 +95,9 @@ async function launchBrowser() {
         browser: await playwright.chromium.launch({
           headless: true,
           timeout: 30_000,
-          args: ['--force-color-profile=srgb', '--font-render-hinting=none'],
+          // Software raster keeps anti-aliased corners byte-identical between
+          // pages/runs; GPU rendering can drift by a few channel values.
+          args: ['--force-color-profile=srgb', '--font-render-hinting=none', '--disable-gpu'],
           ...candidate,
         }),
         channel: candidate.channel ?? 'bundled chromium',
@@ -251,6 +253,14 @@ async function main() {
               { width: 412, height: 915, label: '412x915' },
             ]) {
               await page.setViewportSize({ width: viewport.width, height: viewport.height });
+              // useWindowDimensions updates asynchronously after a resize; wait
+              // for the next paint so the screenshot is not a stale layout.
+              await page.evaluate(
+                () =>
+                  new Promise((resolvePromise) => {
+                    requestAnimationFrame(() => requestAnimationFrame(() => resolvePromise(undefined)));
+                  }),
+              );
               const composed = await page.screenshot({ animations: 'disabled' });
               const composedRelative = join(
                 baselinePath(story),

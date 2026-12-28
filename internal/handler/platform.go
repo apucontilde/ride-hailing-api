@@ -20,8 +20,11 @@ type PlatformHandler struct {
 	placesRepo   repository.PlacesRepository
 	deviceRepo   repository.DeviceTokenRepository
 	feedbackRepo repository.FeedbackRepository
-	maxRadiusM   float64
-	defaultLimit int
+	// Rider services (api_plans/[payments], [preferences]).
+	paymentMethods repository.PaymentMethodRepository
+	preferences    repository.PreferencesRepository
+	maxRadiusM     float64
+	defaultLimit   int
 	// maxStops is config RIDE_MAX_STOPS, shared with the create path via
 	// service.BuildItinerary (api_plans/[fare]_waypoint_fare.md §5).
 	maxStops int
@@ -47,6 +50,16 @@ func NewPlatformHandler(
 		defaultLimit: defaultLimit,
 		maxStops:     maxStops,
 	}
+}
+
+// SetRiderServicesRepositories wires the rider payment-method and preferences
+// stores without changing the historical NewPlatformHandler signature.
+func (h *PlatformHandler) SetRiderServicesRepositories(
+	paymentMethods repository.PaymentMethodRepository,
+	preferences repository.PreferencesRepository,
+) {
+	h.paymentMethods = paymentMethods
+	h.preferences = preferences
 }
 
 type sosRequest struct {
@@ -349,14 +362,34 @@ func (h *PlatformHandler) PlacesGeocode(c *gin.Context) {
 
 // PlacesDetails godoc
 //
-//	@Summary	Get place details (stub)
+//	@Summary	Get place details
 //	@Tags		places
 //	@Produce	json
 //	@Security	BearerAuth
-//	@Success	200	{object}	PlacesResponse
+//	@Param		id	query		string	true	"Place ID (UUID)"
+//	@Success	200	{object}	GeocodeResponse
+//	@Failure	404	{object}	ErrorResponse	"Place not found"
+//	@Failure	422	{object}	ErrorResponse	"Invalid place id"
+//	@Failure	500	{object}	ErrorResponse	"Query failed"
 //	@Router		/api/v1/places/details [get]
 func (h *PlatformHandler) PlacesDetails(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"place": nil})
+	if h.placesRepo == nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load place",
+			errors.New("places repository is not configured"))
+		return
+	}
+	id := c.Query("id")
+	if id == "" || !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid place id",
+			fmt.Errorf("[places] details invalid id value=%q", id))
+		return
+	}
+	place, err := h.placesRepo.FindPlaceByID(id)
+	if err != nil {
+		respondRepo(c, err, "place not found", "", "failed to load place")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"place": place})
 }
 
 // estimatePriceRequest is the POST body of /api/v1/estimates/price. It embeds

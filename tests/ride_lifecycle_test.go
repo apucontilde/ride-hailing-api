@@ -484,7 +484,7 @@ func TestRideHistoryPagination(t *testing.T) {
 	resp.AssertJSONHas(t, "page", float64(2))
 }
 
-func TestRideTipStub(t *testing.T) {
+func TestRideTipWithoutStoreFailsClosed(t *testing.T) {
 	ts.PostJSON("/api/v1/auth/register", map[string]string{
 		"email":    "rider.tip@test.com",
 		"phone":    "+1616161616",
@@ -510,7 +510,9 @@ func TestRideTipStub(t *testing.T) {
 	}
 	testutil.ParseJSON(t, createResp.Body, &createResult)
 
+	// The shared db-less harness does not inject a tip store; the endpoint must
+	// fail closed instead of claiming the old payment-integration stub.
 	resp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/tip", loginResult.AccessToken, map[string]float64{"amount": 5.0})
-	resp.AssertStatus(t, http.StatusOK)
-	resp.AssertJSONHas(t, "status", "stub")
+	resp.AssertStatus(t, http.StatusInternalServerError)
+	resp.AssertJSONHas(t, "error.code", "INTERNAL")
 }

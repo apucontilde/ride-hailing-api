@@ -262,19 +262,7 @@ func (h *AuthHandler) ResetPassword(c *gin.Context) {
 //	@Failure	422		{object}	ErrorResponse	"Validation error"
 //	@Router		/api/v1/auth/verify-email [post]
 func (h *AuthHandler) VerifyEmail(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-
-	var req verifyCodeRequest
-	if !bindJSON(c, &req, "") {
-		return
-	}
-
-	if err := h.authService.VerifyEmail(userID.(string), req.Code); err != nil {
-		respondRepo(c, err, "user not found", "", "failed to verify email")
-		return
-	}
-
-	c.JSON(http.StatusOK, gin.H{"message": "email verified"})
+	h.verifyContact(c, "email")
 }
 
 // VerifyPhone godoc
@@ -290,31 +278,53 @@ func (h *AuthHandler) VerifyEmail(c *gin.Context) {
 //	@Failure	422		{object}	ErrorResponse	"Validation error"
 //	@Router		/api/v1/auth/verify-phone [post]
 func (h *AuthHandler) VerifyPhone(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	h.verifyContact(c, "phone")
+}
+
+func (h *AuthHandler) verifyContact(c *gin.Context, channel string) {
+	userIDVal, ok := c.Get("user_id")
+	userID, _ := userIDVal.(string)
+	if !ok || userID == "" {
+		fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "missing authentication", nil)
+		return
+	}
 
 	var req verifyCodeRequest
 	if !bindJSON(c, &req, "") {
 		return
 	}
 
-	if err := h.authService.VerifyPhone(userID.(string), req.Code); err != nil {
-		respondRepo(c, err, "user not found", "", "failed to verify phone")
+	var err error
+	if channel == "email" {
+		err = h.authService.VerifyEmail(userID, req.Code)
+	} else {
+		err = h.authService.VerifyPhone(userID, req.Code)
+	}
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidVerificationCode) {
+			fail(c, http.StatusBadRequest, "BAD_REQUEST", "invalid or expired verification code", err)
+			return
+		}
+		respondRepo(c, err, "user not found", "", "failed to verify "+channel)
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"message": "phone verified"})
+	c.JSON(http.StatusOK, gin.H{"message": channel + " verified"})
 }
 
 // SocialLogin godoc
 //
-//	@Summary		Social login (stub)
-//	@Description	Placeholder for OAuth-based social login. Not yet implemented.
+//	@Summary		Log in with a social provider token
+//	@Description	Verifies a provider-issued token, finds or creates the rider account, and returns the same token pair and user summary as login.
 //	@Tags			auth
 //	@Accept			json
 //	@Produce		json
 //	@Param			body	body		socialLoginRequest	true	"Social login request"
-//	@Success		200		{object}	MessageResponse
+//	@Success		200		{object}	LoginResponse
+//	@Failure		401		{object}	ErrorResponse	"Invalid social token"
+//	@Failure		403		{object}	ErrorResponse	"Account is not a rider"
 //	@Failure		422		{object}	ErrorResponse	"Validation error"
+//	@Failure		503		{object}	ErrorResponse	"Social provider is not configured"
 //	@Router			/api/v1/auth/social [post]
 func (h *AuthHandler) SocialLogin(c *gin.Context) {
 	var req socialLoginRequest
@@ -322,7 +332,30 @@ func (h *AuthHandler) SocialLogin(c *gin.Context) {
 		return
 	}
 
+	tokens, user, err := h.authService.SocialLogin(req.Provider, req.Token)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrSocialProviderNotConfigured):
+			fail(c, http.StatusServiceUnavailable, "INTERNAL", "social login is not configured", err)
+		case errors.Is(err, service.ErrInvalidSocialProvider), errors.Is(err, service.ErrInvalidSocialToken):
+			fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid social token", err)
+		case errors.Is(err, service.ErrSocialRoleEscalation):
+			fail(c, http.StatusForbidden, "FORBIDDEN", "social login is only available for riders", err)
+		case errors.Is(err, service.ErrAccountDisabled):
+			fail(c, http.StatusForbidden, "FORBIDDEN", "account is disabled", err)
+		default:
+			respondRepo(c, err, "account not found", "", "failed to log in with social provider")
+		}
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"message": "social login not yet implemented",
+		"access_token":  tokens.AccessToken,
+		"refresh_token": tokens.RefreshToken,
+		"user": gin.H{
+			"id":    user.ID,
+			"email": user.Email,
+			"role":  user.Role,
+		},
 	})
 }

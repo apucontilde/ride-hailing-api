@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  canCancelRide,
   driverPointFromRideMessage,
   etaFromRideMessage,
   etaLabel,
@@ -7,6 +8,7 @@ import {
   isUnknownEta,
   latestRiderDestination,
   pointsFromStops,
+  riderCancelReset,
   riderEtaForStage,
   riderRouteRetryReset,
   riderStatusCopy,
@@ -28,6 +30,34 @@ describe('rider stage transitions', () => {
   it('returns a cancelled ride to home', () => {
     expect(stageForStatus('cancelled', 'matching')).toBe('home');
     expect(stageForStatus('no_driver_available', 'trip')).toBe('home');
+  });
+
+  it('allows rider cancellation only inside the server cancellation window', () => {
+    expect(canCancelRide('pending')).toBe(true);
+    expect(canCancelRide('accepted')).toBe(true);
+    expect(canCancelRide('driver_arrived')).toBe(true);
+    for (const status of [
+      'in_progress',
+      'completed',
+      'cancelled',
+      'no_driver_available',
+      undefined,
+    ]) {
+      expect(canCancelRide(status)).toBe(false);
+    }
+  });
+
+  it('clears ride-local state only after a confirmed cancellation', () => {
+    expect(riderCancelReset()).toEqual({
+      ride: null,
+      rideStops: [],
+      rideStatus: undefined,
+      rideEta: undefined,
+      driver: undefined,
+      tripRouteError: undefined,
+      requestError: undefined,
+      pendingDestination: undefined,
+    });
   });
 
   it('restores the correct screen from a persisted status', () => {

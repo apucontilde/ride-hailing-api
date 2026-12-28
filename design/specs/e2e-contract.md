@@ -20,17 +20,25 @@
 | Login | `rider-login` | Login screen root |
 | Login | `rider-login-email`, `rider-login-password`, `rider-login-submit` | Credentials + submit |
 | Login | `rider-login-map`, `rider-login-error` | Live map on the sign-in screen + transient credential-failure toast |
+| Account | `rider-register`, `rider-register-email`, `rider-register-phone`, `rider-register-password`, `rider-register-submit` | Rider registration form |
+| Account | `rider-forgot-password`, `rider-forgot-email`, `rider-forgot-submit`, `rider-reset-token`, `rider-reset-password`, `rider-reset-submit` | Password reset request + reset form |
 | Home | `rider-home`, `rider-home-map` | Home screen + MapLibre host |
 | Home | `rider-pickup`, `rider-dropoff`, `rider-quote` | Pickup/dropoff labels + quote sheet |
-| Quote | `rider-tier-<tierId>`, `rider-request` | Tier row + confirm request |
+| Home | `rider-current-location`, `rider-route-summary`, `rider-nearby-drivers` | Current-location action, route summary, nearby-driver context |
+| Notifications | `rider-notifications`, `rider-notifications-error` | Non-blocking push permission/registration status root and explicit permission or API failure message |
+| Map | `rider-map-locator` | Floating bottom-right locator; current-location focus then whole-trip fit |
+| Stops | `rider-stops`, `rider-stop-add`, `rider-stop-remove-<index>`, `rider-stop-reorder-<index>`, `rider-dropoff-clear` | Ordered intermediate stops, clear destination |
+| Quote | `rider-tier-<tierId>`, `rider-tier-detail-<tierId>`, `rider-request` | Tier row + breakdown + confirm request |
 | Honesty | `rider-route-banner`, `rider-route-retry`, `rider-eta-unavailable` | Estimate caption, error Retry, unknown ETA |
 | Search | `rider-place-search`, `rider-place-query`, `rider-place-result-<placeId>` | Autocomplete screen and results |
 | Matching | `rider-matching`, `rider-matching-status` | Matching screen + status text |
+| Matching / Trip | `rider-cancel-ride`, `rider-cancel-confirm`, `rider-cancel-dismiss`, `rider-cancel-error` | Explicit cancel action, confirmation, dismissal, and retryable error |
 | Trip | `rider-trip`, `rider-trip-status`, `rider-driver-marker` | Active trip, status, driver marker |
 | Trip | `rider-change-destination`, `rider-confirm-destination` | Destination change + confirmation |
-| Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-rate`, `rider-receipt-done` | Completion + receipt actions |
-| Appearance | `rider-profile-settings`, `rider-appearance-settings`, `rider-appearance-system`, `rider-appearance-light`, `rider-appearance-dark` | Home profile entry + appearance root (also on login) + System/Light/Dark choices |
-| Menu | `rider-menu-open`, `rider-menu`, `rider-menu-close` | Always-visible sidebar trigger, drawer root, and explicit close action |
+| Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-base`, `rider-receipt-distance`, `rider-receipt-time`, `rider-receipt-conditions`, `rider-receipt-uplift`, `rider-receipt-rate`, `rider-receipt-done` | Completion, breakdown, + receipt actions |
+| Rating | `rider-rating`, `rider-rating-score-1`…`rider-rating-score-5`, `rider-rating-comment`, `rider-rating-submit`, `rider-rating-submitted`, `rider-rating-error` | Accessible 1–5 rating, optional comment, submit, and result |
+| Appearance | `rider-appearance-settings`, `rider-appearance-system`, `rider-appearance-light`, `rider-appearance-dark` | Login appearance root + System/Light/Dark choices (request-ride screen has none; the menu owns authenticated appearance) |
+| Menu | `rider-top-bar`, `rider-menu-open`, `rider-menu`, `rider-menu-close` | Shared top bar, sidebar trigger in the trailing slot, drawer root, and explicit close action |
 | Menu | `rider-menu-item-<id>`, `rider-menu-appearance-settings`, `rider-menu-appearance-system`, `rider-menu-appearance-light`, `rider-menu-appearance-dark`, `rider-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 
 ## Driver selectors
@@ -41,25 +49,28 @@
 | Login | `driver-login-email`, `driver-login-password`, `driver-login-submit` | Credentials + submit |
 | Login | `driver-login-map`, `driver-login-error` | Live map on the sign-in screen + transient credential-failure toast |
 | Online | `driver-online`, `driver-online-toggle`, `driver-map` | Home + online switch + map |
+| Map | `driver-map-locator` | Floating bottom-right locator; current-location focus then whole-trip fit |
 | Offer | `driver-offer`, `driver-offer-countdown`, `driver-offer-accept`, `driver-offer-pass`, `driver-offer-dismiss` | Offer sheet and explicit actions; dismiss appears only at expiry |
 | Honesty | `driver-route-banner`, `driver-route-retry`, `driver-eta-unavailable` | Same honesty rules as rider |
 | Trip | `driver-trip`, `driver-trip-stage`, `driver-trip-stage-enroute`, `driver-trip-stage-arrived`, `driver-trip-stage-in-progress`, `driver-trip-stage-completed` | One state rail for accepted/enroute, at-pickup, in-progress, and completed |
 | Trip | `driver-trip-location-status`, `driver-trip-near-pickup`, `driver-trip-start`, `driver-trip-complete`, `driver-trip-completed-action` | Primary location/start/complete actions and advisory near-pickup copy; arrival remains server-owned |
 | Receipt | `driver-receipt`, `driver-receipt-total` | One final-fare total + compact breakdown |
+| Payment | `driver-receipt-payment-status`, `driver-receipt-payment-failed` | Read-only rider payment status; failure copy appears only when failed (mapped public code, never raw server/provider text) |
 | Earnings | `driver-earnings-today`, `driver-earnings`, `driver-earnings-month` | Today/Available/This month integer-cent ledger; Today is `Not reported` when the API has no today field |
 | Rating | `driver-rate-rider`, `driver-rate-score-1`…`driver-rate-score-5`, `driver-rate-comment`, `driver-rate-submit`, `driver-rating-submitted` | Accessible 1-5 control, optional comment, submit, success announcement |
-| Settings | `driver-settings`, `driver-appearance` | Driver settings surface + appearance control |
-| Appearance | `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark`, `driver-appearance-settings` | System/light/dark appearance choices (also on login) + login appearance root |
-| Menu | `driver-menu-open`, `driver-menu`, `driver-menu-close` | Always-visible sidebar trigger, drawer root, and explicit close action |
+| Appearance | `driver-appearance-settings`, `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark` | Login appearance root + System/light/dark choices (online screen has none; the menu owns authenticated appearance) |
+| Menu | `driver-top-bar`, `driver-menu-open`, `driver-menu`, `driver-menu-close` | Shared top bar, sidebar trigger in the trailing slot, drawer root, and explicit close action |
 | Menu | `driver-menu-item-<id>`, `driver-menu-appearance-settings`, `driver-menu-appearance-system`, `driver-menu-appearance-light`, `driver-menu-appearance-dark`, `driver-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 
 ## Shared rules for both apps
 
 - `testID` values are literal strings; no app name or role appears in `packages/**`.
-- The sidebar trigger (`*-menu-open`) is mounted on every authenticated stage, including
-  active rides, offers, and receipts — never on login, boot, or boot-error screens. A stage
-  change or sign out closes the drawer. Items whose plans have not landed are visible as
-  disabled rows badged `Planned`; they never navigate to a dead screen.
+- Every authenticated stage renders the shared `*-top-bar` row: a Back control (when the
+  screen has one) in the leading slot, and the sidebar trigger (`*-menu-open`) in the
+  trailing slot — never on login, boot, or boot-error screens. The bar is layout, not an
+  overlay, so it never covers a screen control. A stage change or sign out closes the
+  drawer. Items whose plans have not landed are visible as disabled rows badged `Planned`;
+  they never navigate to a dead screen.
 - A screen rendered after an error keeps the same root `testID` and exposes a
   Retry control; it never falls back to a client-drawn line.
 - Countdown values are derived from the API offer expiry; when the API sends

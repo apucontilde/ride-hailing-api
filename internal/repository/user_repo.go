@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"database/sql"
+
 	"github.com/jmoiron/sqlx"
 
 	"ride-hailing-api/internal/model"
@@ -25,6 +27,13 @@ type UserRepository interface {
 	FindPasswordResetTokenByHash(hash string) (*model.PasswordResetToken, error)
 	RevokePasswordResetToken(id string) error
 	RevokeUserPasswordResetTokens(userID string) error
+
+	CreateVerificationCode(code *model.VerificationCode) error
+	FindLatestVerificationCode(userID, channel string) (*model.VerificationCode, error)
+	ConsumeVerificationCode(id string) error
+
+	FindSocialIdentity(provider, subject string) (*model.SocialIdentity, error)
+	CreateSocialIdentity(identity *model.SocialIdentity) error
 }
 
 var _ UserRepository = (*UserRepo)(nil)
@@ -176,4 +185,65 @@ func (r *UserRepo) RevokePasswordResetToken(id string) error {
 func (r *UserRepo) RevokeUserPasswordResetTokens(userID string) error {
 	_, err := r.db.Exec("UPDATE password_reset_tokens SET used = TRUE WHERE user_id = $1 AND used = FALSE", userID)
 	return wrapDB("revoke user password reset tokens", err)
+}
+
+func (r *UserRepo) CreateVerificationCode(code *model.VerificationCode) error {
+	err := r.db.QueryRow(`
+		INSERT INTO verification_codes (user_id, channel, code_hash, expires_at)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, created_at`,
+		code.UserID, code.Channel, code.CodeHash, code.ExpiresAt).
+		Scan(&code.ID, &code.CreatedAt)
+	return wrapDB("create verification code", err)
+}
+
+func (r *UserRepo) FindLatestVerificationCode(userID, channel string) (*model.VerificationCode, error) {
+	vc := &model.VerificationCode{}
+	err := r.db.Get(vc, `
+		SELECT * FROM verification_codes
+		WHERE user_id = $1 AND channel = $2
+		  AND consumed_at IS NULL AND expires_at > NOW()
+		ORDER BY created_at DESC, id DESC
+		LIMIT 1`, userID, channel)
+	if err != nil {
+		return nil, wrapDB("load verification code", err)
+	}
+	return vc, nil
+}
+
+func (r *UserRepo) ConsumeVerificationCode(id string) error {
+	res, err := r.db.Exec(
+		"UPDATE verification_codes SET consumed_at = NOW() WHERE id = $1 AND consumed_at IS NULL", id)
+	if err != nil {
+		return wrapDB("consume verification code", err)
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return wrapDB("consume verification code", err)
+	}
+	if affected == 0 {
+		return wrapDB("consume verification code", sql.ErrNoRows)
+	}
+	return nil
+}
+
+func (r *UserRepo) FindSocialIdentity(provider, subject string) (*model.SocialIdentity, error) {
+	identity := &model.SocialIdentity{}
+	err := r.db.Get(identity, `
+		SELECT * FROM social_identities
+		WHERE provider = $1 AND subject = $2`, provider, subject)
+	if err != nil {
+		return nil, wrapDB("load social identity", err)
+	}
+	return identity, nil
+}
+
+func (r *UserRepo) CreateSocialIdentity(identity *model.SocialIdentity) error {
+	err := r.db.QueryRow(`
+		INSERT INTO social_identities (provider, subject, user_id, email)
+		VALUES ($1, $2, $3, $4)
+		RETURNING id, created_at, updated_at`,
+		identity.Provider, identity.Subject, identity.UserID, identity.Email).
+		Scan(&identity.ID, &identity.CreatedAt, &identity.UpdatedAt)
+	return wrapDB("create social identity", err)
 }

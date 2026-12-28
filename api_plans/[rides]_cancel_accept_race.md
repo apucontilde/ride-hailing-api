@@ -6,6 +6,11 @@ status: open
 
 # [rides] Cancel / accept race: atomic transitions and one accept funnel
 
+> **Cross-plan:** shared conditional-transition/outbox rules are defined in
+> `[consistency]_conditional_transitions_and_outbox.md`; this file remains the canonical contract
+> for cancel/accept and the offer/assignment races. Cancellation fees/reasons are tracked in
+> `01_[rides]_cancellation_fees_and_reasons.md`.
+
 > **Owner:** `api-planner`. This file is the **canonical cross-domain contract** for ride
 > cancellation and driver acceptance. The driver-app consumer plan must adopt §2 and §4 verbatim
 > (names, status codes, frame shapes). Do not rename them later without a cross-domain note.

@@ -149,6 +149,12 @@ func (r *fakeRideRepo) UpdateRideStatus(rideID, status string, _ *time.Time) err
 	r.status = status
 	return nil
 }
+func (r *fakeRideRepo) UpdateRidePaymentMethod(string, *string) error {
+	return nil
+}
+func (r *fakeRideRepo) UpdateRidePaymentStatus(string, string, string, time.Time) error {
+	return nil
+}
 func (r *fakeRideRepo) AssignDriver(rideID, driverID string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

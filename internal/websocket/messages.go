@@ -24,6 +24,12 @@ type RideUpdateData struct {
 	// ("no usable actual"), never a fabricated 0.
 	ActualDurationS *int     `json:"actual_duration_s,omitempty"`
 	ActualDistanceM *float64 `json:"actual_distance_m,omitempty"`
+
+	// PaymentStatus is additive on the completion event (migration 027,
+	// api_plans/[payments]_ride_payment_lifecycle.md). It mirrors the persisted
+	// rides.payment_status (pending/paid/failed) so a connected client can show
+	// a failed payment without an extra poll.
+	PaymentStatus string `json:"payment_status,omitempty"`
 }
 
 type DriverInfo struct {

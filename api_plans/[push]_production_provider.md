@@ -64,6 +64,10 @@ half plus the cross-domain acceptance.
 4. **Delivery contract.** Keep `NotifyUser` best-effort/void; never let a send failure change
    a ride status. A token that the provider rejects (unregistered/invalid) should be
    unregistered best-effort, logged, and never fatal.
+5. **Delivery receipts and retry observability.** Capture provider message IDs/delivery status
+   callbacks or receipt APIs where supported, track retry/backoff and dead-letter outcomes without
+   blocking ride transitions, and expose metrics/logs/alerts through the observability plan. Token
+   refresh/invalid-token cleanup must be idempotent and scoped to the owning device/token.
 
 ## Tests / verification (when unblocked by credentials)
 

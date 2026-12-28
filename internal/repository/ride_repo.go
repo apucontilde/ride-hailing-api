@@ -38,6 +38,16 @@ type RideRepository interface {
 	// makes finalization idempotent even if two completions race the service's
 	// status machine.
 	FinalizeRideFare(rideID string, baseFare, distanceFare, timeFare, totalFare float64, gradeUpliftPct *float64) (finalized bool, err error)
+	// Payment lifecycle (migration 027,
+	// api_plans/[payments]_ride_payment_lifecycle.md).
+	//
+	// UpdateRidePaymentMethod swaps the linked method and resets the payment
+	// lifecycle to pending (clearing any prior paid/failed timestamps/reason) in
+	// one statement. UpdateRidePaymentStatus persists a terminal outcome: paid
+	// writes paid_at and clears failures; failed writes failed_at + the public
+	// reason; pending clears both and the reason.
+	UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error
+	UpdateRidePaymentStatus(rideID, status, reason string, at time.Time) error
 	AssignDriver(rideID, driverID string) error
 	CreateEvent(event *model.RideEvent) error
 	CreateRating(rating *model.Rating) error
@@ -80,16 +90,18 @@ func (r *RideRepo) CreateRide(ride *model.Ride) error {
 		INSERT INTO rides (rider_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
 			pickup_address, dropoff_address, vehicle_type, idempotency_key, status, requested_at,
 			base_fare, distance_fare, time_fare, surge_multiplier, total_fare,
-			fare_region_id, fare_rate_id, fare_currency, grade_uplift_pct, grade_ascent_m)
+			fare_region_id, fare_rate_id, fare_currency, grade_uplift_pct, grade_ascent_m,
+			payment_method_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', NOW(),
-			$10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
-		RETURNING id, status, created_at, updated_at`
+			$10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		RETURNING id, status, payment_status, created_at, updated_at`
 	if err := tx.QueryRow(query, ride.RiderID, ride.PickupLat, ride.PickupLng,
 		ride.DropoffLat, ride.DropoffLng, ride.PickupAddress, ride.DropoffAddress,
 		ride.VehicleType, ride.IdempotencyKey,
 		ride.BaseFare, ride.DistanceFare, ride.TimeFare, ride.SurgeMultiplier, ride.TotalFare,
-		ride.FareRegionID, ride.FareRateID, ride.FareCurrency, ride.GradeUpliftPct, ride.GradeAscentM).
-		Scan(&ride.ID, &ride.Status, &ride.CreatedAt, &ride.UpdatedAt); err != nil {
+		ride.FareRegionID, ride.FareRateID, ride.FareCurrency, ride.GradeUpliftPct, ride.GradeAscentM,
+		ride.PaymentMethodID).
+		Scan(&ride.ID, &ride.Status, &ride.PaymentStatus, &ride.CreatedAt, &ride.UpdatedAt); err != nil {
 		return wrapDB("create ride", err)
 	}
 
@@ -436,6 +448,87 @@ func (r *RideRepo) FinalizeRideFare(rideID string, baseFare, distanceFare, timeF
 		return false, wrapDB("finalize ride fare", err)
 	}
 	return rows == 1, nil
+}
+
+// UpdateRidePaymentMethod links a new rider-owned payment method and resets the
+// payment lifecycle to pending, clearing any previous outcome/failure. The
+// service enforces ownership/status rules before calling this.
+func (r *RideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error {
+	res, err := r.db.Exec(`
+		UPDATE rides
+		SET payment_method_id = $1,
+		    payment_status = 'pending',
+		    payment_paid_at = NULL,
+		    payment_failed_at = NULL,
+		    payment_failure_reason = '',
+		    updated_at = NOW()
+		WHERE id = $2`, paymentMethodID, rideID)
+	if err != nil {
+		return wrapDB("update ride payment method", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return wrapDB("update ride payment method rows affected", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("update ride payment method: %w: %w", ErrNotFound, sql.ErrNoRows)
+	}
+	return nil
+}
+
+// UpdateRidePaymentStatus persists a payment lifecycle outcome. The query is a
+// fixed switch (never interpolated) so status remains a bounded CHECK value.
+func (r *RideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at time.Time) error {
+	var (
+		query string
+		args  []any
+	)
+	switch status {
+	case model.PaymentStatusPaid:
+		query = `
+			UPDATE rides
+			SET payment_status = 'paid',
+			    payment_paid_at = $2,
+			    payment_failed_at = NULL,
+			    payment_failure_reason = '',
+			    updated_at = NOW()
+			WHERE id = $1`
+		args = []any{rideID, at}
+	case model.PaymentStatusFailed:
+		query = `
+			UPDATE rides
+			SET payment_status = 'failed',
+			    payment_paid_at = NULL,
+			    payment_failed_at = $2,
+			    payment_failure_reason = $3,
+			    updated_at = NOW()
+			WHERE id = $1`
+		args = []any{rideID, at, reason}
+	case model.PaymentStatusPending:
+		query = `
+			UPDATE rides
+			SET payment_status = 'pending',
+			    payment_paid_at = NULL,
+			    payment_failed_at = NULL,
+			    payment_failure_reason = '',
+			    updated_at = NOW()
+			WHERE id = $1`
+		args = []any{rideID}
+	default:
+		return fmt.Errorf("update ride payment status: unsupported status %q", status)
+	}
+	res, err := r.db.Exec(query, args...)
+	if err != nil {
+		return wrapDB("update ride payment status", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return wrapDB("update ride payment status rows affected", err)
+	}
+	if rows == 0 {
+		return fmt.Errorf("update ride payment status: %w: %w", ErrNotFound, sql.ErrNoRows)
+	}
+	return nil
 }
 
 func (r *RideRepo) AssignDriver(rideID, driverID string) error {

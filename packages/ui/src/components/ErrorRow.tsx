@@ -1,6 +1,8 @@
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import type { Density, TokenMode } from '../theme/types';
+import { Button } from './Button';
+import { Icon } from '../icons/Icon';
 
 export type ErrorRowVariant = 'inline' | 'banner';
 
@@ -34,7 +36,7 @@ export function ErrorRow({
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'space-between',
-        gap: t.space[3],
+        gap: t.space[2],
         backgroundColor: t.color.surface,
         borderColor,
         borderWidth: t.border.width,
@@ -43,16 +45,17 @@ export function ErrorRow({
         paddingVertical: t.space[2],
       }}
     >
-      <Text style={{ color: t.color.fg, fontSize: t.font.base, flexShrink: 1 }}>{message}</Text>
+      <Icon name="alert-circle" size={t.font.heading} color={t.color.fg} />
+      <Text style={{ color: t.color.fg, fontSize: t.font.base, flex: 1 }}>{message}</Text>
       {onRetry ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={retryLabel}
+        <Button
+          label={retryLabel}
+          icon="refresh"
+          variant="quiet"
+          density="compact"
+          mode={mode}
           onPress={onRetry}
-          style={{ minHeight: t.size.touchMin, justifyContent: 'center', paddingHorizontal: t.space[2] }}
-        >
-          <Text style={{ color: t.color.action, fontSize: t.font.base }}>{retryLabel}</Text>
-        </Pressable>
+        />
       ) : null}
     </View>
   );

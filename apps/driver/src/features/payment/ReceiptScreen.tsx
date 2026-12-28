@@ -1,12 +1,14 @@
 import { useState } from 'react';
 import { KeyboardAvoidingView, PixelRatio, Platform, SafeAreaView, ScrollView, Text, View } from 'react-native';
-import { Button, ErrorRow, Sheet, TextField, TierRow, TripStateRail, useTheme } from '@poc/ui';
-import type { EarningsSnapshot, ReceiptSnapshot } from '../../core/receipt';
+import { Button, ErrorRow, IconButton, Sheet, TextField, TierRow, TripStateRail, useTheme } from '@poc/ui';
+import type { EarningsSnapshot, ReceiptSnapshot, RidePaymentSnapshot } from '../../core/receipt';
+import { paymentStatusCopy } from '../../core/receipt';
 import { formatEarningAmount, formatRideAmount } from '../../core/honesty';
 
 interface ReceiptScreenProps {
   readonly receipt: ReceiptSnapshot | null;
   readonly earnings: EarningsSnapshot | null;
+  readonly paymentStatus?: RidePaymentSnapshot | null;
   readonly error?: string;
   readonly busy: boolean;
   readonly onRetry: () => void;
@@ -19,6 +21,7 @@ const SCORES = [1, 2, 3, 4, 5] as const;
 export function ReceiptScreen({
   receipt,
   earnings,
+  paymentStatus,
   error,
   busy,
   onRetry,
@@ -41,6 +44,7 @@ export function ReceiptScreen({
   const monthAccessibility = earnings?.monthTrips !== undefined
     ? `This month earnings: ${monthTotal}, ${earnings.monthTrips} trips`
     : `This month earnings: ${monthTotal}`;
+  const payment = paymentStatusCopy(paymentStatus);
 
   const submitRating = async (): Promise<void> => {
     if (ratingSubmitted || busy) return;
@@ -100,6 +104,28 @@ export function ReceiptScreen({
               density="compact"
               textScale={textScale}
             />
+          </View>
+        </Sheet>
+
+        <Sheet title="Rider payment" density="comfortable" variant="flat">
+          <View style={{ gap: theme.space[2] }}>
+            <TierRow
+              label="Status"
+              total={payment.status}
+              variant="static"
+              density="compact"
+              testID="driver-receipt-payment-status"
+              accessibilityLabel={`Rider payment: ${payment.status}`}
+              textScale={textScale}
+            />
+            {payment.failed && payment.failure ? (
+              <Text
+                testID="driver-receipt-payment-failed"
+                style={{ color: theme.color.muted, fontSize: theme.font.micro * textScale }}
+              >
+                {payment.failure}
+              </Text>
+            ) : null}
           </View>
         </Sheet>
 
@@ -168,6 +194,7 @@ export function ReceiptScreen({
           <Button
             testID="driver-rate-rider"
             label={ratingSubmitted ? 'Rating submitted' : ratingOpen ? 'Close rating' : 'Rate rider'}
+            icon={ratingSubmitted ? 'check' : ratingOpen ? 'x' : 'star'}
             onPress={() => {
               if (!ratingSubmitted) setRatingOpen((open) => !open);
             }}
@@ -186,15 +213,16 @@ export function ReceiptScreen({
               <View style={{ flexDirection: 'row', gap: theme.space[2] }}>
                 {SCORES.map((value) => (
                   <View key={value} style={{ flex: 1 }}>
-                    <Button
+                    <IconButton
                       testID={`driver-rate-score-${String(value)}`}
-                      label={String(value)}
+                      name="star"
+                      accessibilityLabel={`${String(value)} of 5 stars`}
+                      filled={value <= score}
+                      selected={value === score}
                       onPress={() => setScore(value)}
                       variant={value === score ? 'primary' : 'quiet'}
                       density="compact"
                       textScale={textScale}
-                      accessibilityLabel={`${String(value)} of 5 stars`}
-                      accessibilityState={{ selected: value === score }}
                     />
                   </View>
                 ))}
@@ -211,6 +239,7 @@ export function ReceiptScreen({
               <Button
                 testID="driver-rate-submit"
                 label={busy ? 'Submitting…' : 'Submit rating'}
+                icon="check"
                 onPress={() => void submitRating()}
                 disabled={busy}
                 density="comfortable"

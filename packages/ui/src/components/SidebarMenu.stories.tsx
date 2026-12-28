@@ -7,10 +7,10 @@ import { Button } from './Button';
 import { MenuButton, SidebarMenu, type SidebarMenuItem } from './SidebarMenu';
 
 const items: readonly SidebarMenuItem[] = [
-  { id: 'home', label: 'Home', description: 'Map and live quote', state: 'available', active: true, onPress: () => undefined },
-  { id: 'history', label: 'History', description: 'Past trips and receipts', state: 'planned' },
-  { id: 'profile', label: 'Profile', description: 'Account details', state: 'planned' },
-  { id: 'feedback', label: 'Feedback', description: 'Report a problem', state: 'planned' },
+  { id: 'home', label: 'Home', description: 'Map and live quote', icon: 'home', state: 'available', active: true, onPress: () => undefined },
+  { id: 'history', label: 'History', description: 'Past trips and receipts', icon: 'clock', state: 'planned' },
+  { id: 'profile', label: 'Profile', description: 'Account details', icon: 'user', state: 'planned' },
+  { id: 'feedback', label: 'Feedback', description: 'Report a problem', icon: 'message-square', state: 'planned' },
 ];
 
 function MenuScene({ open }: { readonly open: boolean }) {
@@ -30,7 +30,7 @@ function MenuScene({ open }: { readonly open: boolean }) {
         footer={
           <>
             <AppearanceControl value="system" onChange={() => undefined} />
-            <Button label="Sign out" variant="quiet" onPress={() => undefined} />
+            <Button label="Sign out" icon="log-out" variant="quiet" onPress={() => undefined} />
           </>
         }
       />

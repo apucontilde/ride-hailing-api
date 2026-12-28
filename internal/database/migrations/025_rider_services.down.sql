@@ -1,0 +1,11 @@
+-- 025_rider_services.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To drop the objects by hand, reverse the dependency order:
+--
+-- DROP INDEX IF EXISTS idx_ride_tips_rider;
+-- DROP TABLE IF EXISTS ride_tips;
+-- DROP TABLE IF EXISTS rider_preferences;
+-- DROP INDEX IF EXISTS idx_rider_payment_methods_rider;
+-- DROP TABLE IF EXISTS rider_payment_methods;

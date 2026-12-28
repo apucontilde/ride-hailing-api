@@ -1,6 +1,7 @@
 import { Text, TextInput, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon, type IconName } from '../icons/Icon';
 
 export type TextFieldVariant = 'default' | 'error';
 
@@ -10,6 +11,7 @@ export interface TextFieldProps {
   onChangeText?: (value: string) => void;
   placeholder?: string;
   helperText?: string;
+  icon?: IconName;
   secureTextEntry?: boolean;
   keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
@@ -27,6 +29,7 @@ export function TextField({
   onChangeText,
   placeholder,
   helperText,
+  icon,
   secureTextEntry = false,
   keyboardType = 'default',
   autoCapitalize = 'sentences',
@@ -43,29 +46,42 @@ export function TextField({
   return (
     <View style={{ gap: t.space[1] }}>
       <Text style={{ color: t.color.fg, fontSize: t.font.base * textScale }}>{label}</Text>
-      <TextInput
-        testID={testID}
-        value={value}
-        onChangeText={onChangeText}
-        placeholder={placeholder}
-        placeholderTextColor={t.color.muted}
-        accessibilityLabel={label}
-        secureTextEntry={secureTextEntry}
-        keyboardType={keyboardType}
-        autoCapitalize={autoCapitalize}
-        autoCorrect={autoCorrect}
+      <View
         style={{
           minHeight: t.size.touchMin,
+          flexDirection: 'row',
+          alignItems: 'center',
+          gap: t.space[2],
           paddingHorizontal: padding,
-          paddingVertical: t.space[2],
-          color: t.color.fg,
-          fontSize: t.font.base * textScale,
           backgroundColor: t.color.surface,
           borderColor: variant === 'error' ? t.color.fg : t.color.line,
           borderWidth: t.border.width,
           borderRadius: t.radius.md,
         }}
-      />
+      >
+        {icon ? (
+          <Icon name={icon} size={Math.round(t.font.heading * textScale)} color={t.color.muted} />
+        ) : null}
+        <TextInput
+          testID={testID}
+          value={value}
+          onChangeText={onChangeText}
+          placeholder={placeholder}
+          placeholderTextColor={t.color.muted}
+          accessibilityLabel={label}
+          secureTextEntry={secureTextEntry}
+          keyboardType={keyboardType}
+          autoCapitalize={autoCapitalize}
+          autoCorrect={autoCorrect}
+          style={{
+            flex: 1,
+            minHeight: t.size.touchMin,
+            paddingVertical: t.space[2],
+            color: t.color.fg,
+            fontSize: t.font.base * textScale,
+          }}
+        />
+      </View>
       {helperText ? (
         <Text style={{ color: variant === 'error' ? t.color.fg : t.color.muted, fontSize: t.font.base * textScale }}>
           {helperText}

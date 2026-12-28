@@ -8,7 +8,10 @@ import { ensurePermission, currentPosition } from '../../services/location';
 
 export interface LoginScreenProps {
   readonly onLogin: (email: string, password: string) => void;
+  readonly onRegister?: () => void;
+  readonly onForgotPassword?: () => void;
   readonly error?: string;
+  readonly notice?: string;
   readonly onErrorDismiss: () => void;
   readonly busy?: boolean;
   readonly appearancePreference: AppearancePreference;
@@ -35,7 +38,10 @@ function pickDefaultCity(): { lat: number; lng: number } {
 
 export default function LoginScreen({
   onLogin,
+  onRegister,
+  onForgotPassword,
   error,
+  notice,
   onErrorDismiss,
   busy = false,
   appearancePreference,
@@ -112,9 +118,26 @@ export default function LoginScreen({
           onPress={() => onLogin(email, password)}
           disabled={busy || email.length === 0 || password.length === 0}
         />
+        {notice ? (
+          <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{notice}</Text>
+        ) : null}
         <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>
           Sign in to request a ride.
         </Text>
+        <View style={{ gap: theme.space[2] }}>
+          <Button
+            testID="rider-register"
+            label="Create account"
+            variant="quiet"
+            onPress={onRegister}
+          />
+          <Button
+            testID="rider-forgot-password"
+            label="Forgot password?"
+            variant="quiet"
+            onPress={onForgotPassword}
+          />
+        </View>
         <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
       </View>
       <Toast testID="rider-login-error" message={error} tone="error" onDismiss={onErrorDismiss} />

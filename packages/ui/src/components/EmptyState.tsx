@@ -1,6 +1,7 @@
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon, type IconName } from '../icons/Icon';
 import { Button } from './Button';
 
 export type EmptyStateVariant = 'default' | 'compact';
@@ -8,6 +9,7 @@ export type EmptyStateVariant = 'default' | 'compact';
 export interface EmptyStateProps {
   title: string;
   message: string;
+  icon?: IconName;
   actionLabel?: string;
   onAction?: () => void;
   variant?: EmptyStateVariant;
@@ -18,6 +20,7 @@ export interface EmptyStateProps {
 export function EmptyState({
   title,
   message,
+  icon,
   actionLabel,
   onAction,
   variant = 'default',
@@ -36,7 +39,10 @@ export function EmptyState({
         gap: t.space[3],
       }}
     >
-      <Text style={{ color: t.color.fg, fontSize: t.font.base }}>{title}</Text>
+      <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
+        {icon ? <Icon name={icon} size={t.font.heading} color={t.color.muted} /> : null}
+        <Text style={{ color: t.color.fg, fontSize: t.font.base, flex: 1 }}>{title}</Text>
+      </View>
       <Text style={{ color: t.color.muted, fontSize: t.font.base }}>{message}</Text>
       {actionLabel && onAction ? (
         <Button label={actionLabel} onPress={onAction} variant="secondary" density={density} mode={mode} />

@@ -55,11 +55,11 @@ function RiderTripState({
             </View>
           ) : null}
         </ScrollView>
-        {error ? <Button label="Retry" textScale={textScale} /> : null}
+        {error ? <Button label="Retry" icon="refresh" textScale={textScale} /> : null}
         {receipt ? (
           <View style={{ gap: t.space[2] }}>
-            <Button label="Rate driver 5 of 5" variant="secondary" textScale={textScale} />
-            <Button label="Done" textScale={textScale} />
+            <Button label="Rate driver 5 of 5" icon="star" variant="secondary" textScale={textScale} />
+            <Button label="Done" icon="check" textScale={textScale} />
           </View>
         ) : null}
       </View>

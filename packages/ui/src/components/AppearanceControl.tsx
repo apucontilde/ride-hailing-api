@@ -1,6 +1,8 @@
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import type { AppearancePreference } from '../theme/types';
+import type { IconName } from '../icons/Icon';
+import { IconButton } from './IconButton';
 
 export interface AppearanceControlProps {
   readonly value: AppearancePreference;
@@ -9,10 +11,14 @@ export interface AppearanceControlProps {
   readonly choiceTestIDPrefix?: string;
 }
 
-const choices: readonly { value: AppearancePreference; label: string }[] = [
-  { value: 'system', label: 'System' },
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
+const choices: readonly {
+  readonly value: AppearancePreference;
+  readonly label: string;
+  readonly icon: IconName;
+}[] = [
+  { value: 'system', label: 'System', icon: 'monitor' },
+  { value: 'light', label: 'Light', icon: 'sun' },
+  { value: 'dark', label: 'Dark', icon: 'moon' },
 ];
 
 export function AppearanceControl({
@@ -31,34 +37,16 @@ export function AppearanceControl({
         {choices.map((choice) => {
           const selected = choice.value === value;
           return (
-            <Pressable
-              key={choice.value}
-              testID={`${choicePrefix}-${choice.value}`}
-              accessibilityRole="button"
-              accessibilityState={{ selected }}
-              onPress={() => onChange(choice.value)}
-              style={{
-                flex: 1,
-                minHeight: theme.size.touchMin,
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: theme.radius.md,
-                borderWidth: theme.border.width,
-                borderColor: selected ? theme.color.action : theme.color.line,
-                backgroundColor: selected ? theme.color.action : theme.color.surface,
-                paddingHorizontal: theme.space[2],
-              }}
-            >
-              <Text
-                style={{
-                  color: selected ? theme.color.actionInk : theme.color.fg,
-                  fontSize: theme.font.base,
-                  fontWeight: theme.font.strong,
-                }}
-              >
-                {choice.label}
-              </Text>
-            </Pressable>
+            <View key={choice.value} style={{ flex: 1 }}>
+              <IconButton
+                name={choice.icon}
+                accessibilityLabel={choice.label}
+                selected={selected}
+                density="compact"
+                testID={`${choicePrefix}-${choice.value}`}
+                onPress={() => onChange(choice.value)}
+              />
+            </View>
           );
         })}
       </View>

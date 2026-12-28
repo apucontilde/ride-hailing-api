@@ -43,6 +43,8 @@ type MockUserRepo struct {
 	byEmail             map[string]string
 	refreshTokens       map[string]*model.RefreshToken
 	passwordResetTokens map[string]*model.PasswordResetToken
+	verificationCodes   []*model.VerificationCode
+	socialIdentities    map[string]*model.SocialIdentity
 
 	// FailNext, when non-nil, is returned by the next operation that checks it
 	// (FindByEmail read path, and the fail-closed write branches: token
@@ -50,6 +52,11 @@ type MockUserRepo struct {
 	// branches reachable under test: the real repositories return a driver
 	// error from Exec/Query, and the mock must be able to too.
 	FailNext error
+
+	// Targeted one-shot failures for the verification flow's two writes, so
+	// tests can reach the consume branch and the update branch independently.
+	FailNextConsumeVerificationCode error
+	FailNextUpdateUser              error
 }
 
 func NewMockUserRepo() *MockUserRepo {
@@ -60,6 +67,7 @@ func NewMockUserRepo() *MockUserRepo {
 		byEmail:             make(map[string]string),
 		refreshTokens:       make(map[string]*model.RefreshToken),
 		passwordResetTokens: make(map[string]*model.PasswordResetToken),
+		socialIdentities:    make(map[string]*model.SocialIdentity),
 	}
 }
 
@@ -129,12 +137,22 @@ func (m *MockUserRepo) FindByID(id string) (*model.User, error) {
 func (m *MockUserRepo) UpdateUser(u *model.User) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := failNext(&m.FailNextUpdateUser); err != nil {
+		return err
+	}
+	if err := failNext(&m.FailNext); err != nil {
+		return err
+	}
 	existing, ok := m.users[u.ID]
 	if !ok {
 		return fmt.Errorf("load user: %w", repository.ErrNotFound)
 	}
 	u.CreatedAt = existing.CreatedAt
 	u.UpdatedAt = time.Now()
+	if u.Email != existing.Email {
+		delete(m.byEmail, existing.Email)
+		m.byEmail[u.Email] = u.ID
+	}
 	m.users[u.ID] = u
 	return nil
 }
@@ -314,6 +332,120 @@ func (m *MockUserRepo) RevokeUserPasswordResetTokens(userID string) error {
 	return nil
 }
 
+// SetFailNextUpdateUser arms a one-shot failure for UpdateUser only.
+func (m *MockUserRepo) SetFailNextUpdateUser(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.FailNextUpdateUser = err
+}
+
+// SetFailNextConsumeVerificationCode arms a one-shot failure for
+// ConsumeVerificationCode only.
+func (m *MockUserRepo) SetFailNextConsumeVerificationCode(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.FailNextConsumeVerificationCode = err
+}
+
+func (m *MockUserRepo) CreateVerificationCode(code *model.VerificationCode) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return err
+	}
+	now := time.Now()
+	code.ID = newID()
+	code.CreatedAt = now
+	cp := *code
+	m.verificationCodes = append(m.verificationCodes, &cp)
+	return nil
+}
+
+// FindLatestVerificationCode mirrors the production query: the newest row for
+// (user_id, channel) that has not been consumed. Expiry is evaluated by the
+// service, not hidden here.
+func (m *MockUserRepo) FindLatestVerificationCode(userID, channel string) (*model.VerificationCode, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	var latest *model.VerificationCode
+	for _, vc := range m.verificationCodes {
+		if vc.UserID != userID || vc.Channel != channel || vc.ConsumedAt != nil {
+			continue
+		}
+		if !now.Before(vc.ExpiresAt) {
+			continue
+		}
+		if latest == nil || !vc.CreatedAt.Before(latest.CreatedAt) {
+			latest = vc
+		}
+	}
+	if latest == nil {
+		return nil, fmt.Errorf("load verification code: %w", repository.ErrNotFound)
+	}
+	cp := *latest
+	return &cp, nil
+}
+
+func (m *MockUserRepo) ConsumeVerificationCode(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNextConsumeVerificationCode); err != nil {
+		return err
+	}
+	if err := failNext(&m.FailNext); err != nil {
+		return err
+	}
+	for _, vc := range m.verificationCodes {
+		if vc.ID == id && vc.ConsumedAt == nil {
+			now := time.Now()
+			vc.ConsumedAt = &now
+			return nil
+		}
+	}
+	return fmt.Errorf("consume verification code: %w", repository.ErrNotFound)
+}
+
+func socialIdentityKey(provider, subject string) string {
+	return provider + "\x00" + subject
+}
+
+func (m *MockUserRepo) FindSocialIdentity(provider, subject string) (*model.SocialIdentity, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	identity, ok := m.socialIdentities[socialIdentityKey(provider, subject)]
+	if !ok {
+		return nil, fmt.Errorf("load social identity: %w", repository.ErrNotFound)
+	}
+	cp := *identity
+	return &cp, nil
+}
+
+func (m *MockUserRepo) CreateSocialIdentity(identity *model.SocialIdentity) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return err
+	}
+	key := socialIdentityKey(identity.Provider, identity.Subject)
+	if _, exists := m.socialIdentities[key]; exists {
+		return fmt.Errorf("create social identity: %w", repository.ErrConflict)
+	}
+	now := time.Now()
+	identity.ID = newID()
+	identity.CreatedAt = now
+	identity.UpdatedAt = now
+	cp := *identity
+	m.socialIdentities[key] = &cp
+	return nil
+}
+
 // --- MockRideRepo ---
 
 type MockRideRepo struct {
@@ -366,6 +498,9 @@ func (m *MockRideRepo) CreateRide(ride *model.Ride) error {
 	now := time.Now()
 	ride.ID = id
 	ride.Status = "pending"
+	if ride.PaymentStatus == "" {
+		ride.PaymentStatus = model.PaymentStatusPending
+	}
 	ride.RequestedAt = &now
 	ride.CreatedAt = now
 	ride.UpdatedAt = now
@@ -651,6 +786,75 @@ func (m *MockRideRepo) UpdateRideStatus(rideID, status string, timestamp *time.T
 		r.CancelledAt = ts
 	}
 	return nil
+}
+
+func (m *MockRideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.rides[rideID]
+	if !ok {
+		return fmt.Errorf("update ride payment method: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	if paymentMethodID == nil {
+		r.PaymentMethodID = nil
+	} else {
+		id := *paymentMethodID
+		r.PaymentMethodID = &id
+	}
+	r.PaymentStatus = model.PaymentStatusPending
+	r.PaymentPaidAt = nil
+	r.PaymentFailedAt = nil
+	r.PaymentFailureReason = ""
+	r.UpdatedAt = time.Now()
+	return nil
+}
+
+func (m *MockRideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.rides[rideID]
+	if !ok {
+		return fmt.Errorf("update ride payment status: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	switch status {
+	case model.PaymentStatusPaid:
+		r.PaymentStatus = model.PaymentStatusPaid
+		r.PaymentPaidAt = &at
+		r.PaymentFailedAt = nil
+		r.PaymentFailureReason = ""
+	case model.PaymentStatusFailed:
+		r.PaymentStatus = model.PaymentStatusFailed
+		r.PaymentPaidAt = nil
+		r.PaymentFailedAt = &at
+		r.PaymentFailureReason = reason
+	case model.PaymentStatusPending:
+		r.PaymentStatus = model.PaymentStatusPending
+		r.PaymentPaidAt = nil
+		r.PaymentFailedAt = nil
+		r.PaymentFailureReason = ""
+	default:
+		return fmt.Errorf("update ride payment status: unsupported status %q", status)
+	}
+	r.UpdatedAt = time.Now()
+	return nil
+}
+
+// PaymentMethodInUse mirrors the production DELETE conflict predicate: a
+// method referenced by an active ride or an unresolved failed payment is in use.
+func (m *MockRideRepo) PaymentMethodInUse(paymentMethodID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.rides {
+		if r.PaymentMethodID == nil || *r.PaymentMethodID != paymentMethodID {
+			continue
+		}
+		if r.Status == "pending" || r.Status == "accepted" ||
+			r.Status == "driver_arrived" || r.Status == "in_progress" ||
+			r.PaymentStatus == model.PaymentStatusFailed {
+			return true
+		}
+	}
+	return false
 }
 
 // InsertRideTrackPoint appends a fix to the ride's in-memory trace.

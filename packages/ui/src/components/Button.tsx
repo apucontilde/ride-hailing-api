@@ -2,6 +2,7 @@ import { Pressable, Text, type AccessibilityState } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { numericText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
+import { Icon, type IconName } from '../icons/Icon';
 
 export type ButtonVariant = 'primary' | 'secondary' | 'quiet';
 
@@ -12,6 +13,9 @@ export interface ButtonProps {
   density?: Density;
   mode?: TokenMode;
   disabled?: boolean;
+  /** Optional leading glyph rendered in the button ink. */
+  icon?: IconName;
+  iconFilled?: boolean;
   accessibilityLabel?: string;
   accessibilityHint?: string;
   accessibilityState?: AccessibilityState;
@@ -26,6 +30,8 @@ export function Button({
   density = 'default',
   mode,
   disabled = false,
+  icon,
+  iconFilled = false,
   accessibilityLabel,
   accessibilityHint,
   accessibilityState,
@@ -57,10 +63,20 @@ export function Button({
         borderWidth: t.border.width,
         borderColor: variant === 'quiet' ? background : t.color.line,
         backgroundColor: background,
+        flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
+        gap: t.space[2],
       }}
     >
+      {icon ? (
+        <Icon
+          name={icon}
+          size={Math.round(t.font.heading * textScale)}
+          color={ink}
+          filled={iconFilled}
+        />
+      ) : null}
       <Text style={{ color: ink, fontSize: t.font.base * textScale, ...numericText(t) }}>{label}</Text>
     </Pressable>
   );

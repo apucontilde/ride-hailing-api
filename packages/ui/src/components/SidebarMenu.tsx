@@ -3,7 +3,8 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { metaText } from '../theme/style';
 import type { TokenMode } from '../theme/types';
-import { Button } from './Button';
+import { Icon, type IconName } from '../icons/Icon';
+import { IconButton } from './IconButton';
 import { SectionHeader } from './SectionHeader';
 import { StatusChip } from './StatusChip';
 
@@ -11,6 +12,7 @@ export interface SidebarMenuItem {
   readonly id: string;
   readonly label: string;
   readonly description?: string;
+  readonly icon?: IconName;
   /** `planned` rows stay visible but non-interactive until their plan lands. */
   readonly state?: 'available' | 'planned';
   readonly active?: boolean;
@@ -43,32 +45,17 @@ export function MenuButton({
       accessibilityState={{ expanded: open }}
       onPress={onPress}
       style={{
-        minWidth: t.size.touchMin,
-        minHeight: t.size.touchMin,
-        flexDirection: 'row',
+        width: t.size.touchMin,
+        height: t.size.touchMin,
         alignItems: 'center',
-        gap: t.space[2],
-        paddingHorizontal: t.space[2],
+        justifyContent: 'center',
         borderRadius: t.radius.md,
         borderWidth: t.border.width,
         borderColor: t.color.line,
         backgroundColor: t.color.surface,
       }}
     >
-      <View style={{ gap: t.space[1] }}>
-        {[0, 1, 2].map((bar) => (
-          <View
-            key={bar}
-            style={{
-              width: t.space[3],
-              height: t.border.width * 2,
-              borderRadius: t.radius.sm,
-              backgroundColor: t.color.fg,
-            }}
-          />
-        ))}
-      </View>
-      <Text style={{ color: t.color.fg, fontSize: t.font.base, fontWeight: t.font.strong }}>{label}</Text>
+      <Icon name="menu" size={t.size.marker} color={t.color.fg} />
     </Pressable>
   );
 }
@@ -140,8 +127,9 @@ export function SidebarMenu({
           density="compact"
           mode={mode}
           trailing={
-            <Button
-              label="Close"
+            <IconButton
+              name="x"
+              accessibilityLabel="Close"
               variant="quiet"
               density="compact"
               testID={closeTestID ?? `${rootTestID}-close`}
@@ -178,6 +166,9 @@ export function SidebarMenu({
                   backgroundColor: active ? t.color.action : t.color.surface,
                 }}
               >
+                {item.icon ? (
+                  <Icon name={item.icon} size={t.font.heading} color={foreground} />
+                ) : null}
                 <View style={{ flex: 1, gap: t.space[1] }}>
                   <Text style={{ color: foreground, fontSize: t.font.base, fontWeight: t.font.strong }}>
                     {item.label}
@@ -188,7 +179,11 @@ export function SidebarMenu({
                     </Text>
                   ) : null}
                 </View>
-                {planned ? <StatusChip label="Planned" tone="quiet" density="compact" /> : null}
+                {planned ? (
+                  <StatusChip label="Planned" tone="quiet" density="compact" />
+                ) : (
+                  <Icon name="chevron-right" size={t.font.body} color={foreground} />
+                )}
               </Pressable>
             );
           })}

@@ -79,6 +79,10 @@ declare module '@poc/ui' {
     onChangeText?: (value: string) => void;
     placeholder?: string;
     helperText?: string;
+    secureTextEntry?: boolean;
+    keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
+    autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+    autoCorrect?: boolean;
     variant?: TextFieldVariant;
     density?: Density;
     mode?: TokenMode;
