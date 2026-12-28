@@ -506,22 +506,22 @@
         {
           "mode": "rider-light",
           "baseline": "components-offercard/missing-details/rider-light.png",
-          "sha256": "a81e4abf154cd88d331df62b248446a274bc58adab4f0b403af5bee6aaa72df1"
+          "sha256": "7f5e33cec18da77e4298260e9e93841d631dbf8cf2f6e945db3a77ee3b2b1d09"
         },
         {
           "mode": "rider-dark",
           "baseline": "components-offercard/missing-details/rider-dark.png",
-          "sha256": "2d30f435c07b0747f2906538d104537e6effd58859ced78efd9f9ac8729f5867"
+          "sha256": "95b77f8f791875e7a142bca7c5b3ed7c64d6008d3a90057e6dde01f2898720c0"
         },
         {
           "mode": "driver-light",
           "baseline": "components-offercard/missing-details/driver-light.png",
-          "sha256": "a81e4abf154cd88d331df62b248446a274bc58adab4f0b403af5bee6aaa72df1"
+          "sha256": "7f5e33cec18da77e4298260e9e93841d631dbf8cf2f6e945db3a77ee3b2b1d09"
         },
         {
           "mode": "driver-dark",
           "baseline": "components-offercard/missing-details/driver-dark.png",
-          "sha256": "2d30f435c07b0747f2906538d104537e6effd58859ced78efd9f9ac8729f5867"
+          "sha256": "95b77f8f791875e7a142bca7c5b3ed7c64d6008d3a90057e6dde01f2898720c0"
         }
       ]
     },
