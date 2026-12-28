@@ -246,6 +246,23 @@
   `packages/api-client/src/generation/overlays.mjs`, `packages/api-client/test/contract.test.ts`,
   `docs/swagger.{json,yaml}`, `RIDER_API_GUIDE.md`.
 
+### [ops]
+- **Multi-instance shared state:** optional `STATE_BACKEND=postgres` (default `memory`
+  preserves single-instance behavior; no Redis dependency) shares sliding-window rate limits
+  (`rate_limit_hits` via advisory xact locks, fail-closed `503 RATE_LIMIT_UNAVAILABLE` with
+  optional `RATE_LIMIT_FAIL_OPEN=true`), idempotency in-flight leases (`state_leases`),
+  WebSocket presence/ownership (`ws_presence`) and cross-replica fan-out via Postgres
+  `LISTEN/NOTIFY` with local ownership dedup, plus transactional advisory lock for the
+  driver-liveness sweeper; `INSTANCE_ID`, observer/log events, existing 429/headers and
+  single-instance fallback preserved — migration `041_shared_state.up.sql`,
+  `internal/state/{state.go,postgres.go}`, `internal/middleware/{ratelimit.go,idempotency.go}`,
+  `internal/websocket/hub.go`, `internal/repository/geo_repo.go`,
+  `internal/config/config.go`, `internal/router/router.go`; tests
+  `internal/state/postgres_integration_test.go`, `internal/middleware/{ratelimit_test.go,idempotency_state_test.go,shared_state_integration_test.go}`,
+  `internal/websocket/{hub_shared_test.go,hub_integration_test.go}`,
+  `internal/repository/shared_state_lock_integration_test.go`,
+  `internal/config/state_config_test.go`. `.env.example` documents backend/instance/fail-open.
+
 ### [cache]
 - In-process immutable read caches: generic `atomic.Pointer` copy-on-write snapshots with per-key
   single-flight, injectable clock, declared 5-minute max-ages, effective-boundary expiry for active
@@ -500,7 +517,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[perf]_response_compression_and_pools.md` | perf | **Open (lowest priority — droppable)** — gzip ≥2 KiB, HTTP/2 deferred to TLS (not h2c), pool sizing measured before moving the aggregate. D1–D4 decided in the plan |
 | `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
-| `[ops]_multi_instance_state.md` | ops | **Open** — multi-replica rate limiting, shared locks/leases, cross-instance WS presence/push dedup; Postgres-first shared state (no hidden Redis dependency) |
 | `[ops]_observability_and_audit.md` | ops | **Open** — structured logs/tracing/metrics/alerts and append-only audit logs for sensitive payment/admin/auth actions |
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
 | `[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |

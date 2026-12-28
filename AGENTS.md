@@ -181,10 +181,11 @@ required per-region deploy step. Money is cents internally, major units on the r
 9. **Redis is not a dependency.** No `go-redis` in `go.mod`, no client, no import, no connection
    anywhere — `RedisHost`/`RedisPort` (`internal/config/config.go:20-21,300-301`) are set from env and
    never read, `docker-compose.yml`'s `redis` service is orphaned, and `/health/ready` hardcodes
-   `checks["redis"]="not_configured"` (`internal/handler/health.go:56`). Rate limiting is in-memory
-   (`internal/middleware/ratelimit.go`), websockets are an in-process hub
-   (`internal/websocket/hub.go`), sessions are JWT + a Postgres table, and supply/demand is
-   PostGIS + `fare_demand_windows`. **For a Docker-free local run use
+   `checks["redis"]="not_configured"` (`internal/handler/health.go:56`). Default single-instance
+   rate limiting (`internal/middleware/ratelimit.go`) and websockets (`internal/websocket/hub.go`)
+   are in-process; for 2+ replicas set `STATE_BACKEND=postgres` (`internal/state/`) for shared
+   Postgres-backed rate limits, idempotency leases, WS presence and `LISTEN/NOTIFY` fan-out.
+   Sessions are JWT + a Postgres table, and supply/demand is PostGIS + `fare_demand_windows`. **For a Docker-free local run use
    `pwsh -File scripts/setup-windows.ps1`** (fact: it provisions the native PG16 at
    `C:\Program Files\PostgreSQL\16` — PostGIS via StackBuilder is the one manual prerequisite, since
    `osm2pgrouting` has no Windows build the road import is skipped and routing answers 200
