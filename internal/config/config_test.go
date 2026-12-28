@@ -157,49 +157,55 @@ func TestRoutingSnapRadiusConfigFromEnv(t *testing.T) {
 // not env.
 func TestFeatureFlagsConfigFromEnv(t *testing.T) {
 	cases := []struct {
-		name          string
-		env           map[string]string
-		wantTips      bool
-		wantPGRouting bool
+		name           string
+		env            map[string]string
+		wantTips       bool
+		wantPGRouting  bool
+		wantPromotions bool
 	}{
 		{
 			name: "unset_defaults_off",
 		},
 		{
-			name:          "explicit_true",
-			env:           map[string]string{"FEATURE_TIPS_ENABLED": "true", "FEATURE_PGROUTING_ENABLED": "true"},
-			wantTips:      true,
-			wantPGRouting: true,
+			name:           "explicit_true",
+			env:            map[string]string{"FEATURE_TIPS_ENABLED": "true", "FEATURE_PGROUTING_ENABLED": "true", "FEATURE_PROMOTIONS_ENABLED": "true"},
+			wantTips:       true,
+			wantPGRouting:  true,
+			wantPromotions: true,
 		},
 		{
-			name:          "explicit_false",
-			env:           map[string]string{"FEATURE_TIPS_ENABLED": "false", "FEATURE_PGROUTING_ENABLED": "false"},
-			wantTips:      false,
-			wantPGRouting: false,
+			name:           "explicit_false",
+			env:            map[string]string{"FEATURE_TIPS_ENABLED": "false", "FEATURE_PGROUTING_ENABLED": "false", "FEATURE_PROMOTIONS_ENABLED": "false"},
+			wantTips:       false,
+			wantPGRouting:  false,
+			wantPromotions: false,
 		},
 		{
-			name:          "empty_is_off",
-			env:           map[string]string{"FEATURE_TIPS_ENABLED": "", "FEATURE_PGROUTING_ENABLED": ""},
-			wantTips:      false,
-			wantPGRouting: false,
+			name:           "empty_is_off",
+			env:            map[string]string{"FEATURE_TIPS_ENABLED": "", "FEATURE_PGROUTING_ENABLED": "", "FEATURE_PROMOTIONS_ENABLED": ""},
+			wantTips:       false,
+			wantPGRouting:  false,
+			wantPromotions: false,
 		},
 		{
-			name:          "garbage_fails_closed",
-			env:           map[string]string{"FEATURE_TIPS_ENABLED": "yes please", "FEATURE_PGROUTING_ENABLED": "enabled"},
-			wantTips:      false,
-			wantPGRouting: false,
+			name:           "garbage_fails_closed",
+			env:            map[string]string{"FEATURE_TIPS_ENABLED": "yes please", "FEATURE_PGROUTING_ENABLED": "enabled", "FEATURE_PROMOTIONS_ENABLED": "enabled"},
+			wantTips:       false,
+			wantPGRouting:  false,
+			wantPromotions: false,
 		},
 		{
-			name:          "mixed_values_are_independent",
-			env:           map[string]string{"FEATURE_TIPS_ENABLED": "1", "FEATURE_PGROUTING_ENABLED": "0"},
-			wantTips:      true,
-			wantPGRouting: false,
+			name:           "mixed_values_are_independent",
+			env:            map[string]string{"FEATURE_TIPS_ENABLED": "1", "FEATURE_PGROUTING_ENABLED": "0", "FEATURE_PROMOTIONS_ENABLED": "1"},
+			wantTips:       true,
+			wantPGRouting:  false,
+			wantPromotions: true,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			for _, k := range []string{"FEATURE_TIPS_ENABLED", "FEATURE_PGROUTING_ENABLED"} {
+			for _, k := range []string{"FEATURE_TIPS_ENABLED", "FEATURE_PGROUTING_ENABLED", "FEATURE_PROMOTIONS_ENABLED"} {
 				t.Setenv(k, "")
 			}
 			for k, v := range tc.env {
@@ -212,6 +218,9 @@ func TestFeatureFlagsConfigFromEnv(t *testing.T) {
 			}
 			if got.PGRoutingEnabled != tc.wantPGRouting {
 				t.Errorf("Features.PGRoutingEnabled = %v, want %v", got.PGRoutingEnabled, tc.wantPGRouting)
+			}
+			if got.PromotionsEnabled != tc.wantPromotions {
+				t.Errorf("Features.PromotionsEnabled = %v, want %v", got.PromotionsEnabled, tc.wantPromotions)
 			}
 		})
 	}

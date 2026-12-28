@@ -96,6 +96,9 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 	// Tests are a development harness: enable the explicit Go-only
 	// verification-code issuance hook (no HTTP route exposes raw codes).
 	cfg.Auth.DevIssueCodes = true
+	// Promotions are opt-in and default off; the base test harness exercises
+	// the enabled path (feature-flag tests inject an explicit resolver).
+	cfg.Features.PromotionsEnabled = true
 
 	userRepo := NewMockUserRepo()
 	rideRepo := NewMockRideRepo()

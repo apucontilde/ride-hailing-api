@@ -37,8 +37,10 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	cfg.RateLimitLogin = 9999
 	cfg.RateLimitGeneral = 99999
 	cfg.RateLimitRide = 99999
-	// Tips are opt-in and default off; this fixture exercises the enabled path.
+	// Tips and promotions are opt-in and default off; this fixture exercises
+	// the enabled path (feature-flag tests inject an explicit resolver).
 	cfg.Features.TipsEnabled = true
+	cfg.Features.PromotionsEnabled = true
 
 	userRepo := testutil.NewMockUserRepo()
 	rideRepo := testutil.NewMockRideRepo()

@@ -696,18 +696,16 @@ func (h *PlatformHandler) DriverRiderInfo(c *gin.Context) {
 // Version godoc
 //
 //	@Summary		Get the API version and opt-in feature capabilities
-//	@Description	Public endpoint. Returns the global env default for each feature flag plus any per-region overrides. Pass ?region_id= to also get the resolved value for one region.
+//	@Description	Public endpoint. Returns the global env default for each feature flag (flags are global-only; region overrides are not supported).
 //	@Tags			platform
 //	@Produce		json
-//	@Param			region_id	query		string	false	"Optional routing region id to resolve effective feature values for"
-//	@Success		200			{object}	VersionResponse
+//	@Success		200	{object}	VersionResponse
 //	@Router			/api/v1/version [get]
 func (h *PlatformHandler) Version(c *gin.Context) {
-	regionID := c.Query("region_id")
 	c.JSON(http.StatusOK, VersionResponse{
 		Version:  "0.1.0",
 		Commit:   "development",
-		Features: features.VersionPayload(h.featureFlags, regionID),
+		Features: features.VersionPayload(h.featureFlags),
 	})
 }
 

@@ -59,16 +59,10 @@ func TestEveryResourceIDRouteIsPolicyGuarded(t *testing.T) {
 		"GET /api/v1/admin/users/:id":                          {"AdminHandler.AdminGetUser", "authz.CanReadAdminUsers", ""},
 		"PATCH /api/v1/admin/users/:id/status":                 {"AdminHandler.AdminUpdateUserStatus", "authz.CanManageAdminUsers", ""},
 		"PATCH /api/v1/admin/users/:id/verification":           {"AdminHandler.AdminUpdateUserVerification", "authz.CanManageAdminUsers", ""},
-		"PUT /api/v1/admin/features/:feature/regions/:regionId": {
-			"AdminHandler.AdminSetFeatureOverride", "authz.CanManageAdminFeatures", "",
-		},
-		"DELETE /api/v1/admin/features/:feature/regions/:regionId": {
-			"AdminHandler.AdminDeleteFeatureOverride", "authz.CanManageAdminFeatures", "",
-		},
-		"GET /api/v1/admin/promotions/:id":                    {"AdminHandler.AdminGetPromotion", "authz.CanReadAdminPromotions", ""},
-		"PUT /api/v1/admin/promotions/:id":                    {"AdminHandler.AdminUpdatePromotion", "authz.CanManageAdminPromotions", ""},
-		"POST /api/v1/admin/promotions/:id/archive":           {"AdminHandler.AdminArchivePromotion", "authz.CanManageAdminPromotions", ""},
-		"POST /api/v1/admin/cancellation-reasons/:id/archive": {"AdminHandler.AdminArchiveCancellationReason", "authz.CanManageCancellationCatalog", ""},
+		"GET /api/v1/admin/promotions/:id":                     {"AdminHandler.AdminGetPromotion", "authz.CanReadAdminPromotions", ""},
+		"PUT /api/v1/admin/promotions/:id":                     {"AdminHandler.AdminUpdatePromotion", "authz.CanManageAdminPromotions", ""},
+		"POST /api/v1/admin/promotions/:id/archive":            {"AdminHandler.AdminArchivePromotion", "authz.CanManageAdminPromotions", ""},
+		"POST /api/v1/admin/cancellation-reasons/:id/archive":  {"AdminHandler.AdminArchiveCancellationReason", "authz.CanManageCancellationCatalog", ""},
 		"POST /api/v1/admin/cancellation-fee-policies/:id/archive": {
 			"AdminHandler.AdminArchiveCancellationFeePolicy", "authz.CanManageCancellationCatalog", "",
 		},

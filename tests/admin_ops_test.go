@@ -19,7 +19,6 @@ import (
 type adminOpsFixture struct {
 	*testutil.TestServer
 	audit         *testutil.MockAuditRepo
-	adminFeatures *testutil.MockAdminFeatureRepo
 	flags         *features.Flags
 	cancellations *testutil.MockCancellationRepo
 	promotions    *testutil.MockPromotionRepo
@@ -33,6 +32,9 @@ func newAdminOpsFixture(t *testing.T, extra ...router.Option) *adminOpsFixture {
 	cfg.RateLimitLogin = 9999
 	cfg.RateLimitGeneral = 99999
 	cfg.RateLimitRide = 99999
+	// Promotions are opt-in and default off; admin catalog tests exercise the
+	// enabled path (feature-flag tests inject an explicit resolver).
+	cfg.Features.PromotionsEnabled = true
 
 	userRepo := testutil.NewMockUserRepo()
 	rideRepo := testutil.NewMockRideRepo()
@@ -56,8 +58,7 @@ func newAdminOpsFixture(t *testing.T, extra ...router.Option) *adminOpsFixture {
 	fareRepo := testutil.NewMockFareRepo()
 	cancellationRepo := testutil.NewMockCancellationRepo(rideRepo)
 	auditRepo := testutil.NewMockAuditRepo()
-	adminFeatures := testutil.NewMockAdminFeatureRepo()
-	flags := features.NewInMemoryFlags(cfg.Features, nil)
+	flags := features.NewFlags(cfg.Features)
 
 	opts := []router.Option{
 		router.WithDeviceTokenRepository(deviceRepo),
@@ -73,7 +74,6 @@ func newAdminOpsFixture(t *testing.T, extra ...router.Option) *adminOpsFixture {
 		router.WithCancellationRepository(cancellationRepo),
 		router.WithAuditRepository(auditRepo),
 		router.WithFeatureFlags(flags),
-		router.WithAdminFeatureRepository(adminFeatures),
 	}
 	opts = append(opts, extra...)
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil, opts...)
@@ -93,7 +93,6 @@ func newAdminOpsFixture(t *testing.T, extra ...router.Option) *adminOpsFixture {
 	return &adminOpsFixture{
 		TestServer:    srv,
 		audit:         auditRepo,
-		adminFeatures: adminFeatures,
 		flags:         flags,
 		cancellations: cancellationRepo,
 		promotions:    promotionRepo,
@@ -197,8 +196,6 @@ func TestAdminOpsScopeMatrixAndAudit(t *testing.T) {
 	}{
 		{"POST", "/api/v1/admin/rides/" + ride.ID + "/cancel", map[string]any{"reason": "x", "idempotency_key": "k2"}},
 		{"PATCH", "/api/v1/admin/users/" + riderID + "/status", map[string]any{"status": "suspended", "reason": "x", "idempotency_key": "k3"}},
-		{"PUT", "/api/v1/admin/features/tips/regions/cr-sj", map[string]any{"enabled": true, "reason": "x", "idempotency_key": "k4"}},
-		{"DELETE", "/api/v1/admin/features/tips/regions/cr-sj?reason=x", nil},
 		{"POST", "/api/v1/admin/promotions", map[string]any{"reason": "x", "idempotency_key": "k5"}},
 		{"POST", "/api/v1/admin/cancellation-reasons", map[string]any{"reason": "x", "idempotency_key": "k6"}},
 		{"POST", "/api/v1/admin/cancellation-fee-policies", map[string]any{"reason": "x", "idempotency_key": "k7"}},
@@ -387,35 +384,25 @@ func TestAdminUsersMaskedProjectionStatusVerificationAndFeatures(t *testing.T) {
 	verified.AssertStatus(t, http.StatusOK)
 	verified.AssertJSONHas(t, "user.email_verified", true)
 
-	// Feature flag inspect + override + resolver invalidation.
-	assertErrorCode(t, srv.DoRequest("PUT", "/api/v1/admin/features/tips/regions/cr-sj", adminToken,
-		map[string]any{"enabled": true, "idempotency_key": "ff-1"}), http.StatusUnprocessableEntity, "VALIDATION_ERROR")
-	assertErrorCode(t, srv.DoRequest("PUT", "/api/v1/admin/features/unknown/regions/cr-sj", adminToken,
-		map[string]any{"enabled": true, "reason": "x", "idempotency_key": "ff-2"}), http.StatusUnprocessableEntity, "VALIDATION_ERROR")
-	set := doRawRequest(t, srv.TestServer, "PUT", "/api/v1/admin/features/tips/regions/cr-sj", adminToken,
-		`{"enabled":true,"reason":"enable tips pilot"}`, map[string]string{"Idempotency-Key": "ff-3"})
-	set.AssertStatus(t, http.StatusOK)
-	set.AssertJSONHas(t, "effective", true)
+	// Feature flags are global-only: inspect reports global enabled values, and
+	// the removed per-region override routes do not exist (404).
 	featuresResp := srv.DoRequest("GET", "/api/v1/admin/features", supportToken, nil)
 	featuresResp.AssertStatus(t, http.StatusOK)
-	featuresResp.AssertJSONHas(t, "features.tips.regions.cr-sj", true)
+	featuresResp.AssertJSONHas(t, "features.tips.enabled", false)
+	featuresResp.AssertJSONHas(t, "features.pgrouting.enabled", false)
+	featuresResp.AssertJSONHas(t, "features.promotions.enabled", true)
+	srv.DoRequest("PUT", "/api/v1/admin/features/tips/regions/cr-sj", adminToken,
+		map[string]any{"enabled": true, "reason": "x", "idempotency_key": "ff-1"}).AssertStatus(t, http.StatusNotFound)
+	srv.DoRequest("DELETE", "/api/v1/admin/features/tips/regions/cr-sj?reason=x", adminToken, nil).AssertStatus(t, http.StatusNotFound)
 	version := srv.DoRequest("GET", "/api/v1/version?region_id=cr-sj", "", nil)
 	version.AssertStatus(t, http.StatusOK)
-	version.AssertJSONHas(t, "features.tips.region_enabled", true)
-
-	del := doRawRequest(t, srv.TestServer, "DELETE",
-		"/api/v1/admin/features/tips/regions/cr-sj?reason=end+pilot", adminToken, "", map[string]string{"Idempotency-Key": "ff-4"})
-	del.AssertStatus(t, http.StatusOK)
-	del.AssertJSONHas(t, "effective", false)
-	version2 := srv.DoRequest("GET", "/api/v1/version?region_id=cr-sj", "", nil)
-	version2.AssertStatus(t, http.StatusOK)
-	version2.AssertJSONHas(t, "features.tips.region_enabled", false)
+	version.AssertJSONHas(t, "features.tips.enabled", false)
+	version.AssertJSONHas(t, "features.promotions.enabled", true)
 
 	entries := srv.audit.Entries()
 	for _, action := range []string{
 		"user.admin.list", "user.admin.read", "user.admin.status.update",
 		"user.admin.verification.update", "feature.admin.list",
-		"feature.override.set", "feature.override.clear",
 	} {
 		if !auditHas(entries, action, model.AuditOutcomeSuccess) {
 			t.Errorf("missing audit success for %s", action)

@@ -102,11 +102,7 @@ func hasUsersWrite(actor Actor) bool {
 }
 
 func hasFeaturesRead(actor Actor) bool {
-	return hasScopedRead(actor, ScopeFeaturesRead) || hasScopedWrite(actor, ScopeFeaturesWrite)
-}
-
-func hasFeaturesWrite(actor Actor) bool {
-	return hasScopedWrite(actor, ScopeFeaturesWrite)
+	return hasScopedRead(actor, ScopeFeaturesRead)
 }
 
 func hasPromotionsRead(actor Actor) bool {
@@ -514,25 +510,13 @@ func CanManageAdminUsers(actor Actor) Decision {
 	return Deny(ReasonForbidden)
 }
 
-// CanReadAdminFeatures reports whether actor may inspect feature-flag defaults
-// and region overrides.
+// CanReadAdminFeatures reports whether actor may inspect global feature-flag
+// defaults.
 func CanReadAdminFeatures(actor Actor) Decision {
 	if actor.UserID == "" {
 		return Deny(ReasonUnauthenticated)
 	}
 	if hasFeaturesRead(actor) {
-		return Allow()
-	}
-	return Deny(ReasonForbidden)
-}
-
-// CanManageAdminFeatures reports whether actor may set/clear region feature
-// overrides: admin with features:write only.
-func CanManageAdminFeatures(actor Actor) Decision {
-	if actor.UserID == "" {
-		return Deny(ReasonUnauthenticated)
-	}
-	if hasFeaturesWrite(actor) {
 		return Allow()
 	}
 	return Deny(ReasonForbidden)

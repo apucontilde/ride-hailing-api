@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 9d04b365b499670d…).
+// Source: docs/swagger.json (sha256 7f2d27aae55e4b92…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -7,9 +7,6 @@ import { z } from 'zod';
 
 export const FeaturesFeatureStateSchema = z.object({
   "enabled": z.boolean().optional(),
-  "region_enabled": z.boolean().optional(),
-  "region_id": z.string().optional(),
-  "regions": z.record(z.string(), z.boolean()).optional(),
 }).catchall(z.unknown());
 
 
@@ -1078,22 +1075,6 @@ export const HandlerAdminCancellationReasonRequestSchema = z.object({
 }).catchall(z.unknown());
 
 
-export const HandlerAdminFeatureOverrideRequestSchema = z.object({
-  "enabled": z.boolean().optional(),
-  "idempotency_key": z.string().optional(),
-  "reason": z.string().optional(),
-}).catchall(z.unknown());
-
-
-export const HandlerAdminFeatureOverrideResponseSchema = z.object({
-  "cleared": z.boolean().optional(),
-  "effective": z.boolean().optional(),
-  "enabled": z.boolean().optional(),
-  "feature_key": z.string().optional(),
-  "region_id": z.string().optional(),
-}).catchall(z.unknown());
-
-
 export const HandlerAdminPromotionRequestSchema = z.object({
   "active": z.boolean().optional(),
   "code": z.string().optional(),
@@ -1490,8 +1471,6 @@ export const handlerVersionResponseSchema = HandlerVersionResponseSchema;
 export const handlerAdminArchiveRequestSchema = HandlerAdminArchiveRequestSchema;
 export const handlerAdminCancellationFeePolicyRequestSchema = HandlerAdminCancellationFeePolicyRequestSchema;
 export const handlerAdminCancellationReasonRequestSchema = HandlerAdminCancellationReasonRequestSchema;
-export const handlerAdminFeatureOverrideRequestSchema = HandlerAdminFeatureOverrideRequestSchema;
-export const handlerAdminFeatureOverrideResponseSchema = HandlerAdminFeatureOverrideResponseSchema;
 export const handlerAdminPromotionRequestSchema = HandlerAdminPromotionRequestSchema;
 export const handlerAdminRideCancelRequestSchema = HandlerAdminRideCancelRequestSchema;
 export const handlerAdminRideStatusRequestSchema = HandlerAdminRideStatusRequestSchema;

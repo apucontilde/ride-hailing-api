@@ -50,9 +50,9 @@ type wiring struct {
 	// completion/retry (api_plans/STATUS.md [payments]). nil is
 	// the honest no-provider default; tests inject a deterministic processor.
 	paymentProcessor service.PaymentProcessor
-	// featureFlags overrides the shared feature-flag resolver. Production and
-	// default harnesses build the DB-backed resolver from cfg.Features; tests
-	// can inject an in-memory resolver through WithFeatureFlags.
+	// featureFlags overrides the shared global feature-flag resolver.
+	// Production/default harnesses build it from cfg.Features; tests can inject
+	// one through WithFeatureFlags.
 	featureFlags features.Resolver
 	// outbox is the optional transactional outbox producer/relay service. When
 	// nil and a database is present SetupWithRepos builds one over the pool;
@@ -61,9 +61,6 @@ type wiring struct {
 	// audit is the append-only audit-log repository (db-less harnesses may
 	// inject an in-memory implementation through WithAuditRepository).
 	audit repository.AuditRepository
-	// adminFeatures is the region_features admin configuration store
-	// (01_[admin]_admin_ops_apis.md); production builds it from the pool.
-	adminFeatures repository.AdminFeatureRepository
 	// observabilityRuntime overrides the process observability runtime
 	// (structured logger/tracer/metrics); production builds one from cfg.
 	observabilityRuntime *observability.Runtime
@@ -153,7 +150,7 @@ func WithPromotionRepository(r repository.PromotionRepository) Option {
 }
 
 // WithCancellationRepository injects the persisted cancellation reason catalog
-// + versioned fee-policy store (api_plans/[rides]_cancellation_fees_and_reasons.md).
+// + versioned fee-policy store (api_plans/01_[cancel]_api_cancellation_fees.md).
 // Production builds the DB-backed store; db-less harnesses may inject a fake or
 // leave it nil to keep the legacy conditional-transition path.
 func WithCancellationRepository(r repository.CancellationRepository) Option {
@@ -171,9 +168,8 @@ func WithPaymentProcessor(p service.PaymentProcessor) Option {
 	return func(w *wiring) { w.paymentProcessor = p }
 }
 
-// WithFeatureFlags injects the shared opt-in feature-flag resolver
-// (api_plans/STATUS.md [features]). Db-less harnesses can pass an
-// in-memory resolver; production builds the DB-backed one automatically.
+// WithFeatureFlags injects the shared global opt-in feature-flag resolver
+// (api_plans/STATUS.md [features]).
 func WithFeatureFlags(r features.Resolver) Option {
 	return func(w *wiring) { w.featureFlags = r }
 }
@@ -197,17 +193,11 @@ func WithObservabilityRuntime(rt *observability.Runtime) Option {
 	return func(w *wiring) { w.observabilityRuntime = rt }
 }
 
-// WithAdminFeatureRepository injects the region_features operator config store
-// used by the scoped admin feature-flag endpoints (01_[admin]_admin_ops_apis.md).
-func WithAdminFeatureRepository(r repository.AdminFeatureRepository) Option {
-	return func(w *wiring) { w.adminFeatures = r }
-}
-
 func Setup(cfg *config.Config, db *sqlx.DB, opts ...Option) *gin.Engine {
-	// Shared feature-flag resolver (api_plans/STATUS.md [features]):
-	// one instance is shared by the routing engine selector, the tips guard, and
-	// /api/v1/version so every consumer resolves the same region_features rows.
-	featureFlags := features.NewFlags(db, cfg.Features)
+	// Shared global feature-flag resolver (api_plans/STATUS.md [features]):
+	// one instance is shared by the routing engine selector, the tips guard,
+	// promotions/admin gates, and /api/v1/version. Flags are global-only.
+	featureFlags := features.NewFlags(cfg.Features)
 	// Per-city datasource pools (api_plans/06), built alongside the local db.
 	// They resolve lazily from the LOCAL routing_datasources registry, so boot
 	// never opens a remote connection and a new city appears the moment its row
@@ -241,7 +231,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		if cfg != nil {
 			defaults = cfg.Features
 		}
-		featureFlags = features.NewFlags(db, defaults)
+		featureFlags = features.NewFlags(defaults)
 	}
 
 	// DB-backed stores are built from the pool in production. The db-less
@@ -320,11 +310,6 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		auditRepo = repository.NewAuditRepo(db)
 	}
 	auditService := service.NewAuditService(auditRepo)
-
-	adminFeatureRepo := configured.adminFeatures
-	if adminFeatureRepo == nil && db != nil {
-		adminFeatureRepo = repository.NewAdminFeatureRepo(db)
-	}
 
 	// Observability runtime: structured logging (text default, JSON when
 	// LOG_FORMAT=json), W3C trace-context tracing and in-process metrics.
@@ -513,7 +498,6 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	adminHandler.SetPaymentDomainRepository(paymentDomainRepo)
 	adminHandler.SetPaymentAttemptRepository(paymentAttemptRepo)
 	adminHandler.SetFeatureFlags(featureFlags)
-	adminHandler.SetAdminFeatureRepository(adminFeatureRepo)
 	adminHandler.SetPromotionService(promotionService)
 	adminHandler.SetPromotionRepository(promotionRepo)
 	adminHandler.SetCancellationService(cancellationService)
@@ -677,8 +661,6 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	admin.PATCH("/users/:id/status", idempotencyMw, adminHandler.AdminUpdateUserStatus)
 	admin.PATCH("/users/:id/verification", idempotencyMw, adminHandler.AdminUpdateUserVerification)
 	admin.GET("/features", adminHandler.AdminListFeatures)
-	admin.PUT("/features/:feature/regions/:regionId", idempotencyMw, adminHandler.AdminSetFeatureOverride)
-	admin.DELETE("/features/:feature/regions/:regionId", idempotencyMw, adminHandler.AdminDeleteFeatureOverride)
 	admin.GET("/promotions", adminHandler.AdminListPromotions)
 	admin.GET("/promotions/:id", adminHandler.AdminGetPromotion)
 	admin.POST("/promotions", idempotencyMw, adminHandler.AdminCreatePromotion)

@@ -163,7 +163,7 @@ type RideReceiptResponse struct {
 		// (inclusive tax is already inside subtotal, never double-counted).
 		Breakdown RideReceiptBreakdown `json:"breakdown"`
 		// Cancellation is additive: the booked cancellation reason/fee snapshot
-		// (plan [rides]_cancellation_fees_and_reasons). Omitted for rides that
+		// (plan 01_[cancel]_api_cancellation_fees). Omitted for rides that
 		// were never cancelled and carry no cancellation reason.
 		Cancellation *RideReceiptCancellation `json:"cancellation,omitempty"`
 	} `json:"receipt"`
@@ -408,9 +408,8 @@ type DriverRiderInfoResponse struct {
 }
 
 // VersionResponse is returned by GET /api/v1/version. Features is additive:
-// each feature reports its global env default (enabled), explicit per-region
-// overrides (regions), and — when ?region_id= is supplied — the effective
-// resolved value for that region (region_id/region_enabled).
+// each global feature reports its env default (enabled); per-region overrides
+// are not supported for now.
 type VersionResponse struct {
 	Version  string                           `json:"version"`
 	Commit   string                           `json:"commit"`

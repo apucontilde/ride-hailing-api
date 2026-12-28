@@ -11,6 +11,7 @@ import (
 
 	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/cursor"
+	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
@@ -199,6 +200,10 @@ func (h *PlatformHandler) PromotionsList(c *gin.Context) {
 	}, nil) {
 		return
 	}
+	if !globalFeatureEnabled(h.featureFlags, features.FeaturePromotions) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "promotions are not available", nil)
+		return
+	}
 	if h.promotions == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load promotions",
 			errors.New("promotion service is not configured"))
@@ -251,6 +256,10 @@ func (h *PlatformHandler) ApplyPromotion(c *gin.Context) {
 		forbidden:       "rider access required",
 		unauthenticated: "authentication required",
 	}, nil) {
+		return
+	}
+	if !globalFeatureEnabled(h.featureFlags, features.FeaturePromotions) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "promotions are not available", nil)
 		return
 	}
 	if h.promotions == nil {

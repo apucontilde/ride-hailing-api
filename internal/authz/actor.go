@@ -45,12 +45,9 @@ const (
 	// ScopeUsersWrite allows an admin to change user status/verification with
 	// reason + idempotency + audit. Support is read-only by construction.
 	ScopeUsersWrite Scope = "users:write"
-	// ScopeFeaturesRead allows admin/support inspection of feature-flag
-	// configuration (env defaults + region_features overrides).
+	// ScopeFeaturesRead allows admin/support inspection of global feature-flag
+	// defaults (flags are global-only; per-region overrides are not supported).
 	ScopeFeaturesRead Scope = "features:read"
-	// ScopeFeaturesWrite allows an admin to set/clear region feature overrides
-	// with reason + idempotency + audit.
-	ScopeFeaturesWrite Scope = "features:write"
 	// ScopePromotionsRead allows admin/support inspection of promotion catalog
 	// rows, including inactive/archived promotions.
 	ScopePromotionsRead Scope = "promotions:read"
@@ -126,7 +123,6 @@ func NewAdminActor(userID string) Actor {
 		ScopeUsersRead,
 		ScopeUsersWrite,
 		ScopeFeaturesRead,
-		ScopeFeaturesWrite,
 		ScopePromotionsRead,
 		ScopePromotionsWrite,
 		ScopeCancellationsRead,

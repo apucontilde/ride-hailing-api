@@ -14,81 +14,6 @@ import (
 	"ride-hailing-api/internal/repository"
 )
 
-// MockAdminFeatureRepo is the in-memory region_features operator store used by
-// db-less admin feature-flag tests.
-type MockAdminFeatureRepo struct {
-	mu      sync.Mutex
-	rows    map[string]repository.AdminFeatureOverride
-	regions map[string]bool
-}
-
-func NewMockAdminFeatureRepo() *MockAdminFeatureRepo {
-	return &MockAdminFeatureRepo{rows: make(map[string]repository.AdminFeatureOverride)}
-}
-
-func (m *MockAdminFeatureRepo) SeedRegion(regionID string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.regions == nil {
-		m.regions = make(map[string]bool)
-	}
-	m.regions[regionID] = true
-}
-
-func featureRowKey(featureKey, regionID string) string { return featureKey + "\x00" + regionID }
-
-func (m *MockAdminFeatureRepo) ListRegionFeatures(_ context.Context) ([]repository.AdminFeatureOverride, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := make([]repository.AdminFeatureOverride, 0, len(m.rows))
-	for _, row := range m.rows {
-		out = append(out, row)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].FeatureKey == out[j].FeatureKey {
-			return out[i].RegionID < out[j].RegionID
-		}
-		return out[i].FeatureKey < out[j].FeatureKey
-	})
-	return out, nil
-}
-
-func (m *MockAdminFeatureRepo) FindRegionFeature(_ context.Context, featureKey, regionID string) (*repository.AdminFeatureOverride, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	row, ok := m.rows[featureRowKey(featureKey, regionID)]
-	if !ok {
-		return nil, fmt.Errorf("load region feature: %w", repository.ErrNotFound)
-	}
-	cp := row
-	return &cp, nil
-}
-
-func (m *MockAdminFeatureRepo) SetRegionFeature(_ context.Context, featureKey, regionID string, enabled bool) (*repository.AdminFeatureOverride, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.regions != nil && !m.regions[regionID] {
-		return nil, fmt.Errorf("set region feature: region %q: %w", regionID, repository.ErrNotFound)
-	}
-	row := repository.AdminFeatureOverride{
-		FeatureKey: featureKey, RegionID: regionID, Enabled: enabled, UpdatedAt: time.Now().UTC(),
-	}
-	m.rows[featureRowKey(featureKey, regionID)] = row
-	cp := row
-	return &cp, nil
-}
-
-func (m *MockAdminFeatureRepo) DeleteRegionFeature(_ context.Context, featureKey, regionID string) (bool, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	key := featureRowKey(featureKey, regionID)
-	if _, ok := m.rows[key]; !ok {
-		return false, nil
-	}
-	delete(m.rows, key)
-	return true, nil
-}
-
 // MockAuditRepo is a mutex-guarded in-memory append-only audit repository for
 // handler/router tests that assert emitted audit rows and cursor pagination.
 type MockAuditRepo struct {
@@ -502,7 +427,6 @@ func (m *MockCancellationRepo) CancelRideAtomic(ctx context.Context, req reposit
 
 // Compile-time interface assertions.
 var (
-	_ repository.AdminFeatureRepository = (*MockAdminFeatureRepo)(nil)
 	_ repository.AuditRepository        = (*MockAuditRepo)(nil)
 	_ repository.CancellationRepository = (*MockCancellationRepo)(nil)
 )

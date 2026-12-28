@@ -37,6 +37,9 @@ Add `rider-promo`, `rider-promo-input`, `rider-promo-apply`, `rider-promo-clear`
 
 ## Invariants
 
+- Gate all promo UI behind `GET /api/v1/version` `features.promotions.enabled` (global-only
+  `FEATURE_PROMOTIONS_ENABLED`, on or off for every region together); when off hide entry points
+  and do not call promo endpoints (they answer 404).
 - Never hardcode a discount, currency, or promo result; only API-returned totals and messages are
   rendered.
 - A failed apply never leaves a previous promo marked as applied.

@@ -65,8 +65,8 @@ Server config is env-driven (`internal/config/config.go`): `SERVER_PORT` (8080),
 localhost:5432), `DEBUG_LOGGING`. `REDIS_HOST/REDIS_PORT` exist as config fields but are
 **dead**: nothing constructs a Redis client, so no Redis server is needed (see fact 9).
 There is no `.env` loader — set the variables in the shell.
-Routing/region: `FEATURE_PGROUTING_ENABLED` (default **false**; per-region `region_features`
-overrides win, native A* is the permanent default/fallback, see facts 3 and `[features]`),
+Routing/region: `FEATURE_PGROUTING_ENABLED` (default **false**, global-only; native A* is the
+permanent default/fallback, see facts 3 and `[features]`),
 `ROUTING_SNAP_RADIUS_M` (**50000** m default: a pin farther than that from any road is not covered
 and gets a 200 `is_estimate`; `0` is the documented always-snap opt-in),
 `ROUTING_DEFAULT_REGION` (defaults to the `default_region=TRUE` row),
@@ -80,9 +80,10 @@ unset/empty also means on, garbage fails closed to off): `ROUTING_ELEVATION` (`o
 ship point is the Stage-2 N=2000 sweep (median ascent 0.9314, 168/2000 qualifying, G3/G4 inside
 ceilings, real-graph hot path 1.34×); it is a product decision with the accepted G1 risk that
 flat-invariance is uncertified on this import. Inert in regions routed by pgRouting (warned at
-boot). Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED` and
-`FEATURE_PGROUTING_ENABLED` default false; `region_features` rows override the env default per
-region and `GET /api/v1/version` exposes the shared `features` payload.
+boot). Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED`,
+`FEATURE_PGROUTING_ENABLED`, and `FEATURE_PROMOTIONS_ENABLED` default false and are
+**global-only** (on or off for all regions together; per-region overrides are not supported for
+now and will be revisited later), and `GET /api/v1/version` exposes the global `features` payload.
 Containers: `ride-hailing-db` (`pgrouting/pgrouting:16-3.5-4.0`), `ride-hailing-redis` (`redis:7-alpine`
 — orphaned, never contacted; see fact 9).
 
@@ -132,9 +133,9 @@ required per-region deploy step. Money is cents internally, major units on the r
    **224,359,399 ns/op** (~163,000× faster); `corner` native 244 ms vs pgRouting 264 ms — i.e.
    pgRouting is not even faster on the long path. The `pgr_dijkstra` path **is** wired
    (`internal/repository/pgrouting_repo.go`; region-aware composition at
-   `internal/repository/composite_routing_repo.go`) and is opt-in per `routing_regions` region via
-   `FEATURE_PGROUTING_ENABLED` + `region_features` overrides for parity/validation work and as the
-   fallback target when the extension is absent; its 8-col output shape matters when tuning. The
+   `internal/repository/composite_routing_repo.go`) and is opt-in globally via
+   `FEATURE_PGROUTING_ENABLED` for parity/validation work and as the fallback target when the
+   extension is absent; its 8-col output shape matters when tuning. The
    migrations never create or drop the `pgrouting` extension (so a plain, non-superuser app role
    can boot the default path); install it explicitly only when opting a region into pgRouting. The
    Docker image `pgrouting/pgrouting:16-3.5-4.0` (PostGIS 3.5.2 + pgRouting 4.0.1) packages the
@@ -247,10 +248,10 @@ Same-DB regions (`datasource` NULL) behave as stage 05.
 - **Shared UI/design:** one role-agnostic primitive in `packages/` for shared flows (no role checks,
   no app-local duplicate/shim); preserve/review selector contracts in `design/specs/e2e-contract.md`
   before changes; update Storybook compositions and visual baselines intentionally.
-- **Feature flags:** opt-in features are default-off env flags (`FEATURE_TIPS_ENABLED`/
-  `FEATURE_PGROUTING_ENABLED`), `region_features` overrides win per region, and `GET /api/v1/version`
-  is the app capability source; pgRouting requires both region flag and extension availability,
-  with native A* permanent default/fallback.
+- **Feature flags:** opt-in features are default-off global env flags (`FEATURE_TIPS_ENABLED`/
+  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`); per-region overrides are not
+  supported for now, `GET /api/v1/version` is the app capability source, and pgRouting requires
+  both the global flag and extension availability, with native A* permanent default/fallback.
 - **Plans/docs/evidence:** land verified work in `STATUS.md`, delete landed plan files, trim partial
   plans, and update `depends_on`/references/AGENTS/README/env/scripts when routes/env names change.
   Adversarial verification precedes landing claims; stale docs/comments are findings, not cosmetic.

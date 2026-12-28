@@ -62,8 +62,6 @@ var mutationPolicies = []MutationPolicy{
 	{Method: "POST", Path: "/api/v1/admin/rides/{id}/status", Required: false, Category: "admin-rides", Note: "admin ride status override requires reason + header/body idempotency_key"},
 	{Method: "PATCH", Path: "/api/v1/admin/users/{id}/status", Required: false, Category: "admin-users", Note: "admin user status mutation requires reason + header/body idempotency_key"},
 	{Method: "PATCH", Path: "/api/v1/admin/users/{id}/verification", Required: false, Category: "admin-users", Note: "admin verification mutation requires reason + header/body idempotency_key"},
-	{Method: "PUT", Path: "/api/v1/admin/features/{feature}/regions/{regionId}", Required: false, Category: "admin-features", Note: "admin feature override write requires reason + header/body idempotency_key"},
-	{Method: "DELETE", Path: "/api/v1/admin/features/{feature}/regions/{regionId}", Required: false, Category: "admin-features", Note: "admin feature override delete requires reason + header/body idempotency_key"},
 	{Method: "POST", Path: "/api/v1/admin/promotions", Required: false, Category: "admin-promotions", Note: "admin promotion create requires reason + header/body idempotency_key"},
 	{Method: "PUT", Path: "/api/v1/admin/promotions/{id}", Required: false, Category: "admin-promotions", Note: "admin promotion update requires reason + header/body idempotency_key"},
 	{Method: "POST", Path: "/api/v1/admin/promotions/{id}/archive", Required: false, Category: "admin-promotions", Note: "admin promotion archive requires reason + header/body idempotency_key"},

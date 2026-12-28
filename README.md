@@ -16,7 +16,7 @@ Go + Gin ride-hailing backend with PostGIS spatial queries, pgRouting navigation
 cmd/server/main.go → internal/router/router.go
                           ├── middleware (auth, rate-limit, idempotency, debug logging)
                           ├── authz (central actor/object authorization policy)
-                          ├── features (opt-in tips/pgRouting flags + region_features + /version)
+                          ├── features (opt-in global tips/pgRouting/promotions flags + /version)
                           ├── handler (health, auth, rider, driver, ride, geo, platform, favorites)
                           ├── service (auth, fare, navigation, ride, dispatch, payment, arrival)
                           ├── repository (users, rides, geo, routing, fares, payments, favorites, audit/outbox)
@@ -29,7 +29,7 @@ packages/{api-client,core,tokens,theme,ui,mapkit,test-kit} + apps/{rider,driver}
 
 ## Goals
 
-- PostGIS geospatial queries, native in-process A* routing by default, and per-region opt-in pgRouting.
+- PostGIS geospatial queries, native in-process A* routing by default, and global opt-in pgRouting.
 - One auth system with role-based and object-level authorization; server-owned ride/dispatch transitions.
 - Real-time rider/driver communication over WebSockets, honest payment accounting, and a generated client contract.
 
@@ -74,9 +74,11 @@ go run ./cmd/server
 Opt-in capabilities are **default-off** and discovered from `GET /api/v1/version` (apps must not
 hardcode them):
 
+All flags are **global-only** for now (on or off for every region together; per-region `region_features` overrides are not supported and will be revisited later):
+
 - `FEATURE_TIPS_ENABLED=false` — accounting-only tips; disabled tips return `404`.
-- `FEATURE_PGROUTING_ENABLED=false` — per-region pgRouting opt-in; native A* remains default/fallback.
-- `region_features` rows override the env default per region (override wins; absent uses the env default).
+- `FEATURE_PGROUTING_ENABLED=false` — global pgRouting opt-in where the extension exists; native A* remains default/fallback.
+- `FEATURE_PROMOTIONS_ENABLED=false` — promotions rider/admin APIs (list/apply/catalog); disabled routes return `404`.
 
 ## Contract workflow and dev companion
 
@@ -121,7 +123,7 @@ promotions/promo codes with idempotent ledger redemptions and ride/receipt disco
 (pre-booking promo contract remains partial); scoped admin/support ops APIs (rides/payments/users/
 audits/feature flags/catalog); versioned optimistic concurrency + transactional outbox relay;
 error registry + required idempotency keys + cursor helpers; structured logs/tracing/metrics +
-append-only audit logs; per-region feature flags; in-process immutable routing/fare read caches;
+append-only audit logs; global feature flags; in-process immutable routing/fare read caches;
 HTTP cache-control/ETag semantics; gzip compression + connection-pool budget; optional Postgres
 multi-instance shared state (no Redis); shared UI/map/locator/rating primitives; Expo rider/driver
 thin loops plus profile/history/safety/feedback/rating/payments/favorites/places/details screens,
@@ -209,7 +211,7 @@ needs `osm2pgrouting`, which has no Windows build. That degrades gracefully:
 | `/health`, auth, places, dispatch, websockets | fully working |
 | `POST /rides/estimate`, final fare | priced (against the straight-line distance) |
 | `GET /navigation/route` | HTTP **200** + `"is_estimate": true` — a straight-line haversine polyline, no road following |
-| `FEATURE_PGROUTING_ENABLED=true` (or a `region_features` override) | unavailable (no pgRouting on Windows); the default `native` engine needs no extension |
+| `FEATURE_PGROUTING_ENABLED=true` | unavailable (no pgRouting on Windows); the default `native` engine needs no extension |
 
 Migrations `011`/`013` still create the region registry (seeding `cr` and
 `cr-sj` with `cr-sj` as `default_region`), which is what lets estimate pricing

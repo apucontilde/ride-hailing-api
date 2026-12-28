@@ -111,7 +111,7 @@ func NewRoutingRepositoryWithPools(db *sqlx.DB, pools *DatasourcePools, cfg *con
 	if cfg != nil {
 		defaults = cfg.Features
 	}
-	return NewRoutingRepositoryWithFlags(db, pools, cfg, features.NewFlags(db, defaults))
+	return NewRoutingRepositoryWithFlags(db, pools, cfg, features.NewFlags(defaults))
 }
 
 // NewRoutingRepositoryWithFlags is the production wiring seam that shares the
@@ -161,7 +161,7 @@ func (r *CompositeNavigationRepo) usePGRouting(regionID, datasource string) bool
 	if r == nil || r.native == nil || r.pgrouting == nil || r.flags == nil {
 		return false
 	}
-	if !r.flags.IsEnabled(features.FeaturePGRouting, regionID) {
+	if !r.flags.IsEnabled(features.FeaturePGRouting) {
 		return false
 	}
 	if r.extensionAvailable(datasource) {

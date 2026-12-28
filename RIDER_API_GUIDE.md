@@ -165,7 +165,7 @@ High-volume lists use the standard opaque keyset contract (OpenAPI extension
 |---|---|---|---|
 | GET | `/health` | No | Liveness check, returns `{ "status": "ok" }` |
 | GET | `/health/ready` | No | Readiness check, includes database status |
-| GET | `/api/v1/version` | No | Returns app version, commit, and opt-in feature capabilities (`features`; optional `region_id` resolves one region's override) |
+| GET | `/api/v1/version` | No | Returns app version, commit, and global opt-in feature capabilities (`features.<name>.enabled`; flags are global-only) |
 
 ## Auth
 
@@ -577,9 +577,8 @@ response is authoritative. Completion `ride.updated` events carry additive `paym
 
 `POST /api/v1/rides/:id/tip` records an accounting-only, immutable one-tip-per-ride record on a
 completed ride; no external charge or payout provider is called. Tips are **opt-in and default
-off** (`FEATURE_TIPS_ENABLED=false`, with per-region `region_features` overrides exposed through
-`GET /api/v1/version`). When disabled for the ride's region the endpoint answers `404 NOT_FOUND`
-before any write.
+off** (`FEATURE_TIPS_ENABLED=false`, global-only; `GET /api/v1/version` exposes
+`features.tips.enabled`). When disabled the endpoint answers `404 NOT_FOUND` before any write.
 
 Body:
 
@@ -1169,7 +1168,7 @@ Receipts expose `receipt.breakdown.minor_unit_exponent` for exact rendering:
 | DELETE | `/api/v1/devices/:token` (alias `/api/v1/device-tokens/:token`) | Yes | Deactivates the caller's own token; idempotent |
 | GET | `/api/v1/heatmap` | Yes | Stub |
 | GET | `/api/v1/drivers/:id/location` | Yes | Returns current driver location |
-| GET | `/api/v1/version` | No | App version metadata plus opt-in `features` capabilities (`tips`, `pgrouting`; optional `?region_id=`) |
+| GET | `/api/v1/version` | No | App version metadata plus global opt-in `features` capabilities (`tips`, `pgrouting`, `promotions`; each `{enabled}`) |
 
 ### Feedback body
 
@@ -1318,9 +1317,9 @@ endpoints are bounded and cursor-paginated (`limit`, opaque `cursor`, `next_curs
   blocked; never returns password hash/tokens/raw PII).
 - **Audits:** `GET /admin/audit-logs` and `GET /admin/audit-logs/export` (CSV, `X-Next-Cursor`;
   `audit:read`).
-- **Features:** `GET /admin/features`, `PUT /admin/features/:feature/regions/:regionId`,
-  `DELETE /admin/features/:feature/regions/:regionId` (`features:read`/`features:write`;
-  updates/clears `region_features` and invalidates the shared resolver).
+- **Features:** `GET /admin/features` (`features:read`, admin/support) lists global feature-flag
+  defaults (`features.<name>.enabled`). Flags are global-only; per-region override routes are
+  removed (will be revisited later).
 - **Catalog:** `GET/POST/PUT/archive` under `/admin/promotions`, `/admin/cancellation-reasons`
   (including `/versions`), and `/admin/cancellation-fee-policies`
   (`promotions:read|write`, `cancellations:read|write`; policy-neutral service hooks).
@@ -1370,7 +1369,7 @@ advisory only: it **never** changes `ride.status`, which stays `accepted` until 
 - `POST /api/v1/rides/:id/tip`, `GET/POST/DELETE /api/v1/rider/favorites*`, `GET/POST/DELETE /api/v1/rider/payment-methods*`, `GET/PUT /api/v1/rider/me/preferences`, `GET/POST /api/v1/rides/:id/payment*`, `GET/POST /api/v1/promotions*`, `GET /api/v1/places/*` and `GET /api/v1/rides/:id/receipt` are real persisted endpoints; they are not stubs.
 - Remaining stub endpoints: `GET /api/v1/geo/isochrone`, `GET/POST /api/v1/driver/me/documents`, `GET/PUT /api/v1/driver/me/vehicle`, `GET /api/v1/heatmap`, and the placeholder driver queue/rider-info responses (`/api/v1/driver/rides/queue`, `/api/v1/driver/rides/:id/rider`).
 - `POST /api/v1/rides` calculates fare using the current fare service, including distance, time, and surge heuristics. Payment fields are additive and `payment_status` is an accounting state (`pending`/`paid`/`failed`); with no processor configured, completed rides stay honestly `pending` and `POST /api/v1/rides/:id/payment/attempts` answers `503 PAYMENT_UNAVAILABLE` (non-retryable).
-- Tips are opt-in and default off (`FEATURE_TIPS_ENABLED=false`); check `GET /api/v1/version` `features.tips` before showing tip UI. Both `tips` and `pgrouting` support per-region overrides in `region_features`.
+- Feature flags are **global-only** for now (on or off for every region together; per-region `region_features` overrides are not supported and will be revisited later). Tips/pgRouting/promotions are opt-in and default off (`FEATURE_TIPS_ENABLED=false`, `FEATURE_PGROUTING_ENABLED=false`, `FEATURE_PROMOTIONS_ENABLED=false`); check `GET /api/v1/version` `features.<name>.enabled` before showing capability UI. Disabled tips and promotions (`GET/POST /api/v1/promotions*`, `/api/v1/admin/promotions*`) answer `404 NOT_FOUND`.
 - `POST /api/v1/driver/rides/:id/accept` and websocket `ride.accept` share one accept funnel: only the currently offered driver with an active parked offer may accept (no force-assign); no active offer → `404`, non-pending/already accepted → `409`, malformed ride id → `422`. Declines/expiries/cancellations close the offer with `ride.offer_closed`; failed accept emits `ride.accept_failed` with a public code.
 - If dispatch finds no driver, the ride can move to `no_driver_available`.
 - Driver arrival is automatic and server-owned: the `PUT /api/v1/geo/driver/location` hot path advances an `accepted` ride to `driver_arrived` when the driver is inside the arrive radius (env `GEOFENCE_*`, default 80 m), and emits the nearby fields on `driver.location`. Acceptance also evaluates proximity once from the last `driver_positions` fix when it is SQL-side fresh (`GEOFENCE_ACCEPT_FIX_MAX_AGE_S`, default `60`; unset/empty → `60`, garbage/non-finite/`<=0` disables accept-time evaluation); arrive-only, no nearby-state mutation, and lost races never fail the accept. `POST /api/v1/driver/rides/:id/notify-arrival` was removed; `PUT /api/v1/driver/rides/:id/status` stays as the manual override.

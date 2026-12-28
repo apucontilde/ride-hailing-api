@@ -12,6 +12,7 @@ import (
 	"github.com/lib/pq"
 
 	"ride-hailing-api/internal/authz"
+	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
@@ -694,6 +695,10 @@ func (h *AdminHandler) AdminListPromotions(c *gin.Context) {
 		auditDenied(c, h.auditor, "promotion.admin.list", "promotion", "list", nil)
 		return
 	}
+	if !globalFeatureEnabled(h.featureFlags, features.FeaturePromotions) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "promotions are not available", nil)
+		return
+	}
 	repo := h.adminPromotions()
 	if repo == nil {
 		err := errors.New("admin promotion repository is not configured")
@@ -762,6 +767,10 @@ func (h *AdminHandler) AdminGetPromotion(c *gin.Context) {
 		auditDenied(c, h.auditor, "promotion.admin.read", "promotion", c.Param("id"), nil)
 		return
 	}
+	if !globalFeatureEnabled(h.featureFlags, features.FeaturePromotions) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "promotions are not available", nil)
+		return
+	}
 	id := strings.TrimSpace(c.Param("id"))
 	if !uuidRE.MatchString(id) {
 		err := fmt.Errorf("invalid promotion id %q", id)
@@ -813,6 +822,10 @@ func (h *AdminHandler) AdminCreatePromotion(c *gin.Context) {
 		unauthenticated: "authentication required",
 	}, nil) {
 		auditDenied(c, h.auditor, "promotion.admin.create", "promotion", "new", nil)
+		return
+	}
+	if !globalFeatureEnabled(h.featureFlags, features.FeaturePromotions) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "promotions are not available", nil)
 		return
 	}
 	var req adminPromotionRequest
@@ -872,6 +885,10 @@ func (h *AdminHandler) AdminUpdatePromotion(c *gin.Context) {
 		unauthenticated: "authentication required",
 	}, nil) {
 		auditDenied(c, h.auditor, "promotion.admin.update", "promotion", c.Param("id"), nil)
+		return
+	}
+	if !globalFeatureEnabled(h.featureFlags, features.FeaturePromotions) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "promotions are not available", nil)
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))
@@ -950,6 +967,10 @@ func (h *AdminHandler) AdminArchivePromotion(c *gin.Context) {
 		unauthenticated: "authentication required",
 	}, nil) {
 		auditDenied(c, h.auditor, "promotion.admin.archive", "promotion", c.Param("id"), nil)
+		return
+	}
+	if !globalFeatureEnabled(h.featureFlags, features.FeaturePromotions) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "promotions are not available", nil)
 		return
 	}
 	id := strings.TrimSpace(c.Param("id"))

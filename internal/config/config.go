@@ -47,10 +47,10 @@ type Config struct {
 	PlacesMaxRadiusM   float64
 	PlacesDefaultLimit int
 
-	// Features holds the default-off opt-in capability flags
-	// (api_plans/STATUS.md [features]). Per-region overrides
-	// live in region_features and win over these env defaults; absent/empty
-	// regions fall back to the env value. Both parse fail-closed to false.
+	// Features holds the default-off global capability flags
+	// (api_plans/STATUS.md [features]). Flags are global-only (on or off for
+	// every region together); region_features overrides are not supported for
+	// now and will be revisited later. All parse fail-closed to false.
 	Features FeatureFlags
 	// RoutingSnapRadiusM is the max distance (meters) a pin may snap to a road
 	// vertex to count as covered; beyond it the route endpoints answer 200 +
@@ -275,17 +275,20 @@ type Payout struct {
 	CommissionRate float64
 }
 
-// FeatureFlags are the deployment-wide defaults for opt-in capabilities. They
-// are off unless explicitly enabled; a region_features row can override either
-// value for one routing region.
+// FeatureFlags are the deployment-wide global defaults for opt-in
+// capabilities. They are off unless explicitly enabled; per-region overrides
+// are not supported for now.
 type FeatureFlags struct {
 	// TipsEnabled is FEATURE_TIPS_ENABLED's value (default false): enables
 	// POST /api/v1/rides/:id/tip and advertises the rider tip capability.
 	TipsEnabled bool
 	// PGRoutingEnabled is FEATURE_PGROUTING_ENABLED's value (default false):
-	// selects pgRouting for regions whose datasource actually has the
-	// extension. Native A* remains the default and permanent fallback.
+	// selects pgRouting globally where datasource extension is available.
+	// Native A* remains the default and permanent fallback.
 	PGRoutingEnabled bool
+	// PromotionsEnabled is FEATURE_PROMOTIONS_ENABLED's value (default false):
+	// enables the rider promotions list/apply API and admin promotion catalog.
+	PromotionsEnabled bool
 }
 
 // Fare defaults (api_plans/STATUS.md [fare]). USD is the
@@ -475,8 +478,9 @@ func Load() *Config {
 		PlacesDefaultLimit: getInt("PLACES_DEFAULT_LIMIT", 10),
 
 		Features: FeatureFlags{
-			TipsEnabled:      featureFlagFromEnv("FEATURE_TIPS_ENABLED"),
-			PGRoutingEnabled: featureFlagFromEnv("FEATURE_PGROUTING_ENABLED"),
+			TipsEnabled:       featureFlagFromEnv("FEATURE_TIPS_ENABLED"),
+			PGRoutingEnabled:  featureFlagFromEnv("FEATURE_PGROUTING_ENABLED"),
+			PromotionsEnabled: featureFlagFromEnv("FEATURE_PROMOTIONS_ENABLED"),
 		},
 		RoutingSnapRadiusM:        getFloat("ROUTING_SNAP_RADIUS_M", defaultRoutingSnapRadiusM),
 		RoutingDefaultRegion:      getEnv("ROUTING_DEFAULT_REGION", ""),

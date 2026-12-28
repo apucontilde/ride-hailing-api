@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"testing"
 	"time"
 
@@ -21,44 +20,6 @@ func TestAdminOpsRepositoriesIntegration(t *testing.T) {
 	db := connectDSN(t, config.Load().DatabaseURL()+"&search_path="+schema+",public")
 	db.SetMaxOpenConns(2)
 	ctx := context.Background()
-
-	// Routing regions + feature overrides via the real 032 migration.
-	mustExec(t, db, `CREATE TABLE routing_regions (
-		region_id TEXT PRIMARY KEY, default_region BOOLEAN NOT NULL DEFAULT FALSE)`)
-	mustExec(t, db, `INSERT INTO routing_regions (region_id) VALUES ('cr-sj')`)
-	raw, err := os.ReadFile("../database/migrations/032_region_features.up.sql")
-	if err != nil {
-		t.Fatalf("read migration 032: %v", err)
-	}
-	mustExec(t, db, string(raw))
-	featureRepo := NewAdminFeatureRepo(db)
-	if _, err := featureRepo.SetRegionFeature(ctx, "tips", "missing-region", true); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("SetRegionFeature missing region err = %v, want ErrNotFound", err)
-	}
-	set, err := featureRepo.SetRegionFeature(ctx, "tips", "cr-sj", true)
-	if err != nil || !set.Enabled || set.RegionID != "cr-sj" || set.FeatureKey != "tips" {
-		t.Fatalf("SetRegionFeature = %+v, %v", set, err)
-	}
-	found, err := featureRepo.FindRegionFeature(ctx, "tips", "cr-sj")
-	if err != nil || !found.Enabled {
-		t.Fatalf("FindRegionFeature = %+v, %v", found, err)
-	}
-	again, err := featureRepo.SetRegionFeature(ctx, "tips", "cr-sj", false)
-	if err != nil || again.Enabled {
-		t.Fatalf("SetRegionFeature upsert = %+v, %v", again, err)
-	}
-	rows, err := featureRepo.ListRegionFeatures(ctx)
-	if err != nil || len(rows) != 1 || rows[0].Enabled {
-		t.Fatalf("ListRegionFeatures = %+v, %v", rows, err)
-	}
-	cleared, err := featureRepo.DeleteRegionFeature(ctx, "tips", "cr-sj")
-	if err != nil || !cleared {
-		t.Fatalf("DeleteRegionFeature = %v, %v", cleared, err)
-	}
-	cleared, err = featureRepo.DeleteRegionFeature(ctx, "tips", "cr-sj")
-	if err != nil || cleared {
-		t.Fatalf("idempotent DeleteRegionFeature = %v, %v", cleared, err)
-	}
 
 	// Users: masked-safe admin list/update with optimistic concurrency.
 	mustExec(t, db, `CREATE TABLE users (

@@ -24,6 +24,13 @@ admin service/repository management hooks (no admin HTTP routes by design).
   `receipt.total` stays reconciled with `breakdown.total_minor`. Quote-only `/promotions/apply`
   remains non-mutating; `/estimates/price` remains undiscounted.
 
+## Feature gate
+
+- `FEATURE_PROMOTIONS_ENABLED` (default false) is **global-only**: on or off for all regions
+  together. Region overrides in `region_features` are ignored and admin override endpoints reject
+  them. Disabled rider/admin promotion routes answer `404 NOT_FOUND`; `/version` exposes
+  `features.promotions.enabled`.
+
 ## Remaining scope (partial)
 
 - Pre-booking promo application on `POST /api/v1/estimates/price` / `POST /api/v1/rides` (for

@@ -47,15 +47,8 @@ func newCompositeTestRepo(flags features.Resolver, probe func(string) bool) (*Co
 	}, native, pgrouting
 }
 
-func TestCompositeRoutingSelectsPerRegionAndFallsBackToNative(t *testing.T) {
-	flags := features.NewInMemoryFlags(config.FeatureFlags{PGRoutingEnabled: false}, map[string]map[string]bool{
-		features.FeaturePGRouting: {
-			"cr-sj":  true,  // global off, region override on
-			"cr-lc":  false, // explicit off
-			"cr-pm":  true,  // enabled but extension missing
-			"cr-lib": true,  // enabled, separate datasource with extension
-		},
-	})
+func TestCompositeRoutingSelectsGloballyAndFallsBackToNative(t *testing.T) {
+	flags := features.NewFlags(config.FeatureFlags{PGRoutingEnabled: true})
 	repo, native, pgrouting := newCompositeTestRepo(flags, func(datasource string) bool {
 		return datasource == "" || datasource == "remote-good"
 	})
@@ -66,11 +59,10 @@ func TestCompositeRoutingSelectsPerRegionAndFallsBackToNative(t *testing.T) {
 		datasource  string
 		wantPGRoute bool
 	}{
-		{name: "global_default_off_uses_native", regionID: "unknown", datasource: "", wantPGRoute: false},
-		{name: "region_override_true_uses_pgrouting", regionID: "cr-sj", datasource: "", wantPGRoute: true},
-		{name: "region_override_false_uses_native", regionID: "cr-lc", datasource: "", wantPGRoute: false},
+		{name: "global_on_uses_pgrouting", regionID: "cr-sj", datasource: "", wantPGRoute: true},
+		{name: "other_region_also_uses_pgrouting", regionID: "cr-lc", datasource: "", wantPGRoute: true},
 		{name: "extension_missing_falls_back_native", regionID: "cr-pm", datasource: "remote-bad", wantPGRoute: false},
-		{name: "other_region_with_extension_still_pgrouting", regionID: "cr-lib", datasource: "remote-good", wantPGRoute: true},
+		{name: "separate_datasource_with_extension_uses_pgrouting", regionID: "cr-lib", datasource: "remote-good", wantPGRoute: true},
 	}
 
 	for _, tc := range cases {
@@ -95,7 +87,7 @@ func TestCompositeRoutingSelectsPerRegionAndFallsBackToNative(t *testing.T) {
 }
 
 func TestCompositeRoutingFlagOffNeverUsesPGRoutingEvenWhenExtensionPresent(t *testing.T) {
-	flags := features.NewInMemoryFlags(config.FeatureFlags{PGRoutingEnabled: false}, nil)
+	flags := features.NewFlags(config.FeatureFlags{PGRoutingEnabled: false})
 	repo, _, pgrouting := newCompositeTestRepo(flags, func(string) bool { return true })
 	if _, err := repo.RouteInRegion("cr-sj", "", 1, 2, 3, 4); err != nil {
 		t.Fatal(err)
@@ -106,7 +98,7 @@ func TestCompositeRoutingFlagOffNeverUsesPGRoutingEvenWhenExtensionPresent(t *te
 }
 
 func TestCompositeRoutingGetShortestPathAndRegistryStayNative(t *testing.T) {
-	flags := features.NewInMemoryFlags(config.FeatureFlags{PGRoutingEnabled: true}, nil)
+	flags := features.NewFlags(config.FeatureFlags{PGRoutingEnabled: true})
 	repo, native, pgrouting := newCompositeTestRepo(flags, func(string) bool { return true })
 
 	if _, err := repo.GetShortestPath(1, 2, 3, 4); err != nil {
@@ -132,7 +124,7 @@ func TestCompositeRoutingGetShortestPathAndRegistryStayNative(t *testing.T) {
 }
 
 func TestCompositeRoutingExtensionAvailabilityIsCachedPerDatasource(t *testing.T) {
-	flags := features.NewInMemoryFlags(config.FeatureFlags{PGRoutingEnabled: true}, nil)
+	flags := features.NewFlags(config.FeatureFlags{PGRoutingEnabled: true})
 	probeCalls := 0
 	repo, _, _ := newCompositeTestRepo(flags, func(datasource string) bool {
 		probeCalls++

@@ -21,7 +21,6 @@ func TestAdminOpsPolicyScopeMatrix(t *testing.T) {
 		{"user read", CanReadAdminUsers, true},
 		{"user manage", CanManageAdminUsers, false},
 		{"feature read", CanReadAdminFeatures, true},
-		{"feature manage", CanManageAdminFeatures, false},
 		{"promotion read", CanReadAdminPromotions, true},
 		{"promotion manage", CanManageAdminPromotions, false},
 		{"cancellation catalog read", CanReadCancellationCatalog, true},

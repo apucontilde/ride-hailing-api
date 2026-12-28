@@ -1,11 +1,11 @@
 {
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/swagger.json",
-  "sourceSha256": "9d04b365b499670d16e4d6a38c7cb0348f0ca5c16d191cd7e639866e8e57209a",
+  "sourceSha256": "7f2d27aae55e4b92200dfc305eff7ebce227876663df2b11c68cfdb3e184770a",
   "overlaysSha256": "a11ff6f0991f0f93203247e4fdc5888069730cfc1fcb45097cad4b00c32b2fa6",
   "specVersion": "2.0",
-  "definitionCount": 147,
-  "operationCount": 117,
+  "definitionCount": 145,
+  "operationCount": 115,
   "errorRegistryVersion": "1.0",
   "errorCodeCount": 11,
   "idempotencyRequiredOperations": [

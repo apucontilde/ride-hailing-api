@@ -71,14 +71,9 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 		respondRepo(c, err, "ride not found", "ride is not completed", "failed to record tip")
 		return
 	}
-	// Shared opt-in gate (api_plans/STATUS.md [features]): when
-	// tips are disabled for the ride's fare region (or globally), the endpoint
-	// behaves as unavailable before any validation/write path runs.
-	regionID := ""
-	if ride.FareRegionID != nil {
-		regionID = *ride.FareRegionID
-	}
-	if h.featureFlags == nil || !h.featureFlags.IsEnabled(features.FeatureTips, regionID) {
+	// Shared global opt-in gate (api_plans/STATUS.md [features]): when tips are
+	// disabled, the endpoint behaves as unavailable before any validation/write.
+	if h.featureFlags == nil || !h.featureFlags.IsEnabled(features.FeatureTips) {
 		fail(c, http.StatusNotFound, "NOT_FOUND", "tips are not available", nil)
 		return
 	}

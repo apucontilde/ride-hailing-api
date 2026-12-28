@@ -5,18 +5,6 @@
       "properties": {
         "enabled": {
           "type": "boolean"
-        },
-        "region_enabled": {
-          "type": "boolean"
-        },
-        "region_id": {
-          "type": "string"
-        },
-        "regions": {
-          "additionalProperties": {
-            "type": "boolean"
-          },
-          "type": "object"
         }
       },
       "type": "object"
@@ -1945,40 +1933,6 @@
           "type": "string"
         },
         "reason": {
-          "type": "string"
-        },
-        "region_id": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "handler.adminFeatureOverrideRequest": {
-      "properties": {
-        "enabled": {
-          "type": "boolean"
-        },
-        "idempotency_key": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        }
-      },
-      "type": "object"
-    },
-    "handler.adminFeatureOverrideResponse": {
-      "properties": {
-        "cleared": {
-          "type": "boolean"
-        },
-        "effective": {
-          "type": "boolean"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "feature_key": {
           "type": "string"
         },
         "region_id": {
@@ -4099,7 +4053,7 @@
     },
     "/api/v1/admin/features": {
       "get": {
-        "description": "Scoped admin/support read (features:read or features:write) of every shared feature's env default and explicit region_features overrides. Audited.",
+        "description": "Scoped admin/support read (features:read or features:write) of every global feature flag's env default. Feature flags are global-only; per-region overrides are not supported for now. Audited.",
         "operationId": "getAdmin-features",
         "produces": [
           "application/json"
@@ -4122,12 +4076,6 @@
             "schema": {
               "$ref": "#/definitions/handler.ErrorResponse"
             }
-          },
-          "500": {
-            "description": "Failed to load feature flags",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
           }
         },
         "security": [
@@ -4135,195 +4083,10 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Inspect feature flags and region overrides",
+        "summary": "Inspect global feature flags",
         "tags": [
           "admin-features"
         ]
-      }
-    },
-    "/api/v1/admin/features/{feature}/regions/{regionId}": {
-      "delete": {
-        "description": "Admin-only (features:write) idempotent removal of a region_features row with explicit reason and Idempotency-Key; falls back to the env default and invalidates the shared resolver cache. Audited.",
-        "operationId": "deleteAdmin-features-ByID-regions-ByID",
-        "parameters": [
-          {
-            "description": "Feature key (tips, pgrouting)",
-            "in": "path",
-            "name": "feature",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "Region id",
-            "in": "path",
-            "name": "regionId",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "Operator reason",
-            "in": "query",
-            "name": "reason",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "Optional idempotency key: admin feature override delete requires reason + header/body idempotency_key",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "type": "string"
-          }
-        ],
-        "produces": [
-          "application/json"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "schema": {
-              "$ref": "#/definitions/handler.adminFeatureOverrideResponse"
-            }
-          },
-          "401": {
-            "description": "Authentication required",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "403": {
-            "description": "Admin feature write access required",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "500": {
-            "description": "Failed to clear feature override",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Clear a per-region feature flag override",
-        "tags": [
-          "admin-features"
-        ],
-        "x-idempotency-category": "admin-features",
-        "x-idempotency-required": false
-      },
-      "put": {
-        "consumes": [
-          "application/json"
-        ],
-        "description": "Admin-only (features:write) upsert of region_features with explicit reason and Idempotency-Key; invalidates the shared resolver cache. Audited.",
-        "operationId": "putAdmin-features-ByID-regions-ByID",
-        "parameters": [
-          {
-            "description": "Feature key (tips, pgrouting)",
-            "in": "path",
-            "name": "feature",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "Region id (from routing_regions)",
-            "in": "path",
-            "name": "regionId",
-            "required": true,
-            "type": "string"
-          },
-          {
-            "description": "Optional idempotency key: admin feature override write requires reason + header/body idempotency_key",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "type": "string"
-          },
-          {
-            "description": "Override value and operator reason",
-            "in": "body",
-            "name": "body",
-            "required": true,
-            "schema": {
-              "$ref": "#/definitions/handler.adminFeatureOverrideRequest"
-            }
-          }
-        ],
-        "produces": [
-          "application/json"
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "schema": {
-              "$ref": "#/definitions/handler.adminFeatureOverrideResponse"
-            }
-          },
-          "400": {
-            "description": "Malformed request body",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "401": {
-            "description": "Authentication required",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "403": {
-            "description": "Admin feature write access required",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "404": {
-            "description": "Region not found",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "409": {
-            "description": "Feature override conflict",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "422": {
-            "description": "Validation error",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          },
-          "500": {
-            "description": "Failed to update feature override",
-            "schema": {
-              "$ref": "#/definitions/handler.ErrorResponse"
-            }
-          }
-        },
-        "security": [
-          {
-            "BearerAuth": []
-          }
-        ],
-        "summary": "Set a per-region feature flag override",
-        "tags": [
-          "admin-features"
-        ],
-        "x-idempotency-category": "admin-features",
-        "x-idempotency-required": false
       }
     },
     "/api/v1/admin/payment-reconciliations": {
@@ -11024,16 +10787,8 @@
     },
     "/api/v1/version": {
       "get": {
-        "description": "Public endpoint. Returns the global env default for each feature flag plus any per-region overrides. Pass ?region_id= to also get the resolved value for one region.",
+        "description": "Public endpoint. Returns the global env default for each feature flag (flags are global-only; region overrides are not supported).",
         "operationId": "getVersion",
-        "parameters": [
-          {
-            "description": "Optional routing region id to resolve effective feature values for",
-            "in": "query",
-            "name": "region_id",
-            "type": "string"
-          }
-        ],
         "produces": [
           "application/json"
         ],
@@ -11444,20 +11199,6 @@
         "required": false,
         "category": "admin-users",
         "note": "admin verification mutation requires reason + header/body idempotency_key"
-      },
-      {
-        "method": "PUT",
-        "path": "/api/v1/admin/features/{feature}/regions/{regionId}",
-        "required": false,
-        "category": "admin-features",
-        "note": "admin feature override write requires reason + header/body idempotency_key"
-      },
-      {
-        "method": "DELETE",
-        "path": "/api/v1/admin/features/{feature}/regions/{regionId}",
-        "required": false,
-        "category": "admin-features",
-        "note": "admin feature override delete requires reason + header/body idempotency_key"
       },
       {
         "method": "POST",

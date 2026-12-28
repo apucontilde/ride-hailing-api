@@ -9,7 +9,6 @@ import type * as types from './types.js';
 
 /** Exact registered paths, keyed by generated method name. Intended for MSW handlers. */
 export const API_PATHS = {
-  deleteAdminFeaturesByIdRegionsById: "/api/v1/admin/features/:feature/regions/:regionId",
   deleteDevicesById: "/api/v1/devices/:token",
   deleteDeviceTokensById: "/api/v1/device-tokens/:token",
   deleteRiderFavoritesById: "/api/v1/rider/favorites/:id",
@@ -112,7 +111,6 @@ export const API_PATHS = {
   postRidesByIdRate: "/api/v1/rides/:id/rate",
   postRidesByIdTip: "/api/v1/rides/:id/tip",
   postSos: "/api/v1/sos",
-  putAdminFeaturesByIdRegionsById: "/api/v1/admin/features/:feature/regions/:regionId",
   putAdminPromotionsById: "/api/v1/admin/promotions/:id",
   putDriverMe: "/api/v1/driver/me",
   putDriverMeStatus: "/api/v1/driver/me/status",
@@ -129,17 +127,6 @@ export const API_PATHS = {
 } as const;
 
 export const OPERATIONS = {
-  /** DELETE /api/v1/admin/features/{feature}/regions/{regionId} — spec operationId: deleteAdmin-features-ByID-regions-ByID */
-  deleteAdminFeaturesByIdRegionsById: defineOperation({
-    id: "deleteAdminFeaturesByIdRegionsById",
-    specOperationId: "deleteAdmin-features-ByID-regions-ByID",
-    method: "DELETE",
-    path: "/api/v1/admin/features/:feature/regions/:regionId",
-    successStatuses: [200],
-    errorStatuses: [401, 403, 422, 500],
-    auth: true,
-    response: schemas.HandlerAdminFeatureOverrideResponseSchema,
-  }),
   /** DELETE /api/v1/devices/{token} — spec operationId: deleteDevices-ByID */
   deleteDevicesById: defineOperation({
     id: "deleteDevicesById",
@@ -247,7 +234,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/admin/features",
     successStatuses: [200],
-    errorStatuses: [401, 403, 500],
+    errorStatuses: [401, 403],
     auth: true,
     response: schemas.HandlerAdminFeaturesResponseSchema,
   }),
@@ -1312,18 +1299,6 @@ export const OPERATIONS = {
     requestBodySchema: schemas.HandlerSosRequestSchema,
     response: schemas.HandlerSOSResponseSchema,
   }),
-  /** PUT /api/v1/admin/features/{feature}/regions/{regionId} — spec operationId: putAdmin-features-ByID-regions-ByID */
-  putAdminFeaturesByIdRegionsById: defineOperation({
-    id: "putAdminFeaturesByIdRegionsById",
-    specOperationId: "putAdmin-features-ByID-regions-ByID",
-    method: "PUT",
-    path: "/api/v1/admin/features/:feature/regions/:regionId",
-    successStatuses: [200],
-    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
-    auth: true,
-    requestBodySchema: schemas.HandlerAdminFeatureOverrideRequestSchema,
-    response: schemas.HandlerAdminFeatureOverrideResponseSchema,
-  }),
   /** PUT /api/v1/admin/promotions/{id} — spec operationId: putAdmin-promotions-ByID */
   putAdminPromotionsById: defineOperation({
     id: "putAdminPromotionsById",
@@ -1491,16 +1466,6 @@ export class ApiClient {
 
   constructor(config: ApiClientConfig) {
     this.base = new ApiClientBase(config);
-  }
-
-  /** DELETE /api/v1/admin/features/{feature}/regions/{regionId} */
-  deleteAdminFeaturesByIdRegionsById(args: {
-    "feature": string,
-    "regionId": string,
-    "reason": string,
-    headers?: Record<string, string>,
-  }, init?: RequestInit): Promise<types.HandlerAdminFeatureOverrideResponse> {
-    return this.call(OPERATIONS.deleteAdminFeaturesByIdRegionsById, { path: { "feature": String(args.feature), "regionId": String(args.regionId) }, query: { "reason": args.reason }, headers: args.headers }, init);
   }
 
   /** DELETE /api/v1/devices/{token} */
@@ -1929,10 +1894,8 @@ export class ApiClient {
   }
 
   /** GET /api/v1/version */
-  getVersion(args: {
-    "region_id"?: string,
-  }, init?: RequestInit): Promise<types.HandlerVersionResponse> {
-    return this.call(OPERATIONS.getVersion, { query: { "region_id": args.region_id } }, init);
+  getVersion(init?: RequestInit): Promise<types.HandlerVersionResponse> {
+    return this.call(OPERATIONS.getVersion, {  }, init);
   }
 
   /** GET /ws */
@@ -2292,16 +2255,6 @@ export class ApiClient {
     body: types.HandlerSosRequest,
   }, init?: RequestInit): Promise<types.HandlerSOSResponse> {
     return this.call(OPERATIONS.postSos, { body: args.body }, init);
-  }
-
-  /** PUT /api/v1/admin/features/{feature}/regions/{regionId} */
-  putAdminFeaturesByIdRegionsById(args: {
-    "feature": string,
-    "regionId": string,
-    body: types.HandlerAdminFeatureOverrideRequest,
-    headers?: Record<string, string>,
-  }, init?: RequestInit): Promise<types.HandlerAdminFeatureOverrideResponse> {
-    return this.call(OPERATIONS.putAdminFeaturesByIdRegionsById, { body: args.body, path: { "feature": String(args.feature), "regionId": String(args.regionId) }, headers: args.headers }, init);
   }
 
   /** PUT /api/v1/admin/promotions/{id} */

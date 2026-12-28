@@ -7,9 +7,9 @@ import (
 )
 
 // AdminHandler exposes the scoped admin/support operations APIs: ride
-// lookup/intervention, payment inspection, masked user support, feature-flag
-// configuration, promotion catalog management and cancellation catalog
-// management. Every route is policy-gated through internal/authz (support is
+// lookup/intervention, payment inspection, masked user support, global
+// feature-flag inspection, promotion catalog management and cancellation
+// catalog management. Every route is policy-gated through internal/authz (support is
 // read-only by construction; riders/drivers have no admin scopes) and every
 // read/mutation is audited through the shared audit hooks.
 type AdminHandler struct {
@@ -19,7 +19,6 @@ type AdminHandler struct {
 	paymentDomain    repository.PaymentDomainRepository
 	paymentAttempts  repository.PaymentAttemptRepository
 	featureFlags     features.Resolver
-	adminFeatures    repository.AdminFeatureRepository
 	promotionService *service.PromotionService
 	promotionRepo    repository.PromotionRepository
 	cancellations    *service.CancellationService
@@ -58,10 +57,6 @@ func (h *AdminHandler) SetPaymentAttemptRepository(repo repository.PaymentAttemp
 
 func (h *AdminHandler) SetFeatureFlags(resolver features.Resolver) {
 	h.featureFlags = resolver
-}
-
-func (h *AdminHandler) SetAdminFeatureRepository(repo repository.AdminFeatureRepository) {
-	h.adminFeatures = repo
 }
 
 func (h *AdminHandler) SetPromotionService(svc *service.PromotionService) {
