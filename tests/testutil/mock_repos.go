@@ -1518,13 +1518,32 @@ func (m *MockGeoRepo) GetDriverLocation(driverID string) (*model.NearbyDriverRes
 	if !ok {
 		return nil, fmt.Errorf("load driver location: %w", repository.ErrNotFound)
 	}
+	// Mirror the production SQL-side age (EXTRACT(EPOCH FROM NOW() - updated_at)).
+	ageS := time.Since(d.updatedAt).Seconds()
+	if d.updatedAt.IsZero() {
+		ageS = 0
+	}
 	return &model.NearbyDriverResult{
-		DriverID: driverID,
-		Lat:      d.lat,
-		Lng:      d.lng,
-		Heading:  d.heading,
-		Speed:    d.speed,
+		DriverID:  driverID,
+		Lat:       d.lat,
+		Lng:       d.lng,
+		Heading:   d.heading,
+		Speed:     d.speed,
+		UpdatedAt: d.updatedAt,
+		AgeS:      ageS,
 	}, nil
+}
+
+// RemoveDriverPosition deletes a driver's stored fix, modelling "no position
+// row" for accept-time arrival freshness tests.
+func (m *MockGeoRepo) RemoveDriverPosition(driverID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.drivers[driverID]; !ok {
+		return false
+	}
+	delete(m.drivers, driverID)
+	return true
 }
 
 func (m *MockGeoRepo) CountNearbyDrivers(lat, lng float64, radiusM float64) (int, error) {

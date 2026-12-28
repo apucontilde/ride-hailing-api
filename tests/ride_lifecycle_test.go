@@ -377,7 +377,11 @@ func lifeCoords(t *testing.T, seed int) (pickupLat, pickupLng, dropoffLat, dropo
 	pickupLng = -74.0060
 	dropoffLat = 40.7580 + offset
 	dropoffLng = -73.9855
-	driverLat = pickupLat + 0.0002
+	// ~222 m from the pickup: inside the dispatch search radius but outside the
+	// 80 m accept-time arrival geofence (api_plans/[arrival]_accept_time_evaluation.md),
+	// so accept lands on "accepted" and the lifecycle tests drive driver_arrived
+	// through the explicit advance path.
+	driverLat = pickupLat + 0.002
 	driverLng = pickupLng
 	return pickupLat, pickupLng, dropoffLat, dropoffLng, driverLat, driverLng
 }

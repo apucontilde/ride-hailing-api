@@ -44,6 +44,11 @@ type fakeGeoRepo struct {
 	sweeps int
 	// onSweep, when set, fires on every MarkStaleDriversOffline call.
 	onSweep func()
+	// location is the last fix returned by GetDriverLocation; nil models "no
+	// position row" (ErrNotFound). AgeS is what the accept-time freshness gate
+	// reads (SQL-side age knob).
+	location    *model.NearbyDriverResult
+	locationErr error
 }
 
 func (f *fakeGeoRepo) UpsertDriverPosition(string, float64, float64, float64, float64, string) error {
@@ -60,8 +65,20 @@ func (f *fakeGeoRepo) FindNearbyDrivers(_, _ float64, _ float64, _ int) ([]model
 	return f.drivers, nil
 }
 func (f *fakeGeoRepo) CountNearbyDrivers(_, _ float64, _ float64) (int, error) { return 0, nil }
-func (f *fakeGeoRepo) GetDriverLocation(string) (*model.NearbyDriverResult, error) {
-	return nil, repository.ErrNotFound
+func (f *fakeGeoRepo) GetDriverLocation(driverID string) (*model.NearbyDriverResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.locationErr != nil {
+		return nil, f.locationErr
+	}
+	if f.location == nil {
+		return nil, repository.ErrNotFound
+	}
+	cp := *f.location
+	if cp.DriverID == "" {
+		cp.DriverID = driverID
+	}
+	return &cp, nil
 }
 func (f *fakeGeoRepo) MarkStaleDriversOffline() error {
 	f.mu.Lock()
@@ -97,6 +114,11 @@ type fakeRideRepo struct {
 	assignErr error
 	// findErr fails FindByID (the post-offer status-read outage case).
 	findErr error
+	// riderID/pickupLat/pickupLng/driverID shape the ride returned by FindByID
+	// for accept-time arrival tests (empty values preserve legacy behavior).
+	riderID              string
+	pickupLat, pickupLng float64
+	driverID             string
 
 	statusUpdates []string
 	assignments   []string
@@ -195,6 +217,7 @@ func (r *fakeRideRepo) AssignDriver(rideID, driverID string) error {
 		return lostAcceptRaceErr()
 	}
 	r.assignments = append(r.assignments, driverID)
+	r.driverID = driverID
 	r.status = "accepted"
 	return nil
 }
@@ -208,7 +231,18 @@ func (r *fakeRideRepo) FindByID(id string) (*model.Ride, error) {
 	if status == "" {
 		status = "pending"
 	}
-	return &model.Ride{ID: id, Status: status}, nil
+	ride := &model.Ride{
+		ID:        id,
+		RiderID:   r.riderID,
+		Status:    status,
+		PickupLat: r.pickupLat,
+		PickupLng: r.pickupLng,
+	}
+	if r.driverID != "" {
+		driverID := r.driverID
+		ride.DriverID = &driverID
+	}
+	return ride, nil
 }
 func (r *fakeRideRepo) statusUpdateLog() []string {
 	r.mu.Lock()

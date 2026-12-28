@@ -81,7 +81,10 @@ func offerCoords(seed int) (pickupLat, pickupLng, dropoffLat, dropoffLng, driver
 	pickupLng = -74.0060
 	dropoffLat = 40.7580 + offset
 	dropoffLng = -73.9855
-	driverLat = pickupLat + 0.0002 // ~22 m from the pickup
+	// ~222 m from the pickup: inside the dispatch search radius but outside the
+	// 80 m accept-time arrival geofence, so generic offer/accept fixtures still
+	// land on "accepted" unless a test explicitly moves the fix inside 80 m.
+	driverLat = pickupLat + 0.002
 	driverLng = pickupLng
 	return
 }

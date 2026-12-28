@@ -78,16 +78,53 @@ func (s *RideService) EvaluateArrival(ride *model.Ride, driverID string, lat, ln
 	// Arrive gate. Deliberately evaluated BEFORE the min-move nearby debounce:
 	// a slow creep from 82 m to 77 m in sub-MIN_MOVE steps must still fire
 	// arrival (plan §3 D3).
-	if arrive := s.arriveRadiusM(); arrive > 0 && d <= arrive {
-		if _, err := s.AdvanceStatus(ride.ID, "driver_arrived", "system", driverID); err != nil {
-			// A failed or lost-race transition never fails the location update.
-			log.Printf("ride %s: proximity arrival transition failed: %v", ride.ID, err)
-		}
+	if s.advanceArrivalIfWithinRadius(ride, driverID, d) {
 		s.forgetNearState(ride.ID)
 		return true, d
 	}
 
 	return s.evaluateNearby(ride, lat, lng, d), d
+}
+
+// EvaluateArrivalAtAccept is the arrive-only accept-time entry point
+// (api_plans/[arrival]_accept_time_evaluation.md D4=A). It advances
+// accepted -> driver_arrived through the same shared AdvanceStatus CAS when
+// the accept-time fix is inside the arrive radius. It never runs the nearby
+// branch, fires ride.nearby, or mutates nearby hysteresis state (including
+// forgetNearState), and freshness is the caller's responsibility (dispatch
+// checks the SQL-side AgeS before calling). A failed or lost-race transition
+// is logged and swallowed, exactly like EvaluateArrival, so it can never fail
+// the accept.
+func (s *RideService) EvaluateArrivalAtAccept(ride *model.Ride, driverID string, lat, lng float64) bool {
+	if s == nil || ride == nil || !s.arrival.Enabled {
+		return false
+	}
+	if ride.DriverID == nil || *ride.DriverID != driverID {
+		return false
+	}
+	if ride.Status != "accepted" {
+		return false
+	}
+
+	d := HaversineMeters(lat, lng, ride.PickupLat, ride.PickupLng)
+	return s.advanceArrivalIfWithinRadius(ride, driverID, d)
+}
+
+// advanceArrivalIfWithinRadius is the shared arrive gate. It deliberately does
+// not touch the nearby nearStates map: the live EvaluateArrival path forgets
+// that bookkeeping itself after a successful gate, while the accept-time
+// arrive-only path must leave it untouched (D4=A).
+func (s *RideService) advanceArrivalIfWithinRadius(ride *model.Ride, driverID string, distanceM float64) bool {
+	arrive := s.arriveRadiusM()
+	if arrive <= 0 || distanceM > arrive {
+		return false
+	}
+	if _, err := s.AdvanceStatus(ride.ID, "driver_arrived", "system", driverID); err != nil {
+		// A failed or lost-race transition never fails the location update or
+		// the accept: log and swallow.
+		log.Printf("ride %s: proximity arrival transition failed: %v", ride.ID, err)
+	}
+	return true
 }
 
 // arriveRadiusM applies the ARRIVE <= NEARBY rule: a misconfigured ARRIVE >

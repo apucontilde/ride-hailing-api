@@ -387,6 +387,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	wsHub.SetDispatchHandler(dispatchService)
 	rideService.SetOfferWithdrawer(dispatchService)
+	// Accept-time proximity arrival uses the same geofence evaluator and the
+	// fail-closed SQL-side fix-age gate (api_plans/[arrival]_accept_time_evaluation.md).
+	dispatchService.SetArrivalEvaluator(rideService)
+	dispatchService.SetAcceptFixMaxAgeS(config.GeofenceAcceptFixMaxAgeFromEnv())
 
 	// Handlers
 	healthHandler := handler.NewHealthHandler(db)

@@ -32,6 +32,18 @@ type DriverHub interface {
 
 var _ DriverHub = (*websocket.Hub)(nil)
 
+// AcceptArrivalEvaluator is the narrow seam DispatchService uses to evaluate
+// proximity arrival once at accept time from the last fresh driver fix
+// (api_plans/[arrival]_accept_time_evaluation.md). *RideService implements it.
+type AcceptArrivalEvaluator interface {
+	// EvaluateArrivalAtAccept advances accepted -> driver_arrived when the fix
+	// is inside the arrive radius. It never runs the nearby branch or mutates
+	// nearby hysteresis state, and it never panics or returns an error.
+	EvaluateArrivalAtAccept(ride *model.Ride, driverID string, lat, lng float64) bool
+}
+
+const defaultAcceptFixMaxAgeS = 60
+
 // activeOffer is one parked offer: the channel the accept/decline/withdraw
 // answer arrives on, the driver it was sent to, and a generation token. The
 // driver id rides along so accept/decline can be rejected unless they come from
@@ -104,16 +116,36 @@ type DispatchService struct {
 	// atomic pointer because observeDispatchTraces may swap it while a Dispatch
 	// goroutine is reading it.
 	traces atomic.Pointer[dispatchTraceRecorder]
+	// arrivalEvaluator is the optional accept-time proximity arrival seam.
+	// Nil (legacy/db-less wiring) keeps accept behaviour unchanged.
+	arrivalEvaluator AcceptArrivalEvaluator
+	// acceptFixMaxAgeS is the SQL-side freshness gate for accept-time
+	// evaluation (GEOFENCE_ACCEPT_FIX_MAX_AGE_S; default 60s). <= 0 skips
+	// accept-time evaluation entirely (fail-closed ops rollback).
+	acceptFixMaxAgeS float64
+}
+
+// SetArrivalEvaluator installs the accept-time proximity arrival seam. Called
+// at wiring time after both services exist.
+func (s *DispatchService) SetArrivalEvaluator(e AcceptArrivalEvaluator) {
+	s.arrivalEvaluator = e
+}
+
+// SetAcceptFixMaxAgeS installs the accept-time freshness gate in seconds.
+// A non-positive value skips accept-time evaluation (fail-closed).
+func (s *DispatchService) SetAcceptFixMaxAgeS(seconds float64) {
+	s.acceptFixMaxAgeS = seconds
 }
 
 func NewDispatchService(rideRepo repository.RideRepository, geoRepo repository.GeoRepository, userRepo repository.UserRepository, hub DriverHub, navSvc *NavigationService) *DispatchService {
 	s := &DispatchService{
-		rideRepo:      rideRepo,
-		geoRepo:       geoRepo,
-		userRepo:      userRepo,
-		navSvc:        navSvc,
-		hub:           hub,
-		offerChannels: make(map[string]activeOffer),
+		rideRepo:         rideRepo,
+		geoRepo:          geoRepo,
+		userRepo:         userRepo,
+		navSvc:           navSvc,
+		hub:              hub,
+		offerChannels:    make(map[string]activeOffer),
+		acceptFixMaxAgeS: defaultAcceptFixMaxAgeS,
 	}
 	s.traces.Store(newDispatchTraceRecorder(logDispatchTrace))
 	return s
@@ -678,6 +710,12 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 	}
 
 	driver, _ := s.userRepo.FindDriverByID(driverID)
+	// Fetch the last known fix once: it feeds the accepted driver card/ETA and
+	// the accept-time arrival freshness gate, even when FindDriverByID failed.
+	var loc *model.NearbyDriverResult
+	if s.geoRepo != nil {
+		loc, _ = s.geoRepo.GetDriverLocation(driverID)
+	}
 	// Real driver→pickup ETA (US-6): the rider sees how long until
 	// the matched driver arrives, computed from the live route engine.
 	// Falls back to the placeholder 300s only when routing or the driver
@@ -696,7 +734,6 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 				PlateNumber: vehicle.PlateNumber,
 			}
 		}
-		loc, _ := s.geoRepo.GetDriverLocation(driverID)
 		var locInfo *websocket.LatLng
 		if loc != nil {
 			locInfo = &websocket.LatLng{
@@ -737,6 +774,27 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 	}
 	s.hub.SendToUser(ride.RiderID, msg)
 	s.hub.SendToUser(driverID, msg)
+
+	// Accept-time proximity arrival (api_plans/[arrival]_accept_time_evaluation.md):
+	// evaluate once from the last fresh fix AFTER the accepted broadcast so the
+	// wire order is accepted then driver_arrived (D3=A). Freshness is the
+	// SQL-side AgeS (D2=A); maxAge <= 0 skips evaluation (fail-closed). The
+	// in-memory ride still holds the pre-assign pending copy, so mirror the
+	// committed accepted state before invoking the evaluator. Best-effort: the
+	// accept is already authoritative and must never fail on evaluation.
+	if s.arrivalEvaluator != nil && s.acceptFixMaxAgeS > 0 {
+		switch {
+		case loc == nil:
+			log.Printf("ride %s: accept-time arrival skipped: no driver fix for %s", rideID, driverID)
+		case loc.AgeS > s.acceptFixMaxAgeS:
+			log.Printf("ride %s: accept-time arrival skipped: fix age %.3fs exceeds %.3fs",
+				rideID, loc.AgeS, s.acceptFixMaxAgeS)
+		default:
+			ride.Status = "accepted"
+			ride.DriverID = &driverID
+			_ = s.arrivalEvaluator.EvaluateArrivalAtAccept(ride, driverID, loc.Lat, loc.Lng)
+		}
+	}
 
 	return nil
 }
