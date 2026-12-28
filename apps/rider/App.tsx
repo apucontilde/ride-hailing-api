@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { useColorScheme, View } from 'react-native';
-import { hasKnownEta } from '@ride-hailing/api-client';
+import { hasKnownEta, type ModelRide } from '@ride-hailing/api-client';
 import { getDefaultStorage, loginFailureMessage, toApiFailure } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, useTheme } from '@poc/ui';
@@ -36,6 +36,7 @@ import {
 import {
   initialRiderLifecycleState,
   isRiderLocationLive,
+  isTerminalRideStatus,
   latestRiderDestination,
   riderLifecycleReducer,
   riderRouteRetryReset,
@@ -44,6 +45,12 @@ import {
   type RiderMenuSection,
   type RiderStage,
 } from './src/features/ride/state';
+import {
+  isLifecycleTicketCurrent,
+  nextLifecycleTicket,
+  resolveCurrentRide,
+  resolveRideCreation,
+} from './src/features/ride/requestFlow';
 import { canSubmitRating } from './src/features/ride/rating';
 import type { RidePaymentSectionProps } from './src/features/payments/RidePaymentSection';
 import {
@@ -234,63 +241,69 @@ function RiderApp() {
     dispatch({ type: 'setMenuSection', section });
   }, [stage, dispatch]);
 
+  const applyRideEndpoints = useCallback((active: ModelRide): void => {
+    if (
+      typeof active.pickup_lat === 'number'
+      && typeof active.pickup_lng === 'number'
+    ) {
+      const restoredPickup = {
+        lat: active.pickup_lat,
+        lng: active.pickup_lng,
+        label: active.pickup_address ?? 'Pickup',
+      };
+      pickupRef.current = restoredPickup;
+      setPickup(restoredPickup);
+    }
+    if (
+      typeof active.dropoff_lat === 'number'
+      && typeof active.dropoff_lng === 'number'
+    ) {
+      const restoredDropoff = {
+        lat: active.dropoff_lat,
+        lng: active.dropoff_lng,
+        label: active.dropoff_address ?? 'Destination',
+      };
+      dropoffRef.current = restoredDropoff;
+      setDropoff(restoredDropoff);
+    }
+  }, []);
+
   /**
-   * Authoritative restore: `null` clears every ride-local field and returns
-   * Home. Quote/pickup/dropoff state is intentionally preserved because it is
-   * owned by the request composer, not by an active ride. An older response is
-   * ignored once a newer request or local lifecycle change has happened.
+   * Authoritative restore: `null` clears every active ride-local field and
+   * returns Home (a completed receipt is preserved). Quote/pickup/dropoff state
+   * is intentionally preserved because it is owned by the request composer, not
+   * by an active ride. An older response is ignored once a newer request or
+   * local lifecycle change has happened.
    */
   const restoreCurrentRide = useCallback(async (options?: {
     readonly cancelError?: string;
   }): Promise<boolean> => {
-    const requestId = restoreRequestRef.current + 1;
-    restoreRequestRef.current = requestId;
-    const epoch = lifecycleEpochRef.current;
-    try {
-      const current = await riderApi.currentRide();
-      if (requestId !== restoreRequestRef.current || epoch !== lifecycleEpochRef.current) {
-        return false;
-      }
-      const active = current.ride ?? null;
-      if (active) {
-        if (
-          typeof active.pickup_lat === 'number'
-          && typeof active.pickup_lng === 'number'
-        ) {
-          const restoredPickup = {
-            lat: active.pickup_lat,
-            lng: active.pickup_lng,
-            label: active.pickup_address ?? 'Pickup',
-          };
-          pickupRef.current = restoredPickup;
-          setPickup(restoredPickup);
-        }
-        if (
-          typeof active.dropoff_lat === 'number'
-          && typeof active.dropoff_lng === 'number'
-        ) {
-          const restoredDropoff = {
-            lat: active.dropoff_lat,
-            lng: active.dropoff_lng,
-            label: active.dropoff_address ?? 'Destination',
-          };
-          dropoffRef.current = restoredDropoff;
-          setDropoff(restoredDropoff);
-        }
-      }
-      // A null current ride is the normal signed-in state; never surface its 404.
-      dispatch({
-        type: 'rideRestored',
-        ride: active,
-        stops: current.stops,
-        ...(options?.cancelError !== undefined ? { cancelError: options.cancelError } : {}),
-      });
-      return true;
-    } catch {
-      // A failed current-ride call is an outage; never turn it into "no ride".
-      return false;
-    }
-  }, [dispatch]);
+    const ticket = nextLifecycleTicket(
+      restoreRequestRef.current,
+      lifecycleEpochRef.current,
+    );
+    restoreRequestRef.current = ticket.requestId;
+    const result = await resolveCurrentRide({
+      current: () => riderApi.currentRide(),
+      isCurrent: () => isLifecycleTicketCurrent(
+        ticket,
+        restoreRequestRef.current,
+        lifecycleEpochRef.current,
+      ),
+    });
+    if (result.kind !== 'ride') return false;
+    const active = result.ride;
+    if (active) applyRideEndpoints(active);
+    // A null current ride is the normal signed-in state; keep failures as
+    // outages and never turn them into "no ride".
+    dispatch({
+      type: 'rideRestored',
+      ride: active,
+      stops: result.stops,
+      ...(options?.cancelError !== undefined ? { cancelError: options.cancelError } : {}),
+    });
+    return true;
+  }, [applyRideEndpoints, dispatch]);
 
   const registerPushNotifications = useCallback(async (): Promise<void> => {
     const generation = pushGenerationRef.current + 1;
@@ -339,7 +352,24 @@ function RiderApp() {
 
   useEffect(() => {
     const offRide = rideSocket.on('ride.updated', (message) => {
+      const before = lifecycleRef.current;
+      const messageRideId = message.ride_id;
+      const status = message.status;
+      // When a create response was lost, an authoritative WS event still lets
+      // the app recover: terminal events converge directly in the reducer,
+      // while active statuses re-read GET /rides/current for full ride data.
+      const missingLocalRide = before.ride === null;
+      const staleForMissing = missingLocalRide && (
+        messageRideId === undefined
+        || before.terminalRideId === messageRideId
+        || before.stage === 'login'
+      );
+      const needsRestore = missingLocalRide
+        && !staleForMissing
+        && status !== undefined
+        && !isTerminalRideStatus(status);
       dispatch({ type: 'rideUpdated', message });
+      if (needsRestore) void restoreCurrentRide();
     });
     const offDriver = rideSocket.on('driver.location', (message) => {
       if (typeof message.lat === 'number' && typeof message.lng === 'number') {
@@ -524,12 +554,15 @@ function RiderApp() {
   };
 
   const handleRequest = async (): Promise<void> => {
+    const current = lifecycleRef.current;
     if (
       selectedTier === undefined
       || requestBusy
       || requestBusyRef.current
       || pickup === null
       || dropoff === null
+      || current.ride !== null
+      || current.stage !== 'home'
     ) {
       return;
     }
@@ -537,6 +570,8 @@ function RiderApp() {
     setRequestBusy(true);
     dispatch({ type: 'setRequestError', message: undefined });
     const authEpoch = authEpochRef.current;
+    const isCurrent = (): boolean =>
+      authEpoch === authEpochRef.current && session.current() !== null;
     const index = quote.estimates.findIndex(
       (estimate, estimateIndex) => tierIdFor(estimate.vehicle_type, estimateIndex) === selectedTier,
     );
@@ -546,21 +581,36 @@ function RiderApp() {
       selectedPaymentMethodId,
     );
     try {
-      const created = await riderApi.requestRide(
-        {
-          pickup,
-          dropoff,
-          stops: intermediateStops,
-          vehicleType: chosen?.vehicle_type,
-          ...(paymentMethodId !== undefined ? { paymentMethodId } : {}),
-        },
-        newIdempotencyKey(),
-      );
-      if (authEpoch !== authEpochRef.current || session.current() === null) return;
-      ratingSubmittedRef.current = false;
-      dispatch({ type: 'rideCreated', ride: created.ride ?? null, stops: created.stops });
+      const idempotencyKey = newIdempotencyKey();
+      const outcome = await resolveRideCreation({
+        create: () => riderApi.requestRide(
+          {
+            pickup,
+            dropoff,
+            stops: intermediateStops,
+            vehicleType: chosen?.vehicle_type,
+            ...(paymentMethodId !== undefined ? { paymentMethodId } : {}),
+          },
+          idempotencyKey,
+        ),
+        current: () => riderApi.currentRide(),
+        isCurrent,
+        messageForError: apiFailureMessage,
+      });
+      if (outcome.kind === 'stale') return;
+      if (outcome.kind === 'ride') {
+        ratingSubmittedRef.current = false;
+        if (outcome.source === 'created') {
+          dispatch({ type: 'rideCreated', ride: outcome.ride, stops: outcome.stops });
+        } else {
+          applyRideEndpoints(outcome.ride);
+          dispatch({ type: 'rideRestored', ride: outcome.ride, stops: outcome.stops });
+        }
+        return;
+      }
+      dispatch({ type: 'setRequestError', message: outcome.error });
     } catch (cause) {
-      if (authEpoch !== authEpochRef.current) return;
+      if (!isCurrent()) return;
       dispatch({ type: 'setRequestError', message: apiFailureMessage(cause) });
     } finally {
       requestBusyRef.current = false;
@@ -984,7 +1034,7 @@ function RiderApp() {
           <View style={{ flex: 1 }}>
             {menuSection === null ? (
               <>
-            {stage === 'home' ? (
+            {stage === 'home' && ride === null ? (
               <HomeScreen
                 pickup={pickup}
                 dropoff={dropoff}

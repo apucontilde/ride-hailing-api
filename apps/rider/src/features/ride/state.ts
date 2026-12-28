@@ -247,6 +247,42 @@ export function isTerminalRideStatus(status: string | undefined): status is Ride
   return status === 'cancelled' || status === 'no_driver_available' || status === 'completed';
 }
 
+const RIDE_STATUS_RANK: Readonly<Record<string, number>> = {
+  pending: 0,
+  accepted: 1,
+  driver_arrived: 2,
+  in_progress: 3,
+  completed: 4,
+  cancelled: 5,
+  no_driver_available: 5,
+};
+
+/** Monotonic rank used so a late HTTP response cannot roll WS state backwards. */
+export function rideStatusRank(status: string | undefined): number {
+  if (status === undefined) return -1;
+  return RIDE_STATUS_RANK[status] ?? -1;
+}
+
+function placeFromRideMessage(
+  message: RideUpdatedMessage,
+  key: 'pickup' | 'dropoff',
+): { readonly lat: number; readonly lng: number; readonly address?: string } | undefined {
+  const raw = (message as Record<string, unknown>)[key];
+  if (typeof raw !== 'object' || raw === null) return undefined;
+  const place = raw as { lat?: unknown; lng?: unknown; address?: unknown };
+  if (
+    typeof place.lat !== 'number' || typeof place.lng !== 'number'
+    || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)
+  ) {
+    return undefined;
+  }
+  return {
+    lat: place.lat,
+    lng: place.lng,
+    ...(typeof place.address === 'string' ? { address: place.address } : {}),
+  };
+}
+
 /**
  * Single rider lifecycle snapshot. Keeping these fields together makes
  * restoration and terminal convergence atomic: a ride reset never leaves a
@@ -423,10 +459,21 @@ function reduceRideRestored(
   action: Extract<RiderLifecycleAction, { type: 'rideRestored' }>,
 ): RiderLifecycleState {
   if (!action.ride) {
+    // A reconnect while the receipt is open must not discard a completed
+    // receipt just because GET /rides/current only returns ACTIVE rides.
+    if (
+      state.terminalStatus === 'completed'
+      || state.rideStatus === 'completed'
+      || state.ride?.status === 'completed'
+    ) {
+      return action.cancelError !== undefined
+        ? { ...state, cancelError: action.cancelError }
+        : state;
+    }
     const cleared = clearRideLocalFields(state);
     return {
       ...cleared,
-      stage: 'home',
+      stage: state.stage === 'login' ? 'login' : 'home',
       menuSection: null,
       // Remember the ride that vanished so a late WS event for it cannot
       // reopen matching/trip after an authoritative null restore.
@@ -434,16 +481,70 @@ function reduceRideRestored(
       terminalStatus: undefined,
     };
   }
+
+  const incomingStatus = action.ride.status;
+  // A terminal/dismissed ride must never reopen from a late restore response.
+  if (
+    state.terminalRideId === action.ride.id
+    && state.ride === null
+    && isTerminalRideStatus(state.terminalStatus)
+  ) {
+    return state;
+  }
+  const sameRide = state.ride !== null && state.ride.id === action.ride.id;
+  const existingStatus = sameRide && state.ride !== null
+    ? (state.rideStatus ?? state.ride.status)
+    : undefined;
+  if (
+    state.terminalStatus === 'completed'
+    && state.terminalRideId === action.ride.id
+    && incomingStatus === 'completed'
+  ) {
+    return state;
+  }
+  if (
+    existingStatus !== undefined
+    && rideStatusRank(incomingStatus) >= 0
+    && rideStatusRank(existingStatus) > rideStatusRank(incomingStatus)
+  ) {
+    return state;
+  }
+  if (incomingStatus === 'cancelled' || incomingStatus === 'no_driver_available') {
+    return {
+      ...clearRideLocalFields(state),
+      stage: state.stage === 'login' ? 'login' : 'home',
+      menuSection: null,
+      terminalRideId: action.ride.id,
+      terminalStatus: incomingStatus,
+    };
+  }
+  const nextStage = stageFromRide(incomingStatus);
+  if (nextStage === 'home') {
+    // Never keep a non-home ride row while painting the Home request screen.
+    return {
+      ...clearRideLocalFields(state),
+      stage: state.stage === 'login' ? 'login' : 'home',
+      menuSection: null,
+      terminalRideId: action.ride.id,
+      terminalStatus: undefined,
+    };
+  }
   const cleared = clearRideLocalFields(state);
-  const nextStage = stageFromRide(action.ride.status);
   return {
     ...cleared,
     ride: action.ride,
-    rideStops: pointsFromStops(action.stops),
-    rideStatus: action.ride.status,
+    rideStops: action.stops !== undefined
+      ? pointsFromStops(action.stops)
+      : sameRide ? state.rideStops : [],
+    rideStatus: incomingStatus,
     stage: nextStage,
     menuSection: activeMenuSection(state.menuSection, nextStage),
     cancelError: action.cancelError,
+    // A same-status restore fills in authoritative ride/stops data without
+    // erasing live WS driver/ETA values already painted for this ride.
+    ...(sameRide && existingStatus === incomingStatus
+      ? { driver: state.driver, rideEta: state.rideEta }
+      : {}),
     terminalRideId: undefined,
     terminalStatus: undefined,
   };
@@ -456,19 +557,49 @@ function reduceRideCreated(
   if (!action.ride) {
     return {
       ...clearRideLocalFields(state),
-      stage: 'home',
+      stage: state.stage === 'login' ? 'login' : 'home',
       menuSection: null,
     };
   }
+  const status = action.ride.status ?? 'pending';
+  if (
+    state.terminalRideId === action.ride.id
+    && (state.ride === null || isTerminalRideStatus(state.terminalStatus))
+  ) {
+    // A late create response must not reopen a ride that already ended or was
+    // dismissed from the receipt.
+    return state;
+  }
+  const sameRide = state.ride?.id === action.ride.id;
+  const existingStatus = sameRide
+    ? (state.rideStatus ?? state.ride?.status)
+    : undefined;
+  if (sameRide && rideStatusRank(existingStatus) > rideStatusRank(status)) {
+    // WS/restore already advanced this ride further than the HTTP snapshot.
+    return state;
+  }
+  const sameStatus = sameRide && existingStatus === status;
+  const nextStage = stageFromRide(status);
+  if (nextStage === 'home') {
+    return {
+      ...clearRideLocalFields(state),
+      stage: state.stage === 'login' ? 'login' : 'home',
+      menuSection: null,
+      terminalRideId: action.ride.id,
+      terminalStatus: isTerminalRideStatus(status) ? status : undefined,
+    };
+  }
   const cleared = clearRideLocalFields(state);
-  const nextStage = stageFromRide(action.ride.status ?? 'pending');
   return {
     ...cleared,
     ride: action.ride,
-    rideStops: pointsFromStops(action.stops),
-    rideStatus: action.ride.status ?? 'pending',
+    rideStops: action.stops !== undefined
+      ? pointsFromStops(action.stops)
+      : sameRide ? state.rideStops : [],
+    rideStatus: status,
     stage: nextStage,
     menuSection: null,
+    ...(sameStatus ? { driver: state.driver, rideEta: state.rideEta } : {}),
     terminalRideId: undefined,
     terminalStatus: undefined,
   };
@@ -480,79 +611,162 @@ function reduceRideUpdated(
 ): RiderLifecycleState {
   const status = message.status;
   const messageRideId = message.ride_id;
-
-  // An event for a different active ride is stale and must never overwrite the
-  // newer ride. With no active ride, all non-terminal events are late noise.
-  if (messageRideId !== undefined && state.ride !== null && messageRideId !== state.ride.id) {
-    return state;
-  }
-  if (messageRideId !== undefined && state.ride === null) return state;
-  if (state.ride === null) return state;
-
   const paymentPatch = paymentPatchFromRideMessage(message);
-  if (status === undefined) {
-    const nextEta = etaFromRideMessage(message);
-    const nextDriver = driverPointFromRideMessage(message);
-    if (nextEta === undefined && nextDriver === undefined && paymentPatch === undefined) {
+
+  if (state.ride !== null) {
+    // An event for a different active ride is stale and must never overwrite
+    // the newer ride.
+    if (messageRideId !== undefined && messageRideId !== state.ride.id) {
       return state;
     }
+    if (
+      status !== undefined
+      && status !== 'completed'
+      && state.terminalStatus === 'completed'
+      && state.terminalRideId === state.ride.id
+    ) {
+      // A late non-terminal update must not regress a completed receipt.
+      return paymentPatch !== undefined
+        ? { ...state, ride: { ...state.ride, ...paymentPatch } }
+        : state;
+    }
+    if (status === undefined) {
+      const nextEta = etaFromRideMessage(message);
+      const nextDriver = driverPointFromRideMessage(message);
+      if (nextEta === undefined && nextDriver === undefined && paymentPatch === undefined) {
+        return state;
+      }
+      return {
+        ...state,
+        ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
+        ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
+        ...(paymentPatch !== undefined
+          ? { ride: { ...state.ride, ...paymentPatch } }
+          : {}),
+      };
+    }
+
+    if (status === 'cancelled' || status === 'no_driver_available') {
+      const rideId = state.ride.id;
+      if (state.terminalStatus === status && state.terminalRideId === rideId) return state;
+      return {
+        ...clearRideLocalFields(state),
+        stage: 'home',
+        menuSection: null,
+        terminalRideId: rideId,
+        terminalStatus: status,
+      };
+    }
+
+    if (status === 'completed') {
+      const rideId = state.ride.id;
+      if (state.terminalStatus === 'completed' && state.terminalRideId === rideId) return state;
+      return {
+        ...state,
+        ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
+        rideStatus: 'completed',
+        stage: 'receipt',
+        menuSection: null,
+        tripRouteError: undefined,
+        requestError: undefined,
+        pendingDestination: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        receipt: undefined,
+        receiptError: undefined,
+        ratingOpen: false,
+        ratingBusy: false,
+        ratingError: undefined,
+        ratedScore: undefined,
+        terminalRideId: rideId,
+        terminalStatus: 'completed',
+      };
+    }
+
+    const nextEta = etaFromRideMessage(message);
+    const nextDriver = driverPointFromRideMessage(message);
+    const nextStage = stageForStatus(status, state.stage);
     return {
       ...state,
+      ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
+      rideStatus: status,
+      stage: nextStage,
       ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
       ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
-      ...(paymentPatch !== undefined && state.ride !== null
-        ? { ride: { ...state.ride, ...paymentPatch } }
-        : {}),
     };
   }
 
+  // Local ride is missing (lost/ambiguous create response or a stale restore).
+  // Recover only with an authoritative ride id; never reopen a rubbed-out or
+  // dismissed terminal ride, and never mutate the login screen.
+  if (messageRideId === undefined || state.stage === 'login') return state;
+  if (state.terminalRideId === messageRideId) return state;
+  if (status === undefined) return state;
+
   if (status === 'cancelled' || status === 'no_driver_available') {
-    const rideId = state.ride.id;
-    if (state.terminalStatus === status && state.terminalRideId === rideId) return state;
     return {
       ...clearRideLocalFields(state),
       stage: 'home',
       menuSection: null,
-      terminalRideId: rideId,
+      terminalRideId: messageRideId,
       terminalStatus: status,
     };
   }
 
   if (status === 'completed') {
-    const rideId = state.ride.id;
-    if (state.terminalStatus === 'completed' && state.terminalRideId === rideId) return state;
+    const recoveredRide = {
+      id: messageRideId,
+      status: 'completed',
+      ...(paymentPatch ?? {}),
+    } as ModelRide;
     return {
-      ...state,
-      ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
+      ...clearRideLocalFields(state),
+      ride: recoveredRide,
+      rideStops: [],
       rideStatus: 'completed',
       stage: 'receipt',
       menuSection: null,
-      tripRouteError: undefined,
-      requestError: undefined,
-      pendingDestination: undefined,
-      cancelBusy: false,
-      cancelError: undefined,
-      receipt: undefined,
-      receiptError: undefined,
-      ratingOpen: false,
-      ratingBusy: false,
-      ratingError: undefined,
-      ratedScore: undefined,
-      terminalRideId: rideId,
+      terminalRideId: messageRideId,
       terminalStatus: 'completed',
     };
   }
 
+  const pickup = placeFromRideMessage(message, 'pickup');
+  const dropoff = placeFromRideMessage(message, 'dropoff');
+  const recoveredRide = {
+    id: messageRideId,
+    status,
+    ...(pickup !== undefined
+      ? {
+          pickup_lat: pickup.lat,
+          pickup_lng: pickup.lng,
+          ...(pickup.address !== undefined ? { pickup_address: pickup.address } : {}),
+        }
+      : {}),
+    ...(dropoff !== undefined
+      ? {
+          dropoff_lat: dropoff.lat,
+          dropoff_lng: dropoff.lng,
+          ...(dropoff.address !== undefined ? { dropoff_address: dropoff.address } : {}),
+        }
+      : {}),
+    ...(paymentPatch ?? {}),
+  } as ModelRide;
   const nextEta = etaFromRideMessage(message);
   const nextDriver = driverPointFromRideMessage(message);
-  const nextStage = stageForStatus(status, state.stage);
+  const nextStage = stageFromRide(status);
+  if (nextStage === 'home') return state;
   return {
-    ...state,
-    ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
+    ...clearRideLocalFields(state),
+    ride: recoveredRide,
+    rideStops: [],
     rideStatus: status,
     stage: nextStage,
+    menuSection: null,
     ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
     ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
+    terminalRideId: undefined,
+    terminalStatus: undefined,
   };
 }
 
@@ -561,8 +775,16 @@ export function riderLifecycleReducer(
   action: RiderLifecycleAction,
 ): RiderLifecycleState {
   switch (action.type) {
-    case 'stage':
+    case 'stage': {
+      if (action.stage === 'home' && state.ride !== null) {
+        // An active/completed ride owns the screen; never fall back to the
+        // request surface (Confirm ride) while a ride still exists.
+        const rideStage = stageFromRide(state.rideStatus ?? state.ride.status);
+        if (rideStage === 'home' || rideStage === state.stage) return state;
+        return { ...state, stage: rideStage };
+      }
       return { ...state, stage: action.stage };
+    }
     case 'signedIn':
       return state.stage === 'login' ? { ...state, stage: 'home' } : state;
     case 'setMenuSection':
@@ -669,12 +891,14 @@ export function riderLifecycleReducer(
       };
     }
     case 'rideDone':
+      // Keep the finished ride id/status as a tombstone so late WS/restore
+      // frames for it cannot reopen the receipt after the rider tapped Done.
       return {
         ...clearRideLocalFields(state),
         stage: 'home',
         menuSection: null,
-        terminalRideId: undefined,
-        terminalStatus: undefined,
+        terminalRideId: state.terminalRideId ?? state.ride?.id,
+        terminalStatus: state.terminalStatus ?? 'completed',
       };
     case 'signOut':
       return initialRiderLifecycleState('login');
