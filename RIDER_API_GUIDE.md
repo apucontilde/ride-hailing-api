@@ -1294,6 +1294,41 @@ calling actor and `request_id`.
 - See `docs/observability-and-audit.md` for metric names/labels, tracing
   propagation, structured-log redaction and alert thresholds/runbooks.
 
+## Admin and Support Operations
+
+All routes below live under `/api/v1/admin`, require an authenticated JWT, enforce explicit
+`internal/authz` scopes, and write audit rows for reads, mutations, denials and failures. Support
+defaults to read scopes; admin has read+write. High-risk mutations require a non-empty `reason`
+and an `Idempotency-Key` (header or body `idempotency_key`) and are idempotent/replayable; list
+endpoints are bounded and cursor-paginated (`limit`, opaque `cursor`, `next_cursor`).
+
+- **Rides:** `GET /admin/rides` (status/region/rider/driver/date filters), `GET /admin/rides/:id`
+  (safe summaries/stops), `POST /admin/rides/:id/cancel`, `POST /admin/rides/:id/status`
+  (`rides:read`/`rides:write`; admin override uses the atomic cancellation/state-machine/outbox
+  paths).
+- **Payments/ops:** `GET /admin/payments`, `GET /admin/payments/:id`,
+  `GET /admin/payment-webhooks`, `GET /admin/payment-reconciliations`, plus existing
+  `GET /admin/payments/ops-report`, `POST /admin/payments/reconciliation`,
+  `POST /admin/payments/:id/refunds`, `POST /admin/payments/:id/disputes`,
+  `PATCH /admin/payments/:id/disputes/:disputeId` (`payments:read`/`payments:write`; safe
+  projections omit provider refs/failure detail/signatures/internal errors).
+- **Users:** `GET /admin/users`, `GET /admin/users/:id` (masked contact fields/verification
+  flags), `PATCH /admin/users/:id/status`, `PATCH /admin/users/:id/verification`
+  (`users:read`/`users:write`, reason+idempotency, optional `expected_version` CAS, self-suspend
+  blocked; never returns password hash/tokens/raw PII).
+- **Audits:** `GET /admin/audit-logs` and `GET /admin/audit-logs/export` (CSV, `X-Next-Cursor`;
+  `audit:read`).
+- **Features:** `GET /admin/features`, `PUT /admin/features/:feature/regions/:regionId`,
+  `DELETE /admin/features/:feature/regions/:regionId` (`features:read`/`features:write`;
+  updates/clears `region_features` and invalidates the shared resolver).
+- **Catalog:** `GET/POST/PUT/archive` under `/admin/promotions`, `/admin/cancellation-reasons`
+  (including `/versions`), and `/admin/cancellation-fee-policies`
+  (`promotions:read|write`, `cancellations:read|write`; policy-neutral service hooks).
+
+Rider/driver tokens are denied; foreign/unknown resources return hidden `404`; support writes are
+denied even with stray scopes. Admin/support accounts are provisioned through existing JWT
+role-claim/database rows (no account-provisioning API yet). Full schemas are in Swagger/client.
+
 ## WebSocket
 
 Endpoint: `GET /ws`
