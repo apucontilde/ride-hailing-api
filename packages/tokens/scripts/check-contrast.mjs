@@ -38,11 +38,19 @@ function contrast(fg, bg) {
 const PAIRS = [
   ['fg / bg', 'color.fg', 'color.bg', 4.5],
   ['fg / surface', 'color.fg', 'color.surface', 4.5],
+  ['fg / mapBg', 'color.fg', 'color.mapBg', 4.5],
   ['muted / bg', 'color.muted', 'color.bg', 4.5],
   ['muted / surface', 'color.muted', 'color.surface', 4.5],
   ['actionInk / action', 'color.actionInk', 'color.action', 4.5],
+  // Selected tier/payment rows render action-colored normal text.
+  ['action text / bg', 'color.action', 'color.bg', 4.5],
+  ['action text / surface', 'color.action', 'color.surface', 4.5],
   ['action / bg', 'color.action', 'color.bg', 3],
   ['action / surface', 'color.action', 'color.surface', 3],
+  // Large text (display/title/heading scale) has a 3:1 floor.
+  ['large fg / bg', 'color.fg', 'color.bg', 3],
+  ['large fg / surface', 'color.fg', 'color.surface', 3],
+  ['large action / surface', 'color.action', 'color.surface', 3],
 ];
 const MIN_TOUCH = {
   'rider-light': 48,

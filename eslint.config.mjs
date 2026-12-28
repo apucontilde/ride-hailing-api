@@ -270,7 +270,7 @@ export default [
     },
   },
   {
-    files: ['apps/*/src/**/*.{js,jsx,ts,tsx}'],
+    files: ['apps/*/src/**/*.{js,jsx,ts,tsx}', 'packages/ui/src/**/*.{js,jsx,ts,tsx}'],
     rules: {
       'ride-hailing/no-raw-colors': 'error',
     },

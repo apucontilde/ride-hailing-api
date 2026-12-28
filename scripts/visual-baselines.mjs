@@ -75,6 +75,91 @@ function staticServer() {
   return server;
 }
 
+const PHONE_VIEWPORTS = [
+  { width: 390, height: 844, label: '390x844' },
+  { width: 412, height: 915, label: '412x915' },
+];
+
+/**
+ * Accessibility checks for composed rider states. These run against the real
+ * react-native-web DOM so bounding boxes, hit targets and accessible names are
+ * measured rather than inferred from styles.
+ */
+async function auditRiderLayout(page) {
+  return page.evaluate(() => {
+    const problems = [];
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const controls = Array.from(
+      document.querySelectorAll('[role="button"], button, input, textarea, select, [role="textbox"]'),
+    );
+    const measured = [];
+    for (const element of controls) {
+      const style = window.getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) continue;
+      if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) continue;
+      const scrim = style.position === 'absolute'
+        && rect.width >= vw * 0.9
+        && rect.height >= vh * 0.9;
+      if (scrim) continue;
+      const tag = element.tagName.toLowerCase();
+      const testID = element.getAttribute('data-testid') ?? '';
+      const label = (
+        element.getAttribute('aria-label')
+        ?? (element.getAttribute('aria-labelledby')
+          ? Array.from(element.getAttribute('aria-labelledby').split(/\s+/))
+            .map((id) => document.getElementById(id)?.textContent ?? '')
+            .join(' ')
+          : '')
+        ?? element.textContent
+        ?? ''
+      ).trim();
+      const name = testID || label || element.outerHTML.slice(0, 80);
+      if (!label) problems.push(`control without accessible name: ${name}`);
+      if (rect.width < 47.9 || rect.height < 47.9) {
+        problems.push(
+          `touch target below 48px: ${name} (${rect.width.toFixed(1)}×${rect.height.toFixed(1)})`,
+        );
+      }
+      if (rect.left < -0.5 || rect.right > vw + 0.5) {
+        problems.push(
+          `control clipped horizontally: ${name} (${rect.left.toFixed(1)}..${rect.right.toFixed(1)} of ${vw})`,
+        );
+      }
+      measured.push({ element, rect, name, tag });
+    }
+    for (let i = 0; i < measured.length; i += 1) {
+      for (let j = i + 1; j < measured.length; j += 1) {
+        const a = measured[i];
+        const b = measured[j];
+        if (a.element.contains(b.element) || b.element.contains(a.element)) continue;
+        const overlapX = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
+        const overlapY = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+        if (overlapX > 1 && overlapY > 1) {
+          problems.push(`overlapping controls: ${a.name} and ${b.name}`);
+        }
+      }
+    }
+    for (const element of document.querySelectorAll('[role="img"], [role="progressbar"]')) {
+      const label = (element.getAttribute('aria-label') ?? '').trim();
+      if (!label) {
+        problems.push(`semantic role without label: ${element.outerHTML.slice(0, 80)}`);
+      }
+    }
+    for (const element of document.querySelectorAll('[dir="auto"]')) {
+      if (['INPUT', 'TEXTAREA'].includes(element.tagName)) continue;
+      if (element.scrollWidth > element.clientWidth + 1) {
+        const testID = element.getAttribute('data-testid') ?? '';
+        problems.push(
+          `text clipped horizontally: ${testID || (element.textContent ?? '').trim().slice(0, 40)}`,
+        );
+      }
+    }
+    return problems;
+  });
+}
+
 async function launchBrowser() {
   let playwright;
   try {
@@ -225,6 +310,14 @@ async function main() {
               `token mode switch failed: expected ${expectedMode}/${expectedAppearance}, got ${String(observedMode)}/${String(observedAppearance)}`,
             );
           }
+          const riderComposition = story.title.startsWith('Compositions/Rider');
+          const auditMode = riderComposition && mode.startsWith('rider');
+          if (auditMode) {
+            const auditProblems = await auditRiderLayout(page);
+            for (const problem of auditProblems) {
+              failed.push(`${story.id} / ${mode}: ${problem}`);
+            }
+          }
           const screenshot = await page.screenshot({ animations: 'disabled' });
           const relativePath = join(baselinePath(story), `${mode}.png`);
           const target = join(BASELINES, relativePath);
@@ -247,20 +340,25 @@ async function main() {
             }
           }
 
-          if (story.title === 'Compositions/DriverLedgerStates') {
-            for (const viewport of [
-              { width: 390, height: 844, label: '390x844' },
-              { width: 412, height: 915, label: '412x915' },
-            ]) {
+          const phoneCapture = story.title === 'Compositions/DriverLedgerStates'
+            || (riderComposition && mode.startsWith('rider'));
+          if (phoneCapture) {
+            for (const viewport of PHONE_VIEWPORTS) {
               await page.setViewportSize({ width: viewport.width, height: viewport.height });
               // useWindowDimensions updates asynchronously after a resize; wait
-              // for the next paint so the screenshot is not a stale layout.
+              // for the next paint so the screenshot/audit is not a stale layout.
               await page.evaluate(
                 () =>
                   new Promise((resolvePromise) => {
                     requestAnimationFrame(() => requestAnimationFrame(() => resolvePromise(undefined)));
                   }),
               );
+              if (auditMode) {
+                const auditProblems = await auditRiderLayout(page);
+                for (const problem of auditProblems) {
+                  failed.push(`${story.id} / ${mode} / ${viewport.label}: ${problem}`);
+                }
+              }
               const composed = await page.screenshot({ animations: 'disabled' });
               const composedRelative = join(
                 baselinePath(story),

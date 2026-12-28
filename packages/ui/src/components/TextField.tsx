@@ -46,11 +46,13 @@ export function TextField({
   const padding = density === 'compact' ? t.space[2] : t.space[3];
 
   return (
-    <View style={{ gap: t.space[1] }}>
+    <View style={{ gap: t.space[1], width: '100%', minWidth: 0 }}>
       <Text style={{ color: t.color.fg, fontSize: t.font.base * textScale }}>{label}</Text>
       <View
         style={{
           minHeight: t.size.touchMin,
+          minWidth: 0,
+          maxWidth: '100%',
           flexDirection: 'row',
           alignItems: 'center',
           gap: t.space[2],
@@ -78,6 +80,7 @@ export function TextField({
           autoCorrect={autoCorrect}
           style={{
             flex: 1,
+            minWidth: 0,
             minHeight: t.size.touchMin,
             paddingVertical: t.space[2],
             color: t.color.fg,

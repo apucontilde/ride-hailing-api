@@ -10,9 +10,10 @@ export interface PlaceResultRowProps {
   onPress: () => void;
   testID?: string;
   mode?: TokenMode;
+  textScale?: number;
 }
 
-export function PlaceResultRow({ name, address, onPress, testID, mode }: PlaceResultRowProps) {
+export function PlaceResultRow({ name, address, onPress, testID, mode, textScale = 1 }: PlaceResultRowProps) {
   const t = useTheme(mode);
   return (
     <Pressable
@@ -44,13 +45,19 @@ export function PlaceResultRow({ name, address, onPress, testID, mode }: PlaceRe
           justifyContent: 'center',
         }}
       >
-        <Icon name="map-pin" size={t.font.body} color={t.color.action} />
+        <Icon name="map-pin" size={Math.round(t.font.body * textScale)} color={t.color.action} />
       </View>
       <View style={{ flex: 1, gap: t.space[1] }}>
-        <Text style={{ color: t.color.fg, fontWeight: t.font.strong, ...bodyText(t) }}>{name}</Text>
-        {address ? <Text style={{ color: t.color.muted, ...metaText(t) }}>{address}</Text> : null}
+        <Text style={{ color: t.color.fg, fontWeight: t.font.strong, ...bodyText(t), fontSize: t.font.body * textScale }}>
+          {name}
+        </Text>
+        {address ? (
+          <Text style={{ color: t.color.muted, ...metaText(t), fontSize: t.font.meta * textScale }}>
+            {address}
+          </Text>
+        ) : null}
       </View>
-      <Icon name="chevron-right" size={t.font.body} color={t.color.muted} />
+      <Icon name="chevron-right" size={Math.round(t.font.body * textScale)} color={t.color.muted} />
     </Pressable>
   );
 }
