@@ -11,6 +11,7 @@ import type { TokenMode } from '../theme/types';
 export const ICON_NAMES = [
   'alert-circle',
   'arrow-left',
+  'car',
   'card',
   'check',
   'check-circle',
@@ -64,6 +65,16 @@ const glyphs: Record<IconName, Glyph> = {
         fill="none"
       />
     </>
+  ),
+  car: (stroke, strokeWidth) => (
+    <Path
+      d="M7 2.5h10A2.5 2.5 0 0 1 19.5 5v14a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 19V5A2.5 2.5 0 0 1 7 2.5Z M8.5 8.5 10 5.5h4l1.5 3Z M8.5 16.5h7"
+      stroke={stroke}
+      strokeWidth={strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      fill="none"
+    />
   ),
   card: (stroke, strokeWidth) => (
     <>

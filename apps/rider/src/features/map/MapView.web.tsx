@@ -1,9 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type Ref } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'react';
 import { Text, View } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
-import { ROUTE_LAYER_ID, ROUTE_SOURCE_ID, webMapOptions, webRouteLine } from '@poc/mapkit/web';
+import { MAP_ATTRIBUTION, markerSpec, type MarkerKind, type MarkerSpecOptions } from '@poc/mapkit';
+import {
+  ROUTE_LAYER_ID,
+  ROUTE_SOURCE_ID,
+  createWebMarkerElement,
+  webMapOptions,
+  webRouteLine,
+} from '@poc/mapkit/web';
 import { useTheme } from '@poc/ui';
 import { LocatorControl } from './LocatorControl';
 import { mapKitTokens } from './tokens';
@@ -35,8 +41,7 @@ export default function MapView({
   driverMarkerTestID,
 }: RiderMapProps) {
   const theme = useTheme();
-  const tokens = mapKitTokens(theme);
-  const markers = markerColors(tokens);
+  const tokens = useMemo(() => mapKitTokens(theme), [theme]);
   const webOptions = webMapOptions(tokens);
   const routeLine = webRouteLine(route, tokens);
   const hostRef = useRef<HTMLElement | null>(null);
@@ -183,64 +188,20 @@ export default function MapView({
 
     const addMarker = (
       point: MapPoint,
-      color: string,
-      label: string,
-      markerTestID: string | undefined,
-      kind: 'pickup' | 'dropoff' | 'stop' | 'driver',
+      kind: MarkerKind,
+      options: MarkerSpecOptions,
+      markerTestID?: string,
     ): void => {
-      const element = document.createElement('div');
-      element.setAttribute('role', 'img');
-      element.setAttribute('aria-label', label);
-      if (markerTestID !== undefined) element.setAttribute('data-testid', markerTestID);
-      element.style.display = 'flex';
-      element.style.alignItems = 'center';
-      element.style.justifyContent = 'center';
-      element.style.borderStyle = 'solid';
-      element.style.borderColor = markers.outline;
-      element.style.borderWidth = `${theme.border.width}px`;
-
-      if (kind === 'pickup') {
-        element.style.width = `${theme.size.marker}px`;
-        element.style.height = `${theme.size.marker}px`;
-        element.style.backgroundColor = theme.color.surface;
-        element.style.borderColor = color;
-        element.style.borderWidth = `${theme.border.width * 2}px`;
-        element.style.borderRadius = '50%';
-      } else if (kind === 'dropoff') {
-        element.style.width = `${theme.size.marker / 2}px`;
-        element.style.height = `${theme.size.marker / 2}px`;
-        element.style.backgroundColor = color;
-        element.style.borderColor = markers.outline;
-        element.style.borderRadius = '50%';
-      } else if (kind === 'driver') {
-        element.style.width = `${theme.size.vehicle}px`;
-        element.style.height = `${theme.size.vehicle}px`;
-        element.style.backgroundColor = color;
-        element.style.borderColor = markers.outline;
-        element.style.borderRadius = `${theme.radius.md}px`;
-        element.style.color = theme.color.actionInk;
-        element.style.fontSize = `${theme.font.heading}px`;
-        element.style.lineHeight = '1';
-        element.textContent = '▲';
-        element.style.transform = `rotate(${point.heading ?? 0}deg)`;
-      } else {
-        element.style.width = `${theme.size.marker}px`;
-        element.style.height = `${theme.size.marker}px`;
-        element.style.backgroundColor = theme.color.surface;
-        element.style.color = theme.color.fg;
-        element.style.borderRadius = `${theme.radius.sm}px`;
-        element.style.fontSize = `${theme.font.meta}px`;
-        element.textContent = label;
-      }
-
+      const spec = markerSpec(kind, tokens, options);
+      const element = createWebMarkerElement(spec, theme, markerTestID);
       const marker = new maplibregl.Marker({ element }).setLngLat([point.lng, point.lat]).addTo(map);
       markerRefs.current.push(marker);
     };
 
-    if (pickup) addMarker(pickup, markers.pickup, 'Pickup', undefined, 'pickup');
-    if (dropoff) addMarker(dropoff, markers.dropoff, 'Dropoff', undefined, 'dropoff');
-    stops?.forEach((stop, index) => addMarker(stop, markers.outline, String(index + 1), undefined, 'stop'));
-    if (driver) addMarker(driver, markers.driver, 'Driver', driverMarkerTestID, 'driver');
+    if (pickup) addMarker(pickup, 'pickup', {});
+    if (dropoff) addMarker(dropoff, 'destination', {});
+    stops?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
+    if (driver) addMarker(driver, 'vehicle', { heading: driver.heading }, driverMarkerTestID);
 
     return () => {
       markerRefs.current.forEach((marker) => marker.remove());
@@ -257,10 +218,8 @@ export default function MapView({
     driver?.heading,
     stops,
     driverMarkerTestID,
-    markers.pickup,
-    markers.dropoff,
-    markers.driver,
-    markers.outline,
+    theme,
+    tokens,
   ]);
 
   const applyLocatorResult = (result: LocatorPressResult, point: LocatorPoint | undefined): void => {

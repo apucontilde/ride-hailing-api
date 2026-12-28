@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
-import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
+import {
+  MAP_ATTRIBUTION,
+  markerLayout,
+  markerSpec,
+  type MarkerKind,
+  type MarkerSpecOptions,
+} from '@poc/mapkit';
 import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
-import { useTheme } from '@poc/ui';
+import { Icon, useTheme } from '@poc/ui';
 import { LocatorControl } from './LocatorControl';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature, routeLinePaint } from './routeGeoJson';
@@ -36,7 +42,6 @@ export default function MapView({
 }: RiderMapProps) {
   const theme = useTheme();
   const tokens = mapKitTokens(theme);
-  const markers = markerColors(tokens);
   const nativeOptions = nativeMapOptions(tokens);
   const nativeLine = nativePolylineProps(route, tokens);
   const line = nativeLine
@@ -83,91 +88,39 @@ export default function MapView({
   }, [hasLocation, locatorFocus, setLocatorFocus]);
 
   const markerView = (
-    point: MapPoint,
-    color: string,
-    label: string,
-    markerTestID: string | undefined,
-    kind: 'pickup' | 'dropoff' | 'stop' | 'driver',
+    kind: MarkerKind,
+    options: MarkerSpecOptions,
+    markerTestID?: string,
   ) => {
-    if (kind === 'pickup') {
-      return (
-        <View
-          testID={markerTestID}
-          accessible
-          accessibilityRole="image"
-          accessibilityLabel="Pickup"
-          style={{
-            width: theme.size.marker,
-            height: theme.size.marker,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: theme.color.surface,
-            borderColor: color,
-            borderWidth: theme.border.width * 2,
-            borderRadius: theme.size.marker / 2,
-          }}
-        />
-      );
-    }
-    if (kind === 'dropoff') {
-      return (
-        <View
-          testID={markerTestID}
-          accessible
-          accessibilityRole="image"
-          accessibilityLabel="Dropoff"
-          style={{
-            width: theme.size.marker / 2,
-            height: theme.size.marker / 2,
-            backgroundColor: color,
-            borderColor: markers.outline,
-            borderWidth: theme.border.width,
-            borderRadius: theme.size.marker / 4,
-          }}
-        />
-      );
-    }
-    if (kind === 'driver') {
-      return (
-        <View
-          testID={markerTestID}
-          accessible
-          accessibilityRole="image"
-          accessibilityLabel="Driver"
-          style={{
-            width: theme.size.vehicle,
-            height: theme.size.vehicle,
-            alignItems: 'center',
-            justifyContent: 'center',
-            backgroundColor: color,
-            borderColor: markers.outline,
-            borderWidth: theme.border.width,
-            borderRadius: theme.radius.md,
-            transform: [{ rotate: `${point.heading ?? 0}deg` }],
-          }}
-        >
-          <Text style={{ color: theme.color.actionInk, fontSize: theme.font.heading }}>▲</Text>
-        </View>
-      );
-    }
+    const spec = markerSpec(kind, tokens, options);
+    const layout = markerLayout(spec, theme);
+    const rotation = layout.transformDegrees === null
+      ? {}
+      : { transform: [{ rotate: `${layout.transformDegrees}deg` }] };
     return (
       <View
         testID={markerTestID}
         accessible
         accessibilityRole="image"
-        accessibilityLabel={`Stop ${label}`}
+        accessibilityLabel={spec.label}
         style={{
-          width: theme.size.marker,
-          height: theme.size.marker,
+          width: layout.width,
+          height: layout.height,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: theme.color.surface,
-          borderColor: markers.outline,
-          borderWidth: theme.border.width,
-          borderRadius: theme.radius.sm,
+          backgroundColor: spec.fill,
+          borderColor: spec.border,
+          borderWidth: layout.borderWidth,
+          borderRadius: layout.borderRadius,
+          ...rotation,
         }}
       >
-        <Text style={{ color: theme.color.fg, fontSize: theme.font.meta }}>{label}</Text>
+        {spec.icon === 'car' ? (
+          <Icon name="car" size={layout.iconSize} color={spec.ink} />
+        ) : null}
+        {spec.badge !== undefined ? (
+          <Text style={{ color: spec.ink, fontSize: layout.fontSize }}>{spec.badge}</Text>
+        ) : null}
       </View>
     );
   };
@@ -269,16 +222,16 @@ export default function MapView({
             />
           </GeoJSONSource>
         ) : null}
-        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView(pickup, markers.pickup, 'Pickup', undefined, 'pickup')}</Marker> : null}
-        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView(dropoff, markers.dropoff, 'Dropoff', undefined, 'dropoff')}</Marker> : null}
+        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView('pickup', {})}</Marker> : null}
+        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView('destination', {})}</Marker> : null}
         {stops?.map((stop, index) => (
           <Marker key={`stop-${index}`} lngLat={[stop.lng, stop.lat]}>
-            {markerView(stop, markers.outline, String(index + 1), undefined, 'stop')}
+            {markerView('stop', { stopIndex: index })}
           </Marker>
         ))}
         {driver ? (
           <Marker lngLat={[driver.lng, driver.lat]}>
-            {markerView(driver, markers.driver, 'Driver', driverMarkerTestID, 'driver')}
+            {markerView('vehicle', { heading: driver.heading }, driverMarkerTestID)}
           </Marker>
         ) : null}
       </Map>
@@ -290,7 +243,7 @@ export default function MapView({
         <View
           testID={driverMarkerTestID}
           accessible
-          accessibilityLabel="Driver"
+          accessibilityLabel={markerSpec('vehicle', tokens).label}
           pointerEvents="none"
           style={{
             position: 'absolute',

@@ -290,22 +290,22 @@
         {
           "mode": "rider-light",
           "baseline": "components-icon/all-icons/rider-light.png",
-          "sha256": "690b853acad6ea7ded4cb42b7fbd25255b7bda22fd42d245876a64790e5c4f40"
+          "sha256": "c03cba1b47bee733e78fc6eb9927db7a3b3bdf8493fb39eca328259899cad6e6"
         },
         {
           "mode": "rider-dark",
           "baseline": "components-icon/all-icons/rider-dark.png",
-          "sha256": "923ff8e03918daa6584a8c0e51ed509bb5d2729a6fcca06461b50f907d8b3cf5"
+          "sha256": "1581ab74a089661d6d98179a7d541a10bbf45a824ba790f279d0f07df0e19a23"
         },
         {
           "mode": "driver-light",
           "baseline": "components-icon/all-icons/driver-light.png",
-          "sha256": "690b853acad6ea7ded4cb42b7fbd25255b7bda22fd42d245876a64790e5c4f40"
+          "sha256": "c03cba1b47bee733e78fc6eb9927db7a3b3bdf8493fb39eca328259899cad6e6"
         },
         {
           "mode": "driver-dark",
           "baseline": "components-icon/all-icons/driver-dark.png",
-          "sha256": "923ff8e03918daa6584a8c0e51ed509bb5d2729a6fcca06461b50f907d8b3cf5"
+          "sha256": "1581ab74a089661d6d98179a7d541a10bbf45a824ba790f279d0f07df0e19a23"
         }
       ]
     },

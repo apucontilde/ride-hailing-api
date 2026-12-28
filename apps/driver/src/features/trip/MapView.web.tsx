@@ -2,11 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState, type Ref } from 'rea
 import { Text, View } from 'react-native';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
-import { ROUTE_LAYER_ID, ROUTE_SOURCE_ID, webMapOptions, webRouteLine } from '@poc/mapkit/web';
+import { MAP_ATTRIBUTION, markerSpec, type MarkerKind, type MarkerSpecOptions } from '@poc/mapkit';
+import {
+  ROUTE_LAYER_ID,
+  ROUTE_SOURCE_ID,
+  createWebMarkerElement,
+  webMapOptions,
+  webRouteLine,
+} from '@poc/mapkit/web';
 import { useTheme } from '@poc/ui';
 import { LocatorControl } from './LocatorControl';
-import { mapKitTokens } from '../../theme/mapTokens';
+import { mapKitTokens } from './tokens';
 import {
   hasLocatorItinerary,
   isValidLocation,
@@ -24,10 +30,9 @@ const DEFAULT_ZOOM = 13;
 const LOCATOR_ZOOM = 15;
 
 /** MapLibre GL JS; only API geometry is ever added to the route source. */
-export default function MapViewWeb({ route, pickup, dropoff, driver, locatorTestID }: MapViewProps) {
+export default function MapViewWeb({ route, pickup, dropoff, stops, driver, locatorTestID }: MapViewProps) {
   const theme = useTheme();
   const tokens = useMemo(() => mapKitTokens(theme), [theme]);
-  const markers = useMemo(() => markerColors(tokens), [tokens]);
   const options = useMemo(() => webMapOptions(tokens), [tokens]);
   const line = useMemo(() => webRouteLine(route, tokens), [route, tokens]);
   const hostRef = useRef<View | null>(null);
@@ -152,33 +157,38 @@ export default function MapViewWeb({ route, pickup, dropoff, driver, locatorTest
     markerRefs.current.forEach((marker) => marker.remove());
     markerRefs.current = [];
 
-    const addMarker = (point: { lat: number; lng: number }, color: string, label: string): void => {
-      const element = document.createElement('div');
-      element.textContent = label;
-      element.style.display = 'flex';
-      element.style.alignItems = 'center';
-      element.style.justifyContent = 'center';
-      element.style.width = `${String(theme.size.touchMin)}px`;
-      element.style.height = `${String(theme.size.touchMin)}px`;
-      element.style.backgroundColor = color;
-      element.style.color = theme.color.fg;
-      element.style.borderColor = markers.outline;
-      element.style.borderWidth = `${String(theme.border.width)}px`;
-      element.style.borderStyle = 'solid';
-      element.style.borderRadius = `${String(theme.radius.md)}px`;
-      element.style.fontSize = `${String(theme.font.base)}px`;
+    const addMarker = (
+      point: { lat: number; lng: number },
+      kind: MarkerKind,
+      markerOptions: MarkerSpecOptions,
+    ): void => {
+      const spec = markerSpec(kind, tokens, markerOptions);
+      const element = createWebMarkerElement(spec, theme);
       markerRefs.current.push(
         new maplibregl.Marker({ element }).setLngLat([point.lng, point.lat]).addTo(map),
       );
     };
-    if (pickup) addMarker(pickup, markers.pickup, 'P');
-    if (dropoff) addMarker(dropoff, markers.dropoff, 'D');
-    if (driver) addMarker(driver, markers.driver, 'Y');
+    if (pickup) addMarker(pickup, 'pickup', {});
+    if (dropoff) addMarker(dropoff, 'destination', {});
+    stops?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
+    if (driver) addMarker(driver, 'vehicle', { heading: driver.heading });
     return () => {
       markerRefs.current.forEach((marker) => marker.remove());
       markerRefs.current = [];
     };
-  }, [ready, pickup?.lat, pickup?.lng, dropoff?.lat, dropoff?.lng, driver?.lat, driver?.lng, markers, theme]);
+  }, [
+    ready,
+    pickup?.lat,
+    pickup?.lng,
+    dropoff?.lat,
+    dropoff?.lng,
+    stops,
+    driver?.lat,
+    driver?.lng,
+    driver?.heading,
+    theme,
+    tokens,
+  ]);
 
   const applyLocatorResult = (result: LocatorPressResult, point: LocatorPoint | undefined): void => {
     setLocatorFocus(result.focus);
@@ -197,6 +207,7 @@ export default function MapViewWeb({ route, pickup, dropoff, driver, locatorTest
     if (result.action === 'fit-itinerary') {
       const points = locatorItineraryPoints({
         pickup,
+        stops,
         dropoff,
         driver,
         route: route.status === 'error' ? [] : route.coordinates,

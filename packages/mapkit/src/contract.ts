@@ -8,6 +8,10 @@ export interface MapKitTokenSource {
     readonly surface: string;
     readonly mapBg: string;
     readonly mapGrid: string;
+    /** Optional for existing route-only token fixtures; full role themes supply these. */
+    readonly fg?: string;
+    readonly muted?: string;
+    readonly line?: string;
   };
   readonly size: { readonly routeWidth: string };
   readonly duration: { readonly normal: string };
@@ -41,17 +45,27 @@ export function mapStyleContract(tokens: MapKitTokenSource): MapStyleContract {
 
 export interface MarkerColors {
   readonly pickup: string;
+  readonly destination: string;
+  /** Backwards-compatible alias for destination. */
   readonly dropoff: string;
+  readonly stop: string;
+  readonly vehicle: string;
+  /** Backwards-compatible alias for vehicle. */
   readonly driver: string;
   readonly outline: string;
 }
 
 /** Every marker color is an alias into the built role token set. */
 export function markerColors(tokens: MapKitTokenSource): MarkerColors {
+  const destination = tokens.color.fg ?? tokens.color.route;
+  const vehicle = tokens.color.route;
   return {
     pickup: tokens.color.action,
-    dropoff: tokens.color.action,
-    driver: tokens.color.route,
+    destination,
+    dropoff: destination,
+    stop: tokens.color.fg ?? tokens.color.route,
+    vehicle,
+    driver: vehicle,
     outline: tokens.color.surface,
   };
 }

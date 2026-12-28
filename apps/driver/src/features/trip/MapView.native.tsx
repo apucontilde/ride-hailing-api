@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
-import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
+import {
+  MAP_ATTRIBUTION,
+  markerLayout,
+  markerSpec,
+  type MarkerKind,
+  type MarkerSpecOptions,
+} from '@poc/mapkit';
 import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
-import { useTheme } from '@poc/ui';
+import { Icon, useTheme } from '@poc/ui';
 import { LocatorControl } from './LocatorControl';
-import { mapKitTokens } from '../../theme/mapTokens';
+import { mapKitTokens } from './tokens';
 import { routeLineFeature, routeLinePaint } from './routeGeoJson';
 import {
   hasLocatorItinerary,
@@ -24,10 +30,9 @@ const DEFAULT_ZOOM = 13;
 const LOCATOR_ZOOM = 15;
 
 /** MapLibre RN mirrors the web contract; no browser globals are imported here. */
-export default function MapViewNative({ route, pickup, dropoff, driver, locatorTestID }: MapViewProps) {
+export default function MapViewNative({ route, pickup, dropoff, stops, driver, locatorTestID }: MapViewProps) {
   const theme = useTheme();
   const tokens = mapKitTokens(theme);
-  const markers = markerColors(tokens);
   const options = nativeMapOptions(tokens);
   const nativeLine = nativePolylineProps(route, tokens);
   const line = nativeLine ? {
@@ -64,22 +69,38 @@ export default function MapViewNative({ route, pickup, dropoff, driver, locatorT
     setLocatorFocus('idle');
   }, [hasLocation, locatorFocus, setLocatorFocus]);
 
-  const markerView = (point: { lat: number; lng: number }, color: string, label: string) => (
-    <View
-      style={{
-        width: theme.size.touchMin,
-        height: theme.size.touchMin,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: color,
-        borderColor: markers.outline,
-        borderWidth: theme.border.width,
-        borderRadius: theme.radius.md,
-      }}
-    >
-      <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{label}</Text>
-    </View>
-  );
+  const markerView = (kind: MarkerKind, markerOptions: MarkerSpecOptions) => {
+    const spec = markerSpec(kind, tokens, markerOptions);
+    const layout = markerLayout(spec, theme);
+    const rotation = layout.transformDegrees === null
+      ? {}
+      : { transform: [{ rotate: `${layout.transformDegrees}deg` }] };
+    return (
+      <View
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={spec.label}
+        style={{
+          width: layout.width,
+          height: layout.height,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: spec.fill,
+          borderColor: spec.border,
+          borderWidth: layout.borderWidth,
+          borderRadius: layout.borderRadius,
+          ...rotation,
+        }}
+      >
+        {spec.icon === 'car' ? (
+          <Icon name="car" size={layout.iconSize} color={spec.ink} />
+        ) : null}
+        {spec.badge !== undefined ? (
+          <Text style={{ color: spec.ink, fontSize: layout.fontSize }}>{spec.badge}</Text>
+        ) : null}
+      </View>
+    );
+  };
 
   const applyLocatorResult = (result: LocatorPressResult, point: LocatorPoint | undefined): void => {
     setLocatorFocus(result.focus);
@@ -95,6 +116,7 @@ export default function MapViewNative({ route, pickup, dropoff, driver, locatorT
     if (result.action === 'fit-itinerary') {
       const points = locatorItineraryPoints({
         pickup,
+        stops,
         dropoff,
         driver,
         route: route.status === 'error' ? [] : route.coordinates,
@@ -155,9 +177,18 @@ export default function MapViewNative({ route, pickup, dropoff, driver, locatorT
             <Layer id="driver-route-line" source="driver-route-source" type="line" paint={routeLinePaint(line)} />
           </GeoJSONSource>
         ) : null}
-        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView(pickup, markers.pickup, 'P')}</Marker> : null}
-        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView(dropoff, markers.dropoff, 'D')}</Marker> : null}
-        {driver ? <Marker lngLat={[driver.lng, driver.lat]}>{markerView(driver, markers.driver, 'Y')}</Marker> : null}
+        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView('pickup', {})}</Marker> : null}
+        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView('destination', {})}</Marker> : null}
+        {stops?.map((stop, index) => (
+          <Marker key={`stop-${index}`} lngLat={[stop.lng, stop.lat]}>
+            {markerView('stop', { stopIndex: index })}
+          </Marker>
+        ))}
+        {driver ? (
+          <Marker lngLat={[driver.lng, driver.lat]}>
+            {markerView('vehicle', { heading: driver.heading })}
+          </Marker>
+        ) : null}
       </Map>
       <View
         pointerEvents="none"

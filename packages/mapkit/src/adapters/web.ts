@@ -1,4 +1,10 @@
 import { mapStyleContract, type MapKitTokenSource } from '../contract.js';
+import {
+  carGlyphMarkup,
+  markerLayout,
+  type MarkerLayoutTokens,
+  type MarkerSpec,
+} from '../markers.js';
 import { polylineProps, type PolylineProps, type RouteRenderState } from '../route.js';
 
 export interface WebMapOptions {
@@ -79,4 +85,70 @@ export function webRouteLine(
   const props = polylineProps(state, tokens);
   if (!props) return null;
   return { props, feature: toGeoJsonLine(props), layer: webPolylineLayer(props) };
+}
+
+export interface WebMarkerPresentation {
+  readonly role: 'img';
+  readonly ariaLabel: string;
+  readonly testID?: string;
+  readonly style: Readonly<Record<string, string>>;
+  readonly textContent?: string;
+  readonly html?: string;
+}
+
+/**
+ * Platform-neutral marker presentation consumed by the DOM builder below.
+ * Kept pure so marker geometry/rotation/accessibility can be unit-tested.
+ */
+export function webMarkerPresentation(
+  spec: MarkerSpec,
+  tokens: MarkerLayoutTokens,
+  testID?: string,
+): WebMarkerPresentation {
+  const layout = markerLayout(spec, tokens);
+  const style: Record<string, string> = {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: `${layout.width}px`,
+    height: `${layout.height}px`,
+    backgroundColor: spec.fill,
+    borderColor: spec.border,
+    borderWidth: `${layout.borderWidth}px`,
+    borderStyle: 'solid',
+    borderRadius: `${layout.borderRadius}px`,
+    color: spec.ink,
+    fontSize: `${layout.fontSize}px`,
+    boxSizing: 'border-box',
+  };
+  if (layout.transformDegrees !== null) {
+    style.transform = `rotate(${layout.transformDegrees}deg)`;
+  }
+  return {
+    role: 'img',
+    ariaLabel: spec.label,
+    ...(testID === undefined ? {} : { testID }),
+    style,
+    ...(spec.badge === undefined ? {} : { textContent: spec.badge }),
+    ...(spec.icon === 'car'
+      ? { html: carGlyphMarkup(spec.ink, layout.iconSize) }
+      : {}),
+  };
+}
+
+/** Builds the DOM element MapLibre GL JS mounts for one shared marker spec. */
+export function createWebMarkerElement(
+  spec: MarkerSpec,
+  tokens: MarkerLayoutTokens,
+  testID?: string,
+): HTMLDivElement {
+  const presentation = webMarkerPresentation(spec, tokens, testID);
+  const element = document.createElement('div');
+  element.setAttribute('role', presentation.role);
+  element.setAttribute('aria-label', presentation.ariaLabel);
+  if (presentation.testID !== undefined) element.setAttribute('data-testid', presentation.testID);
+  Object.assign(element.style, presentation.style);
+  if (presentation.textContent !== undefined) element.textContent = presentation.textContent;
+  if (presentation.html !== undefined) element.innerHTML = presentation.html;
+  return element;
 }
