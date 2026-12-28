@@ -139,7 +139,7 @@ needs `osm2pgrouting`, which has no Windows build. That degrades gracefully:
 | `/health`, auth, places, dispatch, websockets | fully working |
 | `POST /rides/estimate`, final fare | priced (against the straight-line distance) |
 | `GET /navigation/route` | HTTP **200** + `"is_estimate": true` — a straight-line haversine polyline, no road following |
-| `ROUTING_ENGINE=pgrouting` | unavailable (no pgRouting on Windows); the default `native` engine needs no extension |
+| `FEATURE_PGROUTING_ENABLED=true` (or a `region_features` override) | unavailable (no pgRouting on Windows); the default `native` engine needs no extension |
 
 Migrations `011`/`013` still create the region registry (seeding `cr` and
 `cr-sj` with `cr-sj` as `default_region`), which is what lets estimate pricing

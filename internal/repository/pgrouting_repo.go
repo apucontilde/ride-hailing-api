@@ -4,11 +4,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"log"
 
 	"github.com/jmoiron/sqlx"
 
-	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/routing"
 )
@@ -74,15 +72,16 @@ type snapRow struct {
 // graph and no cache — scoped to the region the resolver picked and run against
 // THAT region's datasource pool (api_plans/04/05/06).
 //
-// This engine is OPT-IN, not provisional. `native` is the intentional permanent
-// production default (config.RoutingEngine; the benchmark evidence is recorded
-// in api_plans/STATUS.md under [routing] decisions): the in-process A* engine
-// answers the shared benchmark workset's one-hop case in ~1.4 us against
-// pgr_dijkstra's ~224 ms, and matches it on the long path while also
-// supporting the elevation cost model (pgr_dijkstra reads
+// This engine is OPT-IN per region via the shared `pgrouting` feature flag, not
+// provisional. `native` is the intentional permanent production default (the
+// benchmark evidence is recorded in api_plans/STATUS.md under [routing]
+// decisions): the in-process A* engine answers the shared benchmark workset's
+// one-hop case in ~1.4 us against pgr_dijkstra's ~224 ms, and matches it on the
+// long path while also supporting the elevation cost model (pgr_dijkstra reads
 // road_network_edges_pgr.cost, which stays pure meters). What this repo is
-// still FOR: engine-parity and validation work, and being the engine a
-// deployment falls back to when the extension is missing.
+// still FOR: operator opt-in per region through region_features, engine-parity
+// and validation work, and being the opt-in target the composite repo only
+// selects when the extension exists on that region's datasource pool.
 type PGRoutingRepo struct {
 	db          *sqlx.DB
 	pools       *DatasourcePools
@@ -101,48 +100,6 @@ func NewPGRoutingRepo(db *sqlx.DB, snapRadiusM float64) *PGRoutingRepo {
 // pools resolves each region's datasource to its own pool.
 func NewPGRoutingRepoWithDatasources(db *sqlx.DB, pools *DatasourcePools, snapRadiusM float64) *PGRoutingRepo {
 	return &PGRoutingRepo{db: db, pools: pools, snapRadiusM: snapRadiusM}
-}
-
-// NewRoutingRepository is the engine factory. The production default is the
-// native A* engine and that is DECIDED, not pending (see the PGRoutingRepo doc
-// comment and config.RoutingEngine). `ROUTING_ENGINE=pgrouting` opts into the
-// pgRouting repo, and only when the extension is actually installed — otherwise
-// it logs the degraded fallback and never crashes boot. It builds its own
-// datasource pool registry over db; internal/router passes its own via
-// NewRoutingRepositoryWithPools when it wants to share one.
-func NewRoutingRepository(db *sqlx.DB, cfg *config.Config) NavigationRepository {
-	return NewRoutingRepositoryWithPools(db, NewDatasourcePoolsFromConfig(db, cfg), cfg)
-}
-
-// NewRoutingRepositoryWithPools is the engine factory with the per-datasource
-// pools supplied by the caller (api_plans/06). pools may be nil, which pins
-// every region to the local database.
-func NewRoutingRepositoryWithPools(db *sqlx.DB, pools *DatasourcePools, cfg *config.Config) NavigationRepository {
-	if cfg != nil && cfg.RoutingEngine == "pgrouting" {
-		var present bool
-		if err := db.Get(&present, "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname = 'pgrouting')"); err == nil && present {
-			if cfg.RoutingElevation.Enabled {
-				log.Println("WARNING: ROUTING_ELEVATION=on with ROUTING_ENGINE=pgrouting has NO EFFECT " +
-					"(pgr_dijkstra reads road_network_edges_pgr.cost, which is still pure meters). " +
-					"Routes will differ from the native engine's. Use ROUTING_ENGINE=native, or see " +
-					"api_plans/[elevation] for the parity follow-up.")
-			}
-			return NewPGRoutingRepoWithDatasources(db, pools, cfg.RoutingSnapRadiusM)
-		}
-		log.Println("ROUTING_ENGINE=pgrouting but pgRouting is unavailable; falling back to native A* engine")
-	}
-
-	native := NewNavigationRepoWithDatasources(db, pools, cfg.RoutingSnapRadiusM, cfg.RoutingMaxRegionsInMemory)
-	if cfg != nil {
-		e := cfg.RoutingElevation
-		native = native.configureElevation(routing.CostWeights{
-			AscentW:   e.AscentWeight,
-			DescentW:  e.DescentWeight,
-			MaxGrade:  e.MaxGrade,
-			DeadbandM: e.DeadbandM,
-		}, e.Enabled, e.MinCoverage)
-	}
-	return native
 }
 
 func (r *PGRoutingRepo) GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {

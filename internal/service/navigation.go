@@ -93,8 +93,10 @@ type RegionRouter interface {
 var (
 	_ RegionSource = (*repository.NativeNavigationRepo)(nil)
 	_ RegionSource = (*repository.PGRoutingRepo)(nil)
+	_ RegionSource = (*repository.CompositeNavigationRepo)(nil)
 	_ RegionRouter = (*repository.NativeNavigationRepo)(nil)
 	_ RegionRouter = (*repository.PGRoutingRepo)(nil)
+	_ RegionRouter = (*repository.CompositeNavigationRepo)(nil)
 )
 
 type NavigationService struct {

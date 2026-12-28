@@ -195,35 +195,27 @@ func TestNewRoutingRepository(t *testing.T) {
 	db := connectPG(t)
 	hasPGR := pgHasExtension(t, db)
 
-	cases := []struct {
-		name string
-		cfg  *config.Config
-		want any
-	}{
-		{"default_native", &config.Config{}, (*NativeNavigationRepo)(nil)},
-		{"bogus_engine_native", &config.Config{RoutingEngine: "bogus"}, (*NativeNavigationRepo)(nil)},
-		{"explicit_native", &config.Config{RoutingEngine: "native"}, (*NativeNavigationRepo)(nil)},
+	// The factory always returns the region-aware composite wrapper; native A*
+	// stays the default and fallback for every region whose flag is off.
+	repo := NewRoutingRepository(db, &config.Config{})
+	composite, ok := repo.(*CompositeNavigationRepo)
+	if !ok {
+		t.Fatalf("factory returned %T, want *CompositeNavigationRepo", repo)
 	}
-	if hasPGR {
-		cases = append(cases, struct {
-			name string
-			cfg  *config.Config
-			want any
-		}{"pgrouting_when_present", &config.Config{RoutingEngine: "pgrouting"}, (*PGRoutingRepo)(nil)})
+	if composite.usePGRouting("cr-sj", "") {
+		t.Error("pgRouting selected for a region with no feature override and default off")
 	}
 
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			repo := NewRoutingRepository(db, tc.cfg)
-			if repo == nil {
-				t.Fatal("factory returned nil repo")
-			}
-			if _, ok := repo.(*NativeNavigationRepo); tc.want == (*NativeNavigationRepo)(nil) && !ok {
-				t.Errorf("want native repo, got %T", repo)
-			}
-			if _, ok := repo.(*PGRoutingRepo); tc.want == (*PGRoutingRepo)(nil) && !ok {
-				t.Errorf("want pgrouting repo, got %T", repo)
-			}
-		})
+	// Enabled feature flag only selects pgRouting when the extension exists on
+	// the region's datasource pool.
+	enabledComposite, ok := NewRoutingRepository(db, &config.Config{
+		Features: config.FeatureFlags{PGRoutingEnabled: true},
+	}).(*CompositeNavigationRepo)
+	if !ok {
+		t.Fatal("factory did not return composite for enabled pgRouting")
+	}
+	got := enabledComposite.usePGRouting("cr-sj", "")
+	if got != hasPGR {
+		t.Errorf("usePGRouting with flag=true and extension present=%v = %v, want %v", hasPGR, got, hasPGR)
 	}
 }

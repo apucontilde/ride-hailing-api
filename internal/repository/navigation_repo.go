@@ -279,8 +279,9 @@ type graphLoad struct {
 
 // NativeNavigationRepo routes through the in-process A* graph
 // (internal/routing), the pre-pgRouting engine. It stays first-class: the
-// default engine and the fallback when ROUTING_ENGINE=pgrouting is requested
-// on a DB without the extension (api_plans/03).
+// default engine and the permanent fallback when the per-region `pgrouting`
+// feature flag is off or the extension is missing on a region's datasource
+// (api_plans/STATUS.md [routing]).
 //
 // Per city it holds ONE lazily built, cached graph (api_plans/06), and per
 // datasource its own pool (see DatasourcePools).

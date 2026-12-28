@@ -4,7 +4,9 @@ Operating rules for agents working in this repo. Read before changing anything.
 
 ## Repo layout
 
-- **Go API** at repo root: `cmd/{server,e2eserver,elevtool,openapi}` (entry `cmd/server`),
+- **Go API** at repo root: `cmd/{server,e2eserver,elevtool,faretool,openapi,ridetool}` (entry `cmd/server`),
+  plus `cmd/ridetool` (dev companion CLI to move a live trip through the public API; see
+  `cmd/ridetool/README.md`),
   `internal/{config,middleware,handler,repository,service,router,routing,websocket,model,database}`.
 - **Expo + TypeScript npm workspace**: `apps/rider/` and `apps/driver/` (Expo 54, React 19,
   React Native 0.81) plus `packages/` — `api-client` (generated from `docs/swagger.json`), `core`
@@ -62,7 +64,8 @@ Server config is env-driven (`internal/config/config.go`): `SERVER_PORT` (8080),
 localhost:5432), `DEBUG_LOGGING`. `REDIS_HOST/REDIS_PORT` exist as config fields but are
 **dead**: nothing constructs a Redis client, so no Redis server is needed (see fact 9).
 There is no `.env` loader — set the variables in the shell.
-Routing/region: `ROUTING_ENGINE` (`native` — the intentional permanent default, see fact 3),
+Routing/region: `FEATURE_PGROUTING_ENABLED` (default **false**; per-region `region_features`
+overrides win, native A* is the permanent default/fallback, see facts 3 and `[features]`),
 `ROUTING_SNAP_RADIUS_M` (**50000** m default: a pin farther than that from any road is not covered
 and gets a 200 `is_estimate`; `0` is the documented always-snap opt-in),
 `ROUTING_DEFAULT_REGION` (defaults to the `default_region=TRUE` row),
@@ -75,8 +78,10 @@ unset/empty also means on, garbage fails closed to off): `ROUTING_ELEVATION` (`o
 `ROUTING_ELEV_DEADBAND_M` **3.8** (calibrated, gate G6), `ROUTING_ELEV_MIN_COVERAGE` 0.99. The
 ship point is the Stage-2 N=2000 sweep (median ascent 0.9314, 168/2000 qualifying, G3/G4 inside
 ceilings, real-graph hot path 1.34×); it is a product decision with the accepted G1 risk that
-flat-invariance is uncertified on this import. Inert with `ROUTING_ENGINE=pgrouting` (warned at
-boot).
+flat-invariance is uncertified on this import. Inert in regions routed by pgRouting (warned at
+boot). Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED` and
+`FEATURE_PGROUTING_ENABLED` default false; `region_features` rows override the env default per
+region and `GET /api/v1/version` exposes the shared `features` payload.
 Containers: `ride-hailing-db` (`pgrouting/pgrouting:16-3.5-4.0`), `ride-hailing-redis` (`redis:7-alpine`
 — orphaned, never contacted; see fact 9).
 
@@ -124,14 +129,15 @@ required per-region deploy step. Money is cents internally, major units on the r
    the shared 400×400 lattice workset: `hop` native **1,375 ns/op** vs pgRouting
    **224,359,399 ns/op** (~163,000× faster); `corner` native 244 ms vs pgRouting 264 ms — i.e.
    pgRouting is not even faster on the long path. The `pgr_dijkstra` path **is** wired
-   (`internal/repository/pgrouting_repo.go`; factory at `internal/router/router.go:32`) and is
-   opt-in with `ROUTING_ENGINE=pgrouting` for parity/validation work and as the fallback target
-   when the extension is absent; its 8-col output shape matters when tuning. The migrations never
-   create or drop the `pgrouting` extension (so a plain, non-superuser app role can boot the
-   default path); install it explicitly only when opting into `ROUTING_ENGINE=pgrouting`. The
+   (`internal/repository/pgrouting_repo.go`; region-aware composition at
+   `internal/repository/composite_routing_repo.go`) and is opt-in per `routing_regions` region via
+   `FEATURE_PGROUTING_ENABLED` + `region_features` overrides for parity/validation work and as the
+   fallback target when the extension is absent; its 8-col output shape matters when tuning. The
+   migrations never create or drop the `pgrouting` extension (so a plain, non-superuser app role
+   can boot the default path); install it explicitly only when opting a region into pgRouting. The
    Docker image `pgrouting/pgrouting:16-3.5-4.0` (PostGIS 3.5.2 + pgRouting 4.0.1) packages the
    extension for that opt-in, but `scripts/init-pgrouting.sh` only creates it when
-   `ENABLE_PGROUTING=true`.
+   `ENABLE_PGROUTING=true`. The old global `ROUTING_ENGINE` env var is gone.
 4. **Migrations** (`internal/database/migrate.go`): only `migrations/*.up.sql` are embedded and
    executed (alphabetical; version = numeric prefix before the first `_`); `.down.sql` is
    documentation only. Startup applies pending migrations.
@@ -145,7 +151,7 @@ required per-region deploy step. Money is cents internally, major units on the r
 6. **`scripts/init-pgrouting.sh`** is idempotent and control-file-guarded (numeric PG version dir,
    skips unpackaged extensions, PostGIS before pgRouting). It creates PostGIS extensions by
    default; it installs the `pgrouting` extension only when `ENABLE_PGROUTING=true` (opt-in,
-   for `ROUTING_ENGINE=pgrouting` / parity work). Re-run:
+   for regions with the `pgrouting` feature flag / parity work). Re-run:
    `docker exec -i ride-hailing-db sh -s < scripts/init-pgrouting.sh` (it's a shell script, not
    `psql -f`). Runs only on first boot of an empty volume; migration 012 is a safe no-op
    convergence pass on reused volumes and never creates/drops the pgRouting extension.
@@ -170,8 +176,8 @@ required per-region deploy step. Money is cents internally, major units on the r
    `osm2pgrouting` has no Windows build the road import is skipped and routing answers 200
    `is_estimate`). The default `native` routing path does NOT need the `pgrouting` extension and its
    migrations never create/drop it, so a plain (non-superuser) app role is sufficient for the
-   default boot. The Windows/Docker convenience setups still grant a superuser role so the optional
-   `ROUTING_ENGINE=pgrouting` path can have the extension installed explicitly by a privileged role.
+   default boot. The Windows/Docker convenience setups still grant a superuser role so an optional
+   pgRouting-enabled region can have the extension installed explicitly by a privileged role.
    `DB_HOST` must be `localhost`, not the config default `0.0.0.0`.
 
 ## Routing endpoint contract

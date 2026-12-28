@@ -13,9 +13,10 @@
   and the orphaned `redis` service in docker-compose.yml can be ignored.
 
   pgRouting is NOT required either: the shipped default routing engine is the
-  in-process Go engine (`ROUTING_ENGINE=native`). The migrations and the
+  in-process Go engine, and pgRouting is gated per region by the default-off
+  `FEATURE_PGROUTING_ENABLED`/`region_features` flag. The migrations and the
   default boot path never create or drop the pgRouting extension; it is only
-  needed when you explicitly opt into `ROUTING_ENGINE=pgrouting`.
+  needed when you explicitly opt a region into pgRouting.
 
   Road-network data is NOT imported here — `scripts/import-road-network.sh`
   needs `osm2pgrouting`, which has no Windows build. With no vertices the route
@@ -239,7 +240,7 @@ Info "Ensuring role '$DbUser' ..."
 # migrations and default boot path never create or drop the pgRouting extension
 # (and do not require a superuser for that reason). We still grant superuser on
 # this local-dev convenience path to match docker-compose and to keep the
-# optional ROUTING_ENGINE=pgrouting path (which needs the extension installed by
+# optional per-region pgRouting path (which needs the extension installed by
 # a privileged role) working without a separate setup step.
 $roleSql = @'
 DO $do$ BEGIN

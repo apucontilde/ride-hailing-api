@@ -18,10 +18,11 @@ set -e
 # pgrouting (pgrouting depends on it).
 #
 # pgRouting is OPT-IN: the production routing default is the in-process native
-# A* engine (ROUTING_ENGINE=native), and the migrations do not require the
-# pgRouting extension. Set ENABLE_PGROUTING=true to install it (e.g. for the
-# ROUTING_ENGINE=pgrouting opt-in or parity work). A reused volume that already
-# has pgRouting installed is left as-is.
+# A* engine, and pgRouting is selected per region only when the default-off
+# FEATURE_PGROUTING_ENABLED/region_features flag is enabled and the extension
+# exists. The migrations do not require the extension. Set
+# ENABLE_PGROUTING=true to install it (for pgRouting-enabled regions or parity
+# work). A reused volume that already has pgRouting installed is left as-is.
 
 # The Debian image keeps a stray postgresql.conf.sample.dpkg file next to the
 # numbered PG version dir, so filter to numeric dir names only.

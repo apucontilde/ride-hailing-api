@@ -109,17 +109,22 @@ func TestNativeCtorCarriesSnapRadius(t *testing.T) {
 
 // The constructor is only half the wiring: the engine factory is what
 // internal/router actually calls, so the config value has to survive THAT too.
-// With ROUTING_ENGINE unset (the shipped default) the factory must build the
-// native repo — the permanent default — carrying the shipped radius.
+// With FEATURE_PGROUTING_ENABLED unset (the shipped default) the factory wraps
+// the native repo — the permanent default and fallback — carrying the shipped
+// radius.
 func TestEngineFactoryCarriesConfiguredSnapRadiusToTheNativeRepo(t *testing.T) {
-	t.Setenv("ROUTING_ENGINE", "")
+	t.Setenv("FEATURE_PGROUTING_ENABLED", "")
 	t.Setenv("ROUTING_SNAP_RADIUS_M", "")
 	cfg := config.Load()
 
 	navRepo := NewRoutingRepositoryWithPools(nil, nil, cfg)
-	native, ok := navRepo.(*NativeNavigationRepo)
+	composite, ok := navRepo.(*CompositeNavigationRepo)
 	if !ok {
-		t.Fatalf("engine = %T, want the native engine for the shipped ROUTING_ENGINE=%q", navRepo, cfg.RoutingEngine)
+		t.Fatalf("engine = %T, want the composite feature-gated router", navRepo)
+	}
+	native, ok := composite.native.(*NativeNavigationRepo)
+	if !ok {
+		t.Fatalf("composite native engine = %T, want *NativeNavigationRepo", composite.native)
 	}
 	if native.snapRadiusM != cfg.RoutingSnapRadiusM {
 		t.Errorf("factory-built native repo snapRadiusM = %v, want the configured %v",
@@ -128,9 +133,11 @@ func TestEngineFactoryCarriesConfiguredSnapRadiusToTheNativeRepo(t *testing.T) {
 	// The opt-in has to survive the same path, or an operator cannot get the
 	// old always-snap behavior back.
 	t.Setenv("ROUTING_SNAP_RADIUS_M", "0")
-	if got := NewRoutingRepositoryWithPools(nil, nil, config.Load()); got.(*NativeNavigationRepo).snapRadiusM != 0 {
+	got := NewRoutingRepositoryWithPools(nil, nil, config.Load())
+	native = got.(*CompositeNavigationRepo).native.(*NativeNavigationRepo)
+	if native.snapRadiusM != 0 {
 		t.Errorf("factory-built native repo snapRadiusM = %v with ROUTING_SNAP_RADIUS_M=0, want 0",
-			got.(*NativeNavigationRepo).snapRadiusM)
+			native.snapRadiusM)
 	}
 }
 

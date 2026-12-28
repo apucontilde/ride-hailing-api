@@ -28,7 +28,8 @@ description: Use when working on API routing or the road network — the /api/v1
 - `road_network_edges_pgr(id, source, target, cost)` — undirected graph; `cost` = segment
   length in meters (`ways.length_m`).
 - The **Go engine in `internal/routing` is the source of truth for routing** and
-  `ROUTING_ENGINE` defaults to `native`. Migration 011 created a *stub* `pgr_dijkstra` only when
+  `FEATURE_PGROUTING_ENABLED` defaults to `false` (per-region `region_features` can opt in) and
+  native remains the default/fallback. Migration 011 created a *stub* `pgr_dijkstra` only when
   the extension is absent; migration 012 removes that stub in that case but never creates or drops
   pgRouting. The optional extension must be provisioned separately. `internal/repository/
   pgrouting_repo.go` reaches it only on the explicit `pgrouting` engine path. Do not assume

@@ -95,16 +95,20 @@ func TestFillUnknownElevation(t *testing.T) {
 // import repository without a cycle.)
 func TestRoutingElevationDefaultOnAtWiringBoundary(t *testing.T) {
 	for _, k := range []string{
-		"ROUTING_ENGINE", "ROUTING_ELEVATION", "ROUTING_ASCENT_WEIGHT",
+		"FEATURE_PGROUTING_ENABLED", "ROUTING_ELEVATION", "ROUTING_ASCENT_WEIGHT",
 		"ROUTING_DESCENT_WEIGHT", "ROUTING_MAX_GRADE", "ROUTING_ELEV_DEADBAND_M",
 		"ROUTING_ELEV_MIN_COVERAGE",
 	} {
 		t.Setenv(k, "")
 	}
 
-	repo, ok := NewRoutingRepository(nil, config.Load()).(*NativeNavigationRepo)
+	composite, ok := NewRoutingRepository(nil, config.Load()).(*CompositeNavigationRepo)
 	if !ok {
-		t.Fatalf("factory did not return the native repo for a zero config")
+		t.Fatalf("factory did not return the composite feature-gated router")
+	}
+	repo, ok := composite.native.(*NativeNavigationRepo)
+	if !ok {
+		t.Fatalf("factory composite did not wrap the native repo")
 	}
 	if !repo.elevOn {
 		t.Error("elevOn = false at the wiring boundary, want true (the flip made it the default)")
