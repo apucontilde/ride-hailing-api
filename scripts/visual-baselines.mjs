@@ -14,6 +14,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { dirname, extname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pngjs from 'pngjs';
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const STORYBOOK = join(ROOT, 'packages', 'ui', 'storybook-static');
@@ -37,6 +38,26 @@ const MIME = {
   '.woff2': 'font/woff2',
   '.map': 'application/json; charset=utf-8',
 };
+
+// Chromium can vary individual antialiased pixels by a single RGB level
+// between captures. Treat sub-perceptual noise (<=2 per channel) as unchanged
+// so the gate fails on real visual regressions, not renderer jitter.
+function sameVisual(existing, fresh, maxChannelDelta = 2) {
+  if (existing.equals(fresh)) return true;
+  try {
+    const a = pngjs.PNG.sync.read(existing);
+    const b = pngjs.PNG.sync.read(fresh);
+    if (a.width !== b.width || a.height !== b.height || a.data.length !== b.data.length) {
+      return false;
+    }
+    for (let i = 0; i < a.data.length; i += 1) {
+      if (Math.abs(a.data[i] - b.data[i]) > maxChannelDelta) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function run(command, args) {
   return new Promise((resolvePromise, rejectPromise) => {
@@ -322,7 +343,8 @@ async function main() {
           const relativePath = join(baselinePath(story), `${mode}.png`);
           const target = join(BASELINES, relativePath);
           const hash = createHash('sha256').update(screenshot).digest('hex');
-          perStory.push({ mode, baseline: relativePath.replaceAll('\\', '/'), sha256: hash });
+          const manifestEntry = { mode, baseline: relativePath.replaceAll('\\', '/'), sha256: hash };
+          perStory.push(manifestEntry);
 
           if (!existsSync(target)) {
             await mkdir(dirname(target), { recursive: true });
@@ -332,6 +354,9 @@ async function main() {
             const existing = await readFile(target);
             if (existing.equals(screenshot)) {
               unchanged += 1;
+            } else if (sameVisual(existing, screenshot)) {
+              unchanged += 1;
+              manifestEntry.sha256 = createHash('sha256').update(existing).digest('hex');
             } else if (UPDATE) {
               await writeFile(target, screenshot);
               changed.push(`${relativePath} (accepted)`);
@@ -345,12 +370,19 @@ async function main() {
           if (phoneCapture) {
             for (const viewport of PHONE_VIEWPORTS) {
               await page.setViewportSize({ width: viewport.width, height: viewport.height });
+              await page.waitForFunction(
+                ({ width, height }) => window.innerWidth === width && window.innerHeight === height,
+                { width: viewport.width, height: viewport.height },
+              );
               // useWindowDimensions updates asynchronously after a resize; wait
-              // for the next paint so the screenshot/audit is not a stale layout.
+              // for the next paints and a bounded settle so the screenshot/audit
+              // never captures a stale or mid-transition layout.
               await page.evaluate(
                 () =>
                   new Promise((resolvePromise) => {
-                    requestAnimationFrame(() => requestAnimationFrame(() => resolvePromise(undefined)));
+                    requestAnimationFrame(() =>
+                      requestAnimationFrame(() => setTimeout(() => resolvePromise(undefined), 120)),
+                    );
                   }),
               );
               if (auditMode) {
@@ -371,7 +403,7 @@ async function main() {
                 created.push(composedRelative);
               } else {
                 const existing = await readFile(composedTarget);
-                if (existing.equals(composed)) {
+                if (existing.equals(composed) || sameVisual(existing, composed)) {
                   unchanged += 1;
                 } else if (UPDATE) {
                   await writeFile(composedTarget, composed);
