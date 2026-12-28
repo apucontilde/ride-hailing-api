@@ -25,17 +25,19 @@
 | Home | `rider-home`, `rider-home-map` | Home screen + MapLibre host |
 | Home | `rider-pickup`, `rider-dropoff`, `rider-quote` | Pickup/dropoff labels + quote sheet |
 | Home | `rider-current-location`, `rider-route-summary`, `rider-nearby-drivers` | Current-location action, route summary, nearby-driver context |
+| Location address | `rider-location-address-empty`, `rider-location-address-error`, `rider-location-address-retry` | Reverse-geocode loading/empty/error states for current-location pickup with explicit retry |
 | Notifications | `rider-notifications`, `rider-notifications-error` | Non-blocking push permission/registration status root and explicit permission or API failure message |
 | Map | `rider-map-locator` | Floating bottom-right locator; current-location focus then whole-trip fit |
 | Stops | `rider-stops`, `rider-stop-add`, `rider-stop-remove-<index>`, `rider-stop-reorder-<index>`, `rider-dropoff-clear` | Ordered intermediate stops, clear destination |
 | Quote | `rider-tier-<tierId>`, `rider-tier-detail-<tierId>`, `rider-request` | Tier row + breakdown + confirm request |
 | Honesty | `rider-route-banner`, `rider-route-retry`, `rider-eta-unavailable` | Estimate caption, error Retry, unknown ETA |
 | Search | `rider-place-search`, `rider-place-query`, `rider-place-result-<placeId>` | Autocomplete screen and results |
+| Place map/details | `rider-place-map`, `rider-place-details-<placeId>`, `rider-place-detail`, `rider-place-detail-close`, `rider-place-detail-retry`, `rider-place-detail-select`, `rider-place-detail-error` | Map-backed search context, per-result details action, and explicit detail loading/empty/error/select states |
 | Matching | `rider-matching`, `rider-matching-status` | Matching screen + status text |
 | Matching / Trip | `rider-cancel-ride`, `rider-cancel-confirm`, `rider-cancel-dismiss`, `rider-cancel-error` | Explicit cancel action, confirmation, dismissal, and retryable error |
 | Trip | `rider-trip`, `rider-trip-status`, `rider-driver-marker` | Active trip, status, driver marker |
 | Trip | `rider-change-destination`, `rider-confirm-destination` | Destination change + confirmation |
-| Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-base`, `rider-receipt-distance`, `rider-receipt-time`, `rider-receipt-conditions`, `rider-receipt-uplift`, `rider-receipt-rate`, `rider-receipt-done` | Completion, breakdown, + receipt actions |
+| Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-base`, `rider-receipt-distance`, `rider-receipt-time`, `rider-receipt-conditions`, `rider-receipt-uplift`, `rider-receipt-error`, `rider-receipt-retry`, `rider-receipt-rate`, `rider-receipt-done` | Completion, breakdown, retryable error, + receipt actions |
 | Rating | `rider-rating`, `rider-rating-score-1`…`rider-rating-score-5`, `rider-rating-comment`, `rider-rating-submit`, `rider-rating-submitted`, `rider-rating-error` | Accessible 1–5 rating, optional comment, submit, and result |
 | Appearance | `rider-appearance-settings`, `rider-appearance-system`, `rider-appearance-light`, `rider-appearance-dark` | Login appearance root + System/Light/Dark choices (request-ride screen has none; the menu owns authenticated appearance) |
 | Profile | `rider-profile`, `rider-profile-name`, `rider-profile-email`, `rider-profile-save`, `rider-profile-error`, `rider-profile-saved` | Rider account profile view/edit and result states |

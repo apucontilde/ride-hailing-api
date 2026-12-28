@@ -314,6 +314,10 @@ export class RiderApi {
     return this.call(OPERATIONS.getPlacesGeocode, { query: { lat, lng } });
   }
 
+  details(id: string): Promise<HandlerGeocodeResponse> {
+    return this.call(OPERATIONS.getPlacesDetails, { query: { id } });
+  }
+
   places(query: string, near: ApiPoint): Promise<HandlerPlacesResponse> {
     return this.call(OPERATIONS.getPlacesAutocomplete, {
       query: { q: query, lat: near.lat, lng: near.lng, radius: 50_000, limit: 10 },

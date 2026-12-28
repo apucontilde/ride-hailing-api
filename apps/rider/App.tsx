@@ -28,11 +28,19 @@ import {
   RIDE_MAX_STOPS,
 } from './src/features/ride/itinerary';
 import {
-  geocodePlaceLabel,
-  normalizeGeocodePlace,
+  normalizePlaceDetails,
   normalizePlaces,
+  reverseGeocodePoint,
   type PlaceResult,
 } from './src/features/ride/places';
+import { loadReceipt } from './src/features/ride/receiptFlow';
+import {
+  classifyPlaceDetailError,
+  initialPlaceDetailState,
+  placeDetailsReducer,
+  retryPlaceDetails,
+  type PlaceDetailState,
+} from './src/features/search/placeDetails';
 import {
   initialRiderLifecycleState,
   isRiderLocationLive,
@@ -157,6 +165,15 @@ function RiderApp() {
   const [placeError, setPlaceError] = useState<string | undefined>(undefined);
   const [placeLoading, setPlaceLoading] = useState(false);
   const [placeVersion, setPlaceVersion] = useState(0);
+  const [placeDetail, setPlaceDetail] = useState<PlaceDetailState>(initialPlaceDetailState);
+  const [placeDetailTarget, setPlaceDetailTarget] = useState<PlaceResult | undefined>(undefined);
+  const [placeDetailVersion, setPlaceDetailVersion] = useState(0);
+  const [locationAddressStatus, setLocationAddressStatus] = useState<
+    'idle' | 'loading' | 'ready' | 'empty' | 'error'
+  >('idle');
+  const [locationAddressError, setLocationAddressError] = useState<string | undefined>(undefined);
+  const locationGeocodeRef = useRef(0);
+  const [receiptVersion, setReceiptVersion] = useState(0);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -178,7 +195,10 @@ function RiderApp() {
   const locateCurrentLocation = useCallback(async (): Promise<void> => {
     const requestId = locationRequestRef.current + 1;
     locationRequestRef.current = requestId;
+    locationGeocodeRef.current += 1;
     setLocationStatus('loading');
+    setLocationAddressStatus('idle');
+    setLocationAddressError(undefined);
     const granted = await ensurePermission();
     if (requestId !== locationRequestRef.current) return;
     if (!granted) {
@@ -191,22 +211,62 @@ function RiderApp() {
       setLocationStatus('error');
       return;
     }
-    let next: ApiPoint = { lat: fix.lat, lng: fix.lng };
-    try {
-      const response = await riderApi.geocode(fix.lat, fix.lng);
-      if (requestId !== locationRequestRef.current) return;
-      const place = normalizeGeocodePlace(response.place);
-      const label = geocodePlaceLabel(place);
-      if (label !== undefined) next = { ...next, label };
-    } catch (cause) {
-      // Best effort: keep the real fix, never replace it with a guessed address.
-      console.error('Rider current-location reverse geocode failed', cause);
-    }
-    if (requestId !== locationRequestRef.current) return;
-    pickupRef.current = next;
-    setPickup(next);
+    const base: ApiPoint = { lat: fix.lat, lng: fix.lng };
+    pickupRef.current = base;
+    setPickup(base);
     setSelectedTier(undefined);
     setLocationStatus('ready');
+    const geocodeRequestId = locationGeocodeRef.current + 1;
+    locationGeocodeRef.current = geocodeRequestId;
+    setLocationAddressStatus('loading');
+    const outcome = await reverseGeocodePoint(
+      (lat, lng) => riderApi.geocode(lat, lng),
+      fix.lat,
+      fix.lng,
+    );
+    if (requestId !== locationRequestRef.current || geocodeRequestId !== locationGeocodeRef.current) return;
+    if (pickupRef.current !== base) return;
+    if (outcome.status === 'resolved') {
+      const next: ApiPoint = { ...base, label: outcome.label };
+      pickupRef.current = next;
+      setPickup(next);
+      setLocationAddressStatus('ready');
+      setLocationAddressError(undefined);
+    } else if (outcome.status === 'empty') {
+      // Keep the real coordinate and never invent an address for it.
+      setLocationAddressStatus('empty');
+    } else {
+      setLocationAddressStatus('error');
+      setLocationAddressError(outcome.message);
+    }
+  }, []);
+
+  const retryLocationAddress = useCallback(async (): Promise<void> => {
+    const point = pickupRef.current;
+    if (!point) return;
+    const geocodeRequestId = locationGeocodeRef.current + 1;
+    locationGeocodeRef.current = geocodeRequestId;
+    setLocationAddressStatus('loading');
+    setLocationAddressError(undefined);
+    const outcome = await reverseGeocodePoint(
+      (lat, lng) => riderApi.geocode(lat, lng),
+      point.lat,
+      point.lng,
+    );
+    if (geocodeRequestId !== locationGeocodeRef.current) return;
+    if (pickupRef.current !== point) return;
+    if (outcome.status === 'resolved') {
+      const next: ApiPoint = { ...point, label: outcome.label };
+      pickupRef.current = next;
+      setPickup(next);
+      setLocationAddressStatus('ready');
+      setLocationAddressError(undefined);
+    } else if (outcome.status === 'empty') {
+      setLocationAddressStatus('empty');
+    } else {
+      setLocationAddressStatus('error');
+      setLocationAddressError(outcome.message);
+    }
   }, []);
 
   useEffect(() => {
@@ -395,19 +455,30 @@ function RiderApp() {
     const rideId = ride.id;
     let alive = true;
     dispatch({ type: 'receiptError', rideId, message: undefined });
-    riderApi.receipt(rideId)
-      .then((body) => {
-        if (alive) dispatch({ type: 'receiptLoaded', rideId, receipt: body });
-      })
-      .catch((cause: unknown) => {
-        if (alive) {
-          dispatch({ type: 'receiptError', rideId, message: apiFailureMessage(cause) });
-        }
-      });
+    void loadReceipt({
+      rideId,
+      fetchReceipt: (id) => riderApi.receipt(id),
+      isCurrent: () => alive,
+      messageForError: apiFailureMessage,
+    }).then((outcome) => {
+      if (!alive) return;
+      if (outcome.kind === 'loaded') {
+        dispatch({ type: 'receiptLoaded', rideId, receipt: outcome.receipt });
+      } else if (outcome.kind === 'error') {
+        dispatch({ type: 'receiptError', rideId, message: outcome.message });
+      }
+    });
     return () => {
       alive = false;
     };
-  }, [stage, ride?.id, dispatch]);
+  }, [stage, ride?.id, receiptVersion, dispatch]);
+
+  const retryReceipt = useCallback((): void => {
+    const current = lifecycleRef.current;
+    if (current.stage !== 'receipt' || !current.ride?.id) return;
+    dispatch({ type: 'receiptError', rideId: current.ride.id, message: undefined });
+    setReceiptVersion((version) => version + 1);
+  }, [dispatch]);
 
   useEffect(() => {
     if (stage !== 'search' || placeQuery.trim().length < 2 || pickup === null) {
@@ -438,6 +509,64 @@ function RiderApp() {
       globalThis.clearTimeout(handle);
     };
   }, [stage, placeQuery, placeVersion, pickup]);
+
+  const detailPlaceId = placeDetail.placeId;
+
+  useEffect(() => {
+    if (stage === 'search') return;
+    setPlaceDetail((current) => current.placeId === undefined ? current : initialPlaceDetailState());
+    setPlaceDetailTarget((current) => current === undefined ? current : undefined);
+  }, [stage]);
+
+  useEffect(() => {
+    if (stage !== 'search' || detailPlaceId === undefined) return;
+    let alive = true;
+    riderApi.details(detailPlaceId)
+      .then((body) => {
+        if (!alive) return;
+        const place = normalizePlaceDetails(body.place);
+        setPlaceDetail((current) => placeDetailsReducer(current, {
+          type: 'loaded',
+          placeId: detailPlaceId,
+          place,
+        }));
+      })
+      .catch((cause: unknown) => {
+        if (!alive) return;
+        const failure = classifyPlaceDetailError(cause);
+        setPlaceDetail((current) => placeDetailsReducer(current, {
+          type: 'failed',
+          placeId: detailPlaceId,
+          message: failure.message,
+          errorKind: failure.errorKind,
+        }));
+      });
+    return () => {
+      alive = false;
+    };
+  }, [stage, detailPlaceId, placeDetailVersion]);
+
+  const handleOpenPlaceDetail = useCallback((place: PlaceResult): void => {
+    setPlaceDetailTarget(place);
+    setPlaceDetail((current) => placeDetailsReducer(current, { type: 'open', placeId: place.id }));
+    setPlaceDetailVersion((version) => version + 1);
+  }, []);
+
+  const handleClosePlaceDetail = useCallback((): void => {
+    setPlaceDetail(initialPlaceDetailState());
+    setPlaceDetailTarget(undefined);
+  }, []);
+
+  const handleRetryPlaceDetail = useCallback((): void => {
+    setPlaceDetail((current) => retryPlaceDetails(current));
+    setPlaceDetailVersion((version) => version + 1);
+  }, []);
+
+  const handlePlaceQueryChange = useCallback((next: string): void => {
+    setPlaceQuery(next);
+    setPlaceDetail(initialPlaceDetailState());
+    setPlaceDetailTarget(undefined);
+  }, []);
 
   const pingLocation = useCallback((point: ApiPoint) => riderApi.ping(point), []);
   useLocationPing(isRiderLocationLive(stage) && session.current() !== null, pingLocation);
@@ -618,6 +747,9 @@ function RiderApp() {
   };
 
   const handleSelectPlace = (place: PlaceResult): void => {
+    locationGeocodeRef.current += 1;
+    setPlaceDetail(initialPlaceDetailState());
+    setPlaceDetailTarget(undefined);
     const selected: ApiPoint = {
       lat: place.lat,
       lng: place.lng,
@@ -634,6 +766,8 @@ function RiderApp() {
       pickupRef.current = selected;
       setPickup(selected);
       setLocationStatus('ready');
+      setLocationAddressStatus('ready');
+      setLocationAddressError(undefined);
     } else if (searchMode === 'stop') {
       setIntermediateStops((current) => addStop(current, selected));
     } else {
@@ -653,12 +787,15 @@ function RiderApp() {
 
   const handleSwapEndpoints = useCallback((): void => {
     if (pickup === null || dropoff === null) return;
+    locationGeocodeRef.current += 1;
     pickupRef.current = dropoff;
     dropoffRef.current = pickup;
     setPickup(dropoff);
     setDropoff(pickup);
     setSelectedTier(undefined);
     setLocationStatus('ready');
+    setLocationAddressStatus('ready');
+    setLocationAddressError(undefined);
   }, [pickup, dropoff]);
 
   const handleRemoveStop = useCallback((index: number): void => {
@@ -675,6 +812,8 @@ function RiderApp() {
     setSearchMode(mode);
     setPlaceQuery('');
     setPlaceResults([]);
+    setPlaceDetail(initialPlaceDetailState());
+    setPlaceDetailTarget(undefined);
     dispatch({ type: 'stage', stage: 'search' });
   }, [dispatch]);
 
@@ -906,6 +1045,7 @@ function RiderApp() {
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
     paymentBusyRef.current = false;
+    setReceiptVersion(0);
     setSelectedTier(undefined);
     setSelectedPaymentMethodId(undefined);
     dispatch({ type: 'rideDone' });
@@ -965,6 +1105,13 @@ function RiderApp() {
       setPlaceError(undefined);
       setPlaceLoading(false);
       setPlaceVersion(0);
+      setPlaceDetail(initialPlaceDetailState());
+      setPlaceDetailTarget(undefined);
+      setPlaceDetailVersion(0);
+      locationGeocodeRef.current += 1;
+      setLocationAddressStatus('idle');
+      setLocationAddressError(undefined);
+      setReceiptVersion(0);
       pickupRef.current = null;
       setPickup(null);
       dropoffRef.current = null;
@@ -1054,6 +1201,9 @@ function RiderApp() {
                 nearbyDrivers={nearbyDrivers}
                 notifications={pushState}
                 locationStatus={locationStatus}
+                locationAddressStatus={locationAddressStatus}
+                locationAddressError={locationAddressError}
+                onRetryLocationAddress={() => void retryLocationAddress()}
                 onRetryNearbyDrivers={nearbyDrivers.retry}
                 onUseCurrentLocation={() => void locateCurrentLocation()}
                 onPickupPress={() => openSearch('pickup')}
@@ -1082,9 +1232,16 @@ function RiderApp() {
                 results={placeResults}
                 error={placeError}
                 loading={placeLoading}
-                onQueryChange={setPlaceQuery}
+                onQueryChange={handlePlaceQueryChange}
                 onSelect={handleSelectPlace}
                 onRetry={() => setPlaceVersion((version) => version + 1)}
+                pickup={pickup}
+                dropoff={dropoff}
+                detailTarget={placeDetailTarget}
+                detail={placeDetail}
+                onOpenDetail={handleOpenPlaceDetail}
+                onRetryDetail={handleRetryPlaceDetail}
+                onCloseDetail={handleClosePlaceDetail}
                 onConfirm={searchMode === 'destination' ? handleConfirmDestination : undefined}
                 confirmLabel={requestBusy ? 'Saving…' : 'Confirm destination'}
                 favoriteSavePoint={
@@ -1138,6 +1295,8 @@ function RiderApp() {
                   dispatch({ type: 'setPendingDestination', destination: undefined });
                   setPlaceQuery('');
                   setPlaceResults([]);
+                  setPlaceDetail(initialPlaceDetailState());
+                  setPlaceDetailTarget(undefined);
                   dispatch({ type: 'stage', stage: 'search' });
                 }}
                 onRetryRoute={handleRetryRoute}
@@ -1158,6 +1317,7 @@ function RiderApp() {
                 onRate={handleRate}
                 onSubmitRating={handleSubmitRating}
                 onDone={handleDone}
+                onRetryReceipt={retryReceipt}
                 payment={ridePaymentProps}
               />
             ) : null}

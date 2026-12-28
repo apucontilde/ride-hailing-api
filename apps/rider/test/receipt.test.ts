@@ -1,9 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { ApiFailure } from '@poc/core';
+import type { HandlerRideReceiptResponse } from '@ride-hailing/api-client';
 import {
   formatMultiplier,
   formatUpliftPct,
   receiptBreakdown,
 } from '../src/features/ride/receiptBreakdown';
+import { loadReceipt } from '../src/features/ride/receiptFlow';
 
 describe('receipt breakdown mapping', () => {
   it('maps every API fare field with the API currency in major units', () => {
@@ -71,6 +74,83 @@ describe('receipt breakdown mapping', () => {
       rows: [],
       context: undefined,
     });
+  });
+});
+
+describe('completion receipt retry loading', () => {
+  const receipt: HandlerRideReceiptResponse = {
+    receipt: { base_fare: 2, currency: 'USD', total: 2 },
+  };
+
+  it('re-fetches after an API error and keeps the public error message verbatim', async () => {
+    const fetchReceipt = vi.fn()
+      .mockRejectedValueOnce(new ApiFailure({
+        status: 500,
+        code: 'INTERNAL',
+        message: 'failed to load receipt',
+        retryable: true,
+      }))
+      .mockResolvedValueOnce(receipt);
+
+    const failed = await loadReceipt({
+      rideId: 'ride-1',
+      fetchReceipt,
+      isCurrent: () => true,
+      messageForError: (cause) => (cause as ApiFailure).message,
+    });
+    expect(failed).toEqual({ kind: 'error', message: 'failed to load receipt' });
+
+    const retried = await loadReceipt({
+      rideId: 'ride-1',
+      fetchReceipt,
+      isCurrent: () => true,
+      messageForError: (cause) => (cause as ApiFailure).message,
+    });
+    expect(retried).toEqual({ kind: 'loaded', receipt });
+    expect(fetchReceipt).toHaveBeenCalledTimes(2);
+    expect(fetchReceipt).toHaveBeenNthCalledWith(2, 'ride-1');
+  });
+
+  it('treats late success and failure from a stale guard as stale', async () => {
+    let current = true;
+    const staleSuccess = await loadReceipt({
+      rideId: 'ride-1',
+      fetchReceipt: async () => {
+        current = false;
+        return receipt;
+      },
+      isCurrent: () => current,
+      messageForError: () => 'unused',
+    });
+    expect(staleSuccess).toEqual({ kind: 'stale' });
+
+    const staleFailure = await loadReceipt({
+      rideId: 'ride-1',
+      fetchReceipt: async () => {
+        current = false;
+        throw new ApiFailure({
+          status: 500,
+          code: 'INTERNAL',
+          message: 'failed to load receipt',
+          retryable: true,
+        });
+      },
+      isCurrent: () => current,
+      messageForError: () => 'unused',
+    });
+    expect(staleFailure).toEqual({ kind: 'stale' });
+  });
+
+  it('does not fetch when the ride is already stale before retry', async () => {
+    const fetchReceipt = vi.fn(async () => receipt);
+    const outcome = await loadReceipt({
+      rideId: 'ride-1',
+      fetchReceipt,
+      isCurrent: () => false,
+      messageForError: () => 'unused',
+    });
+    expect(outcome).toEqual({ kind: 'stale' });
+    expect(fetchReceipt).not.toHaveBeenCalled();
   });
 });
 

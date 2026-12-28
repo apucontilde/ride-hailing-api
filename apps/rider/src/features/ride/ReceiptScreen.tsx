@@ -26,6 +26,7 @@ export interface ReceiptScreenProps {
   readonly onRate: () => void;
   readonly onSubmitRating: (score: number, comment?: string) => Promise<boolean>;
   readonly onDone: () => void;
+  readonly onRetryReceipt?: () => void;
   readonly payment?: RidePaymentSectionProps;
 }
 
@@ -41,6 +42,7 @@ export default function ReceiptScreen({
   onRate,
   onSubmitRating,
   onDone,
+  onRetryReceipt,
   payment,
 }: ReceiptScreenProps) {
   const theme = useTheme();
@@ -91,7 +93,21 @@ export default function ReceiptScreen({
           </View>
         ) : null}
         {payment ? <RidePaymentSection {...payment} /> : null}
-        {receiptError ? <ErrorRow message={receiptError} /> : null}
+        {receiptError ? (
+          <View style={{ gap: theme.space[2] }}>
+            <ErrorRow testID="rider-receipt-error" message={receiptError} />
+            {onRetryReceipt ? (
+              <Button
+                testID="rider-receipt-retry"
+                label="Retry"
+                icon="refresh"
+                variant="secondary"
+                density="compact"
+                onPress={onRetryReceipt}
+              />
+            ) : null}
+          </View>
+        ) : null}
         <TipSection
           key={rideId}
           rideId={rideId}

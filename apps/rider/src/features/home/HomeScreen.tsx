@@ -55,6 +55,9 @@ export interface HomeScreenProps {
   readonly nearbyDrivers?: NearbyDriversState;
   readonly notifications?: PushRegistrationState;
   readonly locationStatus?: RiderLocationStatus;
+  readonly locationAddressStatus?: 'idle' | 'loading' | 'ready' | 'empty' | 'error';
+  readonly locationAddressError?: string | undefined;
+  readonly onRetryLocationAddress?: (() => void) | undefined;
   readonly onRetryNearbyDrivers?: () => void;
   readonly onUseCurrentLocation?: () => void;
   readonly onPickupPress: () => void;
@@ -99,6 +102,9 @@ export default function HomeScreen({
   nearbyDrivers = NO_NEARBY_DRIVERS,
   notifications,
   locationStatus = 'idle',
+  locationAddressStatus = 'idle',
+  locationAddressError,
+  onRetryLocationAddress,
   onRetryNearbyDrivers,
   onUseCurrentLocation,
   onPickupPress,
@@ -237,6 +243,36 @@ export default function HomeScreen({
                     ? 'Location permission denied. Choose pickup manually.'
                     : 'Could not determine your location. Try again.'}
                 </Text>
+              ) : null}
+              {locationAddressStatus === 'loading' ? (
+                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                  Resolving address…
+                </Text>
+              ) : null}
+              {locationAddressStatus === 'empty' ? (
+                <Text testID="rider-location-address-empty" style={{ color: theme.color.muted, ...metaText(theme) }}>
+                  Address unavailable for this location.
+                </Text>
+              ) : null}
+              {locationAddressStatus === 'error' && locationAddressError ? (
+                <View style={{ gap: theme.space[2] }}>
+                  <ErrorRow
+                    testID="rider-location-address-error"
+                    message={locationAddressError}
+                    variant="inline"
+                    density="compact"
+                  />
+                  {onRetryLocationAddress ? (
+                    <Button
+                      testID="rider-location-address-retry"
+                      label="Retry"
+                      icon="refresh"
+                      variant="secondary"
+                      density="compact"
+                      onPress={onRetryLocationAddress}
+                    />
+                  ) : null}
+                </View>
               ) : null}
             </View>
           ) : null}
