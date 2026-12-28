@@ -90,9 +90,6 @@ func (s *stubRideRepo) SetRideActuals(string, *int, *float64) error { return nil
 func (s *stubRideRepo) FinalizeRideFare(string, float64, float64, float64, float64, *float64) (bool, error) {
 	return false, nil
 }
-func (s *stubRideRepo) UpdateRidePaymentMethod(string, *string) error {
-	return nil
-}
 func (s *stubRideRepo) UpdateRidePaymentMethodForRider(context.Context, repository.UpdateRidePaymentMethodRequest) (*model.Ride, error) {
 	return nil, nil
 }

@@ -46,15 +46,12 @@ type RideRepository interface {
 	// Payment lifecycle (migration 027,
 	// api_plans/STATUS.md [payments]).
 	//
-	// UpdateRidePaymentMethod swaps the linked method and resets the payment
-	// lifecycle to pending (clearing any prior paid/failed timestamps/reason) in
-	// one statement. UpdateRidePaymentStatus persists a terminal outcome: paid
-	// writes paid_at and clears failures; failed writes failed_at + the public
-	// reason; pending clears both and the reason.
-	UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error
 	// UpdateRidePaymentMethodForRider locks the ride row, enforces ownership +
 	// allowed status + no active payment attempt + method ownership, then
-	// updates and resets the payment lifecycle atomically.
+	// updates and resets the payment lifecycle atomically (clearing any prior
+	// paid/failed timestamps/reason). UpdateRidePaymentStatus persists a
+	// terminal outcome: paid writes paid_at and clears failures; failed writes
+	// failed_at + the public reason; pending clears both and the reason.
 	UpdateRidePaymentMethodForRider(ctx context.Context, req UpdateRidePaymentMethodRequest) (*model.Ride, error)
 	UpdateRidePaymentStatus(rideID, status, reason string, at time.Time) error
 	AssignDriver(rideID, driverID string) error
@@ -521,60 +518,6 @@ func hasActivePaymentAttempt(ctx context.Context, tx *sqlx.Tx, rideID string) (b
 		return false, err
 	}
 	return active, nil
-}
-
-// UpdateRidePaymentMethod links a new rider-owned payment method and resets the
-// payment lifecycle to pending, clearing any previous outcome/failure. It is a
-// conditional/typed write (never an unconditional WHERE id=$2): the ride row is
-// locked and an active payment attempt or locked ride state rejects the change.
-// The higher-level UpdateRidePaymentMethodForRider is the ownership-aware form
-// used by the service; this compatibility entrypoint applies the same guards.
-func (r *RideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error {
-	tx, err := r.db.BeginTxx(context.Background(), nil)
-	if err != nil {
-		return wrapDB("begin ride payment method update", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	var status, paymentStatus string
-	if qerr := tx.QueryRowx(`
-		SELECT status, payment_status FROM rides WHERE id = $1 FOR UPDATE`, rideID).
-		Scan(&status, &paymentStatus); qerr != nil {
-		return wrapDB("lock ride for payment method update", qerr)
-	}
-	if !model.RidePaymentMethodChangeAllowed(status, paymentStatus) {
-		return fmt.Errorf("update ride payment method: %w", ErrPaymentMethodLocked)
-	}
-	active, aerr := hasActivePaymentAttempt(context.Background(), tx, rideID)
-	if aerr != nil {
-		return wrapDB("check active payment attempt", aerr)
-	}
-	if active {
-		return ErrPaymentAttemptInProgress
-	}
-	res, err := tx.Exec(`
-		UPDATE rides
-		SET payment_method_id = $1,
-		    payment_status = 'pending',
-		    payment_paid_at = NULL,
-		    payment_failed_at = NULL,
-		    payment_failure_reason = '',
-		    updated_at = NOW()
-		WHERE id = $2`, paymentMethodID, rideID)
-	if err != nil {
-		return wrapDB("update ride payment method", err)
-	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return wrapDB("update ride payment method rows affected", err)
-	}
-	if rows == 0 {
-		return fmt.Errorf("update ride payment method: %w: %w", ErrNotFound, sql.ErrNoRows)
-	}
-	if err := tx.Commit(); err != nil {
-		return wrapDB("commit ride payment method update", err)
-	}
-	return nil
 }
 
 // UpdateRidePaymentMethodForRider performs the payment-method change inside one

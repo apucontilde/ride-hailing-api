@@ -52,9 +52,6 @@ type PaymentAttemptRepository interface {
 	// or creates and claims a new attempt. It returns ErrPaymentAttemptInProgress
 	// when a fresh active attempt already exists.
 	ClaimAttempt(ctx context.Context, req ClaimAttemptRequest) (*model.PaymentAttempt, error)
-	// CreateOrClaimAttempt is the descriptive alias used by callers that think
-	// in terms of creation; the implementation is identical to ClaimAttempt.
-	CreateOrClaimAttempt(ctx context.Context, req ClaimAttemptRequest) (*model.PaymentAttempt, error)
 	// FinalizeAttempt CAS-transitions processing → paid|failed and updates the
 	// ride's payment lifecycle conditionally (a stale attempt cannot overwrite
 	// a later payment-method reset). ErrPaymentAttemptConflict means the
@@ -92,10 +89,6 @@ func newProviderIdempotencyKey() (string, error) {
 		return "", err
 	}
 	return "pay_" + hex.EncodeToString(b), nil
-}
-
-func (r *PaymentAttemptRepo) CreateOrClaimAttempt(ctx context.Context, req ClaimAttemptRequest) (*model.PaymentAttempt, error) {
-	return r.ClaimAttempt(ctx, req)
 }
 
 // ClaimAttempt locks the ride row first (fixed lock order: ride before child

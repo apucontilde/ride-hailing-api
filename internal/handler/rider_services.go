@@ -101,24 +101,39 @@ func isFourDigits(s string) bool {
 	return true
 }
 
+// paymentMethodValidationError is the single error type returned by
+// validatePaymentMethodRequest. Message is the public 422 text; cause carries
+// the server-side detail (never sent to the client) attached to fail().
+type paymentMethodValidationError struct {
+	Message string
+	cause   error
+}
+
+func (e *paymentMethodValidationError) Error() string { return e.Message }
+func (e *paymentMethodValidationError) Unwrap() error { return e.cause }
+
+func invalidPaymentMethod(message string, cause error) *paymentMethodValidationError {
+	return &paymentMethodValidationError{Message: message, cause: cause}
+}
+
 // validatePaymentMethodRequest enforces the safe-metadata contract: card
-// last4 must be exactly 4 digits and card expiry must be current or later in
-// UTC (valid through the end of its expiry month); wallet accepts optional
-// metadata but still validates any provided value. Full PAN/CVV/provider
-// secrets have no request fields at all.
-func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMethod, string, error) {
+// last4 must be exactly 4 digits and the card expiry month must not precede
+// the current UTC month (a card is valid through the end of its expiry month);
+// wallet accepts optional metadata but still validates any provided value. Full
+// PAN/CVV/provider secrets have no request fields at all.
+func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMethod, *paymentMethodValidationError) {
 	var pm model.PaymentMethod
 	methodType := strings.TrimSpace(req.MethodType)
 	if methodType == "" {
-		return pm, "method_type is required", fmt.Errorf("[payment-methods] missing method_type")
+		return pm, invalidPaymentMethod("method_type is required", fmt.Errorf("[payment-methods] missing method_type"))
 	}
 	if methodType != "card" && methodType != "wallet" {
-		return pm, "Invalid method_type", fmt.Errorf("[payment-methods] invalid method_type=%q", req.MethodType)
+		return pm, invalidPaymentMethod("Invalid method_type", fmt.Errorf("[payment-methods] invalid method_type=%q", req.MethodType))
 	}
 
 	brand := strings.TrimSpace(req.Brand)
 	if utf8.RuneCountInString(brand) > 32 {
-		return pm, "Invalid brand", fmt.Errorf("[payment-methods] brand exceeds 32 characters")
+		return pm, invalidPaymentMethod("Invalid brand", fmt.Errorf("[payment-methods] brand exceeds 32 characters"))
 	}
 	last4 := strings.TrimSpace(req.Last4)
 	now := time.Now().UTC()
@@ -126,26 +141,26 @@ func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMetho
 
 	if methodType == "card" {
 		if !isFourDigits(last4) {
-			return pm, "Invalid last4", fmt.Errorf("[payment-methods] card last4 must be exactly 4 digits")
+			return pm, invalidPaymentMethod("Invalid last4", fmt.Errorf("[payment-methods] card last4 must be exactly 4 digits"))
 		}
 		if req.ExpMonth == nil || *req.ExpMonth < 1 || *req.ExpMonth > 12 {
-			return pm, "Invalid exp_month", fmt.Errorf("[payment-methods] card exp_month must be 1..12")
+			return pm, invalidPaymentMethod("Invalid exp_month", fmt.Errorf("[payment-methods] card exp_month must be 1..12"))
 		}
 		if req.ExpYear == nil || *req.ExpYear < nowYear {
-			return pm, "Invalid exp_year", fmt.Errorf("[payment-methods] card exp_year must be %d or later", nowYear)
+			return pm, invalidPaymentMethod("Invalid exp_year", fmt.Errorf("[payment-methods] card exp_year must be %d or later", nowYear))
 		}
 		if !CardExpiryValid(*req.ExpMonth, *req.ExpYear, now) {
-			return pm, "Invalid expiry", fmt.Errorf("[payment-methods] card expiry must be current or later in UTC")
+			return pm, invalidPaymentMethod("Invalid expiry", fmt.Errorf("[payment-methods] card expiry must be current or later in UTC"))
 		}
 	} else {
 		if last4 != "" && !isFourDigits(last4) {
-			return pm, "Invalid last4", fmt.Errorf("[payment-methods] wallet last4 must be 4 digits when present")
+			return pm, invalidPaymentMethod("Invalid last4", fmt.Errorf("[payment-methods] wallet last4 must be 4 digits when present"))
 		}
 		if req.ExpMonth != nil && (*req.ExpMonth < 1 || *req.ExpMonth > 12) {
-			return pm, "Invalid exp_month", fmt.Errorf("[payment-methods] exp_month must be 1..12")
+			return pm, invalidPaymentMethod("Invalid exp_month", fmt.Errorf("[payment-methods] exp_month must be 1..12"))
 		}
 		if req.ExpYear != nil && *req.ExpYear < nowYear {
-			return pm, "Invalid exp_year", fmt.Errorf("[payment-methods] exp_year must be %d or later", nowYear)
+			return pm, invalidPaymentMethod("Invalid exp_year", fmt.Errorf("[payment-methods] exp_year must be %d or later", nowYear))
 		}
 	}
 
@@ -154,7 +169,7 @@ func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMetho
 	pm.Last4 = last4
 	pm.ExpMonth = req.ExpMonth
 	pm.ExpYear = req.ExpYear
-	return pm, "", nil
+	return pm, nil
 }
 
 // ListPaymentMethods godoc
@@ -239,9 +254,9 @@ func (h *PlatformHandler) CreatePaymentMethod(c *gin.Context) {
 	if !bindStrictJSON(c, &req, maxPaymentMethodBodyBytes, "[payment-methods]") {
 		return
 	}
-	pm, msg, cause := validatePaymentMethodRequest(&req)
-	if cause != nil || msg != "" {
-		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", msg, cause)
+	pm, verr := validatePaymentMethodRequest(&req)
+	if verr != nil {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", verr.Message, verr)
 		return
 	}
 

@@ -13,12 +13,6 @@ import (
 	"ride-hailing-api/internal/model"
 )
 
-// ErrPaymentMethodNotFound is returned when a tip references a payment method
-// that does not belong to the calling rider (or does not exist). It is kept
-// separate from the generic not-found message so the handler can answer a
-// targeted 404 without leaking whether the id exists for someone else.
-var ErrPaymentMethodNotFound = errors.New("payment method not found")
-
 // TipRepository records an idempotent tip on a completed ride
 // (api_plans/STATUS.md [payments]). A ride can have at most one tip: a retry
 // (whether the same or a different Idempotency-Key) returns the stored tip

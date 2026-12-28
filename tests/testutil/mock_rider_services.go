@@ -184,10 +184,6 @@ func cloneAttempt(a *model.PaymentAttempt) *model.PaymentAttempt {
 	return &cp
 }
 
-func (m *MockPaymentAttemptRepo) CreateOrClaimAttempt(ctx context.Context, req repository.ClaimAttemptRequest) (*model.PaymentAttempt, error) {
-	return m.ClaimAttempt(ctx, req)
-}
-
 func (m *MockPaymentAttemptRepo) ClaimAttempt(_ context.Context, req repository.ClaimAttemptRequest) (*model.PaymentAttempt, error) {
 	if m.rideRepo != nil {
 		if ride, err := m.rideRepo.FindByID(req.RideID); err == nil {

@@ -51,12 +51,12 @@ type RideService struct {
 	earnings             repository.EarningsRepository
 	payoutCommissionRate float64
 
-	// Rider payment lifecycle (api_plans/STATUS.md [payments],
-	// api_plans/STATUS.md [payments]). Attempt claims, provider
-	// invocation and CAS finalization live in the PaymentService domain seam;
-	// paymentMethods validates ownership of a rider-supplied payment method id
-	// on create. A nil processor means "no provider configured" (the honest POC
-	// default): no charge is attempted and rides remain pending.
+	// Rider payment lifecycle (api_plans/STATUS.md [payments]). Attempt claims,
+	// provider invocation and CAS finalization live in the PaymentService
+	// domain seam; paymentMethods validates ownership of a rider-supplied
+	// payment method id on create. A nil processor means "no provider
+	// configured" (the honest POC default): no charge is attempted and rides
+	// remain pending.
 	paymentMethods repository.PaymentMethodRepository
 	payments       *PaymentService
 

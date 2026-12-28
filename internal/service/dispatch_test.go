@@ -173,9 +173,6 @@ func (r *fakeRideRepo) UpdateRideStatusFrom(rideID string, expectedFrom []string
 	r.status = toStatus
 	return true, nil
 }
-func (r *fakeRideRepo) UpdateRidePaymentMethod(string, *string) error {
-	return nil
-}
 func (r *fakeRideRepo) UpdateRidePaymentMethodForRider(context.Context, repository.UpdateRidePaymentMethodRequest) (*model.Ride, error) {
 	return nil, nil
 }

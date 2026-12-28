@@ -56,7 +56,7 @@ func NewPlatformHandler(
 }
 
 // SetRiderServicesRepositories wires the rider payment-method and preferences
-// stores without changing the historical NewPlatformHandler signature.
+// stores.
 func (h *PlatformHandler) SetRiderServicesRepositories(
 	paymentMethods repository.PaymentMethodRepository,
 	preferences repository.PreferencesRepository,
@@ -66,7 +66,7 @@ func (h *PlatformHandler) SetRiderServicesRepositories(
 }
 
 // SetFeatureFlags wires the shared opt-in feature-flag resolver used by
-// GET /api/v1/version without changing the historical constructor signature.
+// GET /api/v1/version.
 func (h *PlatformHandler) SetFeatureFlags(flags features.Resolver) {
 	h.featureFlags = flags
 }

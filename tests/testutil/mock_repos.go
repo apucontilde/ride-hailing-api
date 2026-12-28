@@ -859,20 +859,6 @@ func (m *MockRideRepo) EventsForRide(rideID string) []*model.RideEvent {
 	return out
 }
 
-func (m *MockRideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	r, ok := m.rides[rideID]
-	if !ok {
-		return fmt.Errorf("update ride payment method: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
-	}
-	if m.activeAttemptCheck != nil && m.activeAttemptCheck(rideID) {
-		return repository.ErrPaymentAttemptInProgress
-	}
-	m.applyPaymentMethodChangeLocked(r, paymentMethodID)
-	return nil
-}
-
 func cloneStringPtrForMock(p *string) *string {
 	if p == nil {
 		return nil

@@ -36,6 +36,13 @@ var (
 	// allows changing its payment method (terminal ride without a failed
 	// payment, or a paid ride).
 	ErrPaymentMethodLocked = errors.New("payment method is locked for this ride")
+
+	// ErrPaymentMethodNotFound: a ride, ride tip, or payment-method change
+	// references a payment method that does not belong to the calling rider
+	// (or does not exist). Kept separate from ErrNotFound so handlers can
+	// answer a targeted 404 without leaking whether the id exists for someone
+	// else.
+	ErrPaymentMethodNotFound = errors.New("payment method not found")
 )
 
 // ErrPinUncovered is a routing DATA gap: this pin's nearest road vertex is

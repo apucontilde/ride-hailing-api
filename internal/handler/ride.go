@@ -25,8 +25,7 @@ type RideHandler struct {
 	dispatchService *service.DispatchService
 	rideRepo        repository.RideRepository
 	// tipRepo records accounting-only tips on completed rides
-	// (api_plans/STATUS.md [payments]). nil keeps legacy/db-less harnesses
-	// buildable; TipDriver fails closed with a 5xx.
+	// (api_plans/STATUS.md [payments]); nil fails closed with a 5xx.
 	tipRepo repository.TipRepository
 	// featureFlags resolves the shared opt-in feature flags (tips guard).
 	featureFlags features.Resolver
@@ -44,8 +43,7 @@ func NewRideHandler(rideService *service.RideService, dispatchService *service.D
 	}
 }
 
-// SetTipRepository wires the ride-tip store without changing the historical
-// NewRideHandler signature (api_plans/STATUS.md [payments]).
+// SetTipRepository wires the ride-tip store.
 func (h *RideHandler) SetTipRepository(repo repository.TipRepository) {
 	h.tipRepo = repo
 }
@@ -1044,5 +1042,3 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 
 	c.JSON(http.StatusOK, response)
 }
-
-// TipDriver is implemented in internal/handler/tip.go.

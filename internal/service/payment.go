@@ -15,8 +15,9 @@ import (
 )
 
 // ChargeRequest is the provider-facing payment request. All amounts crossing
-// this boundary are integer minor units and the idempotency key is the stable
-// attempt key persisted before the call.
+// this boundary are integer minor units and IdempotencyKey is the stable
+// attempt key persisted before the call (reused if a stale attempt is
+// reclaimed, so recovery never starts a second charge contract).
 type ChargeRequest struct {
 	AttemptID       string
 	RideID          string
@@ -149,11 +150,12 @@ func (s *PaymentService) RetryPayment(rideID, riderID string) (*model.Ride, erro
 	return ride, nil
 }
 
-// ProcessCompletionPayment is the non-blocking completion hook: a processor
-// decline records failed without undoing completion or the driver credit. A
-// concurrent active attempt is logged and left alone rather than failing the
-// already-committed completion; persistence errors propagate so a failed write
-// never answers success.
+// ProcessCompletionPayment is the completion hook: it attempts the optional
+// charge after the final fare is known. A processor decline records failed
+// without undoing completion or the driver credit; a concurrent active attempt
+// is logged and left alone rather than failing the already-committed
+// completion; persistence errors propagate so a failed write never answers
+// success.
 func (s *PaymentService) ProcessCompletionPayment(ctx context.Context, ride *model.Ride, now time.Time) error {
 	if err := s.chargeAttempt(ctx, ride, now); err != nil {
 		if errors.Is(err, repository.ErrPaymentAttemptInProgress) {
@@ -167,7 +169,8 @@ func (s *PaymentService) ProcessCompletionPayment(ctx context.Context, ride *mod
 
 // chargeAttempt claims (or recovers) the ride's active attempt, calls the
 // provider OUTSIDE any transaction under a bounded context, then CAS-finalizes
-// both the attempt and the ride's payment outcome.
+// both the attempt and the ride's payment outcome. A nil processor or missing
+// method is honest pending: nothing is charged and no fake paid is written.
 func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, now time.Time) error {
 	if s.processor == nil {
 		return nil

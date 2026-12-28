@@ -40,9 +40,6 @@ type tipRequest struct {
 //	@Failure		422		{object}	ErrorResponse	"Validation error"
 //	@Failure		500		{object}	ErrorResponse	"Failed to record tip"
 //	@Router			/api/v1/rides/{id}/tip [post]
-//
-// It records an accounting-only tip on the caller's completed ride; no external
-// provider is called.
 func (h *RideHandler) TipDriver(c *gin.Context) {
 	if h.tipRepo == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to record tip",
