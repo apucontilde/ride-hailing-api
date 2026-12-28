@@ -244,6 +244,36 @@ async function main() {
               changed.push(relativePath);
             }
           }
+
+          if (story.title === 'Compositions/DriverLedgerStates') {
+            for (const viewport of [
+              { width: 390, height: 844, label: '390x844' },
+              { width: 412, height: 915, label: '412x915' },
+            ]) {
+              await page.setViewportSize({ width: viewport.width, height: viewport.height });
+              const composed = await page.screenshot({ animations: 'disabled' });
+              const composedRelative = join(
+                baselinePath(story),
+                `${viewport.label}-${mode}.png`,
+              );
+              const composedTarget = join(BASELINES, composedRelative);
+              await mkdir(dirname(composedTarget), { recursive: true });
+              if (!existsSync(composedTarget)) {
+                await writeFile(composedTarget, composed);
+                created.push(composedRelative);
+              } else {
+                const existing = await readFile(composedTarget);
+                if (existing.equals(composed)) {
+                  unchanged += 1;
+                } else if (UPDATE) {
+                  await writeFile(composedTarget, composed);
+                  changed.push(`${composedRelative} (accepted)`);
+                } else {
+                  changed.push(composedRelative);
+                }
+              }
+            }
+          }
         } catch (error) {
           const detail = pageErrors.length > 0 ? ` | page: ${pageErrors.join('; ')}` : '';
           failed.push(
