@@ -29,8 +29,10 @@
 - **One primitive truth + role deltas:** alias-only rider/driver token files, parity + contrast gates
   — `packages/tokens/scripts/check-parity.mjs:70-169`,
   `packages/tokens/scripts/check-contrast.mjs:2,75-91`.
-- **Dual-mode visual baseline:** every Storybook story is screenshotted in rider *and* driver modes;
-  44 approved PNGs under `packages/ui/baselines/` — `scripts/visual-baselines.mjs:23,222-225,275-288`.
+- **Dual-mode visual baseline:** every Storybook story is screenshotted in rider *and* driver modes
+  plus 390x844/412x915 phone captures for `Compositions/Rider*`; 672 approved PNGs under
+  `packages/ui/baselines/` with DOM audits for touch targets, accessible names, overlap, clipping
+  and labelled media roles — `scripts/visual-baselines.mjs`.
 - **Shared-code boundaries enforced mechanically:** apps → packages only; `packages/ui` is
   role-agnostic; app screens reject raw color literals (hex, `rgb/hsl`, named, numeric); no app-local
   shims — `eslint.config.mjs:201-231,255,273-275`.
@@ -67,6 +69,21 @@
 
 ### [design]
 
+- **Visual + accessibility gates:** six composed rider state families
+  (`RiderAuthStates`, `RiderHomeStates`, `RiderPlaceSearchStates`, `RiderActiveTripStates`,
+  `RiderReceiptStates`, `RiderAccountStates`) cover login/home/route states/place search/active
+  trip/receipt/profile/payments/preferences and 200% text, with regenerated 390x844/412x915
+  rider-light/dark baselines and DOM audits; unit gates cover 48px targets, light/dark contrast
+  (normal 4.5:1, large 3:1), semantic labels/roles/live regions, 200% scaling, no raw colors/app
+  shims/role branches; rider screens use polite deduped `LiveStatusHeader` status announcements
+  (no location-fix churn), `ScreenFrame` safe-area + keyboard avoidance/scroll on auth, place
+  search, ride/rating/tip, feedback and account forms, `useTextScale` propagation into shared
+  primitives, and stacked favorites/payment rows at large scale — `packages/ui/src/components/Rider*States.stories.tsx`,
+  `RiderCompositionFixtures.tsx`, `packages/ui/test/rider-a11y.test.tsx`,
+  `packages/tokens/scripts/check-contrast.mjs`, `apps/rider/src/features/a11y/*`,
+  `apps/rider/test/a11y.test.ts`, `apps/rider/src/features/**` screen frames/status/scale wiring.
+  Native Android release snapshots/physical-device 200% verification remain on the Windows
+  emulator checklist; shared primitives without a `textScale` prop keep OS-default scaling.
 - **Rider trip-state hierarchy:** matching, accepted, arrived, in-progress, receipt, and error states use one centralized copy hierarchy; matching has one status root and no duplicate primary copy; active-trip retry restores the latest confirmed destination and clears stale route geometry/ETA; accepted ETA comes only from ride API/WS data, never quote duration — `apps/rider/src/features/ride/state.ts:49-119,147-155`, `apps/rider/App.tsx:58-90,337-377`, `apps/rider/src/features/ride/MatchingScreen.tsx:69-75`, `apps/rider/src/features/ride/TripScreen.tsx:82-94`, `apps/rider/test/state.test.ts:43-46,94-104`, adversarially confirmed 2026-12-20.
 
 ### [menu]
@@ -267,7 +284,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | **Partial — implementation landed 2026-12-28** (driver foreground service/background location, coupled permissions/runtime notification request, first-run notice/settings, offline stop, resume re-publish; 16 unit tests). **Remaining:** Windows Android-host on-device verification checklist + adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
-| `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
 
 
