@@ -835,6 +835,19 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 				finalGradeUplift = &uplift
 			}
 		}
+		// Fallback to the booked quote: if a persisted reconciling breakdown
+		// exists (including a redeemed promotion discount snapshot), its integer
+		// total is authoritative over the legacy float column so a discount
+		// applied via the redemption ledger can never be dropped by completion.
+		if finalFareEstimate == nil && s.fareService != nil {
+			if booked, berr := s.fareService.GetRideFareBreakdown(rideID); berr == nil && booked != nil {
+				if bookedTotal, merr := model.MinorToMajor(booked.Breakdown.TotalMinor, booked.Breakdown.Currency); merr == nil {
+					finalTotal = bookedTotal
+				} else {
+					log.Printf("ride %s: completed but booked breakdown total is unusable; keeping legacy quote total: %v", rideID, merr)
+				}
+			}
+		}
 		if _, ferr := s.rideRepo.FinalizeRideFare(rideID, finalBase, finalDistance, finalTime, finalTotal, finalGradeUplift); ferr != nil {
 			log.Printf("ride %s: completed but final fare could not be persisted; charging the booked quote: %v", rideID, ferr)
 		} else {

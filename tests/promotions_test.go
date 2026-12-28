@@ -309,6 +309,112 @@ func TestPromotionsRideRedemptionIdempotencyAndLimits(t *testing.T) {
 	}
 }
 
+func TestPromotedRideDiscountReconcilesThroughCompletionAndReceipt(t *testing.T) {
+	riderConn, riderToken, driverToken, rideID, _ := setupAcceptedRide(t, 990)
+	_ = riderConn
+	now := time.Now().UTC()
+	to := now.Add(2 * time.Hour)
+	ts.PromotionsRepo.AddPromotion(&model.Promotion{
+		Code:                 "RIDE5",
+		Name:                 "Ride 5",
+		Description:          "$5 off a ride",
+		RegionID:             "cr-sj",
+		Currency:             "USD",
+		DiscountType:         model.PromotionDiscountFixedCents,
+		DiscountCents:        500,
+		EffectiveFrom:        now.Add(-time.Hour),
+		EffectiveTo:          &to,
+		Active:               true,
+		MaxRedemptions:       100,
+		PerRiderLimit:        1,
+		EligibleVehicleTypes: pq.StringArray{},
+	})
+
+	apply := doRawRequest(t, ts, http.MethodPost, "/api/v1/promotions/apply", riderToken,
+		mustJSON(map[string]any{"code": "RIDE5", "ride_id": rideID}),
+		map[string]string{"Idempotency-Key": "promo-e2e-ride"})
+	apply.AssertStatus(t, http.StatusOK)
+	apply.AssertJSONHas(t, "redeemed", true)
+	apply.AssertJSONHas(t, "discount_cents", float64(500))
+	var applied struct {
+		BaseFareCents  int64 `json:"base_fare_cents"`
+		DiscountCents  int64 `json:"discount_cents"`
+		FinalFareCents int64 `json:"final_fare_cents"`
+	}
+	testutil.ParseJSON(t, apply.Body, &applied)
+	if applied.BaseFareCents <= 500 || applied.DiscountCents != 500 ||
+		applied.FinalFareCents != applied.BaseFareCents-500 {
+		t.Fatalf("apply = %+v, want base > 500 and final = base - 500", applied)
+	}
+
+	// Idempotent replay returns the same redemption and never double-applies.
+	replay := doRawRequest(t, ts, http.MethodPost, "/api/v1/promotions/apply", riderToken,
+		mustJSON(map[string]any{"code": "RIDE5", "ride_id": rideID}),
+		map[string]string{"Idempotency-Key": "promo-e2e-ride"})
+	replay.AssertStatus(t, http.StatusOK)
+	replay.AssertJSONHas(t, "final_fare_cents", float64(applied.FinalFareCents))
+
+	receiptOf := func() (RideReceiptJSON, []byte) {
+		resp := ts.DoRequest("GET", "/api/v1/rides/"+rideID+"/receipt", riderToken, nil)
+		resp.AssertStatus(t, http.StatusOK)
+		var out struct {
+			Receipt RideReceiptJSON `json:"receipt"`
+		}
+		testutil.ParseJSON(t, resp.Body, &out)
+		return out.Receipt, resp.Body
+	}
+	before, _ := receiptOf()
+	if before.Breakdown.DiscountMinor != 500 ||
+		before.Breakdown.SubtotalMinor+before.Breakdown.TaxAddedMinor+before.Breakdown.FeesMinor-before.Breakdown.DiscountMinor != before.Breakdown.TotalMinor ||
+		before.Breakdown.BaseFareMinor+before.Breakdown.DistanceFareMinor+before.Breakdown.TimeFareMinor != before.Breakdown.SubtotalMinor ||
+		before.Breakdown.TotalMinor+before.Breakdown.TipMinor != before.Breakdown.GrandTotalMinor {
+		t.Fatalf("receipt before completion does not reconcile with promo: %+v", before.Breakdown)
+	}
+	if before.Breakdown.TotalMinor != applied.FinalFareCents {
+		t.Fatalf("receipt total_minor = %d, want applied final %d", before.Breakdown.TotalMinor, applied.FinalFareCents)
+	}
+	if before.Total != float64(applied.FinalFareCents)/100.0 {
+		t.Fatalf("legacy receipt total = %v, want discounted %v", before.Total, float64(applied.FinalFareCents)/100.0)
+	}
+
+	for _, status := range []string{"driver_arrived", "in_progress", "completed"} {
+		ts.DoRequest("PUT", "/api/v1/driver/rides/"+rideID+"/status", driverToken,
+			map[string]string{"status": status}).AssertStatus(t, http.StatusOK)
+	}
+
+	after, _ := receiptOf()
+	if after.Breakdown.DiscountMinor != 500 {
+		t.Fatalf("completed receipt discount = %d, want booked snapshot 500", after.Breakdown.DiscountMinor)
+	}
+	if after.Breakdown.SubtotalMinor+after.Breakdown.TaxAddedMinor+after.Breakdown.FeesMinor-after.Breakdown.DiscountMinor != after.Breakdown.TotalMinor {
+		t.Fatalf("completed receipt does not reconcile: %+v", after.Breakdown)
+	}
+	if after.Total != float64(after.Breakdown.TotalMinor)/100.0 {
+		t.Fatalf("completed legacy total = %v, breakdown total = %d", after.Total, after.Breakdown.TotalMinor)
+	}
+	rideResp := ts.DoRequest("GET", "/api/v1/rides/"+rideID, riderToken, nil)
+	rideResp.AssertStatus(t, http.StatusOK)
+	rideResp.AssertJSONHas(t, "ride.total_fare", after.Total)
+	rideResp.AssertJSONHas(t, "ride.status", "completed")
+}
+
+type RideReceiptJSON struct {
+	Total     float64 `json:"total"`
+	Breakdown struct {
+		Currency          string `json:"currency"`
+		BaseFareMinor     int64  `json:"base_fare_minor"`
+		DistanceFareMinor int64  `json:"distance_fare_minor"`
+		TimeFareMinor     int64  `json:"time_fare_minor"`
+		SubtotalMinor     int64  `json:"subtotal_minor"`
+		TaxAddedMinor     int64  `json:"tax_added_minor"`
+		FeesMinor         int64  `json:"fees_minor"`
+		DiscountMinor     int64  `json:"discount_minor"`
+		TotalMinor        int64  `json:"total_minor"`
+		TipMinor          int64  `json:"tip_minor"`
+		GrandTotalMinor   int64  `json:"grand_total_minor"`
+	} `json:"breakdown"`
+}
+
 func mustJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {

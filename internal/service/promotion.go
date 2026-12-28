@@ -64,8 +64,12 @@ type PromotionApplication struct {
 	DiscountCents  int64
 	FinalFareCents int64
 	Redemption     *model.PromotionRedemption
-	Redeemed       bool
-	Replayed       bool
+	// Breakdown is the explicit integer-minor breakdown after applying the
+	// discount for a ride redemption (nil for a quote-only evaluation or when
+	// no breakdown store is wired). Its total_minor equals FinalFareCents.
+	Breakdown *model.FareBreakdown
+	Redeemed  bool
+	Replayed  bool
 }
 
 var promotionCursorIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
@@ -188,12 +192,6 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 			currency = ""
 		}
 		vehicleType = strings.ToLower(strings.TrimSpace(in.Ride.VehicleType))
-		cents, err := model.MajorToCents(in.Ride.TotalFare)
-		if err != nil || cents <= 0 {
-			return nil, fmt.Errorf("apply promotion: ride %s fare cannot be represented in cents: %w",
-				in.Ride.ID, model.ErrPromotionInvalidConfig)
-		}
-		fareCents = cents
 	} else {
 		if in.FareCents == nil || *in.FareCents <= 0 {
 			return nil, &ValidationError{Message: "Fare amount must be a positive integer in cents"}
@@ -226,6 +224,14 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 	}
 	if currency == "" {
 		return nil, model.ErrPromotionCurrencyMismatch
+	}
+	if rideID != "" {
+		cents, cerr := model.MajorToMinor(in.Ride.TotalFare, currency)
+		if cerr != nil || cents <= 0 {
+			return nil, fmt.Errorf("apply promotion: ride %s fare cannot be represented in minor units: %w",
+				in.Ride.ID, model.ErrPromotionInvalidConfig)
+		}
+		fareCents = cents
 	}
 
 	promotion, err := s.repo.FindPromotionByCode(ctx, code)
@@ -266,6 +272,43 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 		if finalCents < 0 {
 			finalCents = 0
 		}
+		var breakdown *model.FareBreakdown
+		switch {
+		case result.Breakdown != nil:
+			// The SQL repository applied the discount to the ride's breakdown
+			// snapshot and total inside the redemption transaction.
+			cp := *result.Breakdown
+			if cp.Lines != nil {
+				cp.Lines = append([]model.FareChargeLine(nil), cp.Lines...)
+			}
+			breakdown = &cp
+			finalCents = cp.TotalMinor
+		case !result.Replayed:
+			// Repository implementations without a transactional ride-breakdown
+			// seam (the in-memory test harness) still get an explicit reconciling
+			// breakdown persisted through the fare repository, so receipts never
+			// see an unlinked redemption.
+			applied, linkErr := s.persistFallbackRideDiscount(ctx, in.Ride, currency, result.DiscountCents)
+			if linkErr != nil {
+				return nil, fmt.Errorf("link promotion discount to ride: %w", linkErr)
+			}
+			if applied != nil {
+				breakdown = applied
+				finalCents = applied.TotalMinor
+			}
+		case s.fareRepo != nil:
+			// Idempotent replay: do not re-apply the discount. If the linked
+			// breakdown is available, report its authoritative total instead of
+			// recomputing it.
+			if existing, loadErr := s.fareRepo.GetRideFareBreakdown(rideID); loadErr == nil && existing != nil {
+				cp := existing.Breakdown
+				if cp.Lines != nil {
+					cp.Lines = append([]model.FareChargeLine(nil), cp.Lines...)
+				}
+				breakdown = &cp
+				finalCents = cp.TotalMinor
+			}
+		}
 		return &PromotionApplication{
 			Promotion:      result.Promotion,
 			Currency:       currency,
@@ -273,6 +316,7 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 			DiscountCents:  result.DiscountCents,
 			FinalFareCents: finalCents,
 			Redemption:     result.Redemption,
+			Breakdown:      breakdown,
 			Redeemed:       true,
 			Replayed:       result.Replayed,
 		}, nil
@@ -319,6 +363,63 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 		FinalFareCents: finalCents,
 		Redeemed:       false,
 	}, nil
+}
+
+// persistFallbackRideDiscount applies a redeemed discount to the ride's
+// persisted integer-minor breakdown for repositories that do not link the
+// discount transactionally themselves (the db-less test harness). The SQL
+// promotion repository links the discount inside RedeemPromotion, so this path
+// is only reached when the result carries no linked breakdown.
+func (s *PromotionService) persistFallbackRideDiscount(ctx context.Context, ride *model.Ride, currency string, discountCents int64) (*model.FareBreakdown, error) {
+	if s == nil || s.fareRepo == nil || ride == nil {
+		return nil, nil
+	}
+	canonical, cerr := model.CanonicalCurrency(currency)
+	if cerr != nil {
+		return nil, cerr
+	}
+	var breakdown model.FareBreakdown
+	var rules []model.FareTaxFeeRule
+	existing, err := s.fareRepo.GetRideFareBreakdown(ride.ID)
+	switch {
+	case err == nil && existing != nil:
+		breakdown = existing.Breakdown
+		rules = append([]model.FareTaxFeeRule(nil), existing.Rules...)
+	case errors.Is(err, repository.ErrNotFound):
+		fareCents, cerr := model.MajorToMinor(ride.TotalFare, canonical)
+		if cerr != nil || fareCents <= 0 {
+			return nil, fmt.Errorf("derive ride fare for promotion discount: %w", model.ErrPromotionInvalidConfig)
+		}
+		derived, derr := deriveLegacyFareBreakdown(ride, canonical, fareCents)
+		if derr != nil {
+			return nil, derr
+		}
+		breakdown = derived
+	case err != nil:
+		return nil, err
+	}
+	if breakdown.Currency != "" {
+		existingCurrency, eerr := model.CanonicalCurrency(breakdown.Currency)
+		if eerr != nil {
+			return nil, eerr
+		}
+		if existingCurrency != canonical {
+			return nil, fmt.Errorf("ride breakdown currency %s != promotion currency %s: %w",
+				existingCurrency, canonical, model.ErrFareCurrencyMismatch)
+		}
+	}
+	applied, aerr := applyFareDiscount(breakdown, discountCents)
+	if aerr != nil {
+		return nil, aerr
+	}
+	if serr := s.fareRepo.SaveRideFareBreakdown(&model.RideFareBreakdown{
+		RideID:    ride.ID,
+		Breakdown: applied,
+		Rules:     rules,
+	}); serr != nil {
+		return nil, serr
+	}
+	return &applied, nil
 }
 
 func mapPromotionRepoError(err error) error {

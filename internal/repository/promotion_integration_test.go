@@ -4,6 +4,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -33,8 +34,27 @@ func createPromotionUsersRidesOutboxTemp(t *testing.T, db *sqlx.DB) {
 		vehicle_type   TEXT NOT NULL DEFAULT 'sedan',
 		fare_region_id TEXT,
 		fare_currency  TEXT,
+		base_fare      DOUBLE PRECISION NOT NULL DEFAULT 0,
+		distance_fare  DOUBLE PRECISION NOT NULL DEFAULT 0,
+		time_fare      DOUBLE PRECISION NOT NULL DEFAULT 0,
+		surge_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1,
 		total_fare     DOUBLE PRECISION NOT NULL DEFAULT 0,
-		created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		fare_minor_unit_exponent SMALLINT,
+		fare_base_minor BIGINT,
+		fare_distance_minor BIGINT,
+		fare_time_minor BIGINT,
+		fare_subtotal_minor BIGINT,
+		fare_tax_minor BIGINT,
+		fare_tax_added_minor BIGINT,
+		fare_tax_included_minor BIGINT,
+		fare_fee_minor BIGINT,
+		fare_discount_minor BIGINT,
+		fare_total_minor BIGINT,
+		fare_rules_snapshot JSONB,
+		fare_breakdown_lines JSONB,
+		fare_breakdown_updated_at TIMESTAMPTZ,
+		created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`)
 	mustExec(t, db, `CREATE TEMP TABLE outbox_events (
 		id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -501,7 +521,27 @@ func setupPromotionSchema(t *testing.T) *sqlx.DB {
 		vehicle_type   TEXT NOT NULL DEFAULT 'sedan',
 		fare_region_id TEXT,
 		fare_currency  TEXT,
-		total_fare     DOUBLE PRECISION NOT NULL DEFAULT 0
+		base_fare      DOUBLE PRECISION NOT NULL DEFAULT 0,
+		distance_fare  DOUBLE PRECISION NOT NULL DEFAULT 0,
+		time_fare      DOUBLE PRECISION NOT NULL DEFAULT 0,
+		surge_multiplier DOUBLE PRECISION NOT NULL DEFAULT 1,
+		total_fare     DOUBLE PRECISION NOT NULL DEFAULT 0,
+		fare_minor_unit_exponent SMALLINT,
+		fare_base_minor BIGINT,
+		fare_distance_minor BIGINT,
+		fare_time_minor BIGINT,
+		fare_subtotal_minor BIGINT,
+		fare_tax_minor BIGINT,
+		fare_tax_added_minor BIGINT,
+		fare_tax_included_minor BIGINT,
+		fare_fee_minor BIGINT,
+		fare_discount_minor BIGINT,
+		fare_total_minor BIGINT,
+		fare_rules_snapshot JSONB,
+		fare_breakdown_lines JSONB,
+		fare_breakdown_updated_at TIMESTAMPTZ,
+		created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`)
 	mustExec(t, pool, `CREATE TABLE outbox_events (
 		id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -591,6 +631,142 @@ func TestPromotionRepoConcurrentMaxRedemptions(t *testing.T) {
 	}
 	if count != 2 {
 		t.Fatalf("redemptions = %d, want 2", count)
+	}
+}
+
+func TestPromotionRepoRedeemLinksRideBreakdownAtomically(t *testing.T) {
+	pool := setupPromotionSchema(t)
+	repo := NewPromotionRepo(pool)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	to := now.Add(time.Hour)
+	newPromotion := func(code string, cents int64) *model.Promotion {
+		t.Helper()
+		p := &model.Promotion{
+			Code: code, Name: code, RegionID: "cr-sj", Currency: "USD",
+			DiscountType: model.PromotionDiscountFixedCents, DiscountCents: cents,
+			EligibleVehicleTypes: pq.StringArray{}, EffectiveFrom: now.Add(-time.Hour),
+			EffectiveTo: &to, Active: true, MaxRedemptions: 10, PerRiderLimit: 0,
+		}
+		if err := repo.CreatePromotion(ctx, p); err != nil {
+			t.Fatalf("create promotion %s: %v", code, err)
+		}
+		return p
+	}
+	newPromotion("LINK5", 500)
+
+	const riderID = "00000000-0000-0000-0000-0000000000b1"
+	var rideID string
+	lines := `[{"code":"vat","kind":"tax","currency":"USD","rate_type":"percentage_bps","rate_bps":1000,"fixed_minor":0,"taxable_base":"subtotal","inclusive":false,"rounding_mode":"half_up","amount_minor":163},{"code":"fee","kind":"fee","currency":"USD","rate_type":"fixed_minor","rate_bps":0,"fixed_minor":50,"taxable_base":"subtotal","inclusive":false,"rounding_mode":"half_up","amount_minor":50}]`
+	if err := pool.Get(&rideID, `INSERT INTO rides
+		(rider_id, status, vehicle_type, fare_region_id, fare_currency,
+		 base_fare, distance_fare, time_fare, surge_multiplier, total_fare,
+		 fare_minor_unit_exponent, fare_base_minor, fare_distance_minor, fare_time_minor,
+		 fare_subtotal_minor, fare_tax_minor, fare_tax_added_minor, fare_tax_included_minor,
+		 fare_fee_minor, fare_discount_minor, fare_total_minor,
+		 fare_rules_snapshot, fare_breakdown_lines)
+		VALUES ($1, 'pending', 'sedan', 'cr-sj', 'USD',
+		 5, 7.5, 3.78, 1, 18.41,
+		 2, 500, 750, 378,
+		 1628, 163, 163, 0,
+		 50, 0, 1841,
+		 '[]'::jsonb, $2::jsonb) RETURNING id`, riderID, lines); err != nil {
+		t.Fatalf("seed ride with breakdown: %v", err)
+	}
+
+	result, err := repo.RedeemPromotion(ctx, RedeemPromotionRequest{
+		Code: "LINK5", RiderID: riderID, RideID: rideID, IdempotencyKey: "link-key-1", Now: now,
+	})
+	if err != nil {
+		t.Fatalf("RedeemPromotion: %v", err)
+	}
+	if result.Replayed || !result.Linked || result.Breakdown == nil {
+		t.Fatalf("result = %+v, want newly linked redemption with breakdown", result)
+	}
+	b := result.Breakdown
+	if b.DiscountMinor != 500 || b.SubtotalMinor != 1628 || b.TaxAddedMinor != 163 ||
+		b.FeesMinor != 50 || b.TotalMinor != 1341 || b.GrandTotalMinor != 1341 {
+		t.Fatalf("linked breakdown = %+v, want discount 500 total 1341", b)
+	}
+	if err := model.ReconcileFareBreakdown(b); err != nil {
+		t.Fatalf("linked breakdown does not reconcile: %v", err)
+	}
+	if result.TotalMajor == nil || *result.TotalMajor != 13.41 {
+		t.Fatalf("total major = %v, want 13.41", result.TotalMajor)
+	}
+
+	var stored struct {
+		TotalFare     float64 `db:"total_fare"`
+		DiscountMinor int64   `db:"fare_discount_minor"`
+		TotalMinor    int64   `db:"fare_total_minor"`
+		SubtotalMinor int64   `db:"fare_subtotal_minor"`
+		TaxAddedMinor int64   `db:"fare_tax_added_minor"`
+		FeesMinor     int64   `db:"fare_fee_minor"`
+	}
+	if err := pool.Get(&stored, `SELECT total_fare, fare_discount_minor, fare_total_minor,
+		fare_subtotal_minor, fare_tax_added_minor, fare_fee_minor FROM rides WHERE id = $1`, rideID); err != nil {
+		t.Fatalf("query linked ride: %v", err)
+	}
+	if stored.TotalFare != 13.41 || stored.DiscountMinor != 500 || stored.TotalMinor != 1341 ||
+		stored.SubtotalMinor != 1628 || stored.TaxAddedMinor != 163 || stored.FeesMinor != 50 {
+		t.Fatalf("stored ride breakdown = %+v, want discounted 1341", stored)
+	}
+	var outboxPayload string
+	if err := pool.Get(&outboxPayload, `SELECT payload::text FROM outbox_events
+		WHERE event_type = 'promotion.redeemed' AND aggregate_id = $1`, result.Redemption.ID); err != nil {
+		t.Fatalf("query promotion outbox payload: %v", err)
+	}
+	var payload struct {
+		TotalCents    int64 `json:"total_cents"`
+		DiscountMinor int64 `json:"discount_minor"`
+	}
+	if err := json.Unmarshal([]byte(outboxPayload), &payload); err != nil {
+		t.Fatalf("decode outbox payload %s: %v", outboxPayload, err)
+	}
+	if payload.TotalCents != 1341 || payload.DiscountMinor != 500 {
+		t.Fatalf("outbox payload = %+v, want total_cents 1341 discount_minor 500", payload)
+	}
+
+	// Idempotent replay never double-applies the discount to the ride.
+	replay, err := repo.RedeemPromotion(ctx, RedeemPromotionRequest{
+		Code: "LINK5", RiderID: riderID, RideID: rideID, IdempotencyKey: "link-key-1", Now: now,
+	})
+	if err != nil || !replay.Replayed || replay.Redemption.ID != result.Redemption.ID {
+		t.Fatalf("replay = %+v, err=%v", replay, err)
+	}
+	if err := pool.Get(&stored, `SELECT total_fare, fare_discount_minor, fare_total_minor,
+		fare_subtotal_minor, fare_tax_added_minor, fare_fee_minor FROM rides WHERE id = $1`, rideID); err != nil {
+		t.Fatalf("query replayed ride: %v", err)
+	}
+	if stored.DiscountMinor != 500 || stored.TotalMinor != 1341 {
+		t.Fatalf("replay mutated ride breakdown: %+v", stored)
+	}
+
+	// Legacy ride without a breakdown derives a reconciling zero-tax/fee one.
+	newPromotion("LEGACY3", 300)
+	var legacyRideID string
+	if err := pool.Get(&legacyRideID, `INSERT INTO rides
+		(rider_id, status, vehicle_type, fare_region_id, fare_currency, total_fare, base_fare)
+		VALUES ($1, 'pending', 'sedan', 'cr-sj', 'USD', 12.5, 12.5) RETURNING id`, riderID); err != nil {
+		t.Fatalf("seed legacy ride: %v", err)
+	}
+	legacy, err := repo.RedeemPromotion(ctx, RedeemPromotionRequest{
+		Code: "LEGACY3", RiderID: riderID, RideID: legacyRideID, Now: now,
+	})
+	if err != nil {
+		t.Fatalf("redeem legacy ride: %v", err)
+	}
+	if legacy.Breakdown == nil || legacy.Breakdown.SubtotalMinor != 1250 ||
+		legacy.Breakdown.BaseFareMinor != 1250 || legacy.Breakdown.DiscountMinor != 300 ||
+		legacy.Breakdown.TotalMinor != 950 {
+		t.Fatalf("legacy linked breakdown = %+v, want base/subtotal 1250 discount 300 total 950", legacy.Breakdown)
+	}
+	if err := pool.Get(&stored, `SELECT total_fare, fare_discount_minor, fare_total_minor,
+		fare_subtotal_minor, fare_tax_added_minor, fare_fee_minor FROM rides WHERE id = $1`, legacyRideID); err != nil {
+		t.Fatalf("query legacy linked ride: %v", err)
+	}
+	if stored.TotalFare != 9.5 || stored.DiscountMinor != 300 || stored.TotalMinor != 950 {
+		t.Fatalf("stored legacy ride = %+v, want total 9.5 discount 300 total_minor 950", stored)
 	}
 }
 

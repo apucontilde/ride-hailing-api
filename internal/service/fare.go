@@ -321,6 +321,19 @@ func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64,
 // shared by the quote path and the completion recompute so they can never drift.
 func buildFareBreakdown(regionID, currency string, rules []model.FareTaxFeeRule,
 	baseCents, distanceCents, timeCents, conditions float64) (model.FareBreakdown, error) {
+	return buildFareBreakdownWithDiscount(regionID, currency, rules,
+		baseCents, distanceCents, timeCents, conditions, 0)
+}
+
+// buildFareBreakdownWithDiscount builds the same reconciling integer-minor
+// breakdown as buildFareBreakdown, then applies the already-evaluated
+// promotion discount. Tax/fee rules are evaluated on the tariff subtotal (the
+// discount does not change a rule's taxable base in the landed [fare]
+// contract), and the discount is clamped to the chargeable amount so a
+// completion recompute below the booked discount can never mint a negative
+// total.
+func buildFareBreakdownWithDiscount(regionID, currency string, rules []model.FareTaxFeeRule,
+	baseCents, distanceCents, timeCents, conditions float64, discountMinor int64) (model.FareBreakdown, error) {
 	totalMinor, err := model.RoundHalfUpFloatMinor((baseCents + distanceCents + timeCents) * conditions)
 	if err != nil {
 		return model.FareBreakdown{}, err
@@ -330,7 +343,7 @@ func buildFareBreakdown(regionID, currency string, rules []model.FareTaxFeeRule,
 	if err != nil {
 		return model.FareBreakdown{}, err
 	}
-	return model.EvaluateFareTaxFees(model.FareTaxFeeInput{
+	breakdown, err := model.EvaluateFareTaxFees(model.FareTaxFeeInput{
 		RegionID:      regionID,
 		Currency:      currency,
 		SubtotalMinor: totalMinor,
@@ -341,6 +354,86 @@ func buildFareBreakdown(regionID, currency string, rules []model.FareTaxFeeRule,
 		TipMinor:      0,
 		Rules:         rules,
 	})
+	if err != nil {
+		return model.FareBreakdown{}, err
+	}
+	if discountMinor == 0 {
+		return breakdown, nil
+	}
+	return applyFareDiscount(breakdown, discountMinor)
+}
+
+// applyFareDiscount applies an integer-minor promotion discount to a
+// reconciling breakdown and returns the reconciled result. The discount is
+// clamped to subtotal + tax_added + fees (the chargeable amount); a discount
+// larger than that would otherwise produce a negative total. The stored
+// discount is always the exact integer applied to the breakdown, never a
+// client-derived estimate.
+func applyFareDiscount(b model.FareBreakdown, discountMinor int64) (model.FareBreakdown, error) {
+	if discountMinor < 0 {
+		return model.FareBreakdown{}, fmt.Errorf("apply fare discount: negative discount %d: %w",
+			discountMinor, model.ErrInvalidMoneyAmount)
+	}
+	chargeable := b.SubtotalMinor + b.TaxAddedMinor + b.FeesMinor
+	if discountMinor > chargeable {
+		discountMinor = chargeable
+	}
+	b.DiscountMinor = discountMinor
+	b.TotalMinor = chargeable - discountMinor
+	b.GrandTotalMinor = b.TotalMinor + b.TipMinor
+	if err := model.ReconcileFareBreakdown(&b); err != nil {
+		return model.FareBreakdown{}, err
+	}
+	return b, nil
+}
+
+// deriveLegacyFareBreakdown synthesizes the same reconciling zero-tax/fee
+// breakdown the receipt boundary derives for a ride that predates the 043
+// snapshot columns. It is used when a promotion is redeemed on a legacy ride
+// whose stored breakdown is absent, so the discount ledger still links to an
+// explicit integer-minor breakdown instead of only mutating a float total.
+func deriveLegacyFareBreakdown(ride *model.Ride, currency string, fareCents int64) (model.FareBreakdown, error) {
+	if ride == nil {
+		return model.FareBreakdown{}, errors.New("derive legacy fare breakdown: ride is required")
+	}
+	canonical, err := model.CanonicalCurrency(currency)
+	if err != nil {
+		return model.FareBreakdown{}, err
+	}
+	exp, err := model.CurrencyMinorUnitExponent(canonical)
+	if err != nil {
+		return model.FareBreakdown{}, err
+	}
+	scale, err := model.CurrencyMinorUnitScale(canonical)
+	if err != nil {
+		return model.FareBreakdown{}, err
+	}
+	conditions := ride.SurgeMultiplier
+	if conditions <= 0 {
+		conditions = 1.0
+	}
+	components, err := model.AllocateMinorComponents(fareCents,
+		ride.BaseFare*float64(scale)*conditions,
+		ride.DistanceFare*float64(scale)*conditions,
+		ride.TimeFare*float64(scale)*conditions)
+	if err != nil {
+		components = []int64{fareCents, 0, 0}
+	}
+	b := model.FareBreakdown{
+		Currency:          canonical,
+		MinorUnitExponent: exp,
+		BaseFareMinor:     components[0],
+		DistanceFareMinor: components[1],
+		TimeFareMinor:     components[2],
+		SubtotalMinor:     fareCents,
+		TotalMinor:        fareCents,
+		GrandTotalMinor:   fareCents,
+		Lines:             []model.FareChargeLine{},
+	}
+	if err := model.ReconcileFareBreakdown(&b); err != nil {
+		return model.FareBreakdown{}, err
+	}
+	return b, nil
 }
 
 // fareLegs builds the additive per-leg breakdown from a route's per-leg slices.
@@ -436,6 +529,7 @@ func (s *FareService) RecomputeActualFare(ride *model.Ride) (*FareEstimate, erro
 	// a finished ride. A legacy ride with no stored snapshot has no rules (the
 	// pre-043 behavior, zero tax/fees).
 	var bookedRules []model.FareTaxFeeRule
+	var bookedDiscountMinor int64
 	if booked, berr := s.fareRepo.GetRideFareBreakdown(ride.ID); berr == nil && booked != nil {
 		if booked.Breakdown.Currency != "" && !strings.EqualFold(booked.Breakdown.Currency, rateCurrency) {
 			return nil, newFareConfigurationError(model.ErrFareCurrencyMismatch,
@@ -443,6 +537,12 @@ func (s *FareService) RecomputeActualFare(ride *model.Ride) (*FareEstimate, erro
 				booked.Breakdown.Currency, rateCurrency)
 		}
 		bookedRules = append([]model.FareTaxFeeRule(nil), booked.Rules...)
+		// The promotion discount is part of the booked terms: completion keeps
+		// the exact redeemed integer-minor snapshot instead of re-evaluating a
+		// promotion whose rules may have changed since booking. It is clamped to
+		// the recomputed chargeable total by applyFareDiscount if actuals fell
+		// below it.
+		bookedDiscountMinor = booked.Breakdown.DiscountMinor
 	} else if berr != nil && !errors.Is(berr, repository.ErrNotFound) {
 		return nil, fmt.Errorf("load booked fare breakdown for ride %q: %w", ride.ID, berr)
 	}
@@ -473,8 +573,8 @@ func (s *FareService) RecomputeActualFare(ride *model.Ride) (*FareEstimate, erro
 	baseCents := float64(rate.BaseFareCents)
 	distanceCents := (dist / 1000.0) * float64(rate.PerKmCents) * (1 + gradeUplift)
 	timeCents := (dur / 60.0) * float64(rate.PerMinCents)
-	breakdown, berr := buildFareBreakdown(rate.RegionID, rateCurrency, bookedRules,
-		baseCents, distanceCents, timeCents, conditions)
+	breakdown, berr := buildFareBreakdownWithDiscount(rate.RegionID, rateCurrency, bookedRules,
+		baseCents, distanceCents, timeCents, conditions, bookedDiscountMinor)
 	if berr != nil {
 		return nil, newFareConfigurationError(berr,
 			"invalid booked tax/fee configuration for ride %q: %v", ride.ID, berr)
