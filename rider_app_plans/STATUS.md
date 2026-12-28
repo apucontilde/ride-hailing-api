@@ -69,6 +69,16 @@
 
 - **Rider trip-state hierarchy:** matching, accepted, arrived, in-progress, receipt, and error states use one centralized copy hierarchy; matching has one status root and no duplicate primary copy; active-trip retry restores the latest confirmed destination and clears stale route geometry/ETA; accepted ETA comes only from ride API/WS data, never quote duration — `apps/rider/src/features/ride/state.ts:49-119,147-155`, `apps/rider/App.tsx:58-90,337-377`, `apps/rider/src/features/ride/MatchingScreen.tsx:69-75`, `apps/rider/src/features/ride/TripScreen.tsx:82-94`, `apps/rider/test/state.test.ts:43-46,94-104`, adversarially confirmed 2026-12-20.
 
+### [menu]
+
+- **Always-visible sidebar menu scaffold (authenticated stages):** role-agnostic `MenuButton` /
+  `SidebarMenu` primitives (token-only drawer, explicit Close, disabled `Planned` item rows,
+  appearance + sign-out footer) are mounted on every authenticated rider stage except login;
+  the rider composition supplies Home (available), Ride history, Profile, Safety & SOS, and
+  Feedback (planned), with stage-driven auto-close and session-clearing sign out —
+  `packages/ui/src/components/SidebarMenu.tsx:30,89-104`, `packages/ui/src/index.ts:48-52`,
+  `apps/rider/src/features/menu/AppMenu.tsx:17-81`, `apps/rider/App.tsx:96-98,415-445,553-567`,
+  `design/specs/e2e-contract.md:32-33,57-60`, `design/specs/flows.md:54-60`; proposed 2026-12-27.
 
 ## Known bugs & issues
 
@@ -83,6 +93,10 @@ rider defect. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisi
 | --- | --- | --- | --- |
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | Driver-only foreground service, coupled permissions/runtime notification request, first-run notice, resume re-publish, and on-device checklist. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
+| `[history]_rider_ride_history.md` | history | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-history`: `GET /rides/history` list + receipt detail. |
+| `[profile]_rider_profile.md` | profile | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-profile`: `GET`/`PUT /rider/me` profile view + edit. |
+| `[safety]_rider_safety_sos.md` | safety | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-safety`: explicit-confirm `POST /platform/sos`. |
+| `[support]_rider_feedback.md` | support | landed sidebar menu scaffold (`STATUS.md`) | `rider-menu-item-feedback`: `POST /platform/feedback` form. |
 
 ## Decisions & invariants
 

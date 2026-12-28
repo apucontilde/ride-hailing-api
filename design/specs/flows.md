@@ -51,6 +51,15 @@ per-screen literals.
 - Driver arrival is server-owned via the location hot path; there is no notify-arrival endpoint.
 - Foreground POC uses WS as authoritative. Push is best-effort and out of the foreground flow.
 
+## Persistent sidebar menu
+
+Both apps mount an always-visible `*-menu-open` trigger on every authenticated stage (home,
+search, active rides, offers, and receipts — never on login) and compose the shared
+`MenuButton` / `SidebarMenu` primitives from `packages/ui` in their own `features/menu/` layer.
+The drawer opens over the current screen with an explicit Close action and an
+appearance/sign-out footer. Items that are not implemented yet render as disabled `Planned`
+rows; each has an open plan in the owning app's plan domain.
+
 ## Rider loop
 
 1. **Login** — `rider-01-login`. `POST /api/v1/auth/login`, then `GET /api/v1/rider/me`; open `GET /ws`.

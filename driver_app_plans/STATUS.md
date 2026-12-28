@@ -93,6 +93,16 @@
   `scripts/visual-baselines.mjs:22-23,215-225,227-247,271-280`,
   `e2e/specs/driver-core.spec.ts:127-149`.
 
+### [menu]
+
+- **Always-visible sidebar menu scaffold (authenticated stages):** role-agnostic `MenuButton` /
+  `SidebarMenu` primitives (token-only drawer, explicit Close, disabled `Planned` item rows,
+  appearance + sign-out footer) are mounted on every authenticated driver stage except login/boot;
+  the driver composition supplies Online & offers (available), Earnings, Trip history, Profile,
+  and Feedback (planned), with stage-driven auto-close and session-clearing sign out —
+  `packages/ui/src/components/SidebarMenu.tsx:30,89-104`, `packages/ui/src/index.ts:48-52`,
+  `apps/driver/src/features/menu/AppMenu.tsx:22-77`, `apps/driver/App.tsx:76-78,412-434,539-547`,
+  `design/specs/e2e-contract.md:51-52,57-60`, `design/specs/flows.md:54-60`; proposed 2026-12-27.
 
 ## Known bugs & issues
 
@@ -111,6 +121,10 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `rider_app_plans/02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (this `STATUS.md` and `rider_app_plans/STATUS.md`); owner-locked stage label retained after head landing | Android foreground service, `ACCESS_BACKGROUND_LOCATION` + foreground-service permissions, **runtime** `POST_NOTIFICATIONS`, first-run notice + settings deep-link, offline stop, resume re-publish, on-device screenshots/API log, adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
+| `[earnings]_driver_earnings.md` | earnings | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-earnings`: full earnings ledger + conditional withdraw. |
+| `[history]_driver_trip_history.md` | history | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-history`: `GET /driver/rides/history` + receipt detail. |
+| `[profile]_driver_profile.md` | profile | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-profile`: `GET`/`PUT /driver/me` profile view + edit. |
+| `[support]_driver_feedback.md` | support | landed sidebar menu scaffold (`STATUS.md`) | `driver-menu-item-feedback`: `POST /platform/feedback` form. |
 
 ## Decisions & invariants
 

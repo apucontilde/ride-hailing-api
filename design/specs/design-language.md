@@ -67,7 +67,8 @@ file fails `npm run design:parity`.
 ## Component sharing contract
 
 - `packages/ui` owns `Button`, `TextField`, `Sheet`, `TierRow`, `StatusChip`, `MapOverlay`,
-  `OfferCard`, `EmptyState`, `ErrorRow`, `SectionHeader`, `BackButton`.
+  `OfferCard`, `EmptyState`, `ErrorRow`, `SectionHeader`, `BackButton`, `MenuButton`,
+  `SidebarMenu`.
 - Components take `variant` / `density` / `mode` props; they never branch on app name.
 - Rider and driver compose the same components into different screens in `apps/*/features`.
   If the same composition is needed twice, promote it to `packages/ui` in that change.

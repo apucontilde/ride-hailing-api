@@ -29,7 +29,9 @@
 | Trip | `rider-trip`, `rider-trip-status`, `rider-driver-marker` | Active trip, status, driver marker |
 | Trip | `rider-change-destination`, `rider-confirm-destination` | Destination change + confirmation |
 | Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-rate`, `rider-receipt-done` | Completion + receipt actions |
-| Appearance | `rider-profile-settings`, `rider-appearance-settings`, `rider-appearance-system`, `rider-appearance-light`, `rider-appearance-dark` | Home profile entry + appearance root + System/Light/Dark choices |
+| Appearance | `rider-profile-settings`, `rider-appearance-settings`, `rider-appearance-system`, `rider-appearance-light`, `rider-appearance-dark` | Home profile entry + appearance root (also on login) + System/Light/Dark choices |
+| Menu | `rider-menu-open`, `rider-menu`, `rider-menu-close` | Always-visible sidebar trigger, drawer root, and explicit close action |
+| Menu | `rider-menu-item-<id>`, `rider-menu-appearance-settings`, `rider-menu-appearance-system`, `rider-menu-appearance-light`, `rider-menu-appearance-dark`, `rider-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 
 ## Driver selectors
 
@@ -47,11 +49,17 @@
 | Earnings | `driver-earnings-today`, `driver-earnings`, `driver-earnings-month` | Today/Available/This month integer-cent ledger; Today is `Not reported` when the API has no today field |
 | Rating | `driver-rate-rider`, `driver-rate-score-1`…`driver-rate-score-5`, `driver-rate-comment`, `driver-rate-submit`, `driver-rating-submitted` | Accessible 1-5 control, optional comment, submit, success announcement |
 | Settings | `driver-settings`, `driver-appearance` | Driver settings surface + appearance control |
-| Appearance | `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark` | System/light/dark appearance choices |
+| Appearance | `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark`, `driver-appearance-settings` | System/light/dark appearance choices (also on login) + login appearance root |
+| Menu | `driver-menu-open`, `driver-menu`, `driver-menu-close` | Always-visible sidebar trigger, drawer root, and explicit close action |
+| Menu | `driver-menu-item-<id>`, `driver-menu-appearance-settings`, `driver-menu-appearance-system`, `driver-menu-appearance-light`, `driver-menu-appearance-dark`, `driver-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 
 ## Shared rules for both apps
 
 - `testID` values are literal strings; no app name or role appears in `packages/**`.
+- The sidebar trigger (`*-menu-open`) is mounted on every authenticated stage, including
+  active rides, offers, and receipts — never on login, boot, or boot-error screens. A stage
+  change or sign out closes the drawer. Items whose plans have not landed are visible as
+  disabled rows badged `Planned`; they never navigate to a dead screen.
 - A screen rendered after an error keeps the same root `testID` and exposes a
   Retry control; it never falls back to a client-drawn line.
 - Countdown values are derived from the API offer expiry; when the API sends

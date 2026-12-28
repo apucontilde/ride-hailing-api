@@ -18,6 +18,7 @@ import { stageAfterLocation, stageAfterRideUpdated, stageForStatus, type RideUpd
 import { currentPosition, ensurePermission as ensureLocationPermission, watchPosition } from './src/core/location';
 import { earningsFrom, receiptFrom, type EarningsSnapshot, type ReceiptSnapshot } from './src/core/receipt';
 import { LoginScreen } from './src/features/auth/LoginScreen';
+import { DriverAppMenu } from './src/features/menu/AppMenu';
 import { OnlineScreen } from './src/features/online/OnlineScreen';
 import { OfferSheet } from './src/features/offer/OfferSheet';
 import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
@@ -31,6 +32,7 @@ function DriverApp() {
   const appearanceState = useAppearance();
   const [booted, setBooted] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [bootError, setBootError] = useState<string | undefined>(undefined);
   const [online, setOnline] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -69,6 +71,11 @@ function DriverApp() {
     stageRef.current = next;
     setStage(next);
   }, []);
+
+  // A stage change (including an incoming offer) never leaves a drawer open.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [stage]);
 
   const loadCompletion = useCallback(async (rideId: string) => {
     setCompletionError(undefined);
@@ -402,6 +409,30 @@ function DriverApp() {
     if (ride) void loadCompletion(ride.id);
   };
 
+  const handleSignOut = async (): Promise<void> => {
+    setMenuOpen(false);
+    rideSocket.stop();
+    await session.clear();
+    setAuthenticated(false);
+    setOnline(false);
+    setConnection('idle');
+    applyStage('none');
+    rideIdRef.current = undefined;
+    offerIdRef.current = undefined;
+    restoredIdRef.current = undefined;
+    setRide(null);
+    setOffer(null);
+    setReceipt(null);
+    setEarnings(null);
+    setDriver(undefined);
+    setNearPickup(false);
+    setMessageEta(undefined);
+    setCompletionError(undefined);
+    setBusy(false);
+    setAppError(undefined);
+    setOfferAnnouncement('');
+  };
+
   return (
     <View
       testID="driver-app-root"
@@ -494,10 +525,26 @@ function DriverApp() {
             />
           ) : null}
           {stage !== 'completed' && appError ? (
-            <View style={{ position: 'absolute', left: theme.space[2], right: theme.space[2], top: theme.space[2] }}>
+            <View
+              style={{
+                position: 'absolute',
+                left: theme.size.touchMin * 2 + theme.space[5],
+                right: theme.space[2],
+                top: theme.space[2],
+              }}
+            >
               <Text style={{ color: theme.color.fg, fontSize: theme.font.micro }}>{appError}</Text>
             </View>
           ) : null}
+          <DriverAppMenu
+            open={menuOpen}
+            stage={stage}
+            appearancePreference={appearanceState.appearancePreference}
+            onOpen={() => setMenuOpen(true)}
+            onClose={() => setMenuOpen(false)}
+            onAppearanceChange={appearanceState.setAppearancePreference}
+            onSignOut={() => void handleSignOut()}
+          />
         </>
       )}
     </View>

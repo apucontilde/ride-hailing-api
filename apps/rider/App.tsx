@@ -32,6 +32,7 @@ import {
   type RiderStage,
 } from './src/features/ride/state';
 import { useLocationPing } from './src/features/ride/useLocationPing';
+import { RiderAppMenu } from './src/features/menu/AppMenu';
 import PlaceSearchScreen from './src/features/search/PlaceSearchScreen';
 import { apiFailureMessage, riderApi, type ApiPoint } from './src/services/api';
 import { newIdempotencyKey } from './src/services/idempotency';
@@ -49,6 +50,7 @@ function RiderApp() {
   const appearanceState = useAppearance();
   const [stage, setStage] = useState<RiderStage>('login');
   const [booting, setBooting] = useState(true);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [appearanceSettingsOpen, setAppearanceSettingsOpen] = useState(false);
   const [loginError, setLoginError] = useState<string | undefined>(undefined);
   const [loginBusy, setLoginBusy] = useState(false);
@@ -89,6 +91,11 @@ function RiderApp() {
   const quote = useLiveQuote(pickup, dropoff, stage === 'home' && !booting);
   const etaSeconds = riderEtaForStage(stage, quote.etaSeconds, rideEta);
   const displayedRouteError = stage === 'home' ? quote.error : tripRouteError;
+
+  // A stage change (including a WS-driven offer/acceptance) never leaves a drawer open.
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [stage]);
 
   const restoreCurrentRide = useCallback(async () => {
     try {
@@ -405,6 +412,39 @@ function RiderApp() {
     setStage('home');
   };
 
+  const handleSignOut = async (): Promise<void> => {
+    setMenuOpen(false);
+    rideSocket.stop();
+    await session.clear();
+    setRide(null);
+    setStops([]);
+    setRideStatus(undefined);
+    setRideEta(undefined);
+    setDriver(undefined);
+    setReceipt(undefined);
+    setReceiptError(undefined);
+    setRated(false);
+    setSelectedTier(undefined);
+    setAppearanceSettingsOpen(false);
+    setLoginError(undefined);
+    setLoginBusy(false);
+    setRequestError(undefined);
+    setRequestBusy(false);
+    setRouteErrorForTrip(undefined);
+    setSearchMode('dropoff');
+    setPlaceQuery('');
+    setPlaceResults([]);
+    setPlaceError(undefined);
+    setPlaceLoading(false);
+    setPlaceVersion(0);
+    setPendingDestination(undefined);
+    pickupRef.current = DEFAULT_PICKUP;
+    setPickup(DEFAULT_PICKUP);
+    dropoffRef.current = DEFAULT_DROPOFF;
+    setDropoff(DEFAULT_DROPOFF);
+    setStage('login');
+  };
+
   return (
     <View testID="rider-app-root" style={{ flex: 1, backgroundColor: theme.color.bg }}>
       {stage === 'login' ? (
@@ -508,6 +548,22 @@ function RiderApp() {
           rated={rated}
           onRate={handleRate}
           onDone={handleDone}
+        />
+      ) : null}
+
+      {stage !== 'login' ? (
+        <RiderAppMenu
+          open={menuOpen}
+          stage={stage}
+          appearancePreference={appearanceState.appearancePreference}
+          onOpen={() => setMenuOpen(true)}
+          onClose={() => setMenuOpen(false)}
+          onHome={() => {
+            setMenuOpen(false);
+            if (stage !== 'matching' && stage !== 'trip') setStage('home');
+          }}
+          onAppearanceChange={appearanceState.setAppearancePreference}
+          onSignOut={() => void handleSignOut()}
         />
       ) : null}
 
