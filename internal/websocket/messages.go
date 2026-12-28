@@ -10,7 +10,7 @@ type OutgoingMessage struct {
 	Data interface{} `json:"data"`
 }
 
-// Canonical dispatch/accept frame types (api_plans/[rides]_cancel_accept_race.md
+// Canonical dispatch/accept frame types (api_plans/api_plans/STATUS.md [rides]
 // §4.3). The names and data shapes are cross-domain contract and must not be
 // renamed.
 const (

@@ -108,6 +108,13 @@
 
 ### [payments]
 
+- **Shared rating UI on completed receipt:** driver rating now uses the shared `@poc/ui`
+  `RatingSheet` via `DriverRating`/`rating.ts` with no default score, explicit `driver-rate-*`
+  selectors, in-surface `driver-rating-error`, shared submitted `driver-rating-submitted` live
+  region, single-flight submit, and independent `driver-receipt-done` exit; rating failures do not
+  overwrite completion errors — `apps/driver/src/features/payment/{DriverRating.tsx,rating.ts,ReceiptScreen.tsx}`,
+  `apps/driver/App.tsx`, `apps/driver/test/receipt-rating.test.tsx`,
+  `design/specs/e2e-contract.md`.
 - **Read-only rider payment status on completed receipt:** completion fetches ride detail
   independently (non-blocking, parallel with receipt/earnings), parses only `pending`/`paid`/
   `failed` + fixed public failure codes, and renders a read-only status/failure row with no
@@ -198,7 +205,6 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | `rider_app_plans/[map]_map_locator_button.md` | map | landed rider + driver thin loops | **Partial** — locator behavior/camera controls landed in both apps; remaining: extract duplicated app-local locator state machine/control into one shared `packages/` primitive and add Playwright coverage for both maps; consumed by reference from the rider plan. |
 | `rider_app_plans/[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness | Automated adb emulator location injection for the Android suite; the driver-side emulator/companion half is covered by reference from the rider-owned plan. |
 | `rider_app_plans/[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers | Automated browser geolocation for both Expo web apps; driver web spec/helper half consumed by reference from the rider-owned plan. |
-| `rider_app_plans/[rating]_shared_rating_ui.md` | rating | landed rider + driver thin loops; landed rider rating surface | Shared role-agnostic rating UI parity for both receipts: same sheet, stars, optional comment, errors, single-flight submit, and submitted state; role copy/API endpoints stay app-specific; consumed by reference from the rider-owned plan. |
 
 ## Decisions & invariants
 

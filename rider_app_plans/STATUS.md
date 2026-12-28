@@ -92,6 +92,12 @@
   requests only when both endpoints are valid — `apps/rider/src/features/home/HomeScreen.tsx`,
   `apps/rider/src/features/home/useLiveQuote.ts`, `apps/rider/App.tsx`,
   `apps/rider/test/request-helpers.test.ts`.
+- **Create/WS state convergence:** ride creation resolves a non-null response immediately,
+  reconciles ambiguous/failed create outcomes via `GET /rides/current`, guards active stages from
+  Home, applies monotonic status ordering, and recovers from missing-local-ride `ride.updated`
+  events (active + terminal) with stale-ride/tombstone protection — `apps/rider/src/features/ride/requestFlow.ts`,
+  `apps/rider/src/features/ride/state.ts`, `apps/rider/App.tsx`,
+  `apps/rider/test/request-flow.test.ts`.
 
 ### [history]
 
@@ -124,10 +130,16 @@
   detail view with history; no client arithmetic — `apps/rider/src/features/ride/ReceiptScreen.tsx`,
   `receiptBreakdown.ts`, `apps/rider/test/receipt.test.ts` (remaining error Retry tracked in the
   partial plan).
-- **Rate driver:** receipt entry opens a 1–5 score + optional-comment sheet with no default score,
-  single-flight/no-double-submit guard, error row, submitted state and generated rate call —
-  `apps/rider/src/features/ride/RatingSheet.tsx`, `rating.ts`, `apps/rider/App.tsx:711-728`,
-  `apps/rider/test/rating.test.ts`.
+- **Rate driver / shared rating UI:** both rider and driver receipts use the role-agnostic
+  `@poc/ui` `RatingSheet` primitive with explicit no-default 1–5 score selection, optional comment,
+  in-surface error row, single-flight submit, submitted live region, and shared helpers;
+  role-specific copy/selectors and API endpoints stay app-specific; existing `rider-rating-*` /
+  `driver-rate-*` selectors preserved (`driver-rating-error` added) —
+  `packages/ui/src/components/{RatingSheet.tsx,rating.ts}`, `packages/ui/test/rating*.test.*`,
+  `apps/rider/src/features/ride/ReceiptScreen.tsx`, `apps/rider/App.tsx`,
+  `apps/driver/src/features/payment/{DriverRating.tsx,rating.ts,ReceiptScreen.tsx}`,
+  `apps/rider/test/rating.test.ts`, `apps/driver/test/receipt-rating.test.tsx`,
+  `design/specs/e2e-contract.md`.
 
 ### [cancel]
 
@@ -169,11 +181,7 @@
 
 ## Known bugs & issues
 
-| # | Issue | Evidence | Severity | Owner |
-| --- | --- | --- | --- | --- |
-| R6 | **Request button still says "Confirm ride" after a ride is created through completion.** `Confirm ride` is rendered only by `HomeScreen` when `stage === 'home'`; the app must leave Home once a ride exists and reconcile ambiguous create/restore paths. | `apps/rider/src/features/home/HomeScreen.tsx:119-123,445-452`; `apps/rider/App.tsx:508-536,857-889`; `apps/rider/src/features/ride/state.ts:414-452` | high | `[investigation]_rider_confirm_ride_button_stuck.md` |
-
-E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app bug
+None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app bug
 (`design/specs/e2e-contract.md:8-14`).
 
 ## Open plans
@@ -192,8 +200,7 @@ E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app
 | `[map]_map_locator_button.md` | map | landed rider + driver thin loops; landed request screen | **Partial** — locator behavior/camera controls landed in both apps; remaining: extract duplicated app-local locator state machine/control into one shared `packages/` primitive and add Playwright coverage for both maps. |
 | `[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness; shared by both apps (`driver-core.yaml` referenced, not duplicated) | Automated adb emulator GPS injection: `scripts/android-geo.ps1` (`set`/`nudge`/`move`/`hold`, lng-first `adb emu geo fix`), two-AVD role→serial config, host-side counterpart track loop synced to ride status, `test:android:pair` runner, Maestro README docs; single-emulator `npm run test:android` unchanged. |
 | `[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers; shared by both apps | Automated browser geolocation for both Expo web apps: shared `pinLocation`/`nudgePosition`/`moveLocation`/`holdLocation` helpers, two-context two-live-UI ride spec, `e2e/web-geo.mjs` CDP CLI for manual sessions (`list`/`set`/`nudge`/`move`/`hold`), DevTools Sensors recipe + secure-context docs. |
-| `[rating]_shared_rating_ui.md` | rating | landed rider + driver thin loops; landed rider rating surface | Shared role-agnostic rating UI parity for rider and driver receipts: same sheet, explicit score selection, optional comment, error row, single-flight submit, and submitted state; role-specific copy/API endpoints only; consumed by reference from driver plans. |
-| `[investigation]_rider_confirm_ride_button_stuck.md` | request | landed Expo rider thin loop; landed lifecycle reducer | Investigate and fix the rider home/request button still showing "Confirm ride" after a ride is created through active-trip completion; reconcile ambiguous create outcomes with `GET /rides/current`, keep active stages out of Home, and preserve terminal WS convergence. |
+
 
 ## Decisions & invariants
 

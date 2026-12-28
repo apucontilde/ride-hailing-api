@@ -24,7 +24,7 @@ type RideRepository interface {
 	FindRidesByRider(riderID string, limit, offset int) ([]model.Ride, int, error)
 	FindRidesByDriver(driverID string, limit, offset int) ([]model.Ride, int, error)
 	// UpdateRideStatusFrom is the conditional status transition
-	// (api_plans/[rides]_cancel_accept_race.md): it updates only when the ride
+	// (api_plans/api_plans/STATUS.md [rides]): it updates only when the ride
 	// is still in one of expectedFrom and reports whether this caller won. A
 	// false result is a lost race/idempotent outcome, never a silent overwrite.
 	UpdateRideStatusFrom(rideID string, expectedFrom []string, status string, timestamp *time.Time) (bool, error)

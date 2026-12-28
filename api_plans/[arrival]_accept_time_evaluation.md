@@ -1,21 +1,20 @@
 ---
 tag: arrival
-depends_on: ["[rides]_cancel_accept_race.md"]
+depends_on: ["landed cancel/accept race contract (api_plans/STATUS.md [rides])"]
 status: open
 ---
 
 # Plan: evaluate proximity arrival once at accept time
 
-**Stage `01` of the `[arrival]` chain.** Beyond its landed prerequisites (the `[arrival]`
-proximity geofence and the `[dispatch]` accept loop), this plan depends on the **open** chain head
-`[rides]_cancel_accept_race.md`: that plan is the canonical owner of the atomic conditional status
-write and of `ErrTransitionConflict`. This plan does **not** implement or rename those symbols; it
-adopts them verbatim (§2.1, §5).
+**Previously stage `01` of the `[arrival]` chain; renamed to an independent plan after its chain
+head landed on 2026-12-28.** Beyond its landed prerequisites (the `[arrival]` proximity geofence
+and the `[dispatch]` accept loop), this plan builds on the now-landed cancel/accept race contract
+(`api_plans/STATUS.md [rides]`): that landed contract is the canonical owner of the atomic
+conditional status write and of `ErrTransitionConflict`. This plan does **not** implement or rename
+those symbols; it adopts them verbatim (§2.1, §5).
 
-**Sequencing is hard:** stage `01` **cannot land before** `[rides]_cancel_accept_race.md` lands.
-The CAS behavior and its cross-transition regression table belong to that plan (§1.1–§1.3, §5.1
-there), not here. This plan only adds accept-time evaluation and the scenario test that proves it
-cannot duplicate a `driver_arrived` event against the rides plan's CAS.
+The cancel/accept race contract has landed; this plan only adds accept-time evaluation and the
+scenario test that proves it cannot duplicate a `driver_arrived` event against the landed CAS.
 
 This plan is **open**: nothing below is implemented yet.
 
@@ -75,7 +74,7 @@ WebSocket (`driver_app/lib/features/rides/presentation/offer_sheet.dart:135-140`
 **Recommendation: inside `DispatchService.AcceptRide`**, via a narrow evaluator seam implemented
 by `*service.RideService`; the exact ordering relative to the accepted broadcast is D3 (§4).
 
-> **Dependency naming:** after `[rides]_cancel_accept_race.md` lands, this function is renamed
+> **Dependency naming:** after `api_plans/STATUS.md [rides]` lands, this function is renamed
 > `acceptRide` (unexported) and both the WS and HTTP paths converge through
 > `DispatchService.HandleAccept` (rides plan §4.1). The call site stays the same single accept
 > write; read `AcceptRide` below as "the one accept write" (today `internal/service/dispatch.go:400`,
@@ -127,7 +126,7 @@ type AcceptArrivalEvaluator interface {
 }
 func (s *DispatchService) SetArrivalEvaluator(e AcceptArrivalEvaluator)
 
-// CAS — ADOPTED VERBATIM from api_plans/[rides]_cancel_accept_race.md §1.1.
+// CAS — ADOPTED VERBATIM from api_plans/api_plans/STATUS.md [rides] §1.1.
 // This plan must not implement, wrap, or rename it:
 //   UpdateRideStatusFrom(rideID string, expectedFrom []string, status string, timestamp *time.Time) (updated bool, err error)
 //   ErrTransitionConflict
@@ -305,7 +304,7 @@ predicate** (interface at `internal/repository/ride_repo.go:25`). Two goroutines
 broadcast/push.
 
 **D5 = A is a human-approved behavior, but its canonical owner is
-`api_plans/[rides]_cancel_accept_race.md`.** That chain head:
+`api_plans/api_plans/STATUS.md [rides]`.** That chain head:
 - defines the one conditional write `UpdateRideStatusFrom(rideID, expectedFrom []string, status
   string, timestamp *time.Time) (updated bool, err error)` (rides plan §1.1);
 - adds `ErrTransitionConflict` and maps it to `409 CONFLICT` (rides plan §1.2);
@@ -316,7 +315,7 @@ broadcast/push.
 **This plan does not add `ErrTransitionConflict`, does not add the repository method, and does not
 duplicate that table.** It adopts them verbatim and adds only the arrival-specific obligation:
 
-- after `[rides]_cancel_accept_race.md` lands, `AdvanceStatus` is CAS, so an accept-time evaluation
+- after `api_plans/STATUS.md [rides]` lands, `AdvanceStatus` is CAS, so an accept-time evaluation
   racing a client `PUT /geo/driver/location` cannot duplicate the `driver_arrived` event/broadcast/
   push — exactly one writer wins;
 - `EvaluateArrivalAtAccept` calls the same shared `AdvanceStatus` and **logs and swallows**
@@ -330,7 +329,7 @@ in-radius fix ⇒ exactly **one** transition, one `ride_events` row, one `ride.u
 driver_arrived` broadcast, one push; the loser returns `ErrTransitionConflict`, which the arrival
 path logs and swallows; the accept still returns success. The per-edge matrix and the other
 cross-transition cases are covered by the rides plan — reference
-`api_plans/[rides]_cancel_accept_race.md` §1.2 and §5.1 rather than repeating them here.
+`api_plans/api_plans/STATUS.md [rides]` §1.2 and §5.1 rather than repeating them here.
 
 Mocks move in lockstep with the rides plan, not this one: `tests/testutil/mock_repos.go:627` and
 the fakes embedding `RideRepository` (`internal/service/ride_completion_fare_test.go:30`,
@@ -433,7 +432,7 @@ D3=A (§4): `accepted` then `driver_arrived`.
 6. **Dependency, not a step: atomic CAS (D5, §5).** Do **not** add a repository method, sentinel,
    handler mapping, or cross-transition tests here. `UpdateRideStatusFrom` +
    `ErrTransitionConflict` and the `AdvanceStatus` rewrite are delivered by the open chain head
-   `[rides]_cancel_accept_race.md` (§1.1–§1.3, §5.1). Stage `01` starts only after that lands;
+   `api_plans/STATUS.md [rides]` (§1.1–§1.3, §5.1). Stage `01` starts only after that lands;
    verify `AdvanceStatus` (`internal/service/ride.go:433-447`) already calls
    `UpdateRideStatusFrom` and returns the sentinel before side effects, then rely on it from
    `EvaluateArrivalAtAccept`.
@@ -482,7 +481,7 @@ D3=A (§4): `accepted` then `driver_arrived`.
   accept still returns success (`200`). Test at service level with a barrier/`await` (never by
   sleeping) and end-to-end through `tests/arrival_geofence_test.go`.
   The general cross-transition lost-race matrix (in_progress, completed, cancels, illegal edges)
-  belongs to `api_plans/[rides]_cancel_accept_race.md` §1.2/§5.1 — do not re-declare it here.
+  belongs to `api_plans/api_plans/STATUS.md [rides]` §1.2/§5.1 — do not re-declare it here.
 - **Handler/end-to-end (`tests/arrival_geofence_test.go`).** The existing harness boots the real
   router with mock repos.
   - `POST /api/v1/driver/rides/:id/accept` for a pending ride whose mocked last fix is inside
@@ -498,7 +497,7 @@ D3=A (§4): `accepted` then `driver_arrived`.
     derived).
   - Existing `TestLivenessWindowBindsInPostgres` remains the pattern for DB-only assertions.
   - The `UpdateRideStatusFrom` integration tests (stale expected status, `no_driver_available`,
-    concurrent CAS) are part of `[rides]_cancel_accept_race.md` §5.4, not this plan.
+    concurrent CAS) are part of `api_plans/STATUS.md [rides]` §5.4, not this plan.
 - **Regression:** all existing `arrival_*` suites must pass unchanged (the PUT path still
   advances and still reports the additive nearby fields); `GET /drivers/:id/location` JSON must
   not gain `updated_at`/`age_s` (both are `json:"-"`), pinned by the existing location handler
@@ -551,7 +550,7 @@ D3=A (§4): `accepted` then `driver_arrived`.
    rejected in §4.
 4. **D4 = A — arrive-only entry point.** `EvaluateArrivalAtAccept`; never `ride.nearby`, never
    touches nearby hysteresis state (including `forgetNearState`).
-5. **D5 = A — atomic CAS behavior (owned by `[rides]_cancel_accept_race.md`, adopted here).**
+5. **D5 = A — atomic CAS behavior (owned by `api_plans/STATUS.md [rides]`, adopted here).**
    The human approved the CAS semantics, but the canonical symbols live in that open chain head:
    `UpdateRideStatusFrom(rideID string, expectedFrom []string, status string, timestamp *time.Time)
    (updated bool, err error)` used by `AdvanceStatus`, loser returns `ErrTransitionConflict` (409)
@@ -564,7 +563,7 @@ D3=A (§4): `accepted` then `driver_arrived`.
 
 **Remaining open: none at the product/decision level.** The plan is decision-complete; the only
 open items are sequencing and implementation — it **cannot land before**
-`[rides]_cancel_accept_race.md` (the CAS owner), and every step in §8 is still unstarted.
+`api_plans/STATUS.md [rides]` (the CAS owner), and every step in §8 is still unstarted.
 
 ---
 
@@ -586,7 +585,7 @@ open items are sequencing and implementation — it **cannot land before**
   (`internal/repository/ride_repo.go:299-325`, interface `:25`) has no status precondition; two
   concurrent `AdvanceStatus` calls can both emit `driver_arrived`. The CAS fix
   (`UpdateRideStatusFrom` + `ErrTransitionConflict`) is owned by
-  `[rides]_cancel_accept_race.md` §1.1–§1.2; this plan depends on it and adds only the accept-time
+  `api_plans/STATUS.md [rides]` §1.1–§1.2; this plan depends on it and adds only the accept-time
   race test (§9).
 - **The accepted broadcast is at the end of `AcceptRide`** (`dispatch.go:479-480`); under D3=A
   the accept-time evaluation follows it, preserving `accepted → driver_arrived` ordering.

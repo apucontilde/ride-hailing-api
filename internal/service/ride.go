@@ -26,7 +26,7 @@ type PushNotifier interface {
 // OfferWithdrawer closes a parked dispatch offer on cancellation. It is a
 // local interface (both types live in package service) so RideService can call
 // DispatchService without an import cycle and without changing constructor
-// order (api_plans/[rides]_cancel_accept_race.md §3.1). A nil withdrawer is the
+// order (api_plans/api_plans/STATUS.md [rides] §3.1). A nil withdrawer is the
 // documented no-op for legacy/db-less harnesses.
 type OfferWithdrawer interface {
 	WithdrawOffer(rideID, reason string) (offeredDriverID string)
@@ -199,7 +199,7 @@ var ErrInvalidTransition = errors.New("invalid ride status transition")
 
 // ErrTransitionConflict is the lost-race outcome of AdvanceStatus: another
 // transition committed between the read and the conditional write. It is a 409
-// state conflict, never an outage and never a 400 (api_plans/[rides]_cancel_accept_race.md §1.2).
+// state conflict, never an outage and never a 400 (api_plans/api_plans/STATUS.md [rides] §1.2).
 var ErrTransitionConflict = errors.New("ride status changed concurrently")
 
 // ErrPaymentMethodLocked: the ride is terminal (completed/cancelled) and its
@@ -481,7 +481,7 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 }
 
 // CancelRide transitions a ride to cancelled on behalf of its rider owner or
-// assigned driver (api_plans/[rides]_cancel_accept_race.md §2). actor is the
+// assigned driver (api_plans/api_plans/STATUS.md [rides] §2). actor is the
 // JWT role ("rider" or "driver") and is recorded as cancelled_by; callerID is
 // the verified JWT user_id.
 //

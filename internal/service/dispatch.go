@@ -238,7 +238,7 @@ func (s *DispatchService) pushNoDriverAvailable(ride *model.Ride) {
 // acceptRide write; the loop only records the received offerAnswer outcome.
 // Before every offer attempt (first round and every re-arm round) the ride is
 // re-read so a cancelled/accepted ride never gets a later misleading offer
-// (api_plans/[rides]_cancel_accept_race.md §3.4).
+// (api_plans/api_plans/STATUS.md [rides] §3.4).
 func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []model.NearbyDriverResult) {
 	rearmDeadline := time.Now().Add(socketRearmWindow)
 	type parkedCandidate struct {
@@ -524,7 +524,7 @@ func offerClosedMessage(rideID, reason string) websocket.OutgoingMessage {
 // offer parked for the asking driver — either the offer already
 // expired/was answered, or no offer ever existed. Handlers map it to 404; it
 // must never become a 2xx lie (api_plans [dispatch]_offer_path_fixes §A4,
-// [rides]_cancel_accept_race §4.2).
+// api_plans/STATUS.md [rides] §4.2).
 var ErrNoActiveOffer = websocket.ErrNoActiveOffer
 
 // ErrNotOffered is returned when a live offer exists for the ride but belongs
@@ -538,7 +538,7 @@ var ErrNotOffered = websocket.ErrNotOffered
 var ErrOfferWithdrawn = errors.New("offer withdrawn")
 
 // HandleAccept is the ONE accept funnel used by both the WebSocket hub and the
-// HTTP handler (api_plans/[rides]_cancel_accept_race.md §4.1). It validates
+// HTTP handler (api_plans/api_plans/STATUS.md [rides] §4.1). It validates
 // that driverID is the actually-offered candidate, claims the parked offer so
 // it cannot be accepted twice, runs the sole authoritative acceptRide write
 // exactly once, answers the parked channel with the outcome, and returns the
@@ -645,7 +645,7 @@ func (s *DispatchService) WithdrawOffer(rideID, reason string) string {
 }
 
 // acceptRide performs the authoritative assignment write. It is unexported and
-// only HandleAccept may call it (api_plans/[rides]_cancel_accept_race.md §4.1),
+// only HandleAccept may call it (api_plans/api_plans/STATUS.md [rides] §4.1),
 // so every accept goes through one driver-matched funnel and exactly once.
 func (s *DispatchService) acceptRide(rideID, driverID string) error {
 	ride, err := s.rideRepo.FindByID(rideID)

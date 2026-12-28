@@ -23,7 +23,7 @@ and account for any fee through the payment/ledger domain instead of ad-hoc floa
   use float accounting.
 - Make cancellation mutation conditional/atomic via the shared transition pattern
   (`[consistency]_conditional_transitions_and_outbox.md` and
-  `[rides]_cancel_accept_race.md`); cancellation idempotency must not double-assess a fee.
+  `api_plans/STATUS.md [rides]`); cancellation idempotency must not double-assess a fee.
 - Charge/authorize any fee through the payment domain (ledger entry + attempt/status) and expose
   fee/reason on the receipt; late payment failure follows the payment failure/retry policy.
 - Config/region policy for fee amounts and free-cancellation windows; admin/reporting visibility

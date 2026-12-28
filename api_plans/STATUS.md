@@ -101,7 +101,7 @@
   `TestRideRepoUpdateRideStatusNoDriverAvailable` (DB-backed,
   `internal/repository/ride_status_integration_test.go`) +
   `TestDispatchNoDriverAvailablePushesTerminalUpdateOnSuccess` (`internal/service/dispatch_test.go`).
-  Closes bug #26. `[rides]_cancel_accept_race.md`'s `UpdateRideStatusFrom` must preserve this form.
+  Closes bug #26. `api_plans/STATUS.md [rides]`'s `UpdateRideStatusFrom` must preserve this form.
 - A failed terminal write **skips the rider push** on both dispatch paths (one `finishWithoutDriver`
   helper: zero-candidate and candidates-exhausted); the trace is still published from a `defer` so
   support sees the attempt — `internal/service/dispatch.go:113,167,181`; pinned by
@@ -300,6 +300,18 @@
   coordinate; an omitted field still 422s naming it) and all four are range-checked through the one
   shared `service.CoordinateOutOfRange`, reused by `PUT /rides/:id/destination` and
   `BuildItinerary` — `internal/handler/ride.go`, `internal/service/ride.go:232`. Closes bug #23.
+- Cancel/accept race hardening completed: `UpdateRideStatusFrom` conditional CAS preserves the
+  bug-#26 no-timestamp-column form; identity-scoped cancel (`200` idempotent / `404` / `409` /
+  `422`), fresh ride re-read, `ErrTransitionConflict` → 409, and `no_driver_available` stay
+  intact; parked offers are withdrawn on cancel/decline/timeout with offer generation tokens and
+  `ride.offer_closed` frames; offers are re-read before every offer attempt and stop on non-pending
+  rides; one WS+HTTP accept funnel (`HandleAccept`) validates the offered driver, performs the
+  sole exactly-once assignment, closes the force-assign hole, and emits canonical
+  `ride.accept_failed` frames by error class — `internal/service/dispatch.go`,
+  `internal/service/ride.go`, `internal/handler/ride.go`, `internal/websocket/{hub,messages}.go`,
+  `internal/service/dispatch_accept_race_test.go`, `tests/accept_race_test.go`,
+  `internal/repository/ride_status_transition_integration_test.go`. Closes the plan's remaining
+  race scope; `api_plans/STATUS.md [rides]` landed and was condensed here.
 
 ### [push]
 - Push pipeline + device tokens (migration 018): device register/unregister persist
@@ -435,8 +447,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[rides]_cancel_accept_race.md` | rides | **Open (cancel half landed)** — atomic conditional `UpdateRideStatusFrom` (bug-#26 no-timestamp-column form preserved), identity-scoped cancel (`200` idempotent / `404` / `409` / `422`) and fresh ride re-read are landed (`internal/service/ride.go`, `internal/repository/ride_repo.go`, `tests/cancel_contract_test.go`); **remaining:** withdraw the parked offer on cancel + re-read before every later offer, one WS+HTTP accept funnel with driver matching (closes the force-assign hole), exactly-once assignment, canonical `ride.accept_failed`/`ride.offer_closed` frames, accept race tests + DB-backed conditional-update coverage |
-| `01_[arrival]_accept_time_evaluation.md` | arrival | **Open (stage 01**, blocked on `[rides]_cancel_accept_race.md`) — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the rides plan; decision-complete (D1–D6 in the plan) |
+| `[arrival]_accept_time_evaluation.md` | arrival | **Open** — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the landed cancel/accept race contract; decision-complete (D1–D6 in the plan) |
 | `[cache]_immutable_read_caches.md` | cache | **Open** — in-process `atomic.Pointer` snapshots for the immutable read sets (routing registry + fare set). Measured: a 3-class `POST /estimates/price` costs ≈**24 DB round-trips**, only `CountNearbyDrivers` must be live. D1–D5 decided in the plan (rate-card entries expire at the row's own effective boundary; single-flighted refresh; no cache library; failures never cached) |
 | `[cache]_http_cache_semantics.md` | cache | **Open** — `no-store` by default via one after-response middleware, mandatory on `/auth/*` + the 429, opt-in `private, no-cache` + strong ETag on the larger per-user payloads, none on the polled realtime paths; expose via CORS. D1–D6 decided in the plan |
 | `[perf]_response_compression_and_pools.md` | perf | **Open (lowest priority — droppable)** — gzip ≥2 KiB, HTTP/2 deferred to TLS (not h2c), pool sizing measured before moving the aggregate. D1–D4 decided in the plan |

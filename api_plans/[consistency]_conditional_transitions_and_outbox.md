@@ -21,7 +21,7 @@ delivery matters.
   `cancelled`, `no_driver_available`), dispatch accept/decline, destination/cancel mutations, and
   payment-attempt/method mutations from the payment plans. Preserve the `no_driver_available`
   no-timestamp-column SQL form required by the landed bug #26 fix and the canonical
-  `[rides]_cancel_accept_race.md` contract for accept/cancel (that plan remains the detailed owner
+  `api_plans/STATUS.md [rides]` contract for accept/cancel (that plan remains the detailed owner
   of the cancel/accept race; this plan supplies the shared write pattern and outbox).
 - Use unique constraints/idempotency keys alongside conditional writes where a client retry must be
   safe; map conflicts to `409 CONFLICT` (or the existing documented status code) with safe public
@@ -57,4 +57,4 @@ delivery matters.
   guard; DB-backed race tests prove exactly one winner and one conflict.
 - Outbox relay is crash-safe (claim/lease/retry), idempotent, and leaves no duplicate side effects;
   migrations/tests cover the outbox schema and worker claim query.
-- `[rides]_cancel_accept_race.md` implementation uses this pattern and remains green.
+- `api_plans/STATUS.md [rides]` implementation uses this pattern and remains green.
