@@ -288,7 +288,7 @@ async function main() {
           );
           await page.addStyleTag({
             content:
-              '*,*::before,*::after { animation: none !important; transition: none !important; caret-color: transparent !important; }',
+              '*,*::before,*::after { animation: none !important; transition: none !important; caret-color: transparent !important; } html, body, * { scrollbar-width: none !important; } *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }',
           });
           // document.fonts.ready can stay pending forever in a headless
           // embedded page; bound it so a font never blocks the gate.
