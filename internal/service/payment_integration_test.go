@@ -97,6 +97,7 @@ func setupServicePaymentSchema(t *testing.T) *sqlx.DB {
 			payment_paid_at TIMESTAMPTZ,
 			payment_failed_at TIMESTAMPTZ,
 			payment_failure_reason TEXT NOT NULL DEFAULT '',
+			version BIGINT NOT NULL DEFAULT 1,
 			quoted_base_fare DOUBLE PRECISION,
 			quoted_distance_fare DOUBLE PRECISION,
 			quoted_time_fare DOUBLE PRECISION,
@@ -121,6 +122,27 @@ func setupServicePaymentSchema(t *testing.T) *sqlx.DB {
 			reason TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
+		`CREATE TABLE outbox_events (
+			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+			aggregate_type TEXT NOT NULL,
+			aggregate_id TEXT NOT NULL,
+			event_type TEXT NOT NULL,
+			payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+			dedup_key TEXT,
+			status TEXT NOT NULL DEFAULT 'pending',
+			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			available_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+			attempts INTEGER NOT NULL DEFAULT 0,
+			max_attempts INTEGER NOT NULL DEFAULT 5,
+			last_error TEXT NOT NULL DEFAULT '',
+			claimed_by TEXT,
+			claimed_at TIMESTAMPTZ,
+			lease_until TIMESTAMPTZ,
+			processed_at TIMESTAMPTZ,
+			traceparent TEXT
+		)`,
+		`CREATE UNIQUE INDEX uq_outbox_events_dedup_key
+			ON outbox_events(dedup_key) WHERE dedup_key IS NOT NULL`,
 	}
 	for _, q := range ddl {
 		if _, err := db.Exec(q); err != nil {
