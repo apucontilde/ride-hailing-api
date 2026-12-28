@@ -90,10 +90,10 @@ export function OnlineScreen({
                 backgroundColor: theme.color.surface,
               }}
             >
-              <Text style={{ color: theme.color.fg, fontSize: theme.font.strong }}>
+              <Text style={{ color: theme.color.fg, fontSize: theme.font.body, fontWeight: theme.font.strong }}>
                 {backgroundNotice.title}
               </Text>
-              <Text style={{ color: theme.color.muted, fontSize: theme.font.micro }}>
+              <Text style={{ color: theme.color.muted, fontSize: theme.font.meta }}>
                 {backgroundNotice.message}
               </Text>
               {backgroundNotice.actionLabel && onBackgroundNoticeAction ? (

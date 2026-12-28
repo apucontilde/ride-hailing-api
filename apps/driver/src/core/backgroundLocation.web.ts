@@ -31,6 +31,11 @@ export async function openSettings(): Promise<void> {
   // Web has no app-settings deep-link for Android background location.
 }
 
+export async function noteForegroundPublish(nowMs?: number): Promise<void> {
+  void nowMs;
+  // Web has no native background task to throttle.
+}
+
 export const backend: BackgroundLocationBackend = {
   getPermissions,
   getLastFix,

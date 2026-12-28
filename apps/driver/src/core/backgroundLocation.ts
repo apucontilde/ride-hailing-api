@@ -8,6 +8,7 @@ export {
   disarm,
   getLastFix,
   getPermissions,
+  noteForegroundPublish,
   openSettings,
   backend,
 } from './backgroundLocation.native';

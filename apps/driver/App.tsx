@@ -96,6 +96,7 @@ function DriverApp() {
   const restoredIdRef = useRef<string | undefined>(undefined);
   const lifecycleRef = useRef<RideLifecycle>(initialRideLifecycle());
   const publisherRef = useRef<LocationPublishController | null>(null);
+  const backgroundActiveRef = useRef(false);
   const onlineRef = useRef(online);
   onlineRef.current = online;
   const authenticatedRef = useRef(authenticated);
@@ -117,6 +118,7 @@ function DriverApp() {
 
   const applyBackgroundResult = useCallback((result: BackgroundArmResult, cancelled: boolean): void => {
     if (cancelled) return;
+    backgroundActiveRef.current = result.kind === 'running';
     setBackgroundPermissions(result.permissions);
     setBackgroundActive(result.kind === 'running');
     setBackgroundError(result.kind === 'error');
@@ -124,10 +126,12 @@ function DriverApp() {
 
   const publishOnlineFix = useCallback((): void => {
     void currentPosition()
-      .then((fix) => {
-        if (!fix) return undefined;
+      .then(async (fix) => {
+        if (!fix) return false;
         setDriver(fix);
-        return publisher().publish(fix, { force: true, online: true });
+        const published = await publisher().publish(fix, { force: true, online: true });
+        if (published) await backgroundLocation.noteForegroundPublish().catch(() => undefined);
+        return published;
       })
       .catch(() => {
         // Permission can be denied; the loop stays usable without a fix.
@@ -369,6 +373,7 @@ function DriverApp() {
       const permissions = await backgroundLocation.getPermissions().catch(() => undefined);
       if (!authenticatedRef.current || !onlineRef.current) return;
       if (permissions) setBackgroundPermissions(permissions);
+      backgroundActiveRef.current = false;
       setBackgroundActive(false);
       setBackgroundError(true);
     }
@@ -388,15 +393,24 @@ function DriverApp() {
     const publish = (fix: PositionFix | undefined): void => {
       if (!fix) return;
       setDriver(fix);
+      if (backgroundActiveRef.current) {
+        // The Android foreground service task is the single network publisher
+        // while armed; keep the local map/last-fix state in sync.
+        publisher().record(fix);
+        return;
+      }
       void publisher().publish(fix, { online: true });
     };
     void (async () => {
       const granted = await ensureLocationPermission();
       if (cancelled) return;
+      // Publish the going-online fix through the foreground controller first;
+      // arming the native service resets its shared throttle clock so the two
+      // loops cannot both emit inside the 5 s contract window.
+      if (granted) publish(await currentPosition());
+      if (cancelled) return;
       void syncBackgroundTracking(granted);
       if (!granted) return;
-      publish(await currentPosition());
-      if (cancelled) return;
       stopWatch = await watchPosition(publish);
       if (cancelled) {
         stopWatch?.();
@@ -419,6 +433,7 @@ function DriverApp() {
   // cleared) on offline/sign-out.
   useEffect(() => {
     if (authenticated && online) return undefined;
+    backgroundActiveRef.current = false;
     setBackgroundActive(false);
     setBackgroundError(false);
     void backgroundLocation.disarm().catch(() => undefined);
@@ -435,7 +450,8 @@ function DriverApp() {
         const lastFix = persisted ?? publisher().lastFix();
         if (lastFix) {
           setDriver(lastFix);
-          await publisher().publish(lastFix, { force: true, online: true });
+          const published = await publisher().publish(lastFix, { force: true, online: true });
+          if (published) await backgroundLocation.noteForegroundPublish().catch(() => undefined);
         } else {
           publishOnlineFix();
         }
@@ -471,7 +487,6 @@ function DriverApp() {
       const next = !online;
       await driverApi.setOnline(next ? 'online' : 'offline');
       setOnline(next);
-      if (next) publishOnlineFix();
     } catch (cause) {
       setAppError(publicMessage(cause));
     } finally {
@@ -627,6 +642,7 @@ function DriverApp() {
     setSection('home');
     setOnline(false);
     setConnection('idle');
+    backgroundActiveRef.current = false;
     setBackgroundActive(false);
     setBackgroundError(false);
     setBackgroundPermissions(unsupportedBackgroundPermissions('web'));

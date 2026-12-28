@@ -283,7 +283,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | **Partial — implementation landed 2026-12-28** (driver foreground service/background location, coupled permissions/runtime notification request, first-run notice/settings, offline stop, resume re-publish; 16 unit tests). **Remaining:** Windows Android-host on-device verification checklist + adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
 
 

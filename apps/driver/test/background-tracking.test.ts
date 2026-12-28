@@ -325,6 +325,7 @@ describe('web background wrapper and Android config', () => {
     expect(await web.arm()).toMatchObject({ kind: 'unsupported' });
     await expect(web.disarm()).resolves.toBeUndefined();
     await expect(web.openSettings()).resolves.toBeUndefined();
+    await expect(web.noteForegroundPublish()).resolves.toBeUndefined();
   });
 
   it('couples background location and foreground-service permissions in the driver config', () => {

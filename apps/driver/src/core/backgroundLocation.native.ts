@@ -61,6 +61,17 @@ async function stopUpdatesSafely(): Promise<void> {
   }
 }
 
+/**
+ * Record a foreground publish attempt against the shared background throttle
+ * clock so the native task does not send a second fix inside the 5 s window.
+ */
+export async function noteForegroundPublish(nowMs: number = Date.now()): Promise<void> {
+  if (platformName() !== 'android') return;
+  const state = await readState();
+  if (!state.armed) return;
+  await writeState({ ...state, lastAttemptAtMs: nowMs });
+}
+
 function platformName(): BackgroundTrackingPlatform {
   return Platform.OS === 'android' ? 'android' : Platform.OS === 'ios' ? 'ios' : 'web';
 }
@@ -225,9 +236,14 @@ export async function arm(options: BackgroundArmOptions = {}): Promise<Backgroun
     }
 
     const stored = await readState();
-    const nextState = stored.armed
+    const armedState = stored.armed
       ? armBackgroundState(stored, options.lastFix)
       : armBackgroundState(initialBackgroundState(), options.lastFix);
+    // The foreground path publishes the immediate fix when going online; start
+    // the native task's throttle clock at arm time so it waits a full 5 s.
+    const nextState = stored.armed
+      ? armedState
+      : { ...armedState, lastAttemptAtMs: Date.now() };
     if (epoch !== armEpoch) return { kind: 'foreground-only', permissions: await permissionsSafe() };
     await writeState(nextState);
 

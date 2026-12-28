@@ -60,6 +60,22 @@
   favorites contract (typed ride payment fields, payment status, receipt `tip_amount`, WS
   `payment_status`); `go test -count=1 ./...`, `npm run api:check`, lint, unit and visual gates
   last green.
+- **Driver background tracking on Android (bug #18 closed):** coupled background-location +
+  foreground-service permissions with runtime `POST_NOTIFICATIONS`, native foreground-service task
+  with shared ≥5 s throttle clock, first-run notice with settings deep-link, offline stop and
+  resume re-publish — `apps/driver/app.json:10-29`,
+  `apps/driver/src/core/backgroundLocation.native.ts:68,140,206,287,296`,
+  `apps/driver/src/core/backgroundTracking.ts:19-21,247-304`,
+  `apps/driver/src/core/locationPublish.ts:4-7,86-118`,
+  `apps/driver/src/features/online/OnlineScreen.tsx:80-108`,
+  `apps/driver/App.tsx:99-134,348-462`, `apps/driver/test/background-tracking.test.ts`;
+  verified 2026-12-28 on `Pixel_6_API_33` release APK against `cmd/e2eserver` (merged manifest
+  permissions, foreground-service notification, background/asleep location PUTs, offline stop with
+  zero further fixes, immediate resume re-publish, denied-background notice + Android location-access
+  settings deep-link, foreground-only operation, runtime notification prompt, no crashes/ANRs).
+  Two on-device defects were fixed during verification: the notice title rendered the 700 weight
+  token as a 700 px font size (`OnlineScreen.tsx:93-97`), and foreground + native loops double-sent
+  fixes (`App.tsx:390-417,446-461`, `backgroundLocation.native.ts:68-73,238-246`).
 - **Flutter hard-deleted:** `rider_app/`, `driver_app/`, `shared/`, `pubspec.yaml`, `pubspec.lock`,
   `melos_ride_hailing.iml`, Flutter Makefile targets, and Flutter-era plans are gone; rollback tag
   `pre-expo-hard-delete` exists; git history is the archive — `Makefile`, `AGENTS.md:9-35`,
@@ -189,7 +205,6 @@
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
-| 18 | **Online driver background tracking — implementation landed, native verification pending.** Android foreground service, coupled permissions/runtime `POST_NOTIFICATIONS`, first-run notice/settings, offline stop and resume re-publish are implemented behind `locationPublish`/`backgroundLocation`; remaining is on-device Windows emulator verification (manifest, background/lock-screen fixes, denied-permission flow, screenshots/API log) and adversarial review. | `apps/driver/src/core/{backgroundLocation.native.ts,backgroundTracking.ts,locationPublish.ts}`, `apps/driver/App.tsx`, `apps/driver/app.json`, `apps/driver/test/background-tracking.test.ts`; `rider_app_plans/02_[expo]_background_tracking.md` | medium | `02_[expo]_background_tracking.md` |
 
 Harness drift (not a product bug): HTTP accept answers the ride but not the WS offer channel —
 dispatch can log `offer_timeout` 30 s later; Maestro's companion driver is pushed through HTTP and the
@@ -201,7 +216,6 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `rider_app_plans/02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (this `STATUS.md` and `rider_app_plans/STATUS.md`); owner-locked stage label retained after head landing | **Partial — implementation landed 2026-12-28** (`backgroundLocation.native.ts`, `backgroundTracking.ts`, `locationPublish.ts`, permissions/config, first-run notice, offline stop, resume re-publish; 16 unit tests). **Remaining:** Windows Android-host emulator verification checklist (merged manifest permissions, background/lock-screen fixes, offline stop, resume re-publish, denied permission notice/settings, screenshots/API log) + adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 
 ## Decisions & invariants
 
