@@ -127,6 +127,16 @@
   behavior preserved — `packages/mapkit/src/markers.ts`, `packages/ui/src/icons/Icon.tsx`,
   `apps/driver/src/features/trip/MapView.{web,native}.tsx`, `packages/mapkit/test/markers.test.ts`.
 
+### [trip]
+
+- **Completed trip exit:** `driver-receipt-done` performs a local-only reset back to Online &
+  offers, clearing completed ride/receipt/earnings/payment state while preserving online state,
+  socket, location loop, appearance, and pending offer; lifecycle generation/retired-ride guards
+  ignore late completed events or stale restores, and a new offer/ride still works immediately —
+  `apps/driver/src/core/tripExit.ts`, `apps/driver/App.tsx`,
+  `apps/driver/src/features/payment/ReceiptScreen.tsx`, `apps/driver/test/completed-trip-exit.test.ts`,
+  `design/specs/e2e-contract.md` (`driver-receipt-done`).
+
 ### [offer]
 
 - **Honest offer-expiry copy:** no protocol-facing “awaiting API/waiting for server” strings; fixed
@@ -188,7 +198,6 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | `rider_app_plans/[map]_map_locator_button.md` | map | landed rider + driver thin loops | **Partial** — locator behavior/camera controls landed in both apps; remaining: extract duplicated app-local locator state machine/control into one shared `packages/` primitive and add Playwright coverage for both maps; consumed by reference from the rider plan. |
 | `rider_app_plans/[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness | Automated adb emulator location injection for the Android suite; the driver-side emulator/companion half is covered by reference from the rider-owned plan. |
 | `rider_app_plans/[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers | Automated browser geolocation for both Expo web apps; driver web spec/helper half consumed by reference from the rider-owned plan. |
-| `[trip]_driver_completed_trip_exit.md` | trip | landed Expo driver thin loop (`STATUS.md`) | Add an explicit Done/exit action on the completed trip receipt that clears local completed state, preserves online/socket state, returns to online/offers, and ignores stale completed events. |
 | `rider_app_plans/[rating]_shared_rating_ui.md` | rating | landed rider + driver thin loops; landed rider rating surface | Shared role-agnostic rating UI parity for both receipts: same sheet, stars, optional comment, errors, single-flight submit, and submitted state; role copy/API endpoints stay app-specific; consumed by reference from the rider-owned plan. |
 
 ## Decisions & invariants

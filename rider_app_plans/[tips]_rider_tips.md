@@ -1,7 +1,7 @@
 ---
 tag: tips
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "[receipt]_rider_receipt_breakdown.md", "[payments]_rider_payment_methods.md", "landed api tips + feature flags (api_plans/STATUS.md [payments]/[features])"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "[receipt]_rider_receipt_breakdown.md", "landed rider payment methods + recovery UI (STATUS.md [payments])", "landed api tips + feature flags (api_plans/STATUS.md [payments]/[features])"]
 ---
 
 # Rider: Post-trip tipping

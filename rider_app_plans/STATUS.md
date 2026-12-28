@@ -148,6 +148,17 @@
   `packages/mapkit/src/markers.ts`, `packages/ui/src/icons/Icon.tsx`,
   `apps/rider/src/features/map/MapView.{web,native}.tsx`, `packages/mapkit/test/markers.test.ts`.
 
+### [payments]
+
+- **Rider payment methods + ride payment recovery:** Profile lists/adds/deletes safe payment-method
+  metadata (retryable errors, 409 in-use delete stays), request screen selects an optional method
+  and sends `payment_method_id` only when selected, active/completed rides show payment status,
+  support method change/unlink (`PUT /rides/:id/payment`), failed-payment copy from fixed public
+  codes, and explicit retry (`POST /rides/:id/payment/attempts`) with non-retryable
+  `503 PAYMENT_UNAVAILABLE` copy and no fake paid — `apps/rider/src/features/payments/*.tsx`,
+  `payments.ts`, `usePaymentMethods.ts`, `apps/rider/src/services/api.ts`, `apps/rider/App.tsx`,
+  `apps/rider/test/payments.test.ts`.
+
 ### [push]
 
 - **Rider push device registration:** real expo notification permission/token adapter, generated
@@ -172,9 +183,7 @@ E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | Driver-only foreground service, coupled permissions/runtime notification request, first-run notice, resume re-publish, and on-device checklist. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 | `[places]_rider_place_details.md` | places | landed request screen; `GET /places/details` is a backend stub | Map-behind search context, real reverse geocode wiring, and real place details only after a backend `api_plans` plan lands. |
-| `[favorites]_rider_favorites.md` | favorites | landed request screen; backend favorites CRUD landed (see `api_plans/01_[favorites]_rider_favorites.md` remainder) | Saved places on the request screen and place picker; typed generated client for favorites is still pending in the API plan. |
-| `[payments]_rider_payment_methods.md` | payments | landed profile + request screens; backend payment endpoints landed | Payment-method list/add/delete and request-screen selection that sends `payment_method_id` on ride create. |
-| `[payments]_ride_payment_failure_recovery.md` | payments | landed payment-method/profile/request surfaces; backend payment routes/contract landed | Active-ride payment-method change before completion, failed-payment state on trip/receipt, and explicit change + retry recovery. |
+| `[favorites]_rider_favorites.md` | favorites | landed request screen; landed api favorites contract + generated client | Saved places on the request screen and place picker. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
 | `[preferences]_rider_preferences.md` | preferences | landed profile screen; backend persisted JSONB preferences landed | Rider preferences read/edit UI; backend `GET/PUT /rider/me/preferences` is no longer a stub. |
 | `[tips]_rider_tips.md` | tips | landed receipt/payments surfaces; backend tip endpoint + `[features]` opt-in capability landed | Optional post-trip tip entry, gated on `GET /api/v1/version` capability; hide entirely while tips are disabled. |

@@ -1,7 +1,7 @@
 ---
 tag: favorites
 status: open
-depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed rider request screen (STATUS.md)", "api_plans 01_[favorites]_rider_favorites.md (partial remainder)"]
+depends_on: ["landed Expo rider thin loop (STATUS.md)", "landed rider request screen (STATUS.md)", "landed api favorites contract + generated client (api_plans/STATUS.md [favorites])"]
 ---
 
 # Rider: Saved places (favorites)
@@ -13,9 +13,8 @@ search query.
 
 ## Backend prerequisite
 
-Persisted rider-scoped favorites endpoints are planned in
-`api_plans/01_[favorites]_rider_favorites.md` (replacing the current `StubPayment` responses). Wait
-for that plan to land; the app must not treat the stub's response as data.
+Persisted rider-scoped favorites endpoints, typed generated client operations, and DB-backed
+coverage are landed in `api_plans/STATUS.md [favorites]`.
 
 ## Scope
 

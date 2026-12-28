@@ -219,7 +219,13 @@
   delete are rider-scoped, foreign/unknown delete is `404`, duplicate place is `409`, strict JSON
   binding rejects unknown fields — `internal/repository/favorite_repo.go`,
   `internal/handler/favorites.go`, `internal/router/router.go:326-328`, `tests/favorites_test.go`.
-  Remaining contract/client + DB-integration work lives in the open favorites plan below.
+- Typed contract + DB-backed coverage: real Swagger annotations/DTOs, regenerated Swagger and
+  generated client (`getRiderFavorites` typed, `postRiderFavorites` body typed, delete typed),
+  and integration tests for SQL ordering/scoping/conflicts plus legacy-`007`-table migration
+  compatibility — `internal/handler/favorites.go`, `internal/handler/responses.go`,
+  `internal/repository/favorite_integration_test.go`,
+  `packages/api-client/src/generation/overlays.mjs`, `packages/api-client/test/contract.test.ts`,
+  `docs/swagger.{json,yaml}`, `RIDER_API_GUIDE.md`.
 
 ### [auth]
 - Centralized actor/object policy foundation: immutable actors/roles/scopes, `CanReadRide`,
@@ -435,7 +441,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
 | `01_[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
 | `[promotions]_rider_promotions.md` | promotions | **Open** — persisted region-aware promotions/promo codes, idempotent redemption, fare/discount breakdown, admin management hook |
-| `01_[favorites]_rider_favorites.md` | favorites | **Partial** — backend persisted CRUD landed (STATUS [favorites]); remaining: real Swagger annotations/response DTOs, typed generated client (`getRiderFavorites` unknown / `postRiderFavorites` body), and a DB-backed favorites integration test |
 | `[fare]_tax_fees_currency.md` | fare | **Open** — versioned tax/fee rules, currency minor-unit precision/rounding, receipt reconciliation, fail-closed currency checks |
 | `[places]_place_details.md` | places | **Open** — real place lookup by id replacing the `{"place":null}` stub |
 | `[auth]_verification_and_social.md` | auth | **Open** — single-use email/phone verification codes + provider-backed social login; first implementation landed but hardening findings remain (below); apps stay unexposed until harden + verification UI review |

@@ -43,11 +43,10 @@ Close open API issues **#41, #42** and finish the pre-release cleanup after beha
    - Landed 2026-12-28: stages 01–03 and the related API payment-method, preferences, tips,
      features, routing and tooling plans were condensed into `api_plans/STATUS.md` and deleted;
      the rider/driver/API statuses, `RIDER_API_GUIDE.md` and `design/specs/flows.md` were updated.
-     Remaining partial plans (`01_[favorites]_rider_favorites.md`, map locator, receipt) track
-     only their residual work.
-   - Keep rider app plans aligned to the final route/capability contract
-     (`[payments]_ride_payment_failure_recovery.md`, `[payments]_rider_payment_methods.md`, tips
-     opt-in gating); the driver read-only payment-status surface is landed in driver `STATUS.md`.
+     Remaining partial plans (map locator, receipt) track only their residual work; favorites
+     contract/generated client/DB tests and the rider payment-method/recovery UI also landed 2026-12-28.
+   - Keep rider app plans aligned to the final route/capability contract (tips opt-in gating);
+     the driver read-only payment-status surface is landed in driver `STATUS.md`.
 
 3. **Rollout flags (linked decision)**
    - The opt-in feature flag work for tips and pgRouting landed 2026-12-28 and is condensed in
