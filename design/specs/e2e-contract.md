@@ -45,6 +45,7 @@
 | History | `rider-history`, `rider-history-row-<rideId>`, `rider-history-error`, `rider-history-retry`, `rider-history-empty` | Read-only ride history list, retry/empty states, and receipt detail entry |
 | Safety | `rider-safety`, `rider-safety-sos`, `rider-safety-confirm`, `rider-safety-cancel`, `rider-safety-result`, `rider-safety-error` | Explicit-confirm SOS action and API result/error |
 | Support | `rider-feedback`, `rider-feedback-type`, `rider-feedback-message`, `rider-feedback-submit`, `rider-feedback-error`, `rider-feedback-sent` | Feedback form, submit state, and result/error |
+| Favorites | `rider-favorites`, `rider-favorite-<id>`, `rider-favorite-save`, `rider-favorite-remove`, `rider-favorites-error` | Saved places in the place picker: select/remove, save current endpoint, retryable errors |
 | Menu | `rider-top-bar`, `rider-menu-open`, `rider-menu`, `rider-menu-close` | Shared top bar, sidebar trigger in the trailing slot, drawer root, and explicit close action |
 | Menu | `rider-menu-item-<id>`, `rider-menu-appearance-settings`, `rider-menu-appearance-system`, `rider-menu-appearance-light`, `rider-menu-appearance-dark`, `rider-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 

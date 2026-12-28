@@ -4,6 +4,8 @@ export interface PlaceResult {
   readonly address?: string;
   readonly lat: number;
   readonly lng: number;
+  readonly provider?: string;
+  readonly placeId?: string;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -69,12 +71,21 @@ export function normalizePlaces(raw: unknown): PlaceResult[] {
     if (typeof lat !== 'number' || typeof lng !== 'number') return;
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
     const name = typeof entry.name === 'string' && entry.name.length > 0 ? entry.name : 'Selected place';
+    const provider = typeof entry.provider === 'string' && entry.provider.trim().length > 0
+      ? entry.provider.trim()
+      : undefined;
+    const rawPlaceId = entry.place_id ?? entry.placeId;
+    const placeId = typeof rawPlaceId === 'string' && rawPlaceId.trim().length > 0
+      ? rawPlaceId.trim()
+      : undefined;
     results.push({
       id: asId(entry.id, slug(name, index)),
       name,
       address: typeof entry.address === 'string' ? entry.address : undefined,
       lat,
       lng,
+      ...(provider === undefined ? {} : { provider }),
+      ...(placeId === undefined ? {} : { placeId }),
     });
   });
   return results;

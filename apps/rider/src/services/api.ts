@@ -5,6 +5,9 @@ import {
   type CallArgs,
   type HandlerDeviceResponse,
   type HandlerEstimatesPriceResponse,
+  type HandlerFavoriteListResponse,
+  type HandlerFavoriteRequest,
+  type HandlerFavoriteResponse,
   type HandlerFeedbackResponse,
   type HandlerGeocodeResponse,
   type HandlerLoginResponse,
@@ -53,6 +56,8 @@ export interface ApiPoint {
   readonly lat: number;
   readonly lng: number;
   readonly label?: string;
+  readonly provider?: string;
+  readonly placeId?: string;
 }
 
 export interface RideRequestInput {
@@ -293,6 +298,18 @@ export class RiderApi {
     return this.call(OPERATIONS.getPlacesAutocomplete, {
       query: { q: query, lat: near.lat, lng: near.lng, radius: 50_000, limit: 10 },
     });
+  }
+
+  favorites(): Promise<HandlerFavoriteListResponse> {
+    return this.call(OPERATIONS.getRiderFavorites);
+  }
+
+  addFavorite(body: HandlerFavoriteRequest): Promise<HandlerFavoriteResponse> {
+    return this.call(OPERATIONS.postRiderFavorites, { body });
+  }
+
+  deleteFavorite(id: string): Promise<HandlerMessageResponse> {
+    return this.call(OPERATIONS.deleteRiderFavoritesById, { path: { id } });
   }
 
   requestRide(input: RideRequestInput, idempotencyKey: string): Promise<HandlerRideWithStopsResponse> {

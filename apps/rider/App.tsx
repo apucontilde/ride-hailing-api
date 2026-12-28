@@ -622,6 +622,8 @@ function RiderApp() {
       lat: place.lat,
       lng: place.lng,
       label: place.address ?? place.name,
+      ...(place.provider !== undefined ? { provider: place.provider } : {}),
+      ...(place.placeId !== undefined ? { placeId: place.placeId } : {}),
     };
     if (searchMode === 'destination') {
       dispatch({ type: 'setPendingDestination', destination: place });
@@ -1085,6 +1087,20 @@ function RiderApp() {
                 onRetry={() => setPlaceVersion((version) => version + 1)}
                 onConfirm={searchMode === 'destination' ? handleConfirmDestination : undefined}
                 confirmLabel={requestBusy ? 'Saving…' : 'Confirm destination'}
+                favoriteSavePoint={
+                  searchMode === 'pickup'
+                    ? pickup
+                    : searchMode === 'dropoff' || searchMode === 'destination'
+                      ? dropoff
+                      : null
+                }
+                favoriteSaveLabel={
+                  searchMode === 'pickup'
+                    ? 'Save current pickup'
+                    : searchMode === 'destination'
+                      ? 'Save current destination'
+                      : 'Save current drop-off'
+                }
               />
             ) : null}
 
