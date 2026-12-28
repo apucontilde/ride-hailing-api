@@ -249,6 +249,17 @@
   `internal/handler/rider_services.go`, `internal/handler/tip.go`, `internal/handler/favorites.go`;
   tests `internal/authz/policy_test.go`, `tests/ride_receipt_authz_test.go`,
   `tests/authz_payment_test.go`. Remaining adoption/admin-support work stays in the open auth plan.
+- **Verification + social hardening:** single-use hash-only verification codes with TTL, constant-
+  time checks, max-attempt consumption (migration 040), and `AUTH_DEV_ISSUE_CODES` decoupled from
+  `DEBUG_LOGGING`; OIDC/JWKS social providers with issuer/audience/alg/key-rotation checks, HS256
+  only for the explicit `dev` provider, fail-closed startup/config validation, verified-email-only
+  account linking, rider-only/no-promotion rules, delivery sender seam and attempt throttling —
+  `internal/config/config.go`, `internal/service/{auth.go,auth_social.go}`,
+  `internal/handler/auth.go`, `internal/model/auth_verification.go`,
+  `internal/repository/user_repo.go`, migration
+  `040_auth_verification_attempts.up.sql`; tests `internal/service/auth_*test.go`,
+  `tests/auth_verification_test.go`, `tests/auth_social_test.go`,
+  `internal/repository/user_auth_integration_test.go`; `.env.example`/`RIDER_API_GUIDE.md` updated.
 
 ### [tooling]
 - `cmd/ridetool` dev companion CLI (public API only): `status`, `step`, `drive`, `driver online`,
@@ -471,8 +482,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `01_[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
 | `[promotions]_rider_promotions.md` | promotions | **Open** — persisted region-aware promotions/promo codes, idempotent redemption, fare/discount breakdown, admin management hook |
 | `[fare]_tax_fees_currency.md` | fare | **Open** — versioned tax/fee rules, currency minor-unit precision/rounding, receipt reconciliation, fail-closed currency checks |
-| `[auth]_verification_and_social.md` | auth | **Open** — single-use email/phone verification codes + provider-backed social login; first implementation landed but hardening findings remain (below); apps stay unexposed until harden + verification UI review |
-| `[auth]_social_provider_hardening.md` | auth | **Open** — replace HMAC-only social env config with validated OIDC/JWKS provider config (RS256/ES256, required audience, trimmed/deduplicated env parsing), prevent unverified-email account linking, decouple dev code issuance from `DEBUG_LOGGING`, add verification attempt throttling and env docs |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split
