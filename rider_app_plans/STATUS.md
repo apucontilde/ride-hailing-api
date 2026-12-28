@@ -168,6 +168,13 @@
 
 ### [map]
 
+- **Shared map locator:** pure locator state/copy/bounds logic lives in `@poc/mapkit` and the
+  tokenized `LocatorControl` primitive in `@poc/ui`; both rider and driver web/native maps consume
+  them (duplicate app-local copies removed); first press centers current location, next frames
+  trip when itinerary exists, missing fix stays honest, no writes/stage changes; Playwright covers
+  visibility/target size/labels and zero non-GET writes on both apps — `packages/mapkit/src/locator.ts`,
+  `packages/ui/src/components/LocatorControl.tsx`, `apps/{rider,driver}/src/features/*/MapView.*`,
+  `apps/{rider,driver}/test/locator.test.ts`, `e2e/specs/{rider,driver}-core.spec.ts`.
 - **Shared map markers + car icon:** rider web/native adapters consume `@poc/mapkit` marker contract
   and shared tokenized car glyph; pickup/destination/stop/vehicle distinguished; existing
   `rider-driver-marker`, locator, attribution and route behavior preserved —
@@ -233,7 +240,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
 | `[auth]_rider_account_flow.md` | auth | landed Expo rider thin loop | Register/forgot/reset password, verify email/phone after backend code validation, social sign-in after backend, single-flight refresh, and server logout. |
-| `[map]_map_locator_button.md` | map | landed rider + driver thin loops; landed request screen | **Partial** — locator behavior/camera controls landed in both apps; remaining: extract duplicated app-local locator state machine/control into one shared `packages/` primitive and add Playwright coverage for both maps. |
 | `[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness; shared by both apps (`driver-core.yaml` referenced, not duplicated) | Automated adb emulator GPS injection: `scripts/android-geo.ps1` (`set`/`nudge`/`move`/`hold`, lng-first `adb emu geo fix`), two-AVD role→serial config, host-side counterpart track loop synced to ride status, `test:android:pair` runner, Maestro README docs; single-emulator `npm run test:android` unchanged. |
 | `[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers; shared by both apps | Automated browser geolocation for both Expo web apps: shared `pinLocation`/`nudgePosition`/`moveLocation`/`holdLocation` helpers, two-context two-live-UI ride spec, `e2e/web-geo.mjs` CDP CLI for manual sessions (`list`/`set`/`nudge`/`move`/`hold`), DevTools Sensors recipe + secure-context docs. |
 
