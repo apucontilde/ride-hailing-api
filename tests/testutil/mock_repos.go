@@ -1277,6 +1277,28 @@ func (m *MockRideRepo) AssignDriverWithOutbox(_ context.Context, rideID, driverI
 	return cloneRideForMock(r), nil
 }
 
+// ApplyLegacyCancellationSnapshot records the db-less fallback cancellation
+// reason/free-policy snapshot on the mocked ride so history/receipt reads
+// reflect it (the DB-backed path uses CancellationRepo.CancelRideAtomic).
+func (m *MockRideRepo) ApplyLegacyCancellationSnapshot(rideID, actor, code, label, note, currency string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.rides[rideID]
+	if !ok {
+		return fmt.Errorf("load ride: %w", repository.ErrNotFound)
+	}
+	r.CancelledBy = actor
+	r.CancellationReasonCode = code
+	r.CancellationReasonLabel = label
+	r.CancellationNote = note
+	r.CancellationFeeCents = 0
+	r.CancellationCurrency = currency
+	r.CancellationFeeWaiverReason = model.CancellationWaiverNoPolicy
+	assessed := at
+	r.CancellationAssessedAt = &assessed
+	return nil
+}
+
 // TransitionRideStatus mirrors the production expected-state transition
 // primitive (including the typed conflict on a lost race) for router tests.
 func (m *MockRideRepo) TransitionRideStatus(_ context.Context, req repository.RideTransitionRequest) (*model.Ride, error) {

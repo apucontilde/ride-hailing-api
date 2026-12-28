@@ -43,6 +43,10 @@ type RideService struct {
 	// offerWithdrawer is wired after DispatchService construction; nil is a
 	// no-op (see OfferWithdrawer).
 	offerWithdrawer OfferWithdrawer
+	// cancellations is the persisted reason catalog + versioned fee-policy +
+	// atomic cancellation transaction (api_plans/[rides]_cancellation_fees_and_reasons.md).
+	// Nil keeps the pre-046 conditional transition path for db-less harnesses.
+	cancellations repository.CancellationRepository
 	// outbox is the optional transactional outbox producer/relay service
 	// (api_plans/[consistency]_conditional_transitions_and_outbox.md). Nil is
 	// the documented no-outbox harness mode.
@@ -107,6 +111,12 @@ func (s *RideService) SetPushNotifier(n PushNotifier) {
 // NewDispatchService in router.SetupWithRepos). Nil is a documented no-op.
 func (s *RideService) SetOfferWithdrawer(w OfferWithdrawer) {
 	s.offerWithdrawer = w
+}
+
+// SetCancellationRepository installs the persisted cancellation catalog/policy
+// and atomic cancellation transaction. Nil preserves the legacy db-less path.
+func (s *RideService) SetCancellationRepository(repo repository.CancellationRepository) {
+	s.cancellations = repo
 }
 
 // SetOutbox installs the optional transactional outbox service used for
@@ -545,81 +555,7 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 // an idempotent 200 for an authorized participant and writes no duplicate
 // event or broadcast.
 func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, error) {
-	ride, err := s.rideRepo.FindByID(rideID)
-	if err != nil {
-		return nil, err
-	}
-
-	decision := authz.CanModifyRide(serviceActor(actor, callerID), *ride, authz.RideActionCancel)
-	if !decision.Allowed {
-		switch decision.Reason {
-		case authz.ReasonInvalidState:
-			return nil, fmt.Errorf("%w: status=%s", ErrCannotCancel, ride.Status)
-		default:
-			if actor == "driver" {
-				return nil, ErrNotRideDriver
-			}
-			return nil, ErrNotRideRider
-		}
-	}
-
-	if ride.Status == "cancelled" {
-		// Idempotent repeat: no second event and no re-notification of the
-		// rider/assigned driver, but defensively close a phantom parked offer
-		// and notify only that new offered-driver recipient (plan §2.2).
-		s.notifyCancelledFromIdempotentRepeat(ride, actor)
-		return ride, nil
-	}
-
-	now := time.Now()
-	fromStatus := ride.Status
-	transitioned, updated, err := executeRideTransition(context.Background(), s.rideRepo, rideID,
-		fromStatus, "cancelled", actor, "", []string{"pending", "accepted", "driver_arrived"}, &now, nil)
-	if err != nil {
-		return nil, err
-	}
-	if !updated {
-		fresh, ferr := s.rideRepo.FindByID(rideID)
-		if ferr != nil {
-			return nil, ferr
-		}
-		if fresh.Status == "cancelled" {
-			s.notifyCancelledFromIdempotentRepeat(fresh, actor)
-			return fresh, nil
-		}
-		return nil, fmt.Errorf("%w: status=%s", ErrCannotCancel, fresh.Status)
-	}
-
-	if eerr := s.rideRepo.CreateEvent(&model.RideEvent{
-		RideID:     rideID,
-		FromStatus: fromStatus,
-		ToStatus:   "cancelled",
-		Actor:      actor,
-	}); eerr != nil {
-		log.Printf("ride %s: failed to record cancelled event: %v", rideID, eerr)
-	}
-
-	// Return the committed row, not the pre-write copy: cancelled_at and
-	// updated_at must be the database values (fixes the stale response in the
-	// 2026-10-19 cancel incident).
-	fresh, err := s.rideRepo.FindByID(rideID)
-	if err != nil {
-		return nil, err
-	}
-	if transitioned != nil {
-		fresh = transitioned
-	}
-
-	// Withdraw the parked offer AFTER the conditional write committed so the
-	// dispatch loop stops promptly and the offered driver is told; the offered
-	// driver also joins the terminal ride.updated fan-out below (plan §3.3/§4.4).
-	offeredDriverID := ""
-	if s.offerWithdrawer != nil {
-		offeredDriverID = s.offerWithdrawer.WithdrawOffer(rideID, websocket.OfferClosedReasonCancelled)
-	}
-
-	s.broadcastCancelled(fresh, actor, offeredDriverID)
-	return fresh, nil
+	return s.CancelRideWithReason(rideID, actor, callerID, CancellationInput{})
 }
 
 // notifyCancelledFromIdempotentRepeat closes a phantom parked offer for an

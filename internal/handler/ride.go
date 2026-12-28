@@ -918,6 +918,11 @@ func (h *RideHandler) CancelRide(c *gin.Context) {
 	role, _ := roleValue.(string)
 	actor := actorFromContext(c)
 
+	cancelReq, ok := bindOptionalCancelRequest(c)
+	if !ok {
+		return
+	}
+
 	current, err := h.rideRepo.FindByID(id)
 	if err != nil {
 		respondRepo(c, err, "ride not found", "", "failed to cancel ride")
@@ -932,9 +937,15 @@ func (h *RideHandler) CancelRide(c *gin.Context) {
 		return
 	}
 
-	ride, err := h.rideService.CancelRide(id, role, actor.UserID)
+	ride, err := h.rideService.CancelRideWithReason(id, role, actor.UserID, service.CancellationInput{
+		ReasonCode: cancelReq.ReasonCode,
+		Note:       cancelReq.Note,
+	})
 	if err != nil {
+		var verr *service.ValidationError
 		switch {
+		case errors.As(err, &verr):
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", verr.Message, err)
 		case errors.Is(err, service.ErrNotRideRider),
 			errors.Is(err, service.ErrNotRideDriver),
 			errors.Is(err, repository.ErrNotFound):
@@ -1265,6 +1276,12 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 		}
 		response.Receipt.Payment = paymentSummary
 	}
+	cancellationSummary, cancelErr := h.buildRideReceiptCancellation(requestContextOrBackground(c), ride, actor, receiptBreakdown.Currency)
+	if cancelErr != nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride cancellation summary", cancelErr)
+		return
+	}
+	response.Receipt.Cancellation = cancellationSummary
 
 	c.JSON(http.StatusOK, response)
 }

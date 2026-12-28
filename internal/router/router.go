@@ -44,6 +44,7 @@ type wiring struct {
 	tips               repository.TipRepository
 	favorites          repository.FavoriteRepository
 	promotions         repository.PromotionRepository
+	cancellations      repository.CancellationRepository
 	pushProvider       push.Provider
 	// paymentProcessor is the optional external-charge seam for ride payment
 	// completion/retry (api_plans/STATUS.md [payments]). nil is
@@ -146,6 +147,14 @@ func WithFavoriteRepository(r repository.FavoriteRepository) Option {
 // in-memory store; production builds the DB-backed store in SetupWithRepos.
 func WithPromotionRepository(r repository.PromotionRepository) Option {
 	return func(w *wiring) { w.promotions = r }
+}
+
+// WithCancellationRepository injects the persisted cancellation reason catalog
+// + versioned fee-policy store (api_plans/[rides]_cancellation_fees_and_reasons.md).
+// Production builds the DB-backed store; db-less harnesses may inject a fake or
+// leave it nil to keep the legacy conditional-transition path.
+func WithCancellationRepository(r repository.CancellationRepository) Option {
+	return func(w *wiring) { w.cancellations = r }
 }
 
 // WithPushProvider injects the delivery provider (a recording mock under test).
@@ -287,6 +296,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	promotionRepo := configured.promotions
 	if promotionRepo == nil && db != nil {
 		promotionRepo = repository.NewPromotionRepo(db)
+	}
+	cancellationRepo := configured.cancellations
+	if cancellationRepo == nil && db != nil {
+		cancellationRepo = repository.NewCancellationRepo(db)
 	}
 	outboxService := configured.outbox
 	if outboxService == nil && db != nil {
@@ -436,6 +449,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rideService.SetPaymentProcessor(wrapPaymentProcessor(obsRuntime, configured.paymentProcessor))
 	rideService.SetPaymentProviderAdapter(wrapPaymentProviderAdapter(obsRuntime, configured.paymentProvider))
 	rideService.SetPaymentChargeTimeout(cfg.PaymentChargeTimeout)
+	rideService.SetCancellationRepository(cancellationRepo)
 	if outboxService != nil {
 		outboxService.SetObserver(outboxObserverFor(obsRuntime))
 		rideService.SetOutbox(outboxService)

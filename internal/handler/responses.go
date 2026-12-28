@@ -162,6 +162,10 @@ type RideReceiptResponse struct {
 		// total; total+tip == grand_total. tax_minor == tax_added + tax_included
 		// (inclusive tax is already inside subtotal, never double-counted).
 		Breakdown RideReceiptBreakdown `json:"breakdown"`
+		// Cancellation is additive: the booked cancellation reason/fee snapshot
+		// (plan [rides]_cancellation_fees_and_reasons). Omitted for rides that
+		// were never cancelled and carry no cancellation reason.
+		Cancellation *RideReceiptCancellation `json:"cancellation,omitempty"`
 	} `json:"receipt"`
 }
 

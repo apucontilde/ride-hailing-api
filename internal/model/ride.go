@@ -86,6 +86,24 @@ type Ride struct {
 	// columns. Hidden from the wire; the applied value rides in GradeUpliftPct.
 	QuotedGradeUpliftPct *float64 `db:"quoted_grade_uplift_pct" json:"-"`
 
+	// Cancellation reason + fee snapshot (migration 046,
+	// api_plans/[rides]_cancellation_fees_and_reasons.md). CancellationFeeCents
+	// is the authoritative integer-minor fee; the historical float
+	// CancellationFee column is kept in lockstep as a legacy mirror only.
+	CancelledBy                   string     `db:"cancelled_by" json:"cancelled_by"`
+	CancellationReasonCode        string     `db:"cancellation_reason_code" json:"cancellation_reason_code"`
+	CancellationReasonLabel       string     `db:"cancellation_reason_label" json:"cancellation_reason_label"`
+	CancellationNote              string     `db:"cancellation_note" json:"cancellation_note"`
+	CancellationFeeCents          int64      `db:"cancellation_fee_cents" json:"cancellation_fee_cents"`
+	CancellationCurrency          string     `db:"cancellation_currency" json:"cancellation_currency"`
+	CancellationFeePolicyID       *string    `db:"cancellation_fee_policy_id" json:"cancellation_fee_policy_id"`
+	CancellationFeeWaiverReason   string     `db:"cancellation_fee_waiver_reason" json:"cancellation_fee_waiver_reason"`
+	CancellationAssessedAt        *time.Time `db:"cancellation_assessed_at" json:"cancellation_assessed_at"`
+	CancellationFeePolicySnapshot []byte     `db:"cancellation_fee_policy_snapshot" json:"-"`
+	// FareTotalMinor is the booked integer-minor total used as the percentage
+	// fee base when present (migration 043). Hidden from the ride JSON.
+	FareTotalMinor *int64 `db:"fare_total_minor" json:"-"`
+
 	RequestedAt     *time.Time `db:"requested_at" json:"requested_at"`
 	AcceptedAt      *time.Time `db:"accepted_at" json:"accepted_at"`
 	DriverArrivedAt *time.Time `db:"driver_arrived_at" json:"driver_arrived_at"`
