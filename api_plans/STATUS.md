@@ -259,15 +259,22 @@
   `internal/service/{cache_gates_test.go,navigation_cache_test.go}`.
 
 ### [auth]
-- Centralized actor/object policy foundation: immutable actors/roles/scopes, `CanReadRide`,
-  `CanReadReceipt`, payment/payment-method policies, `CanModifyRide` actions, driver-safe payment
-  status projection, and shared `failAuthz` envelope mapping — `internal/authz/**`,
-  `internal/handler/authz.go`. Wired into ride detail/receipt reads, payment-method/tip handlers,
-  and favorites; foreign callers get hidden `404`, assigned drivers get read-only receipts with
-  no payment method/tip leak — `internal/handler/ride.go:399-429,980-1030`,
-  `internal/handler/rider_services.go`, `internal/handler/tip.go`, `internal/handler/favorites.go`;
-  tests `internal/authz/policy_test.go`, `tests/ride_receipt_authz_test.go`,
-  `tests/authz_payment_test.go`. Remaining adoption/admin-support work stays in the open auth plan.
+- Centralized actor/object policy adoption: immutable actors/roles/scopes, `CanReadRide`,
+  `CanReadReceipt`, payment/payment-method/admin-payment policies, `CanModifyRide` actions,
+  `CanAccessSelf`/rider self-service, `CanReadDriverLocation`, driver-safe payment status
+  projection, and shared `failAuthz` envelope mapping — `internal/authz/**`,
+  `internal/handler/authz.go`. Wired across ride reads/mutations (cancel, destination, advance,
+  accept/decline, rating), payment reads/retries/admin routes, payment-method/tip/favorites,
+  driver-assigned rider info, driver-location read, and profile/preferences/device self-service;
+  foreign callers get hidden `404`, role-visible denials `403` where policy says so, assigned
+  drivers get read-only receipts/driver-safe ride projections with no payment method/tip/failure
+  detail leak; route guard test enumerates resource-id routes with signed payment webhook as sole
+  public exception — `internal/authz/policy.go`, `internal/service/{ride,payment,arrival}.go`,
+  `internal/handler/{ride,ride_decline,geo,platform,rider_services,favorites,tip,rider,driver,payment_domain}.go`,
+  `internal/router/route_authz_test.go`; tests `internal/authz/*test.go`,
+  `tests/ride_receipt_authz_test.go`, `tests/authz_payment_test.go`, `tests/authz_remaining_test.go`,
+  `internal/service/advance_authz_test.go`. Swagger/client sync for new UUID-validation/409
+  behavior remains part of the contract-hardening plan.
 - **Verification + social hardening:** single-use hash-only verification codes with TTL, constant-
   time checks, max-attempt consumption (migration 040), and `AUTH_DEV_ISSUE_CODES` decoupled from
   `DEBUG_LOGGING`; OIDC/JWKS social providers with issuer/audience/alg/key-rotation checks, HS256
@@ -491,7 +498,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[arrival]_accept_time_evaluation.md` | arrival | **Open** — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the landed cancel/accept race contract; decision-complete (D1–D6 in the plan) |
 | `[cache]_http_cache_semantics.md` | cache | **Open** — `no-store` by default via one after-response middleware, mandatory on `/auth/*` + the 429, opt-in `private, no-cache` + strong ETag on the larger per-user payloads, none on the polled realtime paths; expose via CORS. D1–D6 decided in the plan |
 | `[perf]_response_compression_and_pools.md` | perf | **Open (lowest priority — droppable)** — gzip ≥2 KiB, HTTP/2 deferred to TLS (not h2c), pool sizing measured before moving the aggregate. D1–D4 decided in the plan |
-| `[auth]_object_authorization.md` | auth | **Open (foundation + payment/ride wiring landed)** — remaining: migrate remaining ride mutations/admin-support endpoints, explicit admin/support permissions + audit, static route adoption guard; landed policy layer and cross-user tests in STATUS [auth] |
 | `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
 | `[ops]_multi_instance_state.md` | ops | **Open** — multi-replica rate limiting, shared locks/leases, cross-instance WS presence/push dedup; Postgres-first shared state (no hidden Redis dependency) |
