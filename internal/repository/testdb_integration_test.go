@@ -291,6 +291,26 @@ func createRiderFavoritesTable(tb testing.TB, db *sqlx.DB) {
 		WHERE place_id IS NOT NULL`)
 }
 
+// createPlacesTable creates the TEMP `places` mirroring migration 010. The
+// generated search_tsv column is kept so the fixture matches the real table
+// shape, even though the place-details lookup only projects ST_X/ST_Y.
+func createPlacesTable(tb testing.TB, db *sqlx.DB) {
+	mustExec(tb, db, `CREATE TEMP TABLE places (
+		id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		osm_type   TEXT NOT NULL,
+		osm_id     BIGINT NOT NULL,
+		name       TEXT NOT NULL,
+		category   TEXT NOT NULL DEFAULT 'poi',
+		address    TEXT,
+		location   GEOGRAPHY(Point, 4326) NOT NULL,
+		search_tsv TSVECTOR GENERATED ALWAYS AS (
+			to_tsvector('simple', coalesce(name,'') || ' ' || coalesce(address,''))
+		) STORED,
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		UNIQUE (osm_type, osm_id)
+	)`)
+}
+
 // createSingleRegionRoadTables creates the id-PK (no region_id)
 // road_network_vertices_pgr / road_network_edges_pgr pair — the pre-013
 // single-extract shape that pgr_dijkstra's edges_sql and the native graph build

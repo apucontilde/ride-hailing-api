@@ -188,10 +188,16 @@ func TestPlaceDetailsEndpoint(t *testing.T) {
 
 	unknown := srv.DoRequest("GET", "/api/v1/places/details?id=22222222-2222-2222-2222-222222222222", token, nil)
 	assertErrorCode(t, unknown, http.StatusNotFound, "NOT_FOUND")
+	if strings.Contains(string(unknown.Body), `"place"`) {
+		t.Fatalf("unknown-id response must not fabricate a place: %s", unknown.Body)
+	}
 
 	srv.PlacesRepo.SetFailNext(errors.New("pq: connection refused"))
 	failed := srv.DoRequest("GET", "/api/v1/places/details?id="+placeID, token, nil)
 	assertErrorCode(t, failed, http.StatusInternalServerError, "INTERNAL")
+	if strings.Contains(string(failed.Body), `"place"`) {
+		t.Fatalf("repository-failure response must not fabricate a place: %s", failed.Body)
+	}
 }
 
 func TestPaymentMethodsEndpoints(t *testing.T) {
