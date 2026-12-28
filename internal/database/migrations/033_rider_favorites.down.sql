@@ -1,0 +1,9 @@
+-- 033_rider_favorites.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; migrations are append-only). To drop the
+-- objects by hand:
+--
+-- DROP INDEX IF EXISTS uq_rider_favorites_rider_place;
+-- DROP INDEX IF EXISTS idx_rider_favorites_rider_created;
+-- DROP TABLE IF EXISTS rider_favorites;

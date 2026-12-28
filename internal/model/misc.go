@@ -65,12 +65,18 @@ type PasswordResetToken struct {
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
 }
 
+// Favorite is one rider-scoped saved place
+// (api_plans/01_[favorites]_rider_favorites.md). RiderID is server-owned and
+// never serialized; callers only ever see their own favorites.
 type Favorite struct {
 	ID        string    `db:"id" json:"id"`
-	RiderID   string    `db:"rider_id" json:"rider_id"`
+	RiderID   string    `db:"rider_id" json:"-"`
 	Name      string    `db:"name" json:"name"`
 	Lat       float64   `db:"lat" json:"lat"`
 	Lng       float64   `db:"lng" json:"lng"`
 	Address   string    `db:"address" json:"address"`
+	Provider  string    `db:"provider" json:"provider"`
+	PlaceID   *string   `db:"place_id" json:"place_id"`
 	CreatedAt time.Time `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
 }
