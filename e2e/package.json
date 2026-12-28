@@ -8,6 +8,7 @@
     "test:headed": "playwright test --headed",
     "test:ui": "playwright test --ui",
     "test:android": "maestro test maestro/rider-core.yaml maestro/driver-core.yaml",
+    "test:android:pair": "pwsh -NoProfile -ExecutionPolicy Bypass -File ../scripts/android-two-emulator.ps1",
     "report": "playwright show-report",
     "install-edge": "playwright install msedge"
   },
