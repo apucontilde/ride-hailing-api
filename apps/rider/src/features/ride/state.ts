@@ -34,58 +34,124 @@ export function stageForStatus(status: string | undefined, current: RiderStage):
   }
 }
 
-export function statusLabel(status: string | undefined): string {
+export interface RiderStatusCopy {
+  readonly primary: string;
+  readonly eyebrow: string;
+  readonly supporting?: string;
+}
+
+export interface RiderStatusCopyOptions {
+  readonly error?: string;
+  readonly etaSeconds?: number;
+  readonly destinationLabel?: string;
+}
+
+export function latestRiderDestination(
+  latest: MapPoint | undefined,
+  fallback: MapPoint,
+): MapPoint {
+  return latest ?? fallback;
+}
+
+export function riderRouteRetryReset(): {
+  readonly routeState: { readonly status: 'error' };
+  readonly etaSeconds: undefined;
+  readonly rideEta: undefined;
+} {
+  return {
+    routeState: { status: 'error' },
+    etaSeconds: undefined,
+    rideEta: undefined,
+  };
+}
+
+export function riderStatusCopy(
+  status: string | undefined,
+  options: RiderStatusCopyOptions = {},
+): RiderStatusCopy {
+  if (options.error) {
+    return { primary: options.error, eyebrow: 'RIDE ERROR' };
+  }
   switch (status) {
     case 'pending':
-      return 'Requested · waiting for acceptance';
+      return { primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' };
     case 'accepted':
-      return 'Driver accepted · arriving';
+      return {
+        primary: 'Driver on the way',
+        eyebrow: 'DRIVER ASSIGNED',
+        supporting: isUnknownEta(options.etaSeconds) ? undefined : `ETA ${etaLabel(options.etaSeconds)}`,
+      };
     case 'driver_arrived':
-      return 'Driver arrived';
+      return { primary: 'Driver arrived', eyebrow: 'PICKUP', supporting: 'Waiting at pickup' };
     case 'in_progress':
-      return 'Trip in progress';
+      return {
+        primary: 'On the way',
+        eyebrow: 'LIVE TRIP',
+        supporting: options.destinationLabel ? `Destination · ${options.destinationLabel}` : 'Destination',
+      };
     case 'completed':
-      return 'Trip complete';
+      return { primary: 'Ride complete', eyebrow: 'RECEIPT' };
     case 'cancelled':
-      return 'Ride cancelled';
+      return { primary: 'Ride cancelled', eyebrow: 'RIDE STATUS' };
     case 'no_driver_available':
-      return 'No driver available';
+      return { primary: 'No driver available', eyebrow: 'RIDE STATUS' };
     default:
-      return 'Finding a driver';
+      return { primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' };
   }
+}
+
+export function statusLabel(status: string | undefined): string {
+  return riderStatusCopy(status).primary;
 }
 
 export function isUnknownEta(seconds: number | undefined): boolean {
   return !hasKnownEta(seconds);
 }
 
-/** 300 is the API sentinel for "unknown"; it is never rendered as 5 minutes. */
+/** Home shows the quote's route duration; active rides show only an API driver ETA. */
+export function riderEtaForStage(
+  stage: RiderStage,
+  quoteEtaSeconds: number | undefined,
+  driverEtaSeconds: number | undefined,
+): number | undefined {
+  return stage === 'home' ? quoteEtaSeconds : driverEtaSeconds;
+}
+
+/** 300 is the API sentinel for "unknown"; it is never rendered as a countdown. */
 export function etaLabel(seconds: number | undefined): string {
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || !hasKnownEta(seconds)) {
+  if (!hasKnownEta(seconds)) {
     return UNKNOWN_ETA_LABEL;
   }
-  const minutes = Math.ceil(seconds / 60);
-  return minutes === 0 ? 'Arriving now' : `${minutes} min`;
+  const minutes = Math.ceil((seconds as number) / 60);
+  return `${minutes} min`;
 }
 
 /** The accepted ride.updated carries the assigned driver's last fix. */
 export function driverPointFromRideMessage(message: RideUpdatedMessage): MapPoint | undefined {
-  const location = (message.driver as { location?: { lat?: unknown; lng?: unknown } } | undefined)?.location;
+  const location = (message.driver as { location?: { lat?: unknown; lng?: unknown; heading?: unknown } } | undefined)?.location;
   const lat = location?.lat;
   const lng = location?.lng;
+  const heading = location?.heading;
   if (
     typeof lat !== 'number' || typeof lng !== 'number'
     || !Number.isFinite(lat) || !Number.isFinite(lng)
   ) return undefined;
-  return { lat, lng, label: 'Driver' };
+  return {
+    lat,
+    lng,
+    heading: typeof heading === 'number' && Number.isFinite(heading) ? heading : undefined,
+    label: 'Driver',
+  };
 }
 
-/** Additive WS fields are tolerated; only a real number counts as an ETA. */
+/** Additive WS fields are tolerated; preserve 300 as the unknown sentinel, but discard invalid values. */
 export function etaFromRideMessage(message: RideUpdatedMessage): number | undefined {
   const direct = message.eta_seconds;
   const nested = (message.ride as { eta_seconds?: unknown } | undefined)?.eta_seconds;
   const value = typeof direct === 'number' ? direct : nested;
-  return typeof value === 'number' ? value : undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  if (value === 300) return 300;
+  return hasKnownEta(value) ? value : undefined;
 }
 
 export function isRiderLocationLive(stage: RiderStage): boolean {

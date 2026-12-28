@@ -4,7 +4,12 @@ import {
   etaFromRideMessage,
   etaLabel,
   isRiderLocationLive,
+  isUnknownEta,
+  latestRiderDestination,
   pointsFromStops,
+  riderEtaForStage,
+  riderRouteRetryReset,
+  riderStatusCopy,
   stageForStatus,
   stageFromRide,
   statusLabel,
@@ -34,30 +39,46 @@ describe('rider stage transitions', () => {
 });
 
 describe('ETA honesty', () => {
-  it('never renders the 300 sentinel as five minutes', () => {
+  it('uses quote duration only at home and requires API ETA on active ride screens', () => {
+    expect(riderEtaForStage('home', 900, undefined)).toBe(900);
+    expect(riderEtaForStage('matching', 900, undefined)).toBeUndefined();
+    expect(riderEtaForStage('trip', 900, undefined)).toBeUndefined();
+    expect(riderEtaForStage('trip', 900, 120)).toBe(120);
+  });
+
+  it('never renders unknown or malformed ETA values as a countdown', () => {
     expect(etaLabel(300)).toBe('ETA unavailable');
     expect(etaLabel(undefined)).toBe('ETA unavailable');
+    expect(etaLabel(0)).toBe('ETA unavailable');
     expect(etaLabel(-1)).toBe('ETA unavailable');
+    expect(etaLabel(Number.NaN)).toBe('ETA unavailable');
+    expect(etaLabel(Number.POSITIVE_INFINITY)).toBe('ETA unavailable');
+    expect(etaLabel(24 * 60 * 60 + 1)).toBe('ETA unavailable');
+    expect(isUnknownEta(300)).toBe(true);
+    expect(isUnknownEta(0)).toBe(true);
   });
 
-  it('rounds a real ETA up to whole minutes', () => {
-    expect(etaLabel(0)).toBe('Arriving now');
+  it('rounds a real positive finite ETA up to whole minutes', () => {
+    expect(etaLabel(1)).toBe('1 min');
     expect(etaLabel(61)).toBe('2 min');
     expect(etaLabel(120)).toBe('2 min');
+    expect(isUnknownEta(301)).toBe(false);
   });
 
-  it('reads an ETA from additive WS payloads without trusting non-numbers', () => {
+  it('reads an ETA from additive WS payloads without trusting malformed values', () => {
     expect(etaFromRideMessage({ type: 'ride.updated', eta_seconds: 300 })).toBe(300);
     expect(etaFromRideMessage({ type: 'ride.updated', ride: { eta_seconds: 90 } })).toBe(90);
     expect(etaFromRideMessage({ type: 'ride.updated', eta_seconds: '90' })).toBeUndefined();
+    expect(etaFromRideMessage({ type: 'ride.updated', eta_seconds: 0 })).toBeUndefined();
+    expect(etaFromRideMessage({ type: 'ride.updated', eta_seconds: Number.NaN })).toBeUndefined();
   });
 
   it('places the driver marker from the accepted ride.updated payload', () => {
     expect(driverPointFromRideMessage({
       type: 'ride.updated',
       status: 'accepted',
-      driver: { location: { lat: 40.713, lng: -74.006 } },
-    })).toEqual({ lat: 40.713, lng: -74.006, label: 'Driver' });
+      driver: { location: { lat: 40.713, lng: -74.006, heading: 135 } },
+    })).toEqual({ lat: 40.713, lng: -74.006, heading: 135, label: 'Driver' });
     expect(driverPointFromRideMessage({ type: 'ride.updated', status: 'accepted' })).toBeUndefined();
     expect(driverPointFromRideMessage({
       type: 'ride.updated',
@@ -67,6 +88,20 @@ describe('ETA honesty', () => {
 });
 
 describe('ride data helpers', () => {
+  it('uses the latest confirmed destination instead of a stale fallback', () => {
+    const stale = { lat: 40.758, lng: -73.9855, label: 'Old destination' };
+    const latest = { lat: 9.9281, lng: -84.0907, label: 'E2E Transit' };
+    expect(latestRiderDestination(latest, stale)).toEqual(latest);
+  });
+
+  it('clears stale route geometry and route ETA before an active-trip retry', () => {
+    expect(riderRouteRetryReset()).toEqual({
+      routeState: { status: 'error' },
+      etaSeconds: undefined,
+      rideEta: undefined,
+    });
+  });
+
   it('only pings while matching or on trip', () => {
     expect(isRiderLocationLive('matching')).toBe(true);
     expect(isRiderLocationLive('trip')).toBe(true);
@@ -83,8 +118,33 @@ describe('ride data helpers', () => {
     expect(pointsFromStops(undefined)).toEqual([]);
   });
 
+  it('uses one concise copy hierarchy for rider trip states', () => {
+    expect(riderStatusCopy('pending')).toEqual({ primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' });
+    expect(riderStatusCopy('accepted', { etaSeconds: 120 })).toEqual({
+      primary: 'Driver on the way',
+      eyebrow: 'DRIVER ASSIGNED',
+      supporting: 'ETA 2 min',
+    });
+    expect(riderStatusCopy('accepted', { etaSeconds: 300 }).supporting).toBeUndefined();
+    expect(riderStatusCopy('driver_arrived')).toEqual({
+      primary: 'Driver arrived',
+      eyebrow: 'PICKUP',
+      supporting: 'Waiting at pickup',
+    });
+    expect(riderStatusCopy('in_progress', { destinationLabel: 'Escazú' })).toEqual({
+      primary: 'On the way',
+      eyebrow: 'LIVE TRIP',
+      supporting: 'Destination · Escazú',
+    });
+    expect(riderStatusCopy('completed')).toEqual({ primary: 'Ride complete', eyebrow: 'RECEIPT' });
+    expect(riderStatusCopy('pending', { error: 'Route unavailable.' })).toEqual({
+      primary: 'Route unavailable.',
+      eyebrow: 'RIDE ERROR',
+    });
+  });
+
   it('labels pending rides for the matching screen', () => {
-    expect(statusLabel('pending')).toBe('Requested · waiting for acceptance');
-    expect(statusLabel('in_progress')).toBe('Trip in progress');
+    expect(statusLabel('pending')).toBe('Finding a driver');
+    expect(statusLabel('in_progress')).toBe('On the way');
   });
 });

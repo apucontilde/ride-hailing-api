@@ -50,7 +50,7 @@ export interface MarkerColors {
 export function markerColors(tokens: MapKitTokenSource): MarkerColors {
   return {
     pickup: tokens.color.action,
-    dropoff: tokens.color.actionInk,
+    dropoff: tokens.color.action,
     driver: tokens.color.route,
     outline: tokens.color.surface,
   };

@@ -48,23 +48,95 @@ export default function MapView({
     setCameraVersion((version) => version + 1);
   }, [endpointKey]);
 
-  const markerView = (point: MapPoint, color: string, label: string, markerTestID?: string) => (
-    <View
-      testID={markerTestID}
-      style={{
-        width: theme.size.touchMin,
-        height: theme.size.touchMin,
-        alignItems: 'center',
-        justifyContent: 'center',
-        backgroundColor: color,
-        borderColor: markers.outline,
-        borderWidth: theme.border.width,
-        borderRadius: theme.radius.md,
-      }}
-    >
-      <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{label}</Text>
-    </View>
-  );
+  const markerView = (
+    point: MapPoint,
+    color: string,
+    label: string,
+    markerTestID: string | undefined,
+    kind: 'pickup' | 'dropoff' | 'stop' | 'driver',
+  ) => {
+    if (kind === 'pickup') {
+      return (
+        <View
+          testID={markerTestID}
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel="Pickup"
+          style={{
+            width: theme.size.marker,
+            height: theme.size.marker,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: theme.color.surface,
+            borderColor: color,
+            borderWidth: theme.border.width * 2,
+            borderRadius: theme.size.marker / 2,
+          }}
+        />
+      );
+    }
+    if (kind === 'dropoff') {
+      return (
+        <View
+          testID={markerTestID}
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel="Dropoff"
+          style={{
+            width: theme.size.marker / 2,
+            height: theme.size.marker / 2,
+            backgroundColor: color,
+            borderColor: markers.outline,
+            borderWidth: theme.border.width,
+            borderRadius: theme.size.marker / 4,
+          }}
+        />
+      );
+    }
+    if (kind === 'driver') {
+      return (
+        <View
+          testID={markerTestID}
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel="Driver"
+          style={{
+            width: theme.size.vehicle,
+            height: theme.size.vehicle,
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: color,
+            borderColor: markers.outline,
+            borderWidth: theme.border.width,
+            borderRadius: theme.radius.md,
+            transform: [{ rotate: `${point.heading ?? 0}deg` }],
+          }}
+        >
+          <Text style={{ color: theme.color.actionInk, fontSize: theme.font.heading }}>▲</Text>
+        </View>
+      );
+    }
+    return (
+      <View
+        testID={markerTestID}
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={`Stop ${label}`}
+        style={{
+          width: theme.size.marker,
+          height: theme.size.marker,
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: theme.color.surface,
+          borderColor: markers.outline,
+          borderWidth: theme.border.width,
+          borderRadius: theme.radius.sm,
+        }}
+      >
+        <Text style={{ color: theme.color.fg, fontSize: theme.font.meta }}>{label}</Text>
+      </View>
+    );
+  };
 
   return (
     <View testID={testID} style={{ flex: 1, backgroundColor: nativeOptions.backgroundColor }}>
@@ -85,16 +157,16 @@ export default function MapView({
             />
           </GeoJSONSource>
         ) : null}
-        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView(pickup, markers.pickup, 'P')}</Marker> : null}
-        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView(dropoff, markers.dropoff, 'D')}</Marker> : null}
+        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView(pickup, markers.pickup, 'Pickup', undefined, 'pickup')}</Marker> : null}
+        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView(dropoff, markers.dropoff, 'Dropoff', undefined, 'dropoff')}</Marker> : null}
         {stops?.map((stop, index) => (
           <Marker key={`stop-${index}`} lngLat={[stop.lng, stop.lat]}>
-            {markerView(stop, markers.outline, String(index + 1))}
+            {markerView(stop, markers.outline, String(index + 1), undefined, 'stop')}
           </Marker>
         ))}
         {driver ? (
           <Marker lngLat={[driver.lng, driver.lat]}>
-            {markerView(driver, markers.driver, 'Rider', driverMarkerTestID)}
+            {markerView(driver, markers.driver, 'Driver', driverMarkerTestID, 'driver')}
           </Marker>
         ) : null}
       </Map>

@@ -1,13 +1,14 @@
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import type { Estimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import {
+  bodyText,
+  metaText,
   Button,
   ErrorRow,
   MapOverlay,
   AppearanceControl,
   SectionHeader,
-  Sheet,
   StatusChip,
   TierRow,
   useTheme,
@@ -64,12 +65,17 @@ export default function HomeScreen({
   onRequest,
 }: HomeScreenProps) {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const portrait = height >= width;
   const estimateEta = etaLabel(etaSeconds);
   const etaKnown = !isUnknownEta(etaSeconds);
 
   return (
-    <View testID="rider-home" style={{ flex: 1, backgroundColor: theme.color.bg }}>
-      <View style={{ flex: 3 }}>
+    <View
+      testID="rider-home"
+      style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}
+    >
+      <View style={{ flex: 58 }}>
         <MapView
           testID="rider-home-map"
           route={routeState}
@@ -86,38 +92,69 @@ export default function HomeScreen({
         ) : null}
       </View>
 
-      <View style={{ flex: 2, padding: theme.space[3], gap: theme.space[2] }}>
-        <ScrollView contentContainerStyle={{ gap: theme.space[2] }}>
-          <SectionHeader
-            title="Where to?"
-            eyebrow="LIVE QUOTE"
-            trailing={
-              <Button
-                testID="rider-profile-settings"
-                label="Appearance"
-                variant="quiet"
-                density="compact"
-                onPress={onAppearanceSettingsPress}
-              />
-            }
-          />
+      <View
+        style={{
+          flex: 42,
+          minWidth: portrait ? undefined : theme.size.touchMin * 6,
+          padding: theme.space[3],
+          paddingBottom: 0,
+          backgroundColor: theme.color.surface,
+          gap: theme.space[2],
+        }}
+      >
+        <SectionHeader
+          title="Where to?"
+          eyebrow="LIVE QUOTE"
+          trailing={
+            <Button
+              testID="rider-profile-settings"
+              label="Appearance"
+              variant="quiet"
+              density="compact"
+              onPress={onAppearanceSettingsPress}
+            />
+          }
+        />
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2], paddingBottom: theme.space[2] }}>
           {appearanceSettingsOpen ? (
             <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
           ) : null}
-          <View testID="rider-pickup" style={{ gap: theme.space[1] }}>
-            <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Pickup</Text>
-            <Button label={pickup.label ?? 'Choose pickup'} variant="secondary" onPress={onPickupPress} />
-          </View>
+
+          <Pressable
+            testID="rider-pickup"
+            accessibilityRole="button"
+            accessibilityLabel="Choose pickup"
+            onPress={onPickupPress}
+            style={{
+              minHeight: theme.size.touchMin,
+              justifyContent: 'center',
+              gap: theme.space[1],
+              paddingVertical: theme.space[2],
+              borderBottomColor: theme.color.line,
+              borderBottomWidth: theme.border.width,
+            }}
+          >
+            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Pickup</Text>
+            <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{pickup.label ?? 'Choose pickup'}</Text>
+          </Pressable>
+
           <Pressable
             testID="rider-place-search"
             accessibilityRole="button"
             accessibilityLabel="Search places"
             onPress={onDropoffPress}
-            style={{ gap: theme.space[1] }}
+            style={{
+              minHeight: theme.size.touchMin,
+              justifyContent: 'center',
+              gap: theme.space[1],
+              paddingVertical: theme.space[2],
+              borderBottomColor: theme.color.line,
+              borderBottomWidth: theme.border.width,
+            }}
           >
             <View testID="rider-dropoff" style={{ gap: theme.space[1] }}>
-              <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Dropoff</Text>
-              <Button label={dropoff.label ?? 'Where to?'} variant="secondary" onPress={onDropoffPress} />
+              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Dropoff</Text>
+              <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{dropoff.label ?? 'Where to?'}</Text>
             </View>
           </Pressable>
 
@@ -128,37 +165,41 @@ export default function HomeScreen({
             </View>
           ) : null}
           {requestError ? <ErrorRow message={requestError} /> : null}
-          {loading ? <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Updating quote…</Text> : null}
+          {loading ? <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Updating quote…</Text> : null}
 
-          <View testID="rider-quote">
-            <Sheet title="Choose a price tier" eyebrow="LIVE QUOTE" density="compact">
-              {estimates.length === 0 && !quoteError && !loading ? (
-                <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>No prices available</Text>
-              ) : null}
-              {estimates.map((estimate, index) => {
-                const id = tierIdFor(estimate.vehicle_type, index);
-                return (
-                  <TierRow
-                    key={id}
-                    testID={`rider-tier-${id}`}
-                    label={tierLabelFor(estimate.vehicle_type, index)}
-                    detail="Price tier only"
-                    etaLabel={etaKnown ? estimateEta : undefined}
-                    total={formatApiMoney(estimate.total, estimate.currency ?? currency)}
-                    selected={selectedTier === id}
-                    onPress={() => onSelectTier(id)}
-                  />
-                );
-              })}
-              <Button
-                testID="rider-request"
-                label={requestBusy ? 'Requesting…' : 'Confirm ride'}
-                onPress={onRequest}
-                disabled={requestBusy || estimates.length === 0 || selectedTier === undefined}
-              />
-            </Sheet>
+          <View testID="rider-quote" style={{ gap: theme.space[1] }}>
+            <Text style={{ color: theme.color.fg, ...bodyText(theme), fontWeight: theme.font.strong }}>
+              Choose a price tier
+            </Text>
+            {estimates.length === 0 && !quoteError && !loading ? (
+              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>No prices available</Text>
+            ) : null}
+            {estimates.map((estimate, index) => {
+              const id = tierIdFor(estimate.vehicle_type, index);
+              return (
+                <TierRow
+                  key={id}
+                  testID={`rider-tier-${id}`}
+                  label={tierLabelFor(estimate.vehicle_type, index)}
+                  detail="Price tier only"
+                  etaLabel={etaKnown ? estimateEta : undefined}
+                  total={formatApiMoney(estimate.total, estimate.currency ?? currency)}
+                  selected={selectedTier === id}
+                  onPress={() => onSelectTier(id)}
+                />
+              );
+            })}
           </View>
         </ScrollView>
+
+        <View style={{ paddingTop: theme.space[2], paddingBottom: theme.space[3] }}>
+          <Button
+            testID="rider-request"
+            label={requestBusy ? 'Requesting…' : 'Confirm ride'}
+            onPress={onRequest}
+            disabled={requestBusy || estimates.length === 0 || selectedTier === undefined}
+          />
+        </View>
       </View>
     </View>
   );

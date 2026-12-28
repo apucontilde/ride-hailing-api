@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Estimate } from '@ride-hailing/api-client';
+import { hasKnownEta, type Estimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import { apiFailureMessage, riderApi, type ApiPoint } from '../../services/api';
 import { routeStateFromApi } from '../map/route';
@@ -12,6 +12,7 @@ export interface LiveQuote {
   readonly error: string | undefined;
   readonly loading: boolean;
   readonly refresh: () => void;
+  readonly clearError: () => void;
   /** Trip-stage destination changes refresh only the route, not the quote. */
   readonly setRouteState: (state: RouteRenderState) => void;
   readonly setEtaSeconds: (seconds: number | undefined) => void;
@@ -30,12 +31,15 @@ export function useLiveQuote(from: ApiPoint, to: ApiPoint, enabled: boolean): Li
   const [version, setVersion] = useState(0);
 
   const refresh = useCallback(() => setVersion((current) => current + 1), []);
+  const clearError = useCallback(() => setError(undefined), []);
 
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
     setLoading(true);
     setError(undefined);
+    setRouteState(ERROR_ROUTE);
+    setEtaSeconds(undefined);
     // Route first: an outage message must be the route failure, not whichever
     // concurrent request happened to reject first.
     riderApi.route(from, to)
@@ -43,7 +47,7 @@ export function useLiveQuote(from: ApiPoint, to: ApiPoint, enabled: boolean): Li
         const price = await riderApi.price(from, to);
         if (!alive) return;
         setRouteState(routeStateFromApi(route, false));
-        setEtaSeconds(typeof route.total_duration_s === 'number' ? route.total_duration_s : undefined);
+        setEtaSeconds(hasKnownEta(route.total_duration_s) ? route.total_duration_s : undefined);
         const list = Array.isArray(price.estimates) ? price.estimates : [];
         setEstimates(list);
         setCurrency(list.find((estimate) => estimate.currency !== undefined)?.currency);
@@ -70,6 +74,7 @@ export function useLiveQuote(from: ApiPoint, to: ApiPoint, enabled: boolean): Li
     error,
     loading,
     refresh,
+    clearError,
     setRouteState,
     setEtaSeconds,
   };

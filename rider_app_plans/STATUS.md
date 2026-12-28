@@ -11,6 +11,10 @@
 
 - **Rider light/dark appearance:** shared appearance state resolves System/Light/Dark and persists manual override; complete rider dark tokens and shared AppearanceControl cover settings/profile UI; rider root, status bar, web root, login/home/search/matching/trip/receipt/error states consume the selected UI theme — `packages/theme/src/provider.tsx:54-94`, `packages/theme/src/tokens.ts:43-56`, `packages/tokens/src/rider-dark.json:1-25`, `packages/ui/src/components/AppearanceControl.tsx:18-62`, `apps/rider/App.tsx:351-490`, `design/specs/e2e-contract.md:31`, `e2e/specs/rider-core.spec.ts:75-99`; landed 2026-12-16.
 
+### [design]
+
+- **Rider shell and map markers:** tokenized display/title/heading/body/meta/micro roles, explicit 58/42 portrait compositions, a sticky confirm action, separator-based tier/place rows, and pickup ring/dropoff dot/directional vehicle symbols — `packages/tokens/src/base.json:54-68`, `packages/ui/src/theme/style.ts:25-53`, `apps/rider/src/features/home/HomeScreen.tsx:78-201`, `apps/rider/src/features/search/PlaceSearchScreen.tsx:38-75`, `packages/ui/src/components/PlaceResultRow.tsx:14-59`, `packages/ui/src/components/TierRow.tsx:47-75`, `apps/rider/src/features/map/MapView.web.tsx:140-163`, `apps/rider/src/features/map/MapView.native.tsx:58-115`; pickup/dropoff search writes the correct endpoint — `apps/rider/App.tsx:294-310,395-405`; adversarially confirmed 2026-12-16.
+
 ### [expo]
 
 - **Expo workspace + toolchain:** npm workspaces, root verify/build/test scripts, Expo 54 + React
@@ -61,6 +65,11 @@
   `pre-expo-hard-delete` exists; git history is the archive — `Makefile`, `AGENTS.md:9-35`,
   `README.md`.
 
+### [design]
+
+- **Rider trip-state hierarchy:** matching, accepted, arrived, in-progress, receipt, and error states use one centralized copy hierarchy; matching has one status root and no duplicate primary copy; active-trip retry restores the latest confirmed destination and clears stale route geometry/ETA; accepted ETA comes only from ride API/WS data, never quote duration — `apps/rider/src/features/ride/state.ts:49-119,147-155`, `apps/rider/App.tsx:58-90,337-377`, `apps/rider/src/features/ride/MatchingScreen.tsx:69-75`, `apps/rider/src/features/ride/TripScreen.tsx:82-94`, `apps/rider/test/state.test.ts:43-46,94-104`, adversarially confirmed 2026-12-20.
+
+
 ## Known bugs & issues
 
 None recorded in the Expo rider thin loop. The only open app-domain work is driver-owned Android
@@ -73,8 +82,6 @@ rider defect. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisi
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | Driver-only foreground service, coupled permissions/runtime notification request, first-run notice, resume re-publish, and on-device checklist. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
-| `[design]_rider_shell_markers.md` | design | landed Expo rider core and shared theme/tokens packages | Implement the 58/42 rider shell, settle type roles, replace nested tier cards and letter markers, and add place-result hierarchy. |
-| `[design]_rider_trip_states.md` | design | landed Expo rider core | Define matching/trip/receipt copy and remove duplicate status hierarchy without changing route/ETA/money behavior. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 
 ## Decisions & invariants
@@ -119,6 +126,17 @@ npm run test:android
 
 Theme landing matrix (2026-12-16): `npm run verify` OK; `npm run lint`, `npm run test:unit`
 (68 tests), `npm run visual:baselines` (96 screenshots), and the Playwright E2E suite all pass.
+
+Rider shell landing matrix (2026-12-16): `npm run lint`, `npm run test:unit` (69 tests),
+`npm run design:check`, `npm run design:parity`, `npm run build:apps`, and rider-only Playwright
+E2E pass. Visual baselines are 124/128 unchanged; four concurrent `OfferCard` ETA baselines remain
+unreviewed, and Android E2E was not run on this host.
+
+Rider trip-state matrix (2026-12-20): `npm run lint`, `npm run test:unit` (76 tests),
+`npm run build:apps`, `npm run api:check`, and `npm run design:parity` pass.
+`npm run visual:baselines` reached rider trip-state screenshots but exited on an iframe
+`/index.json` Storybook fetch timeout with 36 existing driver-ledger baseline diffs reported;
+it was not updated or approved. Independent adversarial review confirmed landed.
 
 Last full matrix (2026-11-28): `npm run verify` OK (5/5 Playwright, 44 baselines unchanged),
 `npm run lint`, `npm run test:unit`, `npm run design:parity`, `npm run design:check`,

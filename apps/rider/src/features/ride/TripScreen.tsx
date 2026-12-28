@@ -1,17 +1,17 @@
-import { Text, View } from 'react-native';
+import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import type { RouteRenderState } from '@poc/mapkit';
 import {
   Button,
-  ErrorRow,
   MapOverlay,
   SectionHeader,
   StatusChip,
+  bodyText,
   useTheme,
 } from '@poc/ui';
 import type { ApiPoint } from '../../services/api';
 import type { MapPoint } from '../map/types';
 import MapView from '../map/MapView';
-import { isUnknownEta, statusLabel } from './state';
+import { isUnknownEta, riderStatusCopy } from './state';
 
 export interface TripScreenProps {
   readonly pickup: ApiPoint;
@@ -39,10 +39,17 @@ export default function TripScreen({
   onRetryRoute,
 }: TripScreenProps) {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const portrait = height >= width;
+  const destinationLabel = dropoff.label ?? 'Destination';
+  const statusCopy = riderStatusCopy(status, { error, etaSeconds, destinationLabel });
 
   return (
-    <View testID="rider-trip" style={{ flex: 1, backgroundColor: theme.color.bg }}>
-      <View style={{ flex: 3 }}>
+    <View
+      testID="rider-trip"
+      style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}
+    >
+      <View style={{ flex: 58 }}>
         <MapView
           testID="rider-trip-map"
           route={routeState}
@@ -57,28 +64,44 @@ export default function TripScreen({
             <MapOverlay tone="estimate" caption="Estimated · not fully road-routed" density="compact" floating={false} />
           </View>
         ) : null}
-        {isUnknownEta(etaSeconds) ? (
+        {!error && isUnknownEta(etaSeconds) ? (
           <StatusChip testID="rider-eta-unavailable" label="ETA unavailable" tone="neutral" density="compact" />
         ) : null}
       </View>
 
-      <View style={{ flex: 2, padding: theme.space[3], gap: theme.space[2] }}>
-        <SectionHeader title="Active trip" eyebrow="ON THE WAY" />
+      <View
+        style={{
+          flex: 42,
+          minWidth: portrait ? undefined : theme.size.touchMin * 6,
+          padding: theme.space[3],
+          paddingBottom: 0,
+          backgroundColor: theme.color.surface,
+          gap: theme.space[2],
+        }}
+      >
         <View testID="rider-trip-status">
-          <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{statusLabel(status)}</Text>
+          <SectionHeader title={statusCopy.primary} eyebrow={statusCopy.eyebrow} />
         </View>
-        {error ? (
-          <View style={{ gap: theme.space[2] }}>
-            <ErrorRow message={error} />
-            <Button testID="rider-route-retry" label="Retry" variant="secondary" onPress={onRetryRoute} />
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2] }}>
+          {!error && statusCopy.supporting ? (
+            <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>{statusCopy.supporting}</Text>
+          ) : null}
+          {error ? (
+            <View style={{ gap: theme.space[2] }}>
+              <Button testID="rider-route-retry" label="Retry" onPress={onRetryRoute} />
+            </View>
+          ) : null}
+        </ScrollView>
+        {!error ? (
+          <View style={{ paddingTop: theme.space[2], paddingBottom: theme.space[3] }}>
+            <Button
+              testID="rider-change-destination"
+              label="Change destination"
+              variant="secondary"
+              onPress={onChangeDestination}
+            />
           </View>
         ) : null}
-        <Button
-          testID="rider-change-destination"
-          label="Change destination"
-          variant="secondary"
-          onPress={onChangeDestination}
-        />
       </View>
     </View>
   );

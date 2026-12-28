@@ -1,5 +1,5 @@
-import { Pressable, ScrollView, Text, View } from 'react-native';
-import { BackButton, Button, ErrorRow, SectionHeader, TextField, useTheme } from '@poc/ui';
+import { ScrollView, Text, View } from 'react-native';
+import { BackButton, Button, ErrorRow, PlaceResultRow, SectionHeader, TextField, metaText, useTheme } from '@poc/ui';
 import type { PlaceResult } from '../ride/places';
 
 export interface PlaceSearchScreenProps {
@@ -49,29 +49,16 @@ export default function PlaceSearchScreen({
           <Button testID="rider-place-retry" label="Retry" variant="secondary" onPress={onRetry} />
         </View>
       ) : null}
-      {loading ? <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Searching…</Text> : null}
-      <ScrollView contentContainerStyle={{ gap: theme.space[2] }}>
+      {loading ? <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Searching…</Text> : null}
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: theme.space[2] }}>
         {results.map((place) => (
-          <Pressable
+          <PlaceResultRow
             key={place.id}
             testID={`rider-place-result-${place.id}`}
-            accessibilityRole="button"
+            name={place.name}
+            address={place.address}
             onPress={() => onSelect(place)}
-            style={{
-              backgroundColor: theme.color.surface,
-              borderColor: theme.color.line,
-              borderWidth: theme.border.width,
-              borderRadius: theme.radius.md,
-              padding: theme.space[3],
-              minHeight: theme.size.touchMin,
-              gap: theme.space[1],
-            }}
-          >
-            <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{place.name}</Text>
-            {place.address ? (
-              <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>{place.address}</Text>
-            ) : null}
-          </Pressable>
+          />
         ))}
       </ScrollView>
       {onConfirm ? (

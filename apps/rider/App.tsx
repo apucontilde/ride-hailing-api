@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { useColorScheme, View } from 'react-native';
-import type {
-  HandlerRideReceiptResponse,
-  ModelRide,
+import {
+  hasKnownEta,
+  type HandlerRideReceiptResponse,
+  type ModelRide,
 } from '@ride-hailing/api-client';
 import { getDefaultStorage, loginFailureMessage } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
@@ -22,7 +23,10 @@ import {
   driverPointFromRideMessage,
   etaFromRideMessage,
   isRiderLocationLive,
+  latestRiderDestination,
   pointsFromStops,
+  riderRouteRetryReset,
+  riderEtaForStage,
   stageForStatus,
   stageFromRide,
   type RiderStage,
@@ -38,7 +42,7 @@ const DEFAULT_PICKUP: ApiPoint = { lat: 40.7128, lng: -74.006, label: 'Pickup' }
 const DEFAULT_DROPOFF: ApiPoint = { lat: 40.758, lng: -73.9855, label: 'Destination' };
 const NOT_A_RIDER = 'This account is not a rider.';
 
-type SearchMode = 'dropoff' | 'destination';
+type SearchMode = 'pickup' | 'dropoff' | 'destination';
 
 function RiderApp() {
   const theme = useTheme();
@@ -51,6 +55,8 @@ function RiderApp() {
 
   const [pickup, setPickup] = useState<ApiPoint>(DEFAULT_PICKUP);
   const [dropoff, setDropoff] = useState<ApiPoint>(DEFAULT_DROPOFF);
+  const pickupRef = useRef<ApiPoint>(DEFAULT_PICKUP);
+  const dropoffRef = useRef<ApiPoint>(DEFAULT_DROPOFF);
   const [selectedTier, setSelectedTier] = useState<string | undefined>(undefined);
   const [requestError, setRequestError] = useState<string | undefined>(undefined);
   const [requestBusy, setRequestBusy] = useState(false);
@@ -81,8 +87,8 @@ function RiderApp() {
   }, [appearanceState.appearance, theme.color.bg]);
 
   const quote = useLiveQuote(pickup, dropoff, stage === 'home' && !booting);
-  const etaSeconds = rideEta ?? quote.etaSeconds;
-  const displayedRouteError = quote.error ?? tripRouteError;
+  const etaSeconds = riderEtaForStage(stage, quote.etaSeconds, rideEta);
+  const displayedRouteError = stage === 'home' ? quote.error : tripRouteError;
 
   const restoreCurrentRide = useCallback(async () => {
     try {
@@ -101,21 +107,25 @@ function RiderApp() {
         typeof active.pickup_lat === 'number'
         && typeof active.pickup_lng === 'number'
       ) {
-        setPickup({
+        const restoredPickup = {
           lat: active.pickup_lat,
           lng: active.pickup_lng,
           label: active.pickup_address ?? 'Pickup',
-        });
+        };
+        pickupRef.current = restoredPickup;
+        setPickup(restoredPickup);
       }
       if (
         typeof active.dropoff_lat === 'number'
         && typeof active.dropoff_lng === 'number'
       ) {
-        setDropoff({
+        const restoredDropoff = {
           lat: active.dropoff_lat,
           lng: active.dropoff_lng,
           label: active.dropoff_address ?? 'Destination',
-        });
+        };
+        dropoffRef.current = restoredDropoff;
+        setDropoff(restoredDropoff);
       }
       // A missing ride is the normal signed-in state; never surface its 404.
       setStage(stageFromRide(active.status));
@@ -168,7 +178,7 @@ function RiderApp() {
     });
     const offDriver = rideSocket.on('driver.location', (message) => {
       if (typeof message.lat === 'number' && typeof message.lng === 'number') {
-        setDriver({ lat: message.lat, lng: message.lng, label: 'Driver' });
+        setDriver({ lat: message.lat, lng: message.lng, heading: message.heading, label: 'Driver' });
       }
     });
     const offStatus = rideSocket.onStatus((status) => {
@@ -301,7 +311,13 @@ function RiderApp() {
       setPendingDestination(place);
       return;
     }
-    setDropoff(selected);
+    if (searchMode === 'pickup') {
+      pickupRef.current = selected;
+      setPickup(selected);
+    } else {
+      dropoffRef.current = selected;
+      setDropoff(selected);
+    }
     setSelectedTier(undefined);
     setStage('home');
   };
@@ -315,15 +331,23 @@ function RiderApp() {
     };
     setRequestBusy(true);
     setRouteErrorForTrip(undefined);
+    quote.clearError();
     try {
       await riderApi.changeDestination(ride.id, next);
-      const route = await riderApi.route(pickup, next);
-      quote.setRouteState(routeStateFromApi(route, false));
-      quote.setEtaSeconds(typeof route.total_duration_s === 'number' ? route.total_duration_s : undefined);
-      setRideEta(undefined);
+      dropoffRef.current = next;
       setDropoff(next);
+      const destination = latestRiderDestination(dropoffRef.current, next);
+      const route = await riderApi.route(pickupRef.current, destination);
+      quote.setRouteState(routeStateFromApi(route, false));
+      quote.setEtaSeconds(hasKnownEta(route.total_duration_s) ? route.total_duration_s : undefined);
+      setRideEta(undefined);
       setStage('trip');
     } catch (cause) {
+      console.error('Rider destination confirmation failed', cause);
+      const reset = riderRouteRetryReset();
+      quote.setRouteState(reset.routeState);
+      quote.setEtaSeconds(reset.etaSeconds);
+      setRideEta(reset.rideEta);
       setRouteErrorForTrip(apiFailureMessage(cause));
       setStage('trip');
     } finally {
@@ -331,9 +355,31 @@ function RiderApp() {
     }
   };
 
-  const handleRetryRoute = (): void => {
+  const handleRetryRoute = async (): Promise<void> => {
     setRouteErrorForTrip(undefined);
-    quote.refresh();
+    quote.clearError();
+    if (stage === 'home') {
+      quote.refresh();
+      return;
+    }
+
+    const reset = riderRouteRetryReset();
+    quote.setRouteState(reset.routeState);
+    quote.setEtaSeconds(reset.etaSeconds);
+    setRideEta(reset.rideEta);
+    try {
+      const destination = latestRiderDestination(dropoffRef.current, dropoff);
+      const route = await riderApi.route(pickupRef.current, destination);
+      quote.setRouteState(routeStateFromApi(route, false));
+      quote.setEtaSeconds(hasKnownEta(route.total_duration_s) ? route.total_duration_s : undefined);
+    } catch (cause) {
+      console.error('Rider route retry failed', cause);
+      const reset = riderRouteRetryReset();
+      quote.setRouteState(reset.routeState);
+      quote.setEtaSeconds(reset.etaSeconds);
+      setRideEta(reset.rideEta);
+      setRouteErrorForTrip(apiFailureMessage(cause));
+    }
   };
 
   const handleRate = (): void => setRated(true);
@@ -390,7 +436,7 @@ function RiderApp() {
           onAppearanceChange={appearanceState.setAppearancePreference}
           onAppearanceSettingsPress={() => setAppearanceSettingsOpen((open) => !open)}
           onPickupPress={() => {
-            setSearchMode('dropoff');
+            setSearchMode('pickup');
             setPlaceQuery('');
             setPlaceResults([]);
             setStage('search');

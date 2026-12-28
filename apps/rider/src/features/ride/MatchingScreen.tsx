@@ -1,8 +1,7 @@
-import { Text, View } from 'react-native';
+import { ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RouteRenderState } from '@poc/mapkit';
 import {
   Button,
-  ErrorRow,
   MapOverlay,
   SectionHeader,
   StatusChip,
@@ -10,7 +9,7 @@ import {
 } from '@poc/ui';
 import type { ApiPoint } from '../../services/api';
 import MapView from '../map/MapView';
-import { isUnknownEta, statusLabel } from './state';
+import { isUnknownEta, riderStatusCopy } from './state';
 
 export interface MatchingScreenProps {
   readonly pickup: ApiPoint;
@@ -32,10 +31,16 @@ export default function MatchingScreen({
   onRetryRoute,
 }: MatchingScreenProps) {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const portrait = height >= width;
+  const statusCopy = riderStatusCopy(status, { error, etaSeconds });
 
   return (
-    <View testID="rider-matching" style={{ flex: 1, backgroundColor: theme.color.bg }}>
-      <View style={{ flex: 3 }}>
+    <View
+      testID="rider-matching"
+      style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}
+    >
+      <View style={{ flex: 58 }}>
         <MapView
           testID="rider-matching-map"
           route={routeState}
@@ -47,22 +52,30 @@ export default function MatchingScreen({
             <MapOverlay tone="estimate" caption="Estimated · not fully road-routed" density="compact" floating={false} />
           </View>
         ) : null}
-        {isUnknownEta(etaSeconds) ? (
+        {!error && isUnknownEta(etaSeconds) ? (
           <StatusChip testID="rider-eta-unavailable" label="ETA unavailable" tone="neutral" density="compact" />
         ) : null}
       </View>
 
-      <View style={{ flex: 2, padding: theme.space[3], gap: theme.space[2] }}>
-        <SectionHeader title="Scanning nearby drivers…" eyebrow="FINDING A DRIVER" />
+      <View
+        style={{
+          flex: 42,
+          minWidth: portrait ? undefined : theme.size.touchMin * 6,
+          padding: theme.space[3],
+          backgroundColor: theme.color.surface,
+          gap: theme.space[2],
+        }}
+      >
         <View testID="rider-matching-status">
-          <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{statusLabel(status)}</Text>
+          <SectionHeader title={statusCopy.primary} eyebrow={statusCopy.eyebrow} />
         </View>
-        {error ? (
-          <View style={{ gap: theme.space[2] }}>
-            <ErrorRow message={error} />
-            <Button testID="rider-route-retry" label="Retry" variant="secondary" onPress={onRetryRoute} />
-          </View>
-        ) : null}
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2] }}>
+          {error ? (
+            <View style={{ gap: theme.space[2] }}>
+              <Button testID="rider-route-retry" label="Retry" onPress={onRetryRoute} />
+            </View>
+          ) : null}
+        </ScrollView>
       </View>
     </View>
   );

@@ -115,6 +115,9 @@ test.describe('rider core loop — Expo web', () => {
       companion = await prepareDriverCompanion(request, driver);
 
       page = await context.newPage();
+      page.on('console', (message) => {
+        if (message.type() === 'error') console.log('Browser console:', message.text());
+      });
       await openApp(page, RIDER_URL, PICKUP);
       await login(page, 'rider', rider);
       await expect(tid(page, 'rider-home-map')).toBeVisible();
@@ -123,6 +126,9 @@ test.describe('rider core loop — Expo web', () => {
       await requestRideThroughUi(page);
       await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
       await expect(tid(page, 'rider-matching-status')).toBeVisible();
+      await expect(tid(page, 'rider-matching').getByText('Finding a driver', { exact: true })).toHaveCount(1);
+      await expect(tid(page, 'rider-eta-unavailable')).toBeVisible();
+      await expect(page.getByText(/^ETA \d+ min$/)).toHaveCount(0);
 
       const { id: rideId } = await waitForRideStatus(request, rider, ['pending']);
       await acceptRideAsDriver(request, driver, rideId);
@@ -134,14 +140,63 @@ test.describe('rider core loop — Expo web', () => {
       // Destination change is a confirm-then-PUT, not a silent move.
       await tid(page, 'rider-change-destination').click();
       await selectPlace(page, { alreadyOpen: true, query: 'E2E Transit' });
+      const destinationRouteRequests: string[] = [];
+      let confirmedDestination: { lat: number; lng: number } | undefined;
+      page.on('request', (request) => {
+        if (
+          request.method() === 'PUT'
+          && request.url().includes('/api/v1/rides/')
+          && request.url().endsWith('/destination')
+        ) {
+          const body = request.postDataJSON() as { lat?: unknown; lng?: unknown };
+          if (typeof body.lat === 'number' && typeof body.lng === 'number') {
+            confirmedDestination = { lat: body.lat, lng: body.lng };
+          }
+        }
+      });
+      await page.route('**/api/v1/navigation/route*', async (route) => {
+        destinationRouteRequests.push(route.request().url());
+        if (destinationRouteRequests.length === 1) {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { code: 'INTERNAL', message: 'Route unavailable.' } }),
+          });
+          return;
+        }
+        await route.continue();
+      });
       await tid(page, 'rider-confirm-destination').click();
       await expect(tid(page, 'rider-trip')).toBeVisible();
+      await expect(tid(page, 'rider-route-retry')).toBeVisible();
+      const retriedRoute = page.waitForResponse((response) =>
+        response.url().includes('/api/v1/navigation/route') && response.request().method() === 'GET',
+      );
+      await tid(page, 'rider-route-retry').click();
+      const retriedRouteResponse = await retriedRoute;
+      await expect(retriedRouteResponse.status()).toBe(200);
+      console.log('Destination retry response:', await retriedRouteResponse.text());
+      await expect(tid(page, 'rider-route-retry')).toHaveCount(0);
+      expect(destinationRouteRequests).toHaveLength(2);
+      expect(destinationRouteRequests[1]).toBe(destinationRouteRequests[0]);
+      expect(confirmedDestination).toBeDefined();
+      const destinationInRoute = (url: string) => {
+        const query = new URL(url).searchParams;
+        return { lat: Number(query.get('to_lat')), lng: Number(query.get('to_lng')) };
+      };
+      expect(destinationInRoute(destinationRouteRequests[0])).toEqual(confirmedDestination);
+      expect(destinationInRoute(destinationRouteRequests[0])).not.toEqual({
+        lat: 40.758,
+        lng: -73.9855,
+      });
+      expect(destinationInRoute(destinationRouteRequests[1])).toEqual(confirmedDestination);
+      await page.unroute('**/api/v1/navigation/route*');
 
       // Arrival is server-owned; the companion pushes a fix at the pickup.
       // Assert the in-progress trip UI before the terminal write moves the
       // rider to the receipt screen.
       await completeRideAsDriver(request, driver, PICKUP, async () => {
-        await expect(tid(page, 'rider-trip-status')).toContainText(/trip in progress/i, {
+        await expect(tid(page, 'rider-trip-status')).toContainText(/on the way/i, {
           timeout: 15_000,
         });
       });

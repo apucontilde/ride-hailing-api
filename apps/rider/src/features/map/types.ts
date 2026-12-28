@@ -2,6 +2,7 @@ import type { LatLng, RouteRenderState } from '@poc/mapkit';
 
 export interface MapPoint extends LatLng {
   readonly label?: string;
+  readonly heading?: number;
 }
 
 export interface RiderMapProps {
