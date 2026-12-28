@@ -1,6 +1,6 @@
 import { tokens as riderTokens } from '@poc/tokens';
 import { describe, expect, it } from 'vitest';
-import { MAPLIBRE_DEMO_STYLE_URL, demoStyleContract, markerColors } from '../src/contract.js';
+import { MAP_ATTRIBUTION, MAP_STYLE_URL, mapStyleContract, markerColors } from '../src/contract.js';
 import { polylineProps, routeStateFromResponse } from '../src/route.js';
 import { webRouteLine } from '../src/adapters/web.js';
 import { nativePolylineProps } from '../src/adapters/react-native.js';
@@ -8,10 +8,12 @@ import { nativePolylineProps } from '../src/adapters/react-native.js';
 const geometry = [{ lat: 9.9333, lng: -84.0833 }, { lat: 9.94, lng: -84.1 }];
 
 describe('shared map contract', () => {
-  it('uses the demo style with visible attribution and token colors', () => {
-    const contract = demoStyleContract(riderTokens);
-    expect(contract.styleUrl).toBe(MAPLIBRE_DEMO_STYLE_URL);
+  it('uses the hosted road-detail style with visible attribution and token colors', () => {
+    const contract = mapStyleContract(riderTokens);
+    expect(contract.styleUrl).toBe(MAP_STYLE_URL);
+    expect(contract.styleUrl).toBe('https://tiles.openfreemap.org/styles/positron');
     expect(contract.attribution.visible).toBe(true);
+    expect(contract.attribution.notice).toBe(MAP_ATTRIBUTION);
     expect(contract.colors.background).toBe(riderTokens.color.mapBg);
     expect(markerColors(riderTokens).driver).toBe(riderTokens.color.route);
   });

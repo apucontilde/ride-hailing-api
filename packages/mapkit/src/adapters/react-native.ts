@@ -1,4 +1,4 @@
-import { demoStyleContract, type LatLng, type MapKitTokenSource } from '../contract.js';
+import { mapStyleContract, type LatLng, type MapKitTokenSource } from '../contract.js';
 import { polylineProps, type PolylineProps, type RouteRenderState } from '../route.js';
 
 export interface NativeMapOptions {
@@ -10,7 +10,7 @@ export interface NativeMapOptions {
 
 /** MapLibre RN options mirror the web contract, including visible attribution. */
 export function nativeMapOptions(tokens: MapKitTokenSource): NativeMapOptions {
-  const contract = demoStyleContract(tokens);
+  const contract = mapStyleContract(tokens);
   return {
     styleURL: contract.styleUrl,
     attributionEnabled: true,

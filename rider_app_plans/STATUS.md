@@ -30,10 +30,12 @@
 - **Shared-code boundaries enforced mechanically:** apps → packages only; `packages/ui` is
   role-agnostic; app screens reject raw color literals (hex, `rgb/hsl`, named, numeric); no app-local
   shims — `eslint.config.mjs:201-231,255,273-275`.
-- **MapLibre demo vector style + visible attribution:** one contract for web (GL JS) and Android
-  (RN); routes come only from the API — `packages/mapkit/src/contract.ts:22-40`,
-  `packages/mapkit/src/adapters/react-native.ts:11-19`,
-  `apps/rider/src/features/map/MapView.web.tsx:168`,
+- **Full-width web map + OpenFreeMap Positron basemap:** shared token/app roots fill the viewport,
+  both web maps load MapLibre CSS, and detailed vector roads/labels keep visible provider/data
+  attribution; native uses the same style contract and routes remain API-owned —
+  `packages/ui/src/theme/TokenProvider.tsx:20`, `apps/rider/App.tsx:409`,
+  `packages/mapkit/src/contract.ts:22-38`, `packages/mapkit/src/adapters/react-native.ts:11-19`,
+  `apps/rider/src/features/map/MapView.web.tsx:4,219`,
   `apps/rider/src/features/map/MapView.native.tsx:71-99,105-120,121-134`.
 - **Thin rider loop:** login → home/live quote → place search → request → matching → live driver
   marker + ETA → active trip → completion + receipt — `apps/rider/App.tsx:43-72,110-189,192-222,262,352-441`,

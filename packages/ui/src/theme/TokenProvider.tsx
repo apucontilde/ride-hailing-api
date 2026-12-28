@@ -17,7 +17,7 @@ export function TokenProvider({ mode = 'rider', appearance = 'light', children }
     <ThemeContext.Provider value={theme}>
       <View
         dataSet={{ tokenMode: mode, appearance }}
-        style={{ backgroundColor: theme.color.bg, minHeight: '100%' }}
+        style={{ flex: 1, width: '100%', backgroundColor: theme.color.bg, minHeight: '100%' }}
       >
         {children}
       </View>

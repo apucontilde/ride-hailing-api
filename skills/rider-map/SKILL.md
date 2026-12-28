@@ -1,6 +1,6 @@
 ---
 name: rider-map
-description: Use when working on the Expo rider app's map UI — apps/rider/src/features/map, @poc/mapkit (web MapLibre GL JS + React Native MapLibre adapters), route render states, markers, attribution, the shared demo vector style, or how the app draws the navigation route from the API. Supersedes the retired Flutter flutter_map reference.
+description: Use when working on the Expo rider app's map UI — apps/rider/src/features/map, @poc/mapkit (web MapLibre GL JS + React Native MapLibre adapters), route render states, markers, attribution, the shared OpenFreeMap vector style, or how the app draws the navigation route from the API. Supersedes the retired Flutter flutter_map reference.
 ---
 
 # Rider App Map UI (Expo, MapLibre)
@@ -19,8 +19,8 @@ description: Use when working on the Expo rider app's map UI — apps/rider/src/
 
 ## Key files
 
-- `packages/mapkit/src/contract.ts` — one demo vector style URL, one attribution string, marker
-  palette aliases; `demoStyleContract()` is the shared source for both adapters.
+- `packages/mapkit/src/contract.ts` — one OpenFreeMap Positron vector style URL, one attribution
+  string, marker palette aliases; `mapStyleContract()` is the shared source for both adapters.
 - `packages/mapkit/src/route.ts` — `routeStateFromResponse` / `polylineProps`; the only honest
   error render is no geometry at all. `estimate` keeps API geometry and dashes it.
 - `apps/rider/src/features/map/route.ts` — `routeStateFromApi` adapts the generated client's
@@ -51,7 +51,7 @@ element. Keep both paths when changing markers.
 
 ## QA checklist
 
-- Both adapters show the same attribution (`© OpenStreetMap contributors · © MapLibre`).
+- Both adapters show the same attribution (`© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors`).
 - No raw design values or app identity strings in `packages/mapkit`.
 - `npm run lint`, `npm run test:unit`, `npm run verify` and `npm run visual:baselines` stay green.
 - Maestro flow selectors match `design/specs/e2e-contract.md` exactly; no selector renaming without

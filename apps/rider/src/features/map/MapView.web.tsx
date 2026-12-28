@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type Ref } from 'react';
 import { Text, View } from 'react-native';
 import maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
 import { MAP_ATTRIBUTION, markerColors } from '@poc/mapkit';
 import { ROUTE_LAYER_ID, ROUTE_SOURCE_ID, webMapOptions, webRouteLine } from '@poc/mapkit/web';
 import { useTheme } from '@poc/ui';

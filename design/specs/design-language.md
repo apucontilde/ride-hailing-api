@@ -79,5 +79,6 @@ file fails `npm run design:parity`.
 
 - Contrast values are computed by `npm run design:check`; if `color.muted` on `color.surface` fails
   AA, darken the muted ramp token rather than introducing a per-screen override.
-- The demo uses the MapLibre demo vector style. A self-hosted style is a separate plan; do not
-  silently swap in OSM raster tiles (the earlier “reuse OSM config” idea was superseded).
+- The map uses OpenFreeMap Positron vector tiles for detailed roads and labels, with visible
+  OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution. It requires network access; self-hosting
+  remains a separate decision. Do not silently switch to OSM raster tiles.

@@ -2,13 +2,14 @@
 
 One MapLibre style contract for both Expo apps. Map styling is shared data, not app code:
 the style URL, attribution policy, marker palette, route color/width and reveal motion all come
-from `@poc/tokens` (usually via `theme.tokens`). No route width or color is hardcoded here.
+from `@poc/tokens` (usually via `theme.tokens`). OpenFreeMap Positron supplies the hosted vector
+basemap; its roads and labels require network access. No route width or color is hardcoded here.
 
 ## API surface
 
 | Export | Purpose |
 | --- | --- |
-| `MAPLIBRE_DEMO_STYLE_URL`, `MAP_ATTRIBUTION`, `demoStyleContract`, `MapStyleContract` | Locked demo vector style plus a visible, explicit attribution notice. |
+| `MAP_STYLE_URL`, `MAP_ATTRIBUTION`, `mapStyleContract`, `MapStyleContract` | OpenFreeMap Positron vector style plus visible OpenFreeMap, OpenMapTiles, and OpenStreetMap attribution. |
 | `markerColors`, `MarkerColors`, `MapKitTokenSource`, `LatLng` | Marker/route palette aliases read from the built role tokens. |
 | `routeColor`, `routeWidth`, `RouteRenderState`, `routeStateFromResponse`, `polylineProps`, `PolylineProps` | Honest line props: `ready` → solid, `estimate` → dashed (dash metric derived from the width token), `error` → `null` (**draw nothing**). |
 | `@poc/mapkit/web` → `webMapOptions`, `toGeoJsonLine`, `webPolylineLayer`, `webRouteLine` | MapLibre GL JS adapters; `[lng, lat]` GeoJSON, attribution control on and not compacted. |

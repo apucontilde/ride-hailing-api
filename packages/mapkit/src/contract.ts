@@ -19,11 +19,11 @@ export interface LatLng {
   readonly lng: number;
 }
 
-/** Locked POC decision: MapLibre's demo vector style, not OSM raster tiles. */
-export const MAPLIBRE_DEMO_STYLE_URL = 'https://demotiles.maplibre.org/style.json';
+/** OpenFreeMap Positron provides detailed OSM roads and labels without an API key. */
+export const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/positron';
 
 /** Legal notice kept in one place so both adapters show the same attribution. */
-export const MAP_ATTRIBUTION = '© OpenStreetMap contributors · © MapLibre';
+export const MAP_ATTRIBUTION = '© OpenFreeMap · © OpenMapTiles · © OpenStreetMap contributors';
 
 export interface MapStyleContract {
   readonly styleUrl: string;
@@ -31,9 +31,9 @@ export interface MapStyleContract {
   readonly colors: { readonly background: string; readonly roads: string };
 }
 
-export function demoStyleContract(tokens: MapKitTokenSource): MapStyleContract {
+export function mapStyleContract(tokens: MapKitTokenSource): MapStyleContract {
   return {
-    styleUrl: MAPLIBRE_DEMO_STYLE_URL,
+    styleUrl: MAP_STYLE_URL,
     attribution: { visible: true, notice: MAP_ATTRIBUTION },
     colors: { background: tokens.color.mapBg, roads: tokens.color.mapGrid },
   };

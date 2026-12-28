@@ -29,7 +29,7 @@
 | After trip | Rate driver from the receipt | Rate rider after completion |
 
 Both roles share primitives, green accent, tabular numerics, one 10 px micro-label per screen and
-the same MapLibre demo style with visible attribution. Marker/route colors come from tokens, not
+the same OpenFreeMap Positron vector style with visible attribution. Marker/route colors come from tokens, not
 per-screen literals.
 
 ## Honest-state contract (all wireframes and implementation)

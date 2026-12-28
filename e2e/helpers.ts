@@ -582,9 +582,21 @@ export async function installFixtureScenario(page: Page, scenario: FixtureScenar
 // Honesty + money assertions
 // ---------------------------------------------------------------------------
 
-/** The MapLibre demo style must always show its attribution (web + native). */
+/** The hosted OpenFreeMap style and its map canvas must render on web. */
 export async function expectMapAttribution(page: Page): Promise<void> {
-  await expect(page.getByText(/MapLibre|OpenStreetMap/i).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/OpenFreeMap|OpenMapTiles|OpenStreetMap/i).first()).toBeVisible({ timeout: 30_000 });
+  const map = page.locator('.maplibregl-map').first();
+  await expect(map).toBeVisible();
+  await expect(map).toHaveCSS('position', 'relative');
+  const canvas = page.locator('.maplibregl-canvas').first();
+  await expect(canvas).toBeVisible();
+  await expect(canvas).toHaveCSS('position', 'absolute');
+  const { width, height } = await map.evaluate((element) => {
+    const { width: mapWidth, height: mapHeight } = element.getBoundingClientRect();
+    return { width: mapWidth, height: mapHeight };
+  });
+  expect(width).toBeGreaterThan(300);
+  expect(height).toBeGreaterThan(300);
 }
 
 /** `is_estimate: true` is a SUCCESS state: API geometry under an explicit banner. */

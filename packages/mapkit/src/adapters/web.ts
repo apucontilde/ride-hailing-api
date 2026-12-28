@@ -1,4 +1,4 @@
-import { demoStyleContract, type MapKitTokenSource } from '../contract.js';
+import { mapStyleContract, type MapKitTokenSource } from '../contract.js';
 import { polylineProps, type PolylineProps, type RouteRenderState } from '../route.js';
 
 export interface WebMapOptions {
@@ -10,7 +10,7 @@ export interface WebMapOptions {
 
 /** MapLibre GL JS options; attribution is always on and never compacted away. */
 export function webMapOptions(tokens: MapKitTokenSource): WebMapOptions {
-  const contract = demoStyleContract(tokens);
+  const contract = mapStyleContract(tokens);
   return {
     style: contract.styleUrl,
     attributionControl: contract.attribution.visible,

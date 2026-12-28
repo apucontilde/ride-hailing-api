@@ -115,4 +115,5 @@ the top of each spec so a future reader does not mistake the fixture for a fake 
 - `eta_seconds === 300` renders `ETA unavailable`, never a number or countdown.
 - Money comes from the API's currency and units (major units for rides/receipts,
   integer cents for driver earnings); no hardcoded `$` and no whole-dollar rounding.
-- The MapLibre demo style keeps visible attribution.
+- The OpenFreeMap vector style keeps visible provider/data attribution; browser checks verify the
+  MapLibre canvas uses its required layout CSS.
