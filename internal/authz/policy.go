@@ -307,7 +307,10 @@ func CanModifyRide(actor Actor, ride model.Ride, action RideAction) Decision {
 		if !owner && !assigned && !hasScopedWrite(actor, ScopeRidesWrite) {
 			return Deny(ReasonForbidden)
 		}
-		if !isCancellableStatus(ride.Status) {
+		// Repeat cancels of an already-cancelled ride are an idempotent 200
+		// for an authorized participant (settled cancel contract); the service
+		// still re-reads and returns the committed row without writing.
+		if ride.Status != "cancelled" && !isCancellableStatus(ride.Status) {
 			return Deny(ReasonInvalidState)
 		}
 		return Allow()
@@ -369,6 +372,84 @@ func CanModifyRide(actor Actor, ride model.Ride, action RideAction) Decision {
 	default:
 		return Deny(ReasonForbidden)
 	}
+}
+
+// CanAccessSelf reports whether actor is acting on their own user-scoped
+// profile/preferences/device resources. Identity always comes from the
+// verified Actor; a mismatch is hidden so callers cannot probe other users.
+func CanAccessSelf(actor Actor, targetUserID string) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if targetUserID == "" || actor.UserID != targetUserID {
+		return Deny(ReasonHidden)
+	}
+	return Allow()
+}
+
+// CanAccessRiderSelf reports whether actor may use a rider-only self-service
+// endpoint (for example own payment methods, preferences, favorites, tips).
+// It is a role gate only: object access is still decided by the rider-scoped
+// query/policy for the specific object.
+func CanAccessRiderSelf(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if !actor.HasRole(RoleRider) {
+		return Deny(ReasonForbidden)
+	}
+	return Allow()
+}
+
+// CanReadAdminPayments reports whether actor may read payment operations/admin
+// reports: admins with payments:read or payments:write, and read-only support
+// with payments:read. This is an endpoint-level role gate, so authenticated
+// callers without the grant get ReasonForbidden (403), not hidden 404.
+func CanReadAdminPayments(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasPaymentRead(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanManageAdminPayments reports whether actor may perform privileged payment
+// operations (refund/dispute/reconciliation): only an admin carrying
+// payments:write. Support is read-only by construction and gets 403.
+func CanManageAdminPayments(actor Actor) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if hasPaymentWrite(actor) {
+		return Allow()
+	}
+	return Deny(ReasonForbidden)
+}
+
+// CanReadDriverLocation reports whether actor may read targetDriverID's
+// location: the driver themself, a rider whose active ride is assigned to that
+// driver, or an admin/support actor with a ride read scope. Everyone else gets
+// ReasonHidden so the endpoint cannot be used to track arbitrary drivers.
+func CanReadDriverLocation(actor Actor, targetDriverID string, riderActiveRide *model.Ride) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	if targetDriverID == "" {
+		return Deny(ReasonHidden)
+	}
+	if actor.HasRole(RoleDriver) && actor.UserID == targetDriverID {
+		return Allow()
+	}
+	if hasRideRead(actor) {
+		return Allow()
+	}
+	if riderActiveRide != nil && isOwnerRider(actor, riderActiveRide.RiderID) &&
+		rideDriverID(*riderActiveRide) == targetDriverID {
+		return Allow()
+	}
+	return Deny(ReasonHidden)
 }
 
 func isCancellableStatus(status string) bool {

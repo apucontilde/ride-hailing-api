@@ -54,8 +54,9 @@ func TestCompletionFinalizesWithRecomputedGradeUpliftNotBooked(t *testing.T) {
 	const booked = 0.10
 	ascent := 250.0
 	started := time.Now().Add(-5 * time.Minute)
+	driverID := "driver-final"
 	ride := &model.Ride{
-		ID: "ride-final-uplift", Status: "in_progress",
+		ID: "ride-final-uplift", DriverID: &driverID, Status: "in_progress",
 		FareRateID: &cardID, GradeAscentM: &ascent, GradeUpliftPct: floatPtr(booked),
 		SurgeMultiplier: 1.0,
 		BaseFare:        5, DistanceFare: 7.5, TimeFare: 2.5, TotalFare: 15,
@@ -68,7 +69,7 @@ func TestCompletionFinalizesWithRecomputedGradeUpliftNotBooked(t *testing.T) {
 	repo := &captureFinalizeRepo{ride: ride, points: points}
 	svc := NewRideService(repo, nil, websocket.NewHub(), NewFareService(nil, nil, fares, testFareConfig()))
 
-	got, err := svc.AdvanceStatus(ride.ID, "completed", "driver")
+	got, err := svc.AdvanceStatus(ride.ID, "completed", "driver", driverID)
 	if err != nil {
 		t.Fatalf("AdvanceStatus: %v", err)
 	}

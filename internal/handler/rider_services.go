@@ -191,16 +191,10 @@ func (h *PlatformHandler) ListPaymentMethods(c *gin.Context) {
 		return
 	}
 	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
-			unauthenticated: "authentication required",
-		}, nil)
-		return
-	}
-	if !actor.HasRole(authz.RoleRider) {
-		failAuthz(c, authz.Deny(authz.ReasonForbidden), authzErrorMessages{
-			forbidden: "rider access required",
-		}, nil)
+	if failAuthz(c, authz.CanAccessRiderSelf(actor), authzErrorMessages{
+		forbidden:       "rider access required",
+		unauthenticated: "authentication required",
+	}, nil) {
 		return
 	}
 	methods, err := h.paymentMethods.ListByRider(actor.UserID)
@@ -237,16 +231,10 @@ func (h *PlatformHandler) CreatePaymentMethod(c *gin.Context) {
 		return
 	}
 	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
-			unauthenticated: "authentication required",
-		}, nil)
-		return
-	}
-	if !actor.HasRole(authz.RoleRider) {
-		failAuthz(c, authz.Deny(authz.ReasonForbidden), authzErrorMessages{
-			forbidden: "rider access required",
-		}, nil)
+	if failAuthz(c, authz.CanAccessRiderSelf(actor), authzErrorMessages{
+		forbidden:       "rider access required",
+		unauthenticated: "authentication required",
+	}, nil) {
 		return
 	}
 
@@ -299,10 +287,10 @@ func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 		return
 	}
 	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
-			unauthenticated: "authentication required",
-		}, nil)
+	if failAuthz(c, authz.CanAccessRiderSelf(actor), authzErrorMessages{
+		forbidden:       "rider access required",
+		unauthenticated: "authentication required",
+	}, nil) {
 		return
 	}
 	method, err := h.paymentMethods.FindByRiderAndID(actor.UserID, id)
@@ -348,8 +336,16 @@ func (h *PlatformHandler) GetPreferences(c *gin.Context) {
 			errors.New("preferences repository is not configured"))
 		return
 	}
-	userID, _ := c.Get("user_id")
-	raw, err := h.preferences.Get(userID.(string))
+	userValue, _ := c.Get("user_id")
+	userID, _ := userValue.(string)
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanAccessSelf(actor, userID), authzErrorMessages{
+		hidden:          "user not found",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+	raw, err := h.preferences.Get(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "", "", "failed to load preferences")
 		return
@@ -389,7 +385,15 @@ func (h *PlatformHandler) PutPreferences(c *gin.Context) {
 			errors.New("preferences repository is not configured"))
 		return
 	}
-	userID, _ := c.Get("user_id")
+	userValue, _ := c.Get("user_id")
+	userID, _ := userValue.(string)
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanAccessSelf(actor, userID), authzErrorMessages{
+		hidden:          "user not found",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
 
 	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxPreferencesBytes+1))
 	if err != nil {
@@ -420,7 +424,7 @@ func (h *PlatformHandler) PutPreferences(c *gin.Context) {
 		return
 	}
 
-	raw, err := h.preferences.Upsert(userID.(string), json.RawMessage(body))
+	raw, err := h.preferences.Upsert(actor.UserID, json.RawMessage(body))
 	if err != nil {
 		respondRepo(c, err, "", "", "failed to save preferences")
 		return

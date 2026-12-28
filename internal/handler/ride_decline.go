@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/service"
 )
 
@@ -24,7 +25,7 @@ import (
 //	@Router		/api/v1/driver/rides/{id}/decline [post]
 func (h *RideHandler) DeclineRide(c *gin.Context) {
 	id := c.Param("id")
-	driverID, _ := c.Get("user_id")
+	actor := actorFromContext(c)
 
 	if !uuidRE.MatchString(id) {
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride_id",
@@ -37,9 +38,19 @@ func (h *RideHandler) DeclineRide(c *gin.Context) {
 		respondRepo(c, err, "ride not found", "", "failed to load ride")
 		return
 	}
-	_ = ride
+	decision := authz.CanModifyRide(actor, *ride, authz.RideActionDecline)
+	// InvalidState is left to the dispatch funnel so a non-pending ride with
+	// no parked offer still answers the settled 404 no-active-offer response.
+	if !decision.Allowed && decision.Reason != authz.ReasonInvalidState {
+		failAuthz(c, decision, authzErrorMessages{
+			hidden:          "ride not found",
+			forbidden:       "forbidden",
+			unauthenticated: "authentication required",
+		}, nil)
+		return
+	}
 
-	if err := h.dispatchService.DeclineOffer(driverID.(string), id); err != nil {
+	if err := h.dispatchService.DeclineOffer(actor.UserID, id); err != nil {
 		if errors.Is(err, service.ErrNoActiveOffer) {
 			fail(c, http.StatusNotFound, "NOT_FOUND", "no active offer to decline", err)
 			return

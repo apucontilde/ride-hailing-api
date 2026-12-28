@@ -578,49 +578,20 @@ func parseWebhookTimestamp(raw string) (int64, error) {
 	return ts, nil
 }
 
-func adminPaymentsWriteAllowed(actor authz.Actor) bool {
-	return actor.HasRole(authz.RoleAdmin) && actor.HasScope(authz.ScopePaymentsWrite)
-}
-
-func adminPaymentsReadAllowed(actor authz.Actor) bool {
-	if actor.UserID == "" {
-		return false
-	}
-	if actor.HasRole(authz.RoleAdmin) &&
-		(actor.HasScope(authz.ScopePaymentsRead) || actor.HasScope(authz.ScopePaymentsWrite)) {
-		return true
-	}
-	return actor.HasRole(authz.RoleSupport) && actor.HasScope(authz.ScopePaymentsRead)
-}
-
 func requireAdminPaymentWrite(c *gin.Context) bool {
 	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
-			unauthenticated: "authentication required",
-		}, nil)
-		return false
-	}
-	if !adminPaymentsWriteAllowed(actor) {
-		fail(c, http.StatusForbidden, "FORBIDDEN", "admin payment access required", nil)
-		return false
-	}
-	return true
+	return !failAuthz(c, authz.CanManageAdminPayments(actor), authzErrorMessages{
+		forbidden:       "admin payment access required",
+		unauthenticated: "authentication required",
+	}, nil)
 }
 
 func requireAdminPaymentRead(c *gin.Context) bool {
 	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
-			unauthenticated: "authentication required",
-		}, nil)
-		return false
-	}
-	if !adminPaymentsReadAllowed(actor) {
-		fail(c, http.StatusForbidden, "FORBIDDEN", "admin payment access required", nil)
-		return false
-	}
-	return true
+	return !failAuthz(c, authz.CanReadAdminPayments(actor), authzErrorMessages{
+		forbidden:       "admin payment access required",
+		unauthenticated: "authentication required",
+	}, nil)
 }
 
 func paymentIdempotencyKey(c *gin.Context, bodyKey string) string {

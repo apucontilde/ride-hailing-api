@@ -23,6 +23,7 @@ const (
 	paymentSvcRider  = "91111111-1111-1111-1111-111111111111"
 	paymentSvcMethod = "92222222-2222-2222-2222-222222222222"
 	paymentSvcRide   = "93333333-3333-3333-3333-333333333333"
+	paymentSvcDriver = "94444444-4444-4444-4444-444444444444"
 )
 
 func connectPaymentSvcPG(t *testing.T) *sqlx.DB {
@@ -151,10 +152,10 @@ func seedServicePaymentFixture(t *testing.T, db *sqlx.DB, status, paymentStatus 
 		VALUES ($1, $2, 'card', 'visa', '4242')`, paymentSvcMethod, paymentSvcRider); err != nil {
 		t.Fatalf("seed method: %v", err)
 	}
-	if _, err := db.Exec(`INSERT INTO rides (id, rider_id, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
+	if _, err := db.Exec(`INSERT INTO rides (id, rider_id, driver_id, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
 			payment_method_id, payment_status, total_fare, fare_currency, base_fare, distance_fare, time_fare)
-		VALUES ($1, $2, $3, 9.93, -84.08, 9.94, -84.07, $4, $5, 12.5, 'USD', 2, 8, 2.5)`,
-		paymentSvcRide, paymentSvcRider, status, paymentSvcMethod, paymentStatus); err != nil {
+		VALUES ($1, $2, $3, $4, 9.93, -84.08, 9.94, -84.07, $5, $6, 12.5, 'USD', 2, 8, 2.5)`,
+		paymentSvcRide, paymentSvcRider, paymentSvcDriver, status, paymentSvcMethod, paymentStatus); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
 }
@@ -282,7 +283,7 @@ func TestPaymentServiceFinalizeFailureRecoversSameAttemptKey(t *testing.T) {
 
 	// Simulate a DB failure while finalizing the successful completion charge.
 	svc.payments.attempts = &failOnceFinalizeRepo{PaymentAttemptRepository: attemptRepo, remaining: 1}
-	if _, err := svc.AdvanceStatus(paymentSvcRide, "completed", "driver"); err == nil {
+	if _, err := svc.AdvanceStatus(paymentSvcRide, "completed", "driver", paymentSvcDriver); err == nil {
 		t.Fatal("completion with failed payment finalize must answer an error (5xx), not success")
 	}
 	var status string

@@ -5,6 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
@@ -30,6 +31,21 @@ type updateStatusRequest struct {
 	Status string `json:"status" binding:"required"`
 }
 
+// requireSelfUser applies the central self-access policy to /me handlers and
+// returns the actor on success (writing the 401/404 envelope on failure).
+func requireSelfUser(c *gin.Context) (authz.Actor, bool) {
+	userValue, _ := c.Get("user_id")
+	userID, _ := userValue.(string)
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanAccessSelf(actor, userID), authzErrorMessages{
+		hidden:          "user not found",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return authz.Actor{}, false
+	}
+	return actor, true
+}
+
 // GetProfile godoc
 //
 //	@Summary	Get the rider profile
@@ -40,13 +56,16 @@ type updateStatusRequest struct {
 //	@Failure	404	{object}	ErrorResponse	"Rider not found"
 //	@Router		/api/v1/rider/me [get]
 func (h *RiderHandler) GetProfile(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	rider, err := h.userRepo.FindRiderByID(userID.(string))
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
+	rider, err := h.userRepo.FindRiderByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "rider not found", "", "failed to load rider")
 		return
 	}
-	user, err := h.userRepo.FindByID(userID.(string))
+	user, err := h.userRepo.FindByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "user not found", "", "failed to load user")
 		return
@@ -69,13 +88,16 @@ func (h *RiderHandler) GetProfile(c *gin.Context) {
 //	@Failure	422		{object}	ErrorResponse	"Validation error"
 //	@Router		/api/v1/rider/me [put]
 func (h *RiderHandler) UpdateProfile(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
 	var body updateRiderRequest
 	if !bindJSON(c, &body, "") {
 		return
 	}
 
-	rider, err := h.userRepo.FindRiderByID(userID.(string))
+	rider, err := h.userRepo.FindRiderByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "rider not found", "", "failed to load rider")
 		return
@@ -89,7 +111,7 @@ func (h *RiderHandler) UpdateProfile(c *gin.Context) {
 	}
 
 	if body.Phone != "" {
-		user, err := h.userRepo.FindByID(userID.(string))
+		user, err := h.userRepo.FindByID(actor.UserID)
 		if err != nil {
 			respondRepo(c, err, "user not found", "", "failed to load user")
 			return
@@ -116,13 +138,16 @@ func (h *RiderHandler) UpdateProfile(c *gin.Context) {
 //	@Failure	422		{object}	ErrorResponse	"Validation error"
 //	@Router		/api/v1/rider/me/status [put]
 func (h *RiderHandler) UpdateStatus(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
 	var body updateStatusRequest
 	if !bindJSON(c, &body, "") {
 		return
 	}
 
-	rider, err := h.userRepo.FindRiderByID(userID.(string))
+	rider, err := h.userRepo.FindRiderByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "rider not found", "", "failed to load rider")
 		return
@@ -145,8 +170,11 @@ func (h *RiderHandler) UpdateStatus(c *gin.Context) {
 //	@Success		200	{object}	MessageResponse
 //	@Router			/api/v1/rider/me [delete]
 func (h *RiderHandler) DeleteAccount(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	if err := h.userRepo.SoftDeleteUser(userID.(string)); err != nil {
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
+	if err := h.userRepo.SoftDeleteUser(actor.UserID); err != nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to deactivate account", err)
 		return
 	}

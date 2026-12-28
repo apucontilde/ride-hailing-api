@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
@@ -21,6 +22,7 @@ type PlatformHandler struct {
 	placesRepo   repository.PlacesRepository
 	deviceRepo   repository.DeviceTokenRepository
 	feedbackRepo repository.FeedbackRepository
+	rideRepo     repository.RideRepository
 	// Rider services (api_plans/[payments], [preferences]).
 	paymentMethods repository.PaymentMethodRepository
 	preferences    repository.PreferencesRepository
@@ -69,6 +71,12 @@ func (h *PlatformHandler) SetRiderServicesRepositories(
 // GET /api/v1/version.
 func (h *PlatformHandler) SetFeatureFlags(flags features.Resolver) {
 	h.featureFlags = flags
+}
+
+// SetRideRepository wires the ride store used to authorize driver assigned-rider
+// lookups.
+func (h *PlatformHandler) SetRideRepository(repo repository.RideRepository) {
+	h.rideRepo = repo
 }
 
 type sosRequest struct {
@@ -212,7 +220,15 @@ func (h *PlatformHandler) DeviceRegister(c *gin.Context) {
 //	@Router			/api/v1/devices/{token} [delete]
 //	@Router			/api/v1/device-tokens/{token} [delete]
 func (h *PlatformHandler) DeviceUnregister(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	userValue, _ := c.Get("user_id")
+	userID, _ := userValue.(string)
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanAccessSelf(actor, userID), authzErrorMessages{
+		hidden:          "device not found",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
 	token := c.Param("token")
 
 	if h.deviceRepo == nil {
@@ -221,7 +237,7 @@ func (h *PlatformHandler) DeviceUnregister(c *gin.Context) {
 		return
 	}
 
-	if err := h.deviceRepo.Unregister(userID.(string), token); err != nil {
+	if err := h.deviceRepo.Unregister(actor.UserID, token); err != nil {
 		respondRepo(c, err, "device not found", "", "failed to unregister device")
 		return
 	}
@@ -653,6 +669,30 @@ func (h *PlatformHandler) DriverRideQueue(c *gin.Context) {
 //	@Success	200	{object}	DriverRiderInfoResponse
 //	@Router		/api/v1/driver/rides/{id}/rider [get]
 func (h *PlatformHandler) DriverRiderInfo(c *gin.Context) {
+	id := c.Param("id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[rides] driver rider info: invalid ride_id value=%q", id))
+		return
+	}
+	if h.rideRepo == nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride",
+			errors.New("ride repository is not configured"))
+		return
+	}
+	ride, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to load ride")
+		return
+	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanReadRide(actor, *ride), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"rider": gin.H{"name": "Rider", "rating": 5.0}})
 }
 

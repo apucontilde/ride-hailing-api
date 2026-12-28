@@ -43,9 +43,12 @@ type updateDriverRequest struct {
 //	@Success		201	{object}	DriverResponse
 //	@Router			/api/v1/driver/register [post]
 func (h *DriverHandler) Register(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
 
-	user, err := h.userRepo.FindByID(userID.(string))
+	user, err := h.userRepo.FindByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "user not found", "", "failed to load user")
 		return
@@ -79,8 +82,11 @@ func (h *DriverHandler) Register(c *gin.Context) {
 //	@Failure	404	{object}	ErrorResponse	"Driver not found"
 //	@Router		/api/v1/driver/me [get]
 func (h *DriverHandler) GetProfile(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	driver, err := h.userRepo.FindDriverByID(userID.(string))
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
+	driver, err := h.userRepo.FindDriverByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "driver not found", "", "failed to load driver")
 		return
@@ -100,13 +106,16 @@ func (h *DriverHandler) GetProfile(c *gin.Context) {
 //	@Failure	422		{object}	ErrorResponse	"Validation error"
 //	@Router		/api/v1/driver/me [put]
 func (h *DriverHandler) UpdateProfile(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
 	var body updateDriverRequest
 	if !bindJSON(c, &body, "") {
 		return
 	}
 
-	driver, err := h.userRepo.FindDriverByID(userID.(string))
+	driver, err := h.userRepo.FindDriverByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "driver not found", "", "failed to load driver")
 		return
@@ -133,13 +142,16 @@ func (h *DriverHandler) UpdateProfile(c *gin.Context) {
 //	@Failure	422		{object}	ErrorResponse	"Validation error"
 //	@Router		/api/v1/driver/me/status [put]
 func (h *DriverHandler) UpdateStatus(c *gin.Context) {
-	userID, _ := c.Get("user_id")
+	actor, ok := requireSelfUser(c)
+	if !ok {
+		return
+	}
 	var body updateStatusRequest
 	if !bindJSON(c, &body, "") {
 		return
 	}
 
-	driver, err := h.userRepo.FindDriverByID(userID.(string))
+	driver, err := h.userRepo.FindDriverByID(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "driver not found", "", "failed to load driver")
 		return
@@ -188,13 +200,13 @@ func (h *DriverHandler) UpdateStatus(c *gin.Context) {
 	// believes they are online is silently undispatchable. Hence the explicit
 	// log line, which is the signal a support trace greps for.
 	if h.geoRepo != nil && body.Status == "online" {
-		if err := h.geoRepo.TouchDriverPresence(userID.(string), body.Status); err != nil {
+		if err := h.geoRepo.TouchDriverPresence(actor.UserID, body.Status); err != nil {
 			if errors.Is(err, repository.ErrNotFound) {
-				logPresenceNote(userID.(string), body.Status, "no_position_online",
+				logPresenceNote(actor.UserID, body.Status, "no_position_online",
 					"driver is online without a dispatchable position (never sent a fix, or the last fix is "+
 						"stale); invisible to dispatch until the app pushes a fresh one")
 			} else {
-				logPresenceNote(userID.(string), body.Status, "presence_refresh_failed",
+				logPresenceNote(actor.UserID, body.Status, "presence_refresh_failed",
 					"driver status write committed but the dispatch liveness refresh did not")
 				_ = c.Error(err)
 			}

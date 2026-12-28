@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
@@ -251,13 +252,6 @@ var ErrCannotCancel = errors.New("ride can no longer be cancelled")
 // open. It is deliberately NOT validTransitions: a destination change is a
 // data mutation, not a status transition, so it must not consume an edge of
 // the state machine or write a ride_events row.
-var destinationChangeable = map[string]bool{
-	"pending":        true,
-	"accepted":       true,
-	"driver_arrived": true,
-	"in_progress":    true,
-}
-
 // ValidationError is a problem with what the client SENT, not with this server.
 // Its Message is written for a human reading a Flutter form, so it is the one
 // error in this package whose text is allowed to become the HTTP `message`.
@@ -507,17 +501,17 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 		return nil, err
 	}
 
-	switch actor {
-	case "rider":
-		if ride.RiderID != callerID {
+	decision := authz.CanModifyRide(serviceActor(actor, callerID), *ride, authz.RideActionCancel)
+	if !decision.Allowed {
+		switch decision.Reason {
+		case authz.ReasonInvalidState:
+			return nil, fmt.Errorf("%w: status=%s", ErrCannotCancel, ride.Status)
+		default:
+			if actor == "driver" {
+				return nil, ErrNotRideDriver
+			}
 			return nil, ErrNotRideRider
 		}
-	case "driver":
-		if ride.DriverID == nil || *ride.DriverID != callerID {
-			return nil, ErrNotRideDriver
-		}
-	default:
-		return nil, ErrNotRideRider
 	}
 
 	if ride.Status == "cancelled" {
@@ -526,9 +520,6 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 		// and notify only that new offered-driver recipient (plan §2.2).
 		s.notifyCancelledFromIdempotentRepeat(ride, actor)
 		return ride, nil
-	}
-	if !isCancellableRideStatus(ride.Status) {
-		return nil, fmt.Errorf("%w: status=%s", ErrCannotCancel, ride.Status)
 	}
 
 	now := time.Now()
@@ -641,19 +632,43 @@ func cancelledMessage(rideID, actor string) websocket.OutgoingMessage {
 	}
 }
 
-func isCancellableRideStatus(status string) bool {
-	switch status {
-	case "pending", "accepted", "driver_arrived":
-		return true
+// serviceActor adapts the service layer's validated JWT role/caller pair into
+// the immutable authz.Actor snapshot. It never grants privileged scopes: an
+// unrecognized role constructs a naked actor that the policy treats as having
+// no object access.
+func serviceActor(role, userID string) authz.Actor {
+	switch role {
+	case "rider":
+		return authz.NewRiderActor(userID)
+	case "driver":
+		return authz.NewDriverActor(userID)
 	default:
-		return false
+		return authz.NewActor(userID, authz.Role(role))
 	}
 }
 
-func (s *RideService) AdvanceStatus(rideID, newStatus, actor string) (*model.Ride, error) {
+// AdvanceStatus transitions a ride on behalf of the assigned driver (or the
+// internal proximity geofence, actor "system"). The caller identity is checked
+// through the central authz ride-advance policy before the state machine runs;
+// "system" is an internal transition whose driver ownership was already
+// verified by EvaluateArrival.
+func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (*model.Ride, error) {
 	ride, err := s.rideRepo.FindByID(rideID)
 	if err != nil {
 		return nil, err
+	}
+
+	if actor != "system" {
+		decision := authz.CanModifyRide(serviceActor(actor, callerID), *ride, authz.RideActionAdvanceStatus)
+		if !decision.Allowed {
+			if decision.Reason == authz.ReasonInvalidState {
+				return nil, fmt.Errorf("%w: cannot transition from %s to %s", ErrInvalidTransition, ride.Status, newStatus)
+			}
+			if actor == "driver" {
+				return nil, ErrNotRideDriver
+			}
+			return nil, ErrNotRideRider
+		}
 	}
 
 	allowed := validTransitions[ride.Status]
@@ -867,7 +882,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor string) (*model.Rid
 
 // ChangeDestination moves a ride's final destination and returns the mutated
 // ride. Only the ride's own rider may do it, and only while the itinerary is
-// open (see destinationChangeable).
+// open (enforced through authz.CanModifyRide RideActionUpdateDestination).
 //
 // It deliberately does NOT touch the fare snapshot: a destination change alone
 // never moves the booked quote, and repricing a trip the driver has already
@@ -882,11 +897,14 @@ func (s *RideService) ChangeDestination(rideID, riderID string, dest model.RideS
 	if err != nil {
 		return nil, err
 	}
-	if ride.RiderID != riderID {
-		return nil, ErrNotRideRider
-	}
-	if !destinationChangeable[ride.Status] {
-		return nil, fmt.Errorf("%w: status=%s", ErrDestinationLocked, ride.Status)
+	decision := authz.CanModifyRide(authz.NewRiderActor(riderID), *ride, authz.RideActionUpdateDestination)
+	if !decision.Allowed {
+		switch decision.Reason {
+		case authz.ReasonInvalidState:
+			return nil, fmt.Errorf("%w: status=%s", ErrDestinationLocked, ride.Status)
+		default:
+			return nil, ErrNotRideRider
+		}
 	}
 
 	if err := s.rideRepo.ReplaceDestination(rideID, dest); err != nil {

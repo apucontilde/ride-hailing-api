@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
@@ -114,7 +115,21 @@ func (s *PaymentService) effectiveTimeout() time.Duration {
 // repository's ride-row-locked transaction and returns the updated ride. A nil
 // paymentMethodID unlinks the ride's method (there is no default method).
 func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string) (*model.Ride, error) {
-	ride, err := s.rideRepo.UpdateRidePaymentMethodForRider(context.Background(), repository.UpdateRidePaymentMethodRequest{
+	actor := authz.NewRiderActor(riderID)
+	ride, findErr := s.rideRepo.FindByID(rideID)
+	if findErr != nil {
+		if errors.Is(findErr, repository.ErrNotFound) {
+			return nil, ErrNotRideRider
+		}
+		return nil, findErr
+	}
+	if decision := authz.CanModifyRide(actor, *ride, authz.RideActionUpdatePaymentMethod); !decision.Allowed {
+		if decision.Reason == authz.ReasonInvalidState {
+			return nil, ErrPaymentMethodLocked
+		}
+		return nil, ErrNotRideRider
+	}
+	updated, err := s.rideRepo.UpdateRidePaymentMethodForRider(context.Background(), repository.UpdateRidePaymentMethodRequest{
 		RideID:          rideID,
 		RiderID:         riderID,
 		PaymentMethodID: paymentMethodID,
@@ -132,7 +147,7 @@ func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMeth
 			return nil, err
 		}
 	}
-	return ride, nil
+	return updated, nil
 }
 
 // RetryPayment attempts the external charge again for a completed ride that is
@@ -144,17 +159,19 @@ func (s *PaymentService) RetryPayment(rideID, riderID string) (*model.Ride, erro
 	if err != nil {
 		return nil, err
 	}
-	if ride.RiderID != riderID {
-		return nil, ErrNotRideRider
-	}
-	if ride.Status != "completed" {
-		return nil, fmt.Errorf("%w: ride is not completed", ErrPaymentRetryNotAllowed)
-	}
-	if ride.PaymentStatus == model.PaymentStatusPaid {
-		return nil, fmt.Errorf("%w: payment is already paid", ErrPaymentRetryNotAllowed)
-	}
-	if ride.PaymentMethodID == nil || *ride.PaymentMethodID == "" {
-		return nil, fmt.Errorf("%w: payment method is required", ErrPaymentRetryNotAllowed)
+	decision := authz.CanModifyRide(authz.NewRiderActor(riderID), *ride, authz.RideActionRetryPayment)
+	if !decision.Allowed {
+		if decision.Reason != authz.ReasonInvalidState {
+			return nil, ErrNotRideRider
+		}
+		switch {
+		case ride.Status != "completed":
+			return nil, fmt.Errorf("%w: ride is not completed", ErrPaymentRetryNotAllowed)
+		case ride.PaymentStatus == model.PaymentStatusPaid:
+			return nil, fmt.Errorf("%w: payment is already paid", ErrPaymentRetryNotAllowed)
+		default:
+			return nil, fmt.Errorf("%w: payment method is required", ErrPaymentRetryNotAllowed)
+		}
 	}
 	if s.processor == nil && s.provider == nil {
 		return nil, ErrPaymentProcessorUnavailable

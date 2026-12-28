@@ -47,16 +47,10 @@ func NewFavoritesHandler(favorites repository.FavoriteRepository) *FavoritesHand
 // It writes the standard 401/403 envelope and returns false on failure.
 func requireFavoriteRider(c *gin.Context) (authz.Actor, bool) {
 	actor := actorFromContext(c)
-	if actor.UserID == "" {
-		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
-			unauthenticated: "authentication required",
-		}, nil)
-		return authz.Actor{}, false
-	}
-	if !actor.HasRole(authz.RoleRider) {
-		failAuthz(c, authz.Deny(authz.ReasonForbidden), authzErrorMessages{
-			forbidden: "rider access required",
-		}, nil)
+	if failAuthz(c, authz.CanAccessRiderSelf(actor), authzErrorMessages{
+		forbidden:       "rider access required",
+		unauthenticated: "authentication required",
+	}, nil) {
 		return authz.Actor{}, false
 	}
 	return actor, true

@@ -83,7 +83,8 @@ func (n *syncNotifier) waitFor(t *testing.T, want int) {
 // fire-and-forget delivery and asserts it was actually attempted, so the test
 // would also fail if the push silently stopped being sent.
 func TestProviderErrorDoesNotFailRideTransition(t *testing.T) {
-	ride := &model.Ride{ID: "ride-1", RiderID: "rider-1", Status: "in_progress"}
+	driverID := "driver-1"
+	ride := &model.Ride{ID: "ride-1", RiderID: "rider-1", DriverID: &driverID, Status: "in_progress"}
 	repo := &stubRideRepo{ride: ride}
 	svc := NewRideService(repo, nil, websocket.NewHub(), nil)
 
@@ -94,7 +95,7 @@ func TestProviderErrorDoesNotFailRideTransition(t *testing.T) {
 	))
 	svc.SetPushNotifier(notifier)
 
-	got, err := svc.AdvanceStatus("ride-1", "completed", "driver")
+	got, err := svc.AdvanceStatus("ride-1", "completed", "driver", driverID)
 	if err != nil {
 		t.Fatalf("AdvanceStatus returned %v; a push failure must never fail the transition", err)
 	}
@@ -102,9 +103,11 @@ func TestProviderErrorDoesNotFailRideTransition(t *testing.T) {
 		t.Fatalf("ride = %+v, want status completed", got)
 	}
 
-	notifier.waitFor(t, 1)
-	if n := provider.sends(); n != 1 {
-		t.Fatalf("push attempts = %d, want 1 (the failing provider must have been called)", n)
+	// Completion notifies the rider and the assigned driver; both attempts
+	// must happen even though the provider fails.
+	notifier.waitFor(t, 2)
+	if n := provider.sends(); n != 2 {
+		t.Fatalf("push attempts = %d, want 2 (rider and assigned driver; the failing provider must be called)", n)
 	}
 }
 

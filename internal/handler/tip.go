@@ -47,14 +47,10 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 		return
 	}
 	actor := actorFromContext(c)
-	if !actor.HasRole(authz.RoleRider) {
-		fail(c, http.StatusForbidden, "FORBIDDEN", "rider access required", nil)
-		return
-	}
-	if actor.UserID == "" {
-		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
-			unauthenticated: "authentication required",
-		}, nil)
+	if failAuthz(c, authz.CanAccessRiderSelf(actor), authzErrorMessages{
+		forbidden:       "rider access required",
+		unauthenticated: "authentication required",
+	}, nil) {
 		return
 	}
 

@@ -459,14 +459,33 @@ func (h *RideHandler) GetRideByID(c *gin.Context) {
 //	@Failure		500		{object}	ErrorResponse	"Failed to update ride destination"
 //	@Router			/api/v1/rides/{id}/destination [put]
 func (h *RideHandler) UpdateDestination(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-
+	id := c.Param("id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[rides] update destination: invalid ride_id value=%q", id))
+		return
+	}
 	var req changeDestinationRequest
 	if !bindJSON(c, &req, "") {
 		return
 	}
 	if service.CoordinateOutOfRange(*req.Lat, *req.Lng) != "" {
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "lat/lng out of range", nil)
+		return
+	}
+
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to update ride destination")
+		return
+	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanModifyRide(actor, *current, authz.RideActionUpdateDestination), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		invalidState:    "ride destination can no longer be changed",
+		unauthenticated: "authentication required",
+	}, nil) {
 		return
 	}
 
@@ -477,7 +496,7 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 		Address: req.Address,
 	}
 
-	ride, err := h.rideService.ChangeDestination(c.Param("id"), userID.(string), dest)
+	ride, err := h.rideService.ChangeDestination(id, actor.UserID, dest)
 	if err != nil {
 		// Exactly two 4xx outcomes exist here, and both are the caller's own
 		// doing: no such ride (or not theirs — see the sentinel's doc), and a
@@ -571,8 +590,21 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 		paymentMethodID = &trimmed
 	}
 
-	userID, _ := c.Get("user_id")
-	ride, err := h.rideService.UpdatePaymentMethod(id, userID.(string), paymentMethodID)
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to update payment method")
+		return
+	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanModifyRide(actor, *current, authz.RideActionUpdatePaymentMethod), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		invalidState:    "payment method can no longer be changed",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+	ride, err := h.rideService.UpdatePaymentMethod(id, actor.UserID, paymentMethodID)
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrPaymentMethodNotFound):
@@ -620,8 +652,21 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 			fmt.Errorf("[rides] retry payment: invalid ride_id value=%q", id))
 		return
 	}
-	userID, _ := c.Get("user_id")
-	ride, err := h.rideService.RetryPayment(id, userID.(string))
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to retry payment")
+		return
+	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanModifyRide(actor, *current, authz.RideActionRetryPayment), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		invalidState:    "payment cannot be retried",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+	ride, err := h.rideService.RetryPayment(id, actor.UserID)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrNotRideRider), errors.Is(err, repository.ErrNotFound):
@@ -820,11 +865,24 @@ func (h *RideHandler) CancelRide(c *gin.Context) {
 	}
 
 	roleValue, _ := c.Get("role")
-	actor, _ := roleValue.(string)
-	userValue, _ := c.Get("user_id")
-	callerID, _ := userValue.(string)
+	role, _ := roleValue.(string)
+	actor := actorFromContext(c)
 
-	ride, err := h.rideService.CancelRide(id, actor, callerID)
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to cancel ride")
+		return
+	}
+	if failAuthz(c, authz.CanModifyRide(actor, *current, authz.RideActionCancel), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		invalidState:    "ride can no longer be cancelled",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+
+	ride, err := h.rideService.CancelRide(id, role, actor.UserID)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrNotRideRider),
@@ -840,6 +898,9 @@ func (h *RideHandler) CancelRide(c *gin.Context) {
 		return
 	}
 
+	if actor.HasRole(authz.RoleDriver) && !actor.HasRole(authz.RoleRider) {
+		ride = driverSafeRide(ride)
+	}
 	c.JSON(http.StatusOK, gin.H{"ride": ride})
 }
 
@@ -860,7 +921,6 @@ func (h *RideHandler) CancelRide(c *gin.Context) {
 //	@Router		/api/v1/driver/rides/{id}/status [put]
 func (h *RideHandler) AdvanceStatus(c *gin.Context) {
 	id := c.Param("id")
-	actor, _ := c.Get("role")
 
 	// A junk id must be a 422 like the sibling decline endpoint
 	// (internal/handler/ride_decline.go), not a Postgres "invalid text
@@ -879,7 +939,31 @@ func (h *RideHandler) AdvanceStatus(c *gin.Context) {
 		return
 	}
 
-	ride, err := h.rideService.AdvanceStatus(id, req.Status, actor.(string))
+	roleValue, _ := c.Get("role")
+	role, _ := roleValue.(string)
+	actor := actorFromContext(c)
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to update ride status")
+		return
+	}
+	decision := authz.CanModifyRide(actor, *current, authz.RideActionAdvanceStatus)
+	if !decision.Allowed {
+		if decision.Reason == authz.ReasonInvalidState {
+			fail(c, http.StatusBadRequest, "BAD_REQUEST", "invalid status transition",
+				fmt.Errorf("ride %s status %s cannot advance to %s", id, current.Status, req.Status))
+			return
+		}
+		if failAuthz(c, decision, authzErrorMessages{
+			hidden:          "ride not found",
+			forbidden:       "forbidden",
+			unauthenticated: "authentication required",
+		}, nil) {
+			return
+		}
+	}
+
+	ride, err := h.rideService.AdvanceStatus(id, req.Status, role, actor.UserID)
 	if err != nil {
 		// Only the state machine's own rejection is the client's fault (400).
 		// A missing ride is 404; anything else — including a failed earnings
@@ -887,6 +971,10 @@ func (h *RideHandler) AdvanceStatus(c *gin.Context) {
 		// (api_plans/[payout]: a failed money write never answers success).
 		if errors.Is(err, service.ErrInvalidTransition) {
 			fail(c, http.StatusBadRequest, "BAD_REQUEST", "invalid status transition", err)
+			return
+		}
+		if errors.Is(err, service.ErrNotRideRider) || errors.Is(err, service.ErrNotRideDriver) {
+			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
 			return
 		}
 		if errors.Is(err, service.ErrTransitionConflict) {
@@ -897,6 +985,9 @@ func (h *RideHandler) AdvanceStatus(c *gin.Context) {
 		return
 	}
 
+	if actor.HasRole(authz.RoleDriver) && !actor.HasRole(authz.RoleRider) {
+		ride = driverSafeRide(ride)
+	}
 	c.JSON(http.StatusOK, gin.H{"ride": ride})
 }
 
@@ -917,8 +1008,12 @@ func (h *RideHandler) AdvanceStatus(c *gin.Context) {
 //	@Router			/api/v1/rides/{id}/rate [post]
 func (h *RideHandler) RateRide(c *gin.Context) {
 	id := c.Param("id")
-	actor, _ := c.Get("role")
-	userID, _ := c.Get("user_id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[ratings] invalid ride_id value=%q", id))
+		return
+	}
+	actor := actorFromContext(c)
 
 	var req rateRideRequest
 	if !bindJSON(c, &req, "") {
@@ -930,10 +1025,18 @@ func (h *RideHandler) RateRide(c *gin.Context) {
 		respondRepo(c, err, "ride not found", "", "failed to load ride")
 		return
 	}
+	if failAuthz(c, authz.CanModifyRide(actor, *ride, authz.RideActionRate), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		invalidState:    "ride is not completed",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
 
 	rateeID := ride.DriverID
 	raterRole := "rider"
-	if actor == "driver" {
+	if actor.HasRole(authz.RoleDriver) && !actor.HasRole(authz.RoleRider) {
 		rateeID = &ride.RiderID
 		raterRole = "driver"
 	}
@@ -943,7 +1046,7 @@ func (h *RideHandler) RateRide(c *gin.Context) {
 		return
 	}
 
-	if err := h.rideService.Rate(id, raterRole, userID.(string), *rateeID, req.Score, req.Comment); err != nil {
+	if err := h.rideService.Rate(id, raterRole, actor.UserID, *rateeID, req.Score, req.Comment); err != nil {
 		fail(c, http.StatusBadRequest, "BAD_REQUEST", "invalid rating", err)
 		return
 	}
@@ -971,9 +1074,29 @@ func (h *RideHandler) AcceptRide(c *gin.Context) {
 			fmt.Errorf("[rides] accept ride: invalid ride_id value=%q", id))
 		return
 	}
-	driverID, _ := c.Get("user_id")
+	actor := actorFromContext(c)
+	ride, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		if !errors.Is(err, repository.ErrNotFound) {
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to accept ride", err)
+			return
+		}
+	} else {
+		decision := authz.CanModifyRide(actor, *ride, authz.RideActionAccept)
+		// InvalidState (ride no longer pending/assigned) is left to the
+		// dispatch funnel, which returns the settled 404 no-offer / 409
+		// no-longer-available responses without leaking assignment details.
+		if !decision.Allowed && decision.Reason != authz.ReasonInvalidState {
+			failAuthz(c, decision, authzErrorMessages{
+				hidden:          "ride not found",
+				forbidden:       "forbidden",
+				unauthenticated: "authentication required",
+			}, nil)
+			return
+		}
+	}
 
-	if err := h.dispatchService.HandleAccept(driverID.(string), id); err != nil {
+	if err := h.dispatchService.HandleAccept(actor.UserID, id); err != nil {
 		var conflict *service.DispatchConflictError
 		switch {
 		case errors.Is(err, service.ErrNoActiveOffer), errors.Is(err, service.ErrNotOffered):

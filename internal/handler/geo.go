@@ -9,6 +9,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/websocket"
@@ -264,6 +265,26 @@ func (h *GeoHandler) GetNearbyDrivers(c *gin.Context) {
 //	@Router		/api/v1/drivers/{id}/location [get]
 func (h *GeoHandler) GetDriverLocation(c *gin.Context) {
 	driverID := c.Param("id")
+	actor := actorFromContext(c)
+	var activeRide *model.Ride
+	if actor.HasRole(authz.RoleRider) && !actor.HasRole(authz.RoleAdmin) && !actor.HasRole(authz.RoleSupport) {
+		ride, err := h.rideRepo.FindCurrentRideByRider(actor.UserID)
+		if err != nil {
+			if !errors.Is(err, repository.ErrNotFound) {
+				fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load driver location", err)
+				return
+			}
+		} else {
+			activeRide = ride
+		}
+	}
+	if failAuthz(c, authz.CanReadDriverLocation(actor, driverID, activeRide), authzErrorMessages{
+		hidden:          "driver location not found",
+		forbidden:       "forbidden",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
 	loc, err := h.geoRepo.GetDriverLocation(driverID)
 	if err != nil {
 		respondRepo(c, err, "driver location not found", "", "failed to load driver location")

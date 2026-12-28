@@ -1,6 +1,7 @@
 package router
 
 import (
+	"log"
 	"net/http"
 	"os"
 
@@ -18,6 +19,7 @@ import (
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
 	"ride-hailing-api/internal/service/push"
+	"ride-hailing-api/internal/state"
 	"ride-hailing-api/internal/websocket"
 )
 
@@ -271,8 +273,34 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		r.Use(middleware.DebugLogger())
 	}
 
+	// Multi-instance shared state (api_plans/[ops]_multi_instance_state.md).
+	// State memory is the default single-instance path; STATE_BACKEND=postgres
+	// opts into shared rate limits, leases, WS presence and LISTEN/NOTIFY
+	// fan-out using the existing database (no Redis). An explicit
+	// STATE_BACKEND=postgres request without a DB falls back to memory with a
+	// warning instead of crashing db-less harnesses.
+	instanceID := state.DefaultInstanceID()
+	var sharedState state.Coordinator
+	if cfg != nil {
+		instanceID = cfg.State.InstanceID
+		if instanceID == "" {
+			instanceID = state.DefaultInstanceID()
+		}
+		if state.NormalizeBackend(cfg.State.Backend) == state.BackendPostgres {
+			if db != nil {
+				sharedState = state.NewPostgres(db, cfg.DatabaseURL())
+				log.Printf("state: shared backend=%s instance_id=%s", state.BackendPostgres, instanceID)
+			} else {
+				log.Printf("state: STATE_BACKEND=postgres requested without a database; falling back to %s", state.BackendMemory)
+			}
+		}
+	}
+
 	// WebSocket hub (created here, injected into services that push)
 	wsHub := websocket.NewHub()
+	if sharedState != nil {
+		wsHub.EnableSharedState(sharedState, instanceID)
+	}
 
 	// Services
 	navService := service.NewNavigationService(navRepo)
@@ -318,16 +346,30 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		cfg.RideMaxStops)
 	platformHandler.SetRiderServicesRepositories(paymentMethodRepo, preferencesRepo)
 	platformHandler.SetFeatureFlags(featureFlags)
+	platformHandler.SetRideRepository(rideRepo)
 	favoritesHandler := handler.NewFavoritesHandler(favoriteRepo)
 	earningsHandler := handler.NewEarningsHandler(earningsRepo, cfg.Payout.MinWithdrawCents)
 
 	// Middleware
 	authMw := middleware.AuthRequired(authService)
-	generalRL := middleware.NewRateLimiter(cfg.RateLimitGeneral, cfg.RateLimitWindow)
-	loginRL := middleware.NewRateLimiter(cfg.RateLimitLogin, cfg.RateLimitWindow)
-	registerRL := middleware.NewRateLimiter(cfg.RateLimitRegister, cfg.RateLimitWindow)
-	rideRL := middleware.NewRateLimiter(cfg.RateLimitRide, cfg.RateLimitWindow)
+	newRateLimiter := func(scope string, limit int) *middleware.RateLimiter {
+		if sharedState != nil {
+			return middleware.NewRateLimiterWithState(sharedState, limit, cfg.RateLimitWindow, middleware.RateLimiterOptions{
+				Scope:      scope,
+				FailOpen:   cfg.State.RateLimitFailOpen,
+				InstanceID: instanceID,
+			})
+		}
+		return middleware.NewRateLimiter(limit, cfg.RateLimitWindow)
+	}
+	generalRL := newRateLimiter("general", cfg.RateLimitGeneral)
+	loginRL := newRateLimiter("login", cfg.RateLimitLogin)
+	registerRL := newRateLimiter("register", cfg.RateLimitRegister)
+	rideRL := newRateLimiter("ride", cfg.RateLimitRide)
 	idempotencyMw := middleware.Idempotency(db)
+	if sharedState != nil {
+		idempotencyMw = middleware.IdempotencyWithState(db, sharedState, instanceID)
+	}
 
 	// Health & debug
 	r.GET("/health", healthHandler.Liveness)

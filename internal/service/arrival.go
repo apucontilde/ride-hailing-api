@@ -79,7 +79,7 @@ func (s *RideService) EvaluateArrival(ride *model.Ride, driverID string, lat, ln
 	// a slow creep from 82 m to 77 m in sub-MIN_MOVE steps must still fire
 	// arrival (plan §3 D3).
 	if arrive := s.arriveRadiusM(); arrive > 0 && d <= arrive {
-		if _, err := s.AdvanceStatus(ride.ID, "driver_arrived", "system"); err != nil {
+		if _, err := s.AdvanceStatus(ride.ID, "driver_arrived", "system", driverID); err != nil {
 			// A failed or lost-race transition never fails the location update.
 			log.Printf("ride %s: proximity arrival transition failed: %v", ride.ID, err)
 		}
