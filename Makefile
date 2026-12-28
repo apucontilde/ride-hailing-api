@@ -48,8 +48,13 @@ lint:
 clean:
 	rm -rf $(BUILD_DIR)
 
+# Test users/rides/promos from scripts/seed.sql (password: SecurePass1).
+# Options MUST precede the connection URL: Windows psql stops option parsing
+# at the first positional argument, so `psql "$(DATABASE_URL)" -f ...` silently
+# ignored -f and exited 0 without seeding anything. ON_ERROR_STOP=1 makes a
+# migration/schema mismatch fail the target instead of half-applying it.
 seed:
-	psql "$(DATABASE_URL)" -f scripts/seed.sql
+	psql -v ON_ERROR_STOP=1 -f scripts/seed.sql "$(DATABASE_URL)"
 
 # Region pricing bootstrap (api_plans/STATUS.md [fare]). Required
 # per region before it can price rides: a region with no fare card answers 5xx

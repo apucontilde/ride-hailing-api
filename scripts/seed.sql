@@ -15,7 +15,10 @@ VALUES
   ('b0000000-0000-0000-0000-000000000002', 'driver2@test.com', '+50680000004', '$2a$10$XuIJVMcV0IGpy6wEqlIAh.AxEnndN4EppspnD8kluLckebVAwRYlq', 'driver', 'active'),
   ('b0000000-0000-0000-0000-000000000003', 'driver3@test.com', '+50680000005', '$2a$10$XuIJVMcV0IGpy6wEqlIAh.AxEnndN4EppspnD8kluLckebVAwRYlq', 'driver', 'active'),
   ('c0000000-0000-0000-0000-000000000001', 'admin@test.com',  '+50680000006', '$2a$10$XuIJVMcV0IGpy6wEqlIAh.AxEnndN4EppspnD8kluLckebVAwRYlq', 'admin',  'active')
-ON CONFLICT (id) DO NOTHING;
+ON CONFLICT (id) DO UPDATE SET
+  password_hash = EXCLUDED.password_hash,
+  role = EXCLUDED.role,
+  status = EXCLUDED.status;
 
 -- Riders ---------------------------------------------------------------
 INSERT INTO riders (user_id, first_name, last_name, status)
@@ -107,7 +110,8 @@ INSERT INTO rides (
   NOW() - INTERVAL '1 hour 50 minutes',
   NOW() - INTERVAL '1 hour 45 minutes',
   NOW() - INTERVAL '1 hour 30 minutes'
-);
+)
+ON CONFLICT (id) DO NOTHING;
 
 -- Ride events ----------------------------------------------------------
 INSERT INTO ride_events (id, ride_id, from_status, to_status, actor, reason)
@@ -119,7 +123,8 @@ VALUES
   ('40000000-0000-0000-0000-000000000003', 'd0000000-0000-0000-0000-000000000001',
    'driver_arrived', 'in_progress', 'rider', 'Rider boarded the vehicle'),
   ('40000000-0000-0000-0000-000000000004', 'd0000000-0000-0000-0000-000000000001',
-   'in_progress', 'completed', 'system', 'Ride completed successfully');
+   'in_progress', 'completed', 'system', 'Ride completed successfully')
+ON CONFLICT (id) DO NOTHING;
 
 -- Ratings --------------------------------------------------------------
 INSERT INTO ratings (id, ride_id, rater_role, rater_id, ratee_id, score, comment)
@@ -130,7 +135,8 @@ VALUES (
   'a0000000-0000-0000-0000-000000000001',
   'b0000000-0000-0000-0000-000000000001',
   5, 'Excelente servicio, muy puntual!'
-);
+)
+ON CONFLICT DO NOTHING;
 
 -- Promotions -----------------------------------------------------------
 INSERT INTO promotions (id, code, description, discount_type, discount_value, max_uses, current_uses, expires_at, is_active)
@@ -144,7 +150,8 @@ VALUES (
   5,
   NOW() + INTERVAL '1 year',
   TRUE
-);
+)
+ON CONFLICT DO NOTHING;
 
 -- SOS alerts -----------------------------------------------------------
 INSERT INTO sos_alerts (id, user_id, user_role, ride_id, lat, lng, status, resolved_at)
@@ -157,7 +164,8 @@ VALUES (
   -84.0833,
   'resolved',
   NOW() - INTERVAL '30 minutes'
-);
+)
+ON CONFLICT (id) DO NOTHING;
 
 -- Device tokens --------------------------------------------------------
 INSERT INTO device_tokens (id, user_id, token, platform)
