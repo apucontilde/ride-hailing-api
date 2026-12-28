@@ -54,6 +54,16 @@ export const driverApi = {
       },
     });
   },
+  publishLocationBatch(fixes: readonly PositionFix[]) {
+    return callApi(OPERATIONS.putGeoDriverLocationBatch, {
+      body: fixes.map((fix) => ({
+        lat: fix.lat,
+        lng: fix.lng,
+        ...(fix.heading === undefined ? {} : { heading: fix.heading }),
+        ...(fix.speed === undefined ? {} : { speed: fix.speed }),
+      })),
+    });
+  },
   getCurrentRide() {
     return callApi(OPERATIONS.getDriverRidesCurrent);
   },

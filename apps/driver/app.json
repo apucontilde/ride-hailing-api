@@ -8,13 +8,22 @@
     "userInterfaceStyle": "automatic",
     "platforms": ["ios", "android", "web"],
     "android": {
-      "package": "com.ridehailing.poc.driver"
+      "package": "com.ridehailing.poc.driver",
+      "permissions": ["android.permission.POST_NOTIFICATIONS"]
     },
     "web": {
       "bundler": "metro"
     },
     "plugins": [
       "@maplibre/maplibre-react-native",
+      [
+        "expo-location",
+        {
+          "isAndroidBackgroundLocationEnabled": true,
+          "isAndroidForegroundServiceEnabled": true
+        }
+      ],
+      "expo-notifications",
       "expo-secure-store",
       "../../plugins/withCleartextTraffic.js"
     ]

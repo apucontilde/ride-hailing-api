@@ -1,6 +1,8 @@
-import { SafeAreaView, View } from 'react-native';
+import { SafeAreaView, Text, View } from 'react-native';
 import { Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
+import type { BackgroundNotice } from '../../core/backgroundTracking';
+import { onlineWaitingMessage } from '../../core/backgroundTracking';
 import type { LatLng } from '../../core/model';
 import MapView from '../trip/MapView';
 import { RouteHonesty } from '../trip/RouteHonesty';
@@ -18,6 +20,9 @@ interface OnlineScreenProps {
   readonly offerActive?: boolean;
   readonly driver?: LatLng;
   readonly nearPickup: boolean;
+  readonly backgroundActive?: boolean;
+  readonly backgroundNotice?: BackgroundNotice;
+  readonly onBackgroundNoticeAction?: () => void;
   readonly onToggle: () => void;
   readonly onRetryRoute: () => void;
 }
@@ -35,6 +40,9 @@ export function OnlineScreen({
   driver,
   nearPickup,
   offerActive = false,
+  backgroundActive = false,
+  backgroundNotice,
+  onBackgroundNoticeAction,
   onToggle,
   onRetryRoute,
 }: OnlineScreenProps) {
@@ -69,6 +77,35 @@ export function OnlineScreen({
               density="comfortable"
             />
           </View>
+          {online && backgroundNotice ? (
+            <View
+              accessible
+              accessibilityLiveRegion="polite"
+              style={{
+                gap: theme.space[2],
+                padding: theme.space[3],
+                borderRadius: theme.radius.md,
+                borderWidth: theme.border.width,
+                borderColor: theme.color.line,
+                backgroundColor: theme.color.surface,
+              }}
+            >
+              <Text style={{ color: theme.color.fg, fontSize: theme.font.strong }}>
+                {backgroundNotice.title}
+              </Text>
+              <Text style={{ color: theme.color.muted, fontSize: theme.font.micro }}>
+                {backgroundNotice.message}
+              </Text>
+              {backgroundNotice.actionLabel && onBackgroundNoticeAction ? (
+                <Button
+                  label={backgroundNotice.actionLabel}
+                  onPress={onBackgroundNoticeAction}
+                  variant="secondary"
+                  density="compact"
+                />
+              ) : null}
+            </View>
+          ) : null}
         </View>
         <RouteHonesty
           route={route}
@@ -83,7 +120,7 @@ export function OnlineScreen({
         {online ? (
           <EmptyState
             title="Waiting for offers"
-            message="Keep the app open. Accept or pass explicitly when an offer arrives."
+            message={onlineWaitingMessage(backgroundActive)}
             icon="inbox"
             variant="compact"
             density="comfortable"

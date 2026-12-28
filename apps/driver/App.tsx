@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { Text, useColorScheme, View } from 'react-native';
+import { AppState, Text, useColorScheme, View } from 'react-native';
 import type {
   DriverLocationMessage,
   RideOfferMessage,
@@ -26,7 +26,16 @@ import {
   isIgnoredRideUpdated,
   type RideLifecycle,
 } from './src/core/tripExit';
+import {
+  backgroundNoticeFor,
+  isActionableBackgroundNotice,
+  unsupportedBackgroundPermissions,
+  type BackgroundArmResult,
+  type BackgroundTrackingPermissions,
+} from './src/core/backgroundTracking';
+import * as backgroundLocation from './src/core/backgroundLocation';
 import { currentPosition, ensurePermission as ensureLocationPermission, watchPosition } from './src/core/location';
+import { LocationPublishController } from './src/core/locationPublish';
 import {
   earningsFrom,
   paymentStatusFromRide,
@@ -76,12 +85,54 @@ function DriverApp() {
   const [ratingError, setRatingError] = useState<string | undefined>(undefined);
   const [appError, setAppError] = useState<string | undefined>(undefined);
   const [offerAnnouncement, setOfferAnnouncement] = useState<string>('');
+  const [backgroundPermissions, setBackgroundPermissions] = useState<BackgroundTrackingPermissions>(() =>
+    unsupportedBackgroundPermissions('web'));
+  const [backgroundActive, setBackgroundActive] = useState(false);
+  const [backgroundError, setBackgroundError] = useState(false);
 
   const rideIdRef = useRef<string | undefined>(undefined);
   const offerIdRef = useRef<string | undefined>(undefined);
   const stageRef = useRef<DriverStage>('none');
   const restoredIdRef = useRef<string | undefined>(undefined);
   const lifecycleRef = useRef<RideLifecycle>(initialRideLifecycle());
+  const publisherRef = useRef<LocationPublishController | null>(null);
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const authenticatedRef = useRef(authenticated);
+  authenticatedRef.current = authenticated;
+
+  const publisher = useCallback((): LocationPublishController => {
+    if (!publisherRef.current) {
+      publisherRef.current = new LocationPublishController({
+        publish: async (fix) => {
+          await driverApi.publishLocation(fix);
+        },
+        publishBatch: async (fixes) => {
+          await driverApi.publishLocationBatch(fixes);
+        },
+      });
+    }
+    return publisherRef.current;
+  }, []);
+
+  const applyBackgroundResult = useCallback((result: BackgroundArmResult, cancelled: boolean): void => {
+    if (cancelled) return;
+    setBackgroundPermissions(result.permissions);
+    setBackgroundActive(result.kind === 'running');
+    setBackgroundError(result.kind === 'error');
+  }, []);
+
+  const publishOnlineFix = useCallback((): void => {
+    void currentPosition()
+      .then((fix) => {
+        if (!fix) return undefined;
+        setDriver(fix);
+        return publisher().publish(fix, { force: true, online: true });
+      })
+      .catch(() => {
+        // Permission can be denied; the loop stays usable without a fix.
+      });
+  }, [publisher]);
 
   const routeEndpoints = routeEndpointsForStage(stage, driver, ride, offer);
   const routeInfo = useDriverRoute(routeEndpoints?.from, routeEndpoints?.to);
@@ -290,24 +341,68 @@ function DriverApp() {
     }
   }, [offer?.expiresAtMs, remaining]);
 
+  const backgroundNotice = useMemo(() => backgroundNoticeFor({
+    permissions: backgroundPermissions,
+    online: online && authenticated,
+    error: backgroundError,
+  }), [backgroundPermissions, online, authenticated, backgroundError]);
+  const actionableBackgroundNotice = isActionableBackgroundNotice(backgroundNotice)
+    ? backgroundNotice
+    : undefined;
+
+  const syncBackgroundTracking = useCallback(async (requestPermissions: boolean): Promise<void> => {
+    if (!authenticatedRef.current || !onlineRef.current) {
+      await backgroundLocation.disarm().catch(() => undefined);
+      return;
+    }
+    try {
+      const result = await backgroundLocation.arm({
+        requestPermissions,
+        lastFix: publisher().lastFix(),
+      });
+      if (!authenticatedRef.current || !onlineRef.current) {
+        await backgroundLocation.disarm().catch(() => undefined);
+        return;
+      }
+      applyBackgroundResult(result, false);
+    } catch {
+      const permissions = await backgroundLocation.getPermissions().catch(() => undefined);
+      if (!authenticatedRef.current || !onlineRef.current) return;
+      if (permissions) setBackgroundPermissions(permissions);
+      setBackgroundActive(false);
+      setBackgroundError(true);
+    }
+  }, [applyBackgroundResult, publisher]);
+
   // Server geofence needs a live positions row even for a stationary driver.
+  // Foreground permission is resolved before the Android background service is
+  // considered so the first-run notice reflects the real permission state.
   useEffect(() => {
-    if (!online) return undefined;
+    if (!authenticated || !online) {
+      publisher().reset();
+      return undefined;
+    }
     let cancelled = false;
     let stopWatch: (() => void) | undefined;
     let poll: ReturnType<typeof globalThis.setInterval> | undefined;
     const publish = (fix: PositionFix | undefined): void => {
       if (!fix) return;
       setDriver(fix);
-      void driverApi.publishLocation(fix).catch(() => {
-        // Best-effort telemetry: a dropped fix must not break the UI loop.
-      });
+      void publisher().publish(fix, { online: true });
     };
     void (async () => {
       const granted = await ensureLocationPermission();
-      if (!granted || cancelled) return;
+      if (cancelled) return;
+      void syncBackgroundTracking(granted);
+      if (!granted) return;
       publish(await currentPosition());
+      if (cancelled) return;
       stopWatch = await watchPosition(publish);
+      if (cancelled) {
+        stopWatch?.();
+        stopWatch = undefined;
+        return;
+      }
       poll = globalThis.setInterval(() => {
         void currentPosition().then(publish).catch(() => undefined);
       }, LOCATION_POLL_MS);
@@ -317,7 +412,50 @@ function DriverApp() {
       if (stopWatch) stopWatch();
       if (poll !== undefined) globalThis.clearInterval(poll);
     };
-  }, [online]);
+  }, [authenticated, online, publisher, syncBackgroundTracking]);
+
+  // Privacy invariant: the Android foreground service is armed only while the
+  // authenticated driver is online and is stopped (and its pending fix state
+  // cleared) on offline/sign-out.
+  useEffect(() => {
+    if (authenticated && online) return undefined;
+    setBackgroundActive(false);
+    setBackgroundError(false);
+    void backgroundLocation.disarm().catch(() => undefined);
+    return undefined;
+  }, [authenticated, online]);
+
+  // Resuming the app re-publishes the last known position immediately and
+  // re-checks permissions granted from the settings deep-link without prompting.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active' || !authenticatedRef.current || !onlineRef.current) return;
+      void (async () => {
+        const persisted = await backgroundLocation.getLastFix().catch(() => undefined);
+        const lastFix = persisted ?? publisher().lastFix();
+        if (lastFix) {
+          setDriver(lastFix);
+          await publisher().publish(lastFix, { force: true, online: true });
+        } else {
+          publishOnlineFix();
+        }
+        await syncBackgroundTracking(false);
+      })();
+    });
+    return () => subscription.remove();
+  }, [publishOnlineFix, publisher, syncBackgroundTracking]);
+
+  const handleBackgroundNoticeAction = (): void => {
+    if (!actionableBackgroundNotice) return;
+    if (actionableBackgroundNotice.action === 'retry') {
+      void syncBackgroundTracking(true);
+      return;
+    }
+    void (async () => {
+      await backgroundLocation.openSettings().catch(() => undefined);
+      await syncBackgroundTracking(false);
+    })();
+  };
 
   const onAuthenticated = (): void => {
     setAuthenticated(true);
@@ -339,18 +477,6 @@ function DriverApp() {
     } finally {
       setBusy(false);
     }
-  };
-
-  const publishOnlineFix = (): void => {
-    void currentPosition()
-      .then((fix) => {
-        if (!fix) return;
-        setDriver(fix);
-        return driverApi.publishLocation(fix);
-      })
-      .catch(() => {
-        // Permission can be denied; the loop stays usable without a fix.
-      });
   };
 
   const acceptOffer = async (): Promise<void> => {
@@ -493,12 +619,17 @@ function DriverApp() {
     lifecycleRef.current = endDriverSessionLifecycle(lifecycleRef.current);
     setMenuOpen(false);
     rideSocket.stop();
+    publisher().reset();
+    void backgroundLocation.disarm().catch(() => undefined);
     await session.clear();
     setAuthenticated(false);
     setMenuOpen(false);
     setSection('home');
     setOnline(false);
     setConnection('idle');
+    setBackgroundActive(false);
+    setBackgroundError(false);
+    setBackgroundPermissions(unsupportedBackgroundPermissions('web'));
     applyStage('none');
     rideIdRef.current = undefined;
     offerIdRef.current = undefined;
@@ -566,6 +697,9 @@ function DriverApp() {
                     driver={driver}
                     nearPickup={nearPickup}
                     offerActive={offer !== null}
+                    backgroundActive={backgroundActive}
+                    backgroundNotice={actionableBackgroundNotice}
+                    onBackgroundNoticeAction={handleBackgroundNoticeAction}
                     onToggle={() => void toggleOnline()}
                     onRetryRoute={routeInfo.retry}
                   />
