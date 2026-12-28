@@ -3,9 +3,8 @@ import { SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { bodyText } from '../theme/style';
 import { Button } from './Button';
-import { IconButton } from './IconButton';
+import { RatingSheet } from './RatingSheet';
 import { Sheet } from './Sheet';
-import { TextField } from './TextField';
 import { TierRow } from './TierRow';
 import { TripStateRail } from './TripStateRail';
 
@@ -91,37 +90,26 @@ function DriverLedgerState({
       >
         {state === 'rating' ? (
           <>
-            <View style={{ flexDirection: 'row', gap: theme.space[2] }}>
-              {[1, 2, 3, 4, 5].map((value) => (
-                <View key={value} style={{ flex: 1 }}>
-                  <IconButton
-                    name="star"
-                    filled
-                    selected={value === 5}
-                    variant={value === 5 ? 'primary' : 'quiet'}
-                    density="compact"
-                    mode="driver"
-                    textScale={textScale}
-                    accessibilityLabel={`${String(value)} of 5 stars`}
-                  />
-                </View>
-              ))}
-            </View>
-            <TextField
-              label="Optional comment"
-              value=""
-              placeholder="What should the rider know?"
+            <Button
+              label="Close rating"
+              icon="x"
               density="comfortable"
               mode="driver"
               textScale={textScale}
             />
-            <Button
-              label="Submit rating"
-              icon="check"
-              density="comfortable"
+            <RatingSheet
+              title="Rate rider"
+              commentPlaceholder="What should the rider know?"
+              testIDs={{
+                scorePrefix: 'driver-rate',
+                comment: 'driver-rate-comment',
+                submit: 'driver-rate-submit',
+                submitted: 'driver-rating-submitted',
+                error: 'driver-rating-error',
+              }}
               mode="driver"
               textScale={textScale}
-              accessibilityHint="Submits the selected 1 to 5 star rating"
+              onSubmit={() => true}
             />
           </>
         ) : (

@@ -1,24 +1,31 @@
-import { useState } from 'react';
+import React, { useState } from 'react';
 import { KeyboardAvoidingView, PixelRatio, Platform, SafeAreaView, ScrollView, Text, View } from 'react-native';
-import { Button, ErrorRow, IconButton, Sheet, TextField, TierRow, TripStateRail, useTheme } from '@poc/ui';
+import { Button, ErrorRow, Sheet, TierRow, TripStateRail, useTheme } from '@poc/ui';
 import type { EarningsSnapshot, ReceiptSnapshot, RidePaymentSnapshot } from '../../core/receipt';
 import { paymentStatusCopy } from '../../core/receipt';
 import { formatEarningAmount, formatRideAmount } from '../../core/honesty';
 import { isCompletedTripExitDisabled } from '../../core/tripExit';
+import { DriverRating } from './DriverRating';
+import {
+  driverRatingEntryHint,
+  driverRatingEntryIcon,
+  driverRatingEntryLabel,
+  isDriverRatingEntryDisabled,
+} from './rating';
 
 interface ReceiptScreenProps {
   readonly receipt: ReceiptSnapshot | null;
   readonly earnings: EarningsSnapshot | null;
   readonly paymentStatus?: RidePaymentSnapshot | null;
   readonly error?: string;
+  readonly ratingError?: string;
   readonly busy: boolean;
   readonly ratingBusy: boolean;
   readonly onRetry: () => void;
+  readonly onClearRatingError?: () => void;
   readonly onSubmitRating: (score: number, comment?: string) => Promise<boolean>;
   readonly onDone: () => void;
 }
-
-const SCORES = [1, 2, 3, 4, 5] as const;
 
 /** Fare breakdown first, ledger second, rating last; amounts keep their API units. */
 export function ReceiptScreen({
@@ -26,17 +33,17 @@ export function ReceiptScreen({
   earnings,
   paymentStatus,
   error,
+  ratingError,
   busy,
   ratingBusy,
   onRetry,
+  onClearRatingError,
   onSubmitRating,
   onDone,
 }: ReceiptScreenProps) {
   const theme = useTheme();
   const textScale = Math.max(1, PixelRatio.getFontScale());
   const [ratingOpen, setRatingOpen] = useState(false);
-  const [score, setScore] = useState<number>(5);
-  const [comment, setComment] = useState('');
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
   const currency = receipt?.currency ?? earnings?.currency;
   const total = formatRideAmount(receipt?.totalMajor, currency);
@@ -51,13 +58,16 @@ export function ReceiptScreen({
     : `This month earnings: ${monthTotal}`;
   const payment = paymentStatusCopy(paymentStatus);
 
-  const submitRating = async (): Promise<void> => {
-    if (ratingSubmitted || busy) return;
-    const submitted = await onSubmitRating(score, comment.trim() || undefined);
-    if (submitted) {
-      setRatingSubmitted(true);
-      setRatingOpen(false);
-    }
+  const submitRating = async (score: number, comment?: string): Promise<boolean> => {
+    const submitted = await onSubmitRating(score, comment);
+    if (submitted) setRatingSubmitted(true);
+    return submitted;
+  };
+
+  const toggleRating = (): void => {
+    if (ratingSubmitted) return;
+    if (ratingOpen) onClearRatingError?.();
+    setRatingOpen((open) => !open);
   };
 
   return (
@@ -187,67 +197,28 @@ export function ReceiptScreen({
             borderTopColor: theme.color.line,
           }}
         >
-          {ratingSubmitted ? (
-            <Text
-              testID="driver-rating-submitted"
-              accessibilityLiveRegion="polite"
-              style={{ color: theme.color.fg, fontSize: theme.font.base }}
-            >
-              Rating submitted
-            </Text>
-          ) : null}
           <Button
             testID="driver-rate-rider"
-            label={ratingSubmitted ? 'Rating submitted' : ratingOpen ? 'Close rating' : 'Rate rider'}
-            icon={ratingSubmitted ? 'check' : ratingOpen ? 'x' : 'star'}
-            onPress={() => {
-              if (!ratingSubmitted) setRatingOpen((open) => !open);
-            }}
+            label={driverRatingEntryLabel(ratingSubmitted, ratingOpen)}
+            icon={driverRatingEntryIcon(ratingSubmitted, ratingOpen)}
+            onPress={toggleRating}
             variant="primary"
-            disabled={busy || ratingSubmitted}
+            disabled={isDriverRatingEntryDisabled(busy, ratingSubmitted)}
             density="comfortable"
             textScale={textScale}
-            accessibilityHint={ratingSubmitted ? 'The rider rating was submitted' : 'Opens a 1 to 5 star rating'}
+            accessibilityHint={driverRatingEntryHint(ratingSubmitted)}
           />
           {ratingOpen ? (
             <ScrollView
-              style={{ maxHeight: theme.font.base * 12 }}
+              style={{ maxHeight: theme.font.base * 20 * textScale }}
               contentContainerStyle={{ gap: theme.space[2] }}
               keyboardShouldPersistTaps="handled"
             >
-              <View style={{ flexDirection: 'row', gap: theme.space[2] }}>
-                {SCORES.map((value) => (
-                  <View key={value} style={{ flex: 1 }}>
-                    <IconButton
-                      testID={`driver-rate-score-${String(value)}`}
-                      name="star"
-                      accessibilityLabel={`${String(value)} of 5 stars`}
-                      filled={value <= score}
-                      selected={value === score}
-                      onPress={() => setScore(value)}
-                      variant={value === score ? 'primary' : 'quiet'}
-                      density="compact"
-                      textScale={textScale}
-                    />
-                  </View>
-                ))}
-              </View>
-              <TextField
-                label="Optional comment"
-                testID="driver-rate-comment"
-                value={comment}
-                onChangeText={setComment}
-                placeholder="What should the rider know?"
-                density="comfortable"
-                textScale={textScale}
-              />
-              <Button
-                testID="driver-rate-submit"
-                label={busy ? 'Submitting…' : 'Submit rating'}
-                icon="check"
-                onPress={() => void submitRating()}
-                disabled={busy}
-                density="comfortable"
+              <DriverRating
+                busy={ratingBusy}
+                error={ratingError}
+                submitted={ratingSubmitted}
+                onSubmit={submitRating}
                 textScale={textScale}
               />
             </ScrollView>

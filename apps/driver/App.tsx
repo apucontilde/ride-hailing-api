@@ -73,6 +73,7 @@ function DriverApp() {
   const [earnings, setEarnings] = useState<EarningsSnapshot | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<RidePaymentSnapshot | null>(null);
   const [completionError, setCompletionError] = useState<string | undefined>(undefined);
+  const [ratingError, setRatingError] = useState<string | undefined>(undefined);
   const [appError, setAppError] = useState<string | undefined>(undefined);
   const [offerAnnouncement, setOfferAnnouncement] = useState<string>('');
 
@@ -111,6 +112,7 @@ function DriverApp() {
     const isCurrent = (): boolean =>
       isCurrentRideGeneration(lifecycleRef.current, generation) && rideIdRef.current === rideId;
     setCompletionError(undefined);
+    setRatingError(undefined);
     setPaymentStatus(null);
     // Read-only payment status is additive: a slow or failed ride-detail read must
     // never delay or block fare/earnings/rating.
@@ -367,6 +369,7 @@ function DriverApp() {
       lifecycleRef.current = beginRideLifecycle(lifecycleRef.current, current.rideId);
       offerIdRef.current = undefined;
       setOfferAnnouncement('Ride offer accepted.');
+      setRatingError(undefined);
       setOffer(null);
       rideIdRef.current = current.rideId;
       restoredIdRef.current = current.rideId;
@@ -445,12 +448,12 @@ function DriverApp() {
     if (!ride) return false;
     setBusy(true);
     setRatingBusy(true);
-    setAppError(undefined);
+    setRatingError(undefined);
     try {
       await driverApi.rateRider(ride.id, score, comment);
       return true;
     } catch (cause) {
-      setAppError(publicMessage(cause));
+      setRatingError(publicMessage(cause));
       return false;
     } finally {
       setBusy(false);
@@ -477,6 +480,7 @@ function DriverApp() {
     setEarnings(reset.earnings);
     setPaymentStatus(reset.paymentStatus);
     setCompletionError(reset.completionError);
+    setRatingError(reset.ratingError);
     setMessageEta(reset.messageEta);
     setNearPickup(reset.nearPickup);
     setAppError(reset.appError);
@@ -508,6 +512,7 @@ function DriverApp() {
     setNearPickup(false);
     setMessageEta(undefined);
     setCompletionError(undefined);
+    setRatingError(undefined);
     setBusy(false);
     setRatingBusy(false);
     setAppError(undefined);
@@ -584,13 +589,16 @@ function DriverApp() {
                 ) : null}
                 {stage === 'completed' ? (
                   <ReceiptScreen
+                    key={ride?.id ?? 'completed-receipt'}
                     receipt={receipt}
                     earnings={earnings}
                     paymentStatus={paymentStatus}
-                    error={completionError ?? appError}
+                    error={completionError}
+                    ratingError={ratingError}
                     busy={busy}
                     ratingBusy={ratingBusy}
                     onRetry={retryCompletion}
+                    onClearRatingError={() => setRatingError(undefined)}
                     onSubmitRating={(score, comment) => submitRating(score, comment)}
                     onDone={exitCompletedTrip}
                   />

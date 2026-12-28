@@ -244,4 +244,44 @@ declare module '@poc/ui' {
     testID?: string;
   }
   export function BackButton(props: BackButtonProps): JSX.Element;
+
+  export type RatingScore = 1 | 2 | 3 | 4 | 5;
+  export const RATING_SCORES: readonly RatingScore[];
+  export interface RatingTestIDs {
+    root?: string;
+    scorePrefix?: string;
+    comment?: string;
+    submit?: string;
+    submitted?: string;
+    error?: string;
+  }
+  export interface RatingSheetProps {
+    title: string;
+    eyebrow?: string;
+    commentLabel?: string;
+    commentPlaceholder?: string;
+    submitLabel?: string;
+    busyLabel?: string;
+    submittedLabel?: string;
+    scoreAccessibilityLabel?: (score: RatingScore) => string;
+    testIDPrefix?: string;
+    testIDs?: RatingTestIDs;
+    busy?: boolean;
+    error?: string;
+    submitted?: boolean;
+    submittedScore?: number;
+    onSubmit: (score: number, comment?: string) => Promise<boolean | void> | boolean | void;
+    density?: Density;
+    textScale?: number;
+    mode?: TokenMode;
+  }
+  export function RatingSheet(props: RatingSheetProps): JSX.Element;
+  export function resolveRatingTestIDs(
+    testIDPrefix: string | undefined,
+    testIDs: RatingTestIDs | undefined,
+  ): RatingTestIDs;
+  export function ratingScoreTestID(
+    testIDs: RatingTestIDs,
+    score: RatingScore,
+  ): string | undefined;
 }

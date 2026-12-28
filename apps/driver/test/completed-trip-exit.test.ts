@@ -27,6 +27,7 @@ describe('driver completed trip exit', () => {
       earnings: null,
       paymentStatus: null,
       completionError: undefined,
+      ratingError: undefined,
       messageEta: undefined,
       nearPickup: false,
       appError: undefined,
@@ -45,17 +46,18 @@ describe('driver completed trip exit', () => {
     expect(isCompletedTripExitDisabled(false)).toBe(false);
     expect(isCompletedTripExitDisabled(true)).toBe(true);
 
-    // A failed rating leaves an error in appError with ratingBusy back to false;
-    // exiting still works and clears that error.
+    // A failed rating keeps its error in ratingError (separate from completion
+    // state) with ratingBusy back to false; exiting still works and clears both.
     const afterFailedRating = {
       stage: 'completed' as DriverStage,
       ratingBusy: false,
-      appError: 'Could not submit rating',
+      ratingError: 'Could not submit rating',
       completionError: 'Could not load receipt',
     };
     expect(isCompletedTripExitDisabled(afterFailedRating.ratingBusy)).toBe(false);
     const reset = completedTripResetState();
     expect(reset.stage).toBe('none');
+    expect(reset.ratingError).toBeUndefined();
     expect(reset.appError).toBeUndefined();
     expect(reset.completionError).toBeUndefined();
   });

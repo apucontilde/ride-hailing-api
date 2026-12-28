@@ -77,6 +77,7 @@ export interface CompletedTripResetState {
   readonly earnings: null;
   readonly paymentStatus: null;
   readonly completionError: undefined;
+  readonly ratingError: undefined;
   readonly messageEta: undefined;
   readonly nearPickup: false;
   readonly appError: undefined;
@@ -95,6 +96,7 @@ export function completedTripResetState(): CompletedTripResetState {
     earnings: null,
     paymentStatus: null,
     completionError: undefined,
+    ratingError: undefined,
     messageEta: undefined,
     nearPickup: false,
     appError: undefined,
