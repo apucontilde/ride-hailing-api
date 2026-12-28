@@ -69,7 +69,20 @@ Every non-2xx response body is the same envelope:
 | POST | `/api/v1/auth/reset-password` | No | Resets password with a reset token |
 | POST | `/api/v1/auth/verify-email` | Yes | Accepts a code and marks email verified |
 | POST | `/api/v1/auth/verify-phone` | Yes | Accepts a code and marks phone verified |
-| POST | `/api/v1/auth/social` | No | Verifies a configured provider token and returns the same tokens/user as login; riders only; `503 INTERNAL` when no provider is configured |
+| POST | `/api/v1/auth/social` | No | Verifies a configured provider token and returns the same tokens/user as login; riders only; `403 FORBIDDEN` for a non-rider account or an unverified provider email that would link an existing rider; `401 UNAUTHORIZED` for an invalid/expired/wrong-audience token; `503 INTERNAL` when the provider is unconfigured |
+
+Verification codes are single-use, expire after `AUTH_VERIFICATION_CODE_TTL` (default `10m`), are
+stored hash-only, and are consumed after `AUTH_VERIFICATION_MAX_ATTEMPTS` wrong guesses (default `5`);
+wrong/expired/reused codes answer `400 BAD_REQUEST`. `AUTH_DEV_ISSUE_CODES=true` enables the explicit
+Go-only dev/test issuance hook (no HTTP route returns raw codes; `DEBUG_LOGGING` is unrelated).
+
+Social providers are configured via `SOCIAL_PROVIDERS` plus per-provider
+`SOCIAL_<PROVIDER>_ISSUER`, `_AUDIENCE` (required), `_JWKS_URL` (HTTPS; OIDC JWKS) and `_ALGORITHMS`
+(`RS256`/`ES256`). Provider env names are normalized uppercase with non-alphanumerics → `_` (for
+example `apple-id` → `SOCIAL_APPLE_ID_*`); duplicate/colliding names, missing fields, invalid URLs and
+unsupported algorithms fail closed at startup. Only the explicitly named `dev` provider may use
+`SOCIAL_DEV_HMAC_SECRET` with `HS256`/`HS384`/`HS512` for local/test tokens. An existing rider is only
+linked by email when the provider asserts `email_verified=true`.
 
 ### Auth payloads
 

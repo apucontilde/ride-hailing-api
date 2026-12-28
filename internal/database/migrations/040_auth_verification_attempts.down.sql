@@ -1,0 +1,7 @@
+-- 040_auth_verification_attempts.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To reverse by hand:
+--
+-- ALTER TABLE verification_codes DROP COLUMN IF EXISTS failed_attempts;

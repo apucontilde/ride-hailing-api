@@ -54,10 +54,11 @@ type MockUserRepo struct {
 	// error from Exec/Query, and the mock must be able to too.
 	FailNext error
 
-	// Targeted one-shot failures for the verification flow's two writes, so
-	// tests can reach the consume branch and the update branch independently.
-	FailNextConsumeVerificationCode error
-	FailNextUpdateUser              error
+	// Targeted one-shot failures for the verification flow's writes, so tests
+	// can reach the consume, attempt-counter and update branches independently.
+	FailNextConsumeVerificationCode   error
+	FailNextRecordVerificationAttempt error
+	FailNextUpdateUser                error
 }
 
 func NewMockUserRepo() *MockUserRepo {
@@ -348,6 +349,14 @@ func (m *MockUserRepo) SetFailNextConsumeVerificationCode(err error) {
 	m.FailNextConsumeVerificationCode = err
 }
 
+// SetFailNextRecordVerificationAttempt arms a one-shot failure for
+// RecordFailedVerificationAttempt only.
+func (m *MockUserRepo) SetFailNextRecordVerificationAttempt(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.FailNextRecordVerificationAttempt = err
+}
+
 func (m *MockUserRepo) CreateVerificationCode(code *model.VerificationCode) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -357,8 +366,25 @@ func (m *MockUserRepo) CreateVerificationCode(code *model.VerificationCode) erro
 	now := time.Now()
 	code.ID = newID()
 	code.CreatedAt = now
+	code.FailedAttempts = 0
 	cp := *code
 	m.verificationCodes = append(m.verificationCodes, &cp)
+	return nil
+}
+
+func (m *MockUserRepo) InvalidateUserVerificationCodes(userID, channel string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return err
+	}
+	now := time.Now()
+	for _, vc := range m.verificationCodes {
+		if vc.UserID == userID && vc.Channel == channel && vc.ConsumedAt == nil {
+			t := now
+			vc.ConsumedAt = &t
+		}
+	}
 	return nil
 }
 
@@ -408,6 +434,31 @@ func (m *MockUserRepo) ConsumeVerificationCode(id string) error {
 		}
 	}
 	return fmt.Errorf("consume verification code: %w", repository.ErrNotFound)
+}
+
+func (m *MockUserRepo) RecordFailedVerificationAttempt(id string, maxAttempts int) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNextRecordVerificationAttempt); err != nil {
+		return 0, err
+	}
+	if err := failNext(&m.FailNext); err != nil {
+		return 0, err
+	}
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	for _, vc := range m.verificationCodes {
+		if vc.ID == id && vc.ConsumedAt == nil {
+			vc.FailedAttempts++
+			if vc.FailedAttempts >= maxAttempts {
+				now := time.Now()
+				vc.ConsumedAt = &now
+			}
+			return vc.FailedAttempts, nil
+		}
+	}
+	return 0, fmt.Errorf("record verification attempt: %w", repository.ErrNotFound)
 }
 
 func socialIdentityKey(provider, subject string) string {

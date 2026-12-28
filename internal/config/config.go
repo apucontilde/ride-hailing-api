@@ -2,7 +2,11 @@ package config
 
 import (
 	"context"
+	"fmt"
+	"log"
 	"math"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -122,6 +126,22 @@ type Config struct {
 	Auth AuthConfig
 }
 
+const (
+	// DefaultVerificationCodeTTL is AUTH_VERIFICATION_CODE_TTL's default: a
+	// verification code expires after 10 minutes.
+	DefaultVerificationCodeTTL = 10 * time.Minute
+	// DefaultVerificationMaxAttempts caps wrong guesses against one issued
+	// verification code (AUTH_VERIFICATION_MAX_ATTEMPTS). Reaching the cap
+	// consumes the code so a six-digit value cannot be brute-forced inside its
+	// TTL with only the general auth rate limit.
+	DefaultVerificationMaxAttempts = 5
+	// SocialDevProvider is the one explicitly non-production provider allowed
+	// to use a symmetric HMAC shared secret (SOCIAL_DEV_HMAC_SECRET). Named
+	// production providers (google/apple/...) must verify asymmetric JWKS
+	// tokens only.
+	SocialDevProvider = "dev"
+)
+
 // AuthConfig holds authentication settings that are safe to vary by
 // deployment. Secrets are supplied through environment variables and are never
 // logged or included in responses.
@@ -129,12 +149,16 @@ type AuthConfig struct {
 	// VerificationCodeTTL is how long a verification code remains valid.
 	// Defaults to 10 minutes when non-positive.
 	VerificationCodeTTL time.Duration
+	// VerificationMaxAttempts is the maximum number of wrong-code guesses for
+	// one issued code before it is consumed. Defaults to 5 when non-positive.
+	VerificationMaxAttempts int
 	// DevIssueCodes enables the explicit Go-only dev/test issuance hook. It is
-	// env-gated via AUTH_DEV_ISSUE_CODES and also honoured for DEBUG_LOGGING
-	// local runs; no HTTP route exposes raw codes.
+	// env-gated ONLY via AUTH_DEV_ISSUE_CODES (DEBUG_LOGGING never enables it);
+	// no HTTP route exposes raw codes and production responses never return or
+	// log them.
 	DevIssueCodes bool
 	// SocialProviders maps a normalized provider name (e.g. "google") to its
-	// JWT verification settings, loaded from SOCIAL_<PROVIDER>_* env vars.
+	// OIDC/JWKS verification settings, loaded from SOCIAL_<PROVIDER>_* env vars.
 	SocialProviders map[string]SocialProviderConfig
 	// SocialVerifier is an optional provider-verification seam. When non-nil
 	// it overrides the built-in JWT verifier; tests and embedding code use it
@@ -142,13 +166,17 @@ type AuthConfig struct {
 	SocialVerifier SocialTokenVerifier
 }
 
-// SocialProviderConfig is the JWT verification configuration for one named
-// social provider. Tokens must be signed with Secret and carry Issuer (and,
-// when set, Audience) plus a non-empty subject.
+// SocialProviderConfig is the token verification configuration for one named
+// social provider. Production providers verify asymmetric JWKS-signed OIDC ID
+// tokens against an exact Issuer, required Audience, JWKSURL and explicit
+// allowed Algorithms (RS256/ES256). HMACSecret is accepted only for the named
+// SocialDevProvider ("dev") for local/test-issued tokens.
 type SocialProviderConfig struct {
-	Issuer   string
-	Audience string
-	Secret   string
+	Issuer     string
+	Audience   string
+	JWKSURL    string
+	Algorithms []string
+	HMACSecret string
 }
 
 // SocialIdentity is the verified identity returned by a social provider token
@@ -432,45 +460,252 @@ func Load() *Config {
 
 		PaymentChargeTimeout: getDuration("PAYMENT_CHARGE_TIMEOUT", DefaultPaymentChargeTimeout),
 
-		Auth: AuthConfig{
-			VerificationCodeTTL: getDuration("AUTH_VERIFICATION_CODE_TTL", 10*time.Minute),
-			DevIssueCodes:       getEnv("AUTH_DEV_ISSUE_CODES", "false") == "true",
-			SocialProviders:     socialProvidersFromEnv(),
-		},
+		Auth: loadAuthConfig(),
 	}
 }
 
+// loadAuthConfig parses the auth block fail-closed: an invalid SOCIAL_PROVIDERS
+// block is logged at startup and disables social login (empty provider map)
+// instead of surfacing a surprise configuration error at request time. The
+// DEBUG_LOGGING env var is intentionally unrelated to AUTH_DEV_ISSUE_CODES.
+func loadAuthConfig() AuthConfig {
+	providers, err := socialProvidersFromEnv()
+	if err != nil {
+		log.Printf("auth: invalid social provider configuration (social login disabled): %v", err)
+		providers = map[string]SocialProviderConfig{}
+	}
+	return AuthConfig{
+		VerificationCodeTTL:     getDuration("AUTH_VERIFICATION_CODE_TTL", DefaultVerificationCodeTTL),
+		VerificationMaxAttempts: authMaxAttemptsFromEnv(),
+		DevIssueCodes:           featureFlagFromEnv("AUTH_DEV_ISSUE_CODES"),
+		SocialProviders:         providers,
+	}
+}
+
+func authMaxAttemptsFromEnv() int {
+	raw := strings.TrimSpace(os.Getenv("AUTH_VERIFICATION_MAX_ATTEMPTS"))
+	if raw == "" {
+		return DefaultVerificationMaxAttempts
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return DefaultVerificationMaxAttempts
+	}
+	return n
+}
+
+// AuthConfig.Validate validates every configured social provider. Provider
+// entries are validated both at load time (socialProvidersFromEnv) and before
+// token verification so a programmatically constructed/incomplete config fails
+// closed instead of silently skipping a security check.
+func (a *AuthConfig) Validate() error {
+	if a == nil {
+		return nil
+	}
+	var errs []string
+	for name, providerCfg := range a.SocialProviders {
+		if err := ValidateSocialProvider(name, providerCfg); err != nil {
+			errs = append(errs, fmt.Sprintf("provider %q: %v", name, err))
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("invalid social provider configuration: %s", strings.Join(errs, "; "))
+	}
+	return nil
+}
+
+// ValidateSocialProvider validates one provider's normalized field values.
+func ValidateSocialProvider(provider string, cfg SocialProviderConfig) error {
+	if provider == "" {
+		return fmt.Errorf("provider name is empty")
+	}
+	if provider != strings.ToLower(strings.TrimSpace(provider)) {
+		return fmt.Errorf("provider name %q is not normalized", provider)
+	}
+	if err := validateSingleLineField("issuer", cfg.Issuer); err != nil {
+		return err
+	}
+	if err := validateSingleLineField("audience", cfg.Audience); err != nil {
+		return err
+	}
+	if cfg.Issuer == "" {
+		return fmt.Errorf("issuer is required")
+	}
+	if cfg.Audience == "" {
+		return fmt.Errorf("audience is required")
+	}
+	if len(cfg.Algorithms) == 0 {
+		return fmt.Errorf("algorithms are required")
+	}
+
+	if provider == SocialDevProvider {
+		if strings.TrimSpace(cfg.HMACSecret) == "" {
+			return fmt.Errorf("HMAC secret is required for the dev provider")
+		}
+		if strings.TrimSpace(cfg.HMACSecret) != cfg.HMACSecret {
+			return fmt.Errorf("HMAC secret has leading/trailing whitespace")
+		}
+		if cfg.JWKSURL != "" {
+			return fmt.Errorf("JWKS URL is not used by the dev HMAC provider")
+		}
+		seen := make(map[string]bool, len(cfg.Algorithms))
+		for _, alg := range cfg.Algorithms {
+			switch alg {
+			case "HS256", "HS384", "HS512":
+			default:
+				return fmt.Errorf("unsupported dev provider algorithm %q", alg)
+			}
+			if seen[alg] {
+				return fmt.Errorf("duplicate algorithm %q", alg)
+			}
+			seen[alg] = true
+		}
+		return nil
+	}
+
+	if cfg.HMACSecret != "" {
+		return fmt.Errorf("HMAC shared secret is only allowed for the dev provider")
+	}
+	if cfg.JWKSURL == "" {
+		return fmt.Errorf("JWKS URL is required")
+	}
+	if err := validateJWKSURL(cfg.JWKSURL); err != nil {
+		return err
+	}
+	seen := make(map[string]bool, len(cfg.Algorithms))
+	for _, alg := range cfg.Algorithms {
+		switch alg {
+		case "RS256", "ES256":
+		default:
+			return fmt.Errorf("unsupported asymmetric algorithm %q", alg)
+		}
+		if seen[alg] {
+			return fmt.Errorf("duplicate algorithm %q", alg)
+		}
+		seen[alg] = true
+	}
+	return nil
+}
+
+func validateSingleLineField(name, value string) error {
+	if strings.TrimSpace(value) != value {
+		return fmt.Errorf("%s has leading/trailing whitespace", name)
+	}
+	if strings.ContainsAny(value, "\r\n") {
+		return fmt.Errorf("%s contains a newline", name)
+	}
+	return nil
+}
+
+func validateJWKSURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid JWKS URL %q", raw)
+	}
+	switch u.Scheme {
+	case "https":
+		return nil
+	case "http":
+		// Plain HTTP is only tolerated for loopback test/dev endpoints.
+		host := u.Hostname()
+		if host == "localhost" {
+			return nil
+		}
+		if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+			return nil
+		}
+	}
+	return fmt.Errorf("invalid JWKS URL %q: scheme must be https", raw)
+}
+
 // socialProvidersFromEnv parses SOCIAL_PROVIDERS (comma-separated names) and
-// each provider's SOCIAL_<PROVIDER>_ISSUER / _AUDIENCE / _SECRET settings.
-// Provider names are normalized to lower-case; non-alphanumeric characters
-// become '_' in the env key (e.g. "apple-id" -> SOCIAL_APPLE_ID_SECRET).
-func socialProvidersFromEnv() map[string]SocialProviderConfig {
+// each provider's SOCIAL_<PROVIDER>_{ISSUER,AUDIENCE,JWKS_URL,ALGORITHMS}
+// settings (or SOCIAL_<PROVIDER>_HMAC_SECRET for the dev provider). Provider
+// names are normalized to lower-case; non-alphanumeric characters become '_'
+// in the env key (e.g. "apple-id" -> SOCIAL_APPLE_ID_*). Values are trimmed,
+// algorithms are upper-cased and deduplicated, and duplicate names, env-key
+// collisions, unsupported algorithms and legacy production secrets are errors.
+func socialProvidersFromEnv() (map[string]SocialProviderConfig, error) {
 	providers := make(map[string]SocialProviderConfig)
 	raw := os.Getenv("SOCIAL_PROVIDERS")
-	if raw == "" {
-		return providers
+	if strings.TrimSpace(raw) == "" {
+		return providers, nil
 	}
+
+	var errs []string
+	seenNames := make(map[string]bool)
+	seenEnvKeys := make(map[string]string)
 	for _, entry := range strings.Split(raw, ",") {
 		name := strings.ToLower(strings.TrimSpace(entry))
 		if name == "" {
 			continue
 		}
-		var key strings.Builder
-		for _, r := range strings.ToUpper(name) {
-			if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
-				key.WriteRune(r)
-			} else {
-				key.WriteRune('_')
+		if seenNames[name] {
+			errs = append(errs, fmt.Sprintf("duplicate provider %q", name))
+			continue
+		}
+		seenNames[name] = true
+
+		envKey := socialProviderEnvKey(name)
+		if prior, ok := seenEnvKeys[envKey]; ok {
+			errs = append(errs, fmt.Sprintf("providers %q and %q both map to SOCIAL_%s_*", prior, name, envKey))
+			continue
+		}
+		seenEnvKeys[envKey] = name
+
+		prefix := "SOCIAL_" + envKey
+		cfg := SocialProviderConfig{
+			Issuer:     strings.TrimSpace(os.Getenv(prefix + "_ISSUER")),
+			Audience:   strings.TrimSpace(os.Getenv(prefix + "_AUDIENCE")),
+			JWKSURL:    strings.TrimSpace(os.Getenv(prefix + "_JWKS_URL")),
+			Algorithms: parseAlgorithmList(os.Getenv(prefix + "_ALGORITHMS")),
+		}
+		if name == SocialDevProvider {
+			cfg.HMACSecret = strings.TrimSpace(os.Getenv(prefix + "_HMAC_SECRET"))
+		} else {
+			if legacy := strings.TrimSpace(os.Getenv(prefix + "_SECRET")); legacy != "" {
+				errs = append(errs, fmt.Sprintf("SOCIAL_%s_SECRET is not allowed for production provider %q (use JWKS_URL for asymmetric providers or name the dev provider %q)", envKey, name, SocialDevProvider))
+			}
+			if hmac := strings.TrimSpace(os.Getenv(prefix + "_HMAC_SECRET")); hmac != "" {
+				errs = append(errs, fmt.Sprintf("SOCIAL_%s_HMAC_SECRET is only allowed for the dev provider", envKey))
+				cfg.HMACSecret = ""
 			}
 		}
-		prefix := "SOCIAL_" + key.String()
-		providers[name] = SocialProviderConfig{
-			Issuer:   os.Getenv(prefix + "_ISSUER"),
-			Audience: os.Getenv(prefix + "_AUDIENCE"),
-			Secret:   os.Getenv(prefix + "_SECRET"),
+		if err := ValidateSocialProvider(name, cfg); err != nil {
+			errs = append(errs, fmt.Sprintf("provider %q: %v", name, err))
+		}
+		providers[name] = cfg
+	}
+	if len(errs) > 0 {
+		return providers, fmt.Errorf("%s", strings.Join(errs, "; "))
+	}
+	return providers, nil
+}
+
+func socialProviderEnvKey(name string) string {
+	var key strings.Builder
+	for _, r := range strings.ToUpper(name) {
+		if (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') {
+			key.WriteRune(r)
+		} else {
+			key.WriteRune('_')
 		}
 	}
-	return providers
+	return key.String()
+}
+
+func parseAlgorithmList(raw string) []string {
+	seen := make(map[string]bool)
+	var algs []string
+	for _, entry := range strings.Split(raw, ",") {
+		alg := strings.ToUpper(strings.TrimSpace(entry))
+		if alg == "" || seen[alg] {
+			continue
+		}
+		seen[alg] = true
+		algs = append(algs, alg)
+	}
+	return algs
 }
 
 func (c *Config) DatabaseURL() string {
@@ -496,7 +731,7 @@ func getInt(key string, fallback int) int {
 }
 
 func getDuration(key string, fallback time.Duration) time.Duration {
-	if v := os.Getenv(key); v != "" {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		if d, err := time.ParseDuration(v); err == nil {
 			return d
 		}

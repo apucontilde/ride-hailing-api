@@ -32,10 +32,16 @@ func TestIssueVerificationCodeRequiresDevConfig(t *testing.T) {
 		t.Fatalf("IssueVerificationCode without dev config = %v, want ErrVerificationIssuanceOff", err)
 	}
 
+	// DEBUG_LOGGING is logging verbosity, not an auth test capability.
 	cfg.DebugLogging = true
+	if _, err := svc.IssueVerificationCode(user.ID, model.VerificationChannelEmail); !errors.Is(err, service.ErrVerificationIssuanceOff) {
+		t.Fatalf("IssueVerificationCode with DEBUG_LOGGING only = %v, want ErrVerificationIssuanceOff", err)
+	}
+
+	cfg.Auth.DevIssueCodes = true
 	code, err := svc.IssueVerificationCode(user.ID, model.VerificationChannelEmail)
 	if err != nil {
-		t.Fatalf("IssueVerificationCode with DebugLogging: %v", err)
+		t.Fatalf("IssueVerificationCode with AUTH_DEV_ISSUE_CODES: %v", err)
 	}
 	if code == "" {
 		t.Fatal("IssueVerificationCode returned an empty code")
@@ -66,10 +72,11 @@ func TestSocialLoginVerifiesConfiguredProviderJWT(t *testing.T) {
 		JWTRefreshTTL: time.Hour,
 		Auth: config.AuthConfig{
 			SocialProviders: map[string]config.SocialProviderConfig{
-				"google": {
-					Issuer:   "https://accounts.example.test",
-					Audience: "ride-api",
-					Secret:   "provider-secret",
+				config.SocialDevProvider: {
+					Issuer:     "https://accounts.example.test",
+					Audience:   "ride-api",
+					Algorithms: []string{"HS256"},
+					HMACSecret: "provider-secret",
 				},
 			},
 		},
@@ -96,7 +103,7 @@ func TestSocialLoginVerifiesConfiguredProviderJWT(t *testing.T) {
 
 	valid := sign("provider-secret", "https://accounts.example.test", "ride-api",
 		"jwt-subject-1", "social.jwt@example.com", time.Now().Add(time.Hour))
-	tokens, user, err := svc.SocialLogin("google", valid)
+	tokens, user, err := svc.SocialLogin("dev", valid)
 	if err != nil {
 		t.Fatalf("SocialLogin with valid provider JWT: %v", err)
 	}
@@ -118,7 +125,7 @@ func TestSocialLoginVerifiesConfiguredProviderJWT(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, _, err := svc.SocialLogin("google", tc.token); !errors.Is(err, service.ErrInvalidSocialToken) {
+			if _, _, err := svc.SocialLogin("dev", tc.token); !errors.Is(err, service.ErrInvalidSocialToken) {
 				t.Fatalf("SocialLogin error = %v, want ErrInvalidSocialToken", err)
 			}
 		})
@@ -126,5 +133,38 @@ func TestSocialLoginVerifiesConfiguredProviderJWT(t *testing.T) {
 
 	if _, _, err := svc.SocialLogin("github", valid); !errors.Is(err, service.ErrSocialProviderNotConfigured) {
 		t.Fatalf("unconfigured provider error = %v, want ErrSocialProviderNotConfigured", err)
+	}
+}
+
+func TestProductionProviderRejectsHMACSecret(t *testing.T) {
+	repo := testutil.NewMockUserRepo()
+	cfg := &config.Config{
+		JWTSecret:     "jwt-secret",
+		JWTAccessTTL:  time.Minute,
+		JWTRefreshTTL: time.Hour,
+		Auth: config.AuthConfig{
+			SocialProviders: map[string]config.SocialProviderConfig{
+				"google": {
+					Issuer:     "https://accounts.example.test",
+					Audience:   "ride-api",
+					Algorithms: []string{"HS256"},
+					HMACSecret: "provider-secret",
+				},
+			},
+		},
+	}
+	svc := service.NewAuthService(cfg, repo)
+	claims := jwt.MapClaims{
+		"iss": "https://accounts.example.test",
+		"sub": "sub-1",
+		"aud": "ride-api",
+		"exp": time.Now().Add(time.Hour).Unix(),
+	}
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("provider-secret"))
+	if err != nil {
+		t.Fatalf("sign token: %v", err)
+	}
+	if _, _, err := svc.SocialLogin("google", token); !errors.Is(err, service.ErrSocialProviderNotConfigured) {
+		t.Fatalf("HMAC-configured production provider error = %v, want ErrSocialProviderNotConfigured", err)
 	}
 }

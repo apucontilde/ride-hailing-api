@@ -322,7 +322,7 @@ func (h *AuthHandler) verifyContact(c *gin.Context, channel string) {
 //	@Param			body	body		socialLoginRequest	true	"Social login request"
 //	@Success		200		{object}	LoginResponse
 //	@Failure		401		{object}	ErrorResponse	"Invalid social token"
-//	@Failure		403		{object}	ErrorResponse	"Account is not a rider"
+//	@Failure		403		{object}	ErrorResponse	"Account is not a rider or social email is not verified"
 //	@Failure		422		{object}	ErrorResponse	"Validation error"
 //	@Failure		503		{object}	ErrorResponse	"Social provider is not configured"
 //	@Router			/api/v1/auth/social [post]
@@ -341,6 +341,8 @@ func (h *AuthHandler) SocialLogin(c *gin.Context) {
 			fail(c, http.StatusUnauthorized, "UNAUTHORIZED", "invalid social token", err)
 		case errors.Is(err, service.ErrSocialRoleEscalation):
 			fail(c, http.StatusForbidden, "FORBIDDEN", "social login is only available for riders", err)
+		case errors.Is(err, service.ErrSocialEmailNotVerified):
+			fail(c, http.StatusForbidden, "FORBIDDEN", "social email is not verified", err)
 		case errors.Is(err, service.ErrAccountDisabled):
 			fail(c, http.StatusForbidden, "FORBIDDEN", "account is disabled", err)
 		default:

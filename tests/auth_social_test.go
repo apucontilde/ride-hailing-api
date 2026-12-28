@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 
 	"ride-hailing-api/internal/config"
@@ -84,6 +85,19 @@ func TestSocialLoginMissingProviderConfigurationFails(t *testing.T) {
 	// successful login.
 	srv.Config.Auth.SocialProviders = map[string]config.SocialProviderConfig{
 		"google": {Issuer: "https://accounts.google.example"},
+	}
+	resp = socialLogin(srv, "google", "arbitrary-token")
+	resp.AssertStatus(t, http.StatusServiceUnavailable)
+
+	// A production provider configured with an HMAC secret / symmetric
+	// algorithm is invalid configuration and stays fail-closed 503.
+	srv.Config.Auth.SocialProviders = map[string]config.SocialProviderConfig{
+		"google": {
+			Issuer:     "https://accounts.google.example",
+			Audience:   "rider-client",
+			Algorithms: []string{"HS256"},
+			HMACSecret: "not-allowed",
+		},
 	}
 	resp = socialLogin(srv, "google", "arbitrary-token")
 	resp.AssertStatus(t, http.StatusServiceUnavailable)
@@ -184,9 +198,10 @@ func TestSocialLoginLinksExistingRiderByEmail(t *testing.T) {
 	verifier := &fakeSocialVerifier{
 		identities: map[string]*config.SocialIdentity{
 			"link-token": {
-				Provider: "apple",
-				Subject:  "apple-subject-1",
-				Email:    "existing.social@test.com",
+				Provider:      "apple",
+				Subject:       "apple-subject-1",
+				Email:         "existing.social@test.com",
+				EmailVerified: true,
 			},
 		},
 	}
@@ -223,9 +238,10 @@ func TestSocialLoginRejectsNonRiderRoleEscalation(t *testing.T) {
 	verifier := &fakeSocialVerifier{
 		identities: map[string]*config.SocialIdentity{
 			"driver-token": {
-				Provider: "google",
-				Subject:  "google-driver-subject",
-				Email:    "driver.social@test.com",
+				Provider:      "google",
+				Subject:       "google-driver-subject",
+				Email:         "driver.social@test.com",
+				EmailVerified: true,
 			},
 		},
 	}
@@ -249,5 +265,138 @@ func TestSocialLoginRejectsNonRiderRoleEscalation(t *testing.T) {
 	resp.AssertJSONHas(t, "error.code", "FORBIDDEN")
 	if _, err := srv.UserRepo.FindSocialIdentity("google", "google-driver-subject"); err == nil {
 		t.Fatal("non-rider social login must not link the identity")
+	}
+}
+
+func TestSocialLoginRejectsUnverifiedEmailAccountLinking(t *testing.T) {
+	verifier := &fakeSocialVerifier{
+		identities: map[string]*config.SocialIdentity{
+			"unverified-link-token": {
+				Provider:      "apple",
+				Subject:       "apple-unverified-subject",
+				Email:         "victim.social@test.com",
+				EmailVerified: false,
+			},
+		},
+	}
+	srv := newSocialTestServer(t, verifier)
+
+	regResp := srv.DoRequest("POST", "/api/v1/auth/register", "", map[string]string{
+		"email": "victim.social@test.com", "phone": "+13000000012", "password": "SecurePass1",
+	})
+	regResp.AssertStatus(t, http.StatusCreated)
+	existing, err := srv.UserRepo.FindByEmail("victim.social@test.com")
+	if err != nil {
+		t.Fatalf("FindByEmail: %v", err)
+	}
+
+	resp := socialLogin(srv, "apple", "unverified-link-token")
+	resp.AssertStatus(t, http.StatusForbidden)
+	resp.AssertJSONHas(t, "error.code", "FORBIDDEN")
+	if !strings.Contains(string(resp.Body), "social email is not verified") {
+		t.Fatalf("body = %s, want unverified email message", resp.Body)
+	}
+	resp.AssertJSONMissing(t, "access_token")
+	resp.AssertJSONMissing(t, "refresh_token")
+	if _, findErr := srv.UserRepo.FindSocialIdentity("apple", "apple-unverified-subject"); !errors.Is(findErr, repository.ErrNotFound) {
+		t.Fatalf("unverified social email must not link identity; lookup error = %v", findErr)
+	}
+	after, err := srv.UserRepo.FindByID(existing.ID)
+	if err != nil {
+		t.Fatalf("FindByID: %v", err)
+	}
+	if after.EmailVerified {
+		t.Fatal("unverified provider email must not mark the victim account verified")
+	}
+}
+
+func TestSocialLoginUnverifiedEmailCreatesNewUnverifiedRider(t *testing.T) {
+	verifier := &fakeSocialVerifier{
+		identities: map[string]*config.SocialIdentity{
+			"unverified-new-token": {
+				Provider:      "google",
+				Subject:       "google-unverified-new",
+				Email:         "new.unverified@test.com",
+				EmailVerified: false,
+			},
+		},
+	}
+	srv := newSocialTestServer(t, verifier)
+
+	resp := socialLogin(srv, "google", "unverified-new-token")
+	resp.AssertStatus(t, http.StatusOK)
+	resp.AssertJSONHas(t, "user.role", "rider")
+	user, err := srv.UserRepo.FindByEmail("new.unverified@test.com")
+	if err != nil {
+		t.Fatalf("FindByEmail: %v", err)
+	}
+	if user.EmailVerified {
+		t.Fatal("new social rider must not be marked email-verified when provider claim is false")
+	}
+	identity, err := srv.UserRepo.FindSocialIdentity("google", "google-unverified-new")
+	if err != nil {
+		t.Fatalf("FindSocialIdentity: %v", err)
+	}
+	if identity.UserID != user.ID {
+		t.Fatalf("linked identity user_id = %s, want %s", identity.UserID, user.ID)
+	}
+}
+
+func TestSocialLoginConcurrentSameSubjectConvergesOnOneRider(t *testing.T) {
+	verifier := &fakeSocialVerifier{
+		identities: map[string]*config.SocialIdentity{
+			"race-token": {
+				Provider:      "google",
+				Subject:       "google-race-subject",
+				Email:         "race.social@test.com",
+				EmailVerified: true,
+			},
+		},
+	}
+	srv := newSocialTestServer(t, verifier)
+
+	const goroutines = 8
+	type outcome struct {
+		status int
+		body   []byte
+	}
+	results := make(chan outcome, goroutines)
+	var wg sync.WaitGroup
+	for i := 0; i < goroutines; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			resp := socialLogin(srv, "google", "race-token")
+			results <- outcome{status: resp.StatusCode, body: append([]byte(nil), resp.Body...)}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	userIDs := make(map[string]bool)
+	for res := range results {
+		if res.status != http.StatusOK {
+			t.Fatalf("concurrent social login status = %d body = %s", res.status, res.body)
+		}
+		var parsed socialLoginResult
+		testutil.ParseJSON(t, res.body, &parsed)
+		if parsed.User.ID == "" {
+			t.Fatalf("concurrent social login returned empty user id: %s", res.body)
+		}
+		userIDs[parsed.User.ID] = true
+	}
+	if len(userIDs) != 1 {
+		t.Fatalf("concurrent social login created/resolved %d users, want 1: %v", len(userIDs), userIDs)
+	}
+	user, err := srv.UserRepo.FindByEmail("race.social@test.com")
+	if err != nil {
+		t.Fatalf("FindByEmail: %v", err)
+	}
+	identity, err := srv.UserRepo.FindSocialIdentity("google", "google-race-subject")
+	if err != nil {
+		t.Fatalf("FindSocialIdentity: %v", err)
+	}
+	if identity.UserID != user.ID {
+		t.Fatalf("identity user_id = %s, want %s", identity.UserID, user.ID)
 	}
 }

@@ -186,6 +186,52 @@ func TestVerificationCodeRejectsExpiredAndAbsentCodes(t *testing.T) {
 	}
 }
 
+func TestVerificationCodeAttemptLimitThrottlesWrongGuesses(t *testing.T) {
+	cases := []struct {
+		name    string
+		channel string
+		path    string
+		email   string
+		phone   string
+	}{
+		{"email", model.VerificationChannelEmail, "/api/v1/auth/verify-email", "throttle.email@test.com", "+13000000008"},
+		{"phone", model.VerificationChannelPhone, "/api/v1/auth/verify-phone", "throttle.phone@test.com", "+13000000009"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newVerificationFixture(t, tc.email, tc.phone)
+			code := f.issueCode(t, tc.channel)
+			wrong := "000000"
+			if code == wrong {
+				wrong = "111111"
+			}
+
+			maxAttempts := f.srv.Config.Auth.VerificationMaxAttempts
+			if maxAttempts <= 0 {
+				maxAttempts = 5
+			}
+			for i := 0; i < maxAttempts; i++ {
+				resp := f.postVerify(tc.path, wrong)
+				resp.AssertStatus(t, http.StatusBadRequest)
+				resp.AssertJSONHas(t, "error.code", "BAD_REQUEST")
+				f.assertVerified(t, tc.channel, false)
+			}
+
+			// Reaching the cap consumes the code; the correct value is rejected.
+			resp := f.postVerify(tc.path, code)
+			resp.AssertStatus(t, http.StatusBadRequest)
+			resp.AssertJSONHas(t, "error.code", "BAD_REQUEST")
+			f.assertVerified(t, tc.channel, false)
+
+			// A newly issued code resets the challenge and works.
+			fresh := f.issueCode(t, tc.channel)
+			f.postVerify(tc.path, fresh).AssertStatus(t, http.StatusOK)
+			f.assertVerified(t, tc.channel, true)
+		})
+	}
+}
+
 func TestVerificationWriteFailureReturns500WithoutMarkingVerified(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -233,6 +279,15 @@ func TestVerificationWriteFailureReturns500WithoutMarkingVerified(t *testing.T) 
 				t.Fatalf("body leaks driver error: %s", resp.Body)
 			}
 			f.assertVerified(t, tc.channel, false)
+
+			// Fail-closed recovery: the consume succeeded before the failed
+			// user update, so the spent code cannot be replayed and the user
+			// must request a fresh code to become verified.
+			f.postVerify(tc.path, code).AssertStatus(t, http.StatusBadRequest)
+			f.assertVerified(t, tc.channel, false)
+			fresh := f.issueCode(t, tc.channel)
+			f.postVerify(tc.path, fresh).AssertStatus(t, http.StatusOK)
+			f.assertVerified(t, tc.channel, true)
 		})
 	}
 }

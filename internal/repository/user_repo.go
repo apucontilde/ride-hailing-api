@@ -29,8 +29,10 @@ type UserRepository interface {
 	RevokeUserPasswordResetTokens(userID string) error
 
 	CreateVerificationCode(code *model.VerificationCode) error
+	InvalidateUserVerificationCodes(userID, channel string) error
 	FindLatestVerificationCode(userID, channel string) (*model.VerificationCode, error)
 	ConsumeVerificationCode(id string) error
+	RecordFailedVerificationAttempt(id string, maxAttempts int) (int, error)
 
 	FindSocialIdentity(provider, subject string) (*model.SocialIdentity, error)
 	CreateSocialIdentity(identity *model.SocialIdentity) error
@@ -51,9 +53,10 @@ func (r *UserRepo) CreateUser(u *model.User) error {
 		INSERT INTO users (email, phone, password_hash, role, email_verified, phone_verified, status)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING id, created_at, updated_at`
-	return r.db.QueryRow(query, u.Email, u.Phone, u.PasswordHash, u.Role,
+	err := r.db.QueryRow(query, u.Email, u.Phone, u.PasswordHash, u.Role,
 		u.EmailVerified, u.PhoneVerified, u.Status).
 		Scan(&u.ID, &u.CreatedAt, &u.UpdatedAt)
+	return wrapDB("create user", err)
 }
 
 func (r *UserRepo) FindByEmail(email string) (*model.User, error) {
@@ -197,6 +200,15 @@ func (r *UserRepo) CreateVerificationCode(code *model.VerificationCode) error {
 	return wrapDB("create verification code", err)
 }
 
+func (r *UserRepo) InvalidateUserVerificationCodes(userID, channel string) error {
+	_, err := r.db.Exec(`
+		UPDATE verification_codes
+		SET consumed_at = NOW()
+		WHERE user_id = $1 AND channel = $2 AND consumed_at IS NULL`,
+		userID, channel)
+	return wrapDB("invalidate verification codes", err)
+}
+
 func (r *UserRepo) FindLatestVerificationCode(userID, channel string) (*model.VerificationCode, error) {
 	vc := &model.VerificationCode{}
 	err := r.db.Get(vc, `
@@ -225,6 +237,30 @@ func (r *UserRepo) ConsumeVerificationCode(id string) error {
 		return wrapDB("consume verification code", sql.ErrNoRows)
 	}
 	return nil
+}
+
+// RecordFailedVerificationAttempt atomically increments the code's wrong-code
+// counter and consumes it once the cap is reached. The WHERE clause makes the
+// increment and the exhaustion consume a single write so concurrent guesses
+// cannot exceed the limit.
+func (r *UserRepo) RecordFailedVerificationAttempt(id string, maxAttempts int) (int, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 1
+	}
+	var attempts int
+	err := r.db.QueryRow(`
+		UPDATE verification_codes
+		SET failed_attempts = failed_attempts + 1,
+		    consumed_at = CASE
+		        WHEN failed_attempts + 1 >= $2 THEN NOW()
+		        ELSE consumed_at
+		    END
+		WHERE id = $1 AND consumed_at IS NULL
+		RETURNING failed_attempts`, id, maxAttempts).Scan(&attempts)
+	if err != nil {
+		return 0, wrapDB("record verification attempt", err)
+	}
+	return attempts, nil
 }
 
 func (r *UserRepo) FindSocialIdentity(provider, subject string) (*model.SocialIdentity, error) {
