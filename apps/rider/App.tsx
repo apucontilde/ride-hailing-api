@@ -4,7 +4,7 @@ import { useColorScheme, View } from 'react-native';
 import { hasKnownEta, type ModelRide } from '@ride-hailing/api-client';
 import { getDefaultStorage, loginFailureMessage, toApiFailure } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
-import { TokenProvider, useTheme } from '@poc/ui';
+import { TokenProvider, canSubmitRating, ratingRequestBody, useTheme } from '@poc/ui';
 import ForgotPasswordScreen from './src/features/auth/ForgotPasswordScreen';
 import LoginScreen from './src/features/auth/LoginScreen';
 import RegisterScreen from './src/features/auth/RegisterScreen';
@@ -51,7 +51,6 @@ import {
   resolveCurrentRide,
   resolveRideCreation,
 } from './src/features/ride/requestFlow';
-import { canSubmitRating } from './src/features/ride/rating';
 import type { RidePaymentSectionProps } from './src/features/payments/RidePaymentSection';
 import {
   paymentRetryErrorState,
@@ -889,7 +888,7 @@ function RiderApp() {
     ratingBusyRef.current = true;
     dispatch({ type: 'ratingStarted', rideId });
     try {
-      await riderApi.rate(rideId, score, comment);
+      await riderApi.rate(rideId, ratingRequestBody(score, comment));
       if (lifecycleRef.current.ride?.id === rideId) ratingSubmittedRef.current = true;
       dispatch({ type: 'ratingSucceeded', rideId, score });
       return true;

@@ -1,7 +1,14 @@
 import { ScrollView, Text, View } from 'react-native';
 import type { HandlerRideReceiptResponse } from '@ride-hailing/api-client';
-import { Button, ErrorRow, SectionHeader, TierRow, numericText, useTheme } from '@poc/ui';
-import { RatingSheet } from './RatingSheet';
+import {
+  Button,
+  ErrorRow,
+  RatingSheet,
+  SectionHeader,
+  TierRow,
+  numericText,
+  useTheme,
+} from '@poc/ui';
 import { receiptBreakdown } from './receiptBreakdown';
 import { riderStatusCopy } from './state';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
@@ -82,6 +89,9 @@ export default function ReceiptScreen({
         {receiptError ? <ErrorRow message={receiptError} /> : null}
         {ratingOpen ? (
           <RatingSheet
+            title="Rate your driver"
+            commentPlaceholder="What should we know about the ride?"
+            testIDPrefix="rider-rating"
             busy={ratingBusy}
             error={ratingError}
             submittedScore={ratedScore}

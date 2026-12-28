@@ -234,4 +234,96 @@ declare module '@poc/ui' {
     mode?: TokenMode;
   }
   export function PlaceResultRow(props: PlaceResultRowProps): ReactElement;
+
+  export const RATING_SCORES: readonly [1, 2, 3, 4, 5];
+  export const RATING_COPY_DEFAULTS: {
+    eyebrow: string;
+    commentLabel: string;
+    commentPlaceholder: string;
+    submitLabel: string;
+    busyLabel: string;
+    submittedLabel: string;
+    scoreAccessibilityLabel: (score: RatingScore) => string;
+  };
+  export type RatingScore = 1 | 2 | 3 | 4 | 5;
+  export interface RatingRequestBody {
+    readonly score: number;
+    readonly comment?: string;
+  }
+  export interface RatingSubmitGate {
+    tryLock(): boolean;
+    release(): void;
+    isLocked(): boolean;
+  }
+  export interface RatingTestIDs {
+    root?: string;
+    scorePrefix?: string;
+    comment?: string;
+    submit?: string;
+    submitted?: string;
+    error?: string;
+  }
+  export interface ResolvedRatingTestIDs {
+    readonly root?: string;
+    readonly scorePrefix?: string;
+    readonly comment?: string;
+    readonly submit?: string;
+    readonly submitted?: string;
+    readonly error?: string;
+  }
+  export interface RatingCopyProps {
+    readonly title: string;
+    readonly eyebrow?: string;
+    readonly commentLabel?: string;
+    readonly commentPlaceholder?: string;
+    readonly submitLabel?: string;
+    readonly busyLabel?: string;
+    readonly submittedLabel?: string;
+    readonly scoreAccessibilityLabel?: (score: RatingScore) => string;
+  }
+  export interface ResolvedRatingCopy {
+    readonly title: string;
+    readonly eyebrow: string;
+    readonly commentLabel: string;
+    readonly commentPlaceholder: string;
+    readonly submitLabel: string;
+    readonly busyLabel: string;
+    readonly submittedLabel: string;
+    readonly scoreAccessibilityLabel: (score: RatingScore) => string;
+  }
+  export interface RatingSheetProps extends RatingCopyProps {
+    readonly testIDPrefix?: string;
+    readonly testIDs?: RatingTestIDs;
+    readonly busy?: boolean;
+    readonly error?: string | undefined;
+    readonly submitted?: boolean;
+    readonly submittedScore?: number | undefined;
+    readonly onSubmit: (
+      score: number,
+      comment?: string,
+    ) => Promise<boolean | void> | boolean | void;
+    readonly density?: Density;
+    readonly textScale?: number;
+    readonly mode?: TokenMode;
+  }
+  export function RatingSheet(props: RatingSheetProps): ReactElement;
+  export function isValidRatingScore(score: unknown): score is RatingScore;
+  export function normalizeRatingComment(comment: string | undefined): string | undefined;
+  export function ratingRequestBody(score: number, comment?: string): RatingRequestBody;
+  export function canSubmitRating(
+    score: number | undefined,
+    busy: boolean,
+    submitted: boolean,
+  ): boolean;
+  export function ratingSubmitSucceeded(result: boolean | void): boolean;
+  export function createRatingSubmitGate(): RatingSubmitGate;
+  export function resolveRatingTestIDs(
+    testIDPrefix: string | undefined,
+    testIDs: RatingTestIDs | undefined,
+  ): ResolvedRatingTestIDs;
+  export function ratingScoreTestID(
+    testIDs: ResolvedRatingTestIDs,
+    score: RatingScore,
+  ): string | undefined;
+  export function resolveRatingCopy(copy: RatingCopyProps): ResolvedRatingCopy;
 }

@@ -28,8 +28,8 @@ import {
   type HandlerUpdateRiderRequest,
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
+import type { RatingRequestBody } from '@poc/ui';
 import { stopsForApi } from '../features/ride/itinerary';
-import { ratingRequestBody } from '../features/ride/rating';
 import type { PushPlatform } from './pushCore';
 import { session } from './session';
 
@@ -373,9 +373,9 @@ export class RiderApi {
     return this.call(OPERATIONS.postRidesByIdCancel, { path: { id: rideId } });
   }
 
-  rate(rideId: string, score: number, comment?: string): Promise<HandlerMessageResponse> {
+  rate(rideId: string, body: RatingRequestBody): Promise<HandlerMessageResponse> {
     return this.call(OPERATIONS.postRidesByIdRate, {
-      body: ratingRequestBody(score, comment),
+      body,
       path: { id: rideId },
     });
   }
