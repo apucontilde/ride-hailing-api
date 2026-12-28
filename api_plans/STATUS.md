@@ -398,11 +398,12 @@
     `idempotency_fingerprint_test.go`/`idempotency_test.go`/`idempotency_required_test.go`, DB-backed
     `idempotency_integration_test.go` (replay, payload/route conflict, legacy rejection).
   - **Cursor policy:** shared opaque keyset codec (`internal/cursor`) + handler parser and limit
-    validation power promotions + admin list endpoints. Decision: existing page-based ride
-    history and ratings stay on `page`/`per_page` unchanged (documented legacy exception); **new
-    list endpoints must use the shared cursor contract**. Shared contract tests/gates —
-    `internal/cursor/**`, `internal/handler/{cursor.go,respond.go}`, `internal/apicontract/**`,
-    `tests/contract_idempotency_test.go`, `RIDER_API_GUIDE.md`.
+    validation power promotions + admin list endpoints. Decision: **no permanent legacy
+    page-based exception** — all list endpoints must use the shared cursor contract; remaining
+    page-based ride history/ratings migrate under open plan
+    [`[cursor]_page_lists_to_cursor.md`]([cursor]_page_lists_to_cursor.md). Shared contract
+    tests/gates — `internal/cursor/**`, `internal/handler/{cursor.go,respond.go}`,
+    `internal/apicontract/**`, `tests/contract_idempotency_test.go`, `RIDER_API_GUIDE.md`.
 
 ### [admin]
 - **Scoped admin/support operations APIs:** explicit scopes/policies (`rides/users/payments/
@@ -647,8 +648,9 @@
 - **WebSocket:** HTTP response only; no payment-method/retry broadcasts.
 - **Contract/OpenAPI:** canonical `docs/swagger.{json,yaml}` are OpenAPI 3.1.0 (converted from swag
   output by `cmd/openapi`); idempotency keys are bound to method+route+path+query+normalized JSON
-  fingerprint and mismatches/legacy rows answer `409 IDEMPOTENCY_KEY_REUSED`; existing page-based
-  history/ratings stay page-based, new list endpoints must use the shared cursor contract.
+  fingerprint and mismatches/legacy rows answer `409 IDEMPOTENCY_KEY_REUSED`; there is no
+  permanent page-based exception — all list endpoints use the shared cursor contract (remaining
+  history/ratings migration is open in `[cursor]_page_lists_to_cursor.md`).
   Production rollout checklist: [`docs/production-readiness.md`](../docs/production-readiness.md).
 - **Tips:** accounting-only, immutable one-tip-per-ride policy, `10000` cap, USD fallback;
   **opt-in default off** via global-only `FEATURE_TIPS_ENABLED=false` and `GET /api/v1/version`.
@@ -728,6 +730,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
+| `[cursor]_page_lists_to_cursor.md` | cursor | **Open chain head** — hard-cutover page-based history/ratings to shared cursor (`limit`/`cursor`/`next_cursor`/`has_more`), remove legacy page fields/params and `x-cursor-pagination.legacy_pages`, keyset repository/handler/mocks/tests/contract sync |
 | `[cancel]_cancellation_big_picture.md` | cancel | **Open chain head** — end-to-end cancellation experience/architecture, decisions, sequencing and app/API handoff |
 | `01_[cancel]_api_cancellation_fees.md` | cancel | **Open stage 01** — read-only cancellation options/preview endpoint, configured-processor cancellation-fee attempts/retry/late-failure, contract/docs/tests (foundation already landed in `[rides]`) |
 | `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |

@@ -162,10 +162,12 @@ High-volume lists use the standard opaque keyset contract (OpenAPI extension
 - Existing implementations: `GET /api/v1/promotions` (default 20, max 50),
   `GET /api/v1/admin/audit-logs` (default 50, max 200), and the admin payments/users/rides/
   promotions lists are cursor-paginated with `next_cursor`.
-- **Legacy exception (decided):** existing page-based endpoints — rider/driver ride history and
-  submitted ratings — keep `page`/`per_page`/`total`/`total_pages` (`page` default 1, `per_page`
-  default 20, max 50) unchanged for compatibility. New list endpoints must use the shared cursor
-  contract; do not migrate legacy page endpoints merely for uniformity.
+- **Current migration gap (no permanent exception):** rider/driver ride history and submitted
+  ratings still expose `page`/`per_page`/`total`/`total_pages` until
+  `api_plans/[cursor]_page_lists_to_cursor.md` lands. That plan hard-cuts them over to the shared
+  cursor contract above (removing `page`/`per_page` and page metadata) and updates both apps.
+  New list endpoints must use the shared cursor contract; no endpoint may add page-based
+  pagination.
 
 ## Public Endpoints
 
