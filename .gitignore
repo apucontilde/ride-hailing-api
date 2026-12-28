@@ -8,7 +8,7 @@ build/
 *.bak
 # Root-anchored on purpose: a bare `data/` would also ignore unrelated
 # feature-level `data/` folders.
-/data/
+/data/*
 # Tracked calibration artifact (documented schema/provenance + manifest).
 !/data/elevation_duration_calibration/
 

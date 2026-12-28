@@ -1,0 +1,1 @@
+ride_id,region_id,segment_index,t_start,t_end,dt_s,seg_m,matched_edge_id,dz_m,grade,speed_mps,accepted,exclusion,match_status,outlier_class,split,grade_bin,ride_eligible,raw_dz_m,edge_meters,alternate_edge_id
