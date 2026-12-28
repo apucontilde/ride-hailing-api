@@ -84,6 +84,20 @@
   `apps/rider/App.tsx:96-98,414-445,458-572`, `design/specs/e2e-contract.md:34-36,53-55,59-64`,
   `design/specs/flows.md:54-61`; proposed 2026-12-27.
 
+### [auth]
+
+- **Account flow:** register/forgot/reset, rider-role `NOT_A_RIDER` checks, secure session store,
+  cold-start restore, single-flight refresh rotation/no recursion, and sign-out server logout that
+  never refreshes/rotates tokens during teardown; profile verification section posts generated
+  verify-email/phone code entry with verbatim errors and no fake verified state; social sign-in
+  posts generated `/auth/social` only for build-time `EXPO_PUBLIC_SOCIAL_PROVIDERS` and preserves
+  401/403/503 messages — `apps/rider/src/features/auth/{LoginScreen.tsx,social.ts}`,
+  `src/features/profile/{profile.ts,verification.ts,VerificationSection.tsx}`,
+  `src/services/api.ts`, `App.tsx`, `apps/rider/test/{account.test.ts,profile.test.ts}`,
+  `design/specs/e2e-contract.md`. Residual provider work: no HTTP request/resend code endpoint,
+  no profile verification flags in API responses yet, and no runtime social-provider discovery;
+  UI stays honest/hidden until those contracts exist.
+
 ### [request]
 
 - **Rider request-ride screen:** real current location/pickup, clear/swap, ordered stops with add/
@@ -239,7 +253,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | `02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (`STATUS.md` above); label retained by owner decision | **Partial — implementation landed 2026-12-28** (driver foreground service/background location, coupled permissions/runtime notification request, first-run notice/settings, offline stop, resume re-publish; 16 unit tests). **Remaining:** Windows Android-host on-device verification checklist + adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
 | `[design]_rider_visual_a11y.md` | design | landed Expo rider core and shared theme/tokens packages | Add composed Storybook states, 390x844/412x915 baselines, 200% text, safe-area, keyboard, and contrast gates. |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
-| `[auth]_rider_account_flow.md` | auth | landed Expo rider thin loop | Register/forgot/reset password, verify email/phone after backend code validation, social sign-in after backend, single-flight refresh, and server logout. |
 | `[e2e]_android_location_injection.md` | e2e | landed Maestro Android flows + e2eserver harness; shared by both apps (`driver-core.yaml` referenced, not duplicated) | Automated adb emulator GPS injection: `scripts/android-geo.ps1` (`set`/`nudge`/`move`/`hold`, lng-first `adb emu geo fix`), two-AVD role→serial config, host-side counterpart track loop synced to ride status, `test:android:pair` runner, Maestro README docs; single-emulator `npm run test:android` unchanged. |
 | `[e2e]_web_location_injection.md` | e2e | landed Playwright web suite + `e2e/helpers.ts` geolocation helpers; shared by both apps | Automated browser geolocation for both Expo web apps: shared `pinLocation`/`nudgePosition`/`moveLocation`/`holdLocation` helpers, two-context two-live-UI ride spec, `e2e/web-geo.mjs` CDP CLI for manual sessions (`list`/`set`/`nudge`/`move`/`hold`), DevTools Sensors recipe + secure-context docs. |
 
