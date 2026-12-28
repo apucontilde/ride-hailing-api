@@ -10,6 +10,8 @@ import {
   useTheme,
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import PaymentMethodsSection from '../payments/PaymentMethodsSection';
 import PreferencesSection from './PreferencesSection';
 import VerificationSection from './VerificationSection';
@@ -38,6 +40,7 @@ const EMPTY_PROFILE: RiderProfileView = {
  */
 export default function ProfileScreen() {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [profile, setProfile] = useState<RiderProfileView>(EMPTY_PROFILE);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -95,11 +98,10 @@ export default function ProfileScreen() {
   }, [name, phone, profile]);
 
   return (
-    <View
-      testID="rider-profile"
-      style={{ flex: 1, backgroundColor: theme.color.bg }}
-    >
+    <ScreenFrame testID="rider-profile">
       <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
         contentContainerStyle={{
           padding: theme.space[4],
           gap: theme.space[3],
@@ -108,10 +110,12 @@ export default function ProfileScreen() {
           alignSelf: 'center',
         }}
       >
-        <SectionHeader title="Profile" eyebrow="RIDER ACCOUNT" />
+        <SectionHeader title="Profile" eyebrow="RIDER ACCOUNT" textScale={textScale} />
 
         {loading ? (
-          <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>Loading profile…</Text>
+          <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+            Loading profile…
+          </Text>
         ) : null}
 
         {!loading && loadError ? (
@@ -123,6 +127,7 @@ export default function ProfileScreen() {
               icon="refresh"
               variant="secondary"
               onPress={() => setVersion((value) => value + 1)}
+              textScale={textScale}
             />
           </View>
         ) : null}
@@ -140,15 +145,19 @@ export default function ProfileScreen() {
               placeholder={PROFILE_NOT_PROVIDED}
               helperText={name.trim().length > 0 ? undefined : PROFILE_NOT_PROVIDED}
               autoCapitalize="words"
+              textScale={textScale}
             />
 
             <View style={{ gap: theme.space[1] }}>
-              <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>Email</Text>
+              <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                Email
+              </Text>
               <View
                 style={{
                   minHeight: theme.size.touchMin,
                   justifyContent: 'center',
                   paddingHorizontal: theme.space[3],
+                  paddingVertical: theme.space[2],
                   backgroundColor: theme.color.surface,
                   borderColor: theme.color.line,
                   borderWidth: theme.border.width,
@@ -157,7 +166,7 @@ export default function ProfileScreen() {
               >
                 <Text
                   testID="rider-profile-email"
-                  style={{ color: theme.color.fg, ...bodyText(theme) }}
+                  style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}
                 >
                   {profileDisplay(profile.email)}
                 </Text>
@@ -177,13 +186,20 @@ export default function ProfileScreen() {
               keyboardType="phone-pad"
               autoCapitalize="none"
               autoCorrect={false}
+              textScale={textScale}
             />
 
             <View style={{ gap: theme.space[1] }}>
-              <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>Role</Text>
+              <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                Role
+              </Text>
               <Text
                 testID="rider-profile-role"
-                style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.base }}
+                style={{
+                  color: theme.color.muted,
+                  ...metaText(theme),
+                  fontSize: theme.font.base * textScale,
+                }}
               >
                 {profileDisplay(profile.role)}
               </Text>
@@ -196,7 +212,7 @@ export default function ProfileScreen() {
               <Text
                 testID="rider-profile-saved"
                 accessibilityLiveRegion="polite"
-                style={{ color: theme.color.fg, ...bodyText(theme) }}
+                style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.base * textScale }}
               >
                 Profile saved
               </Text>
@@ -208,6 +224,7 @@ export default function ProfileScreen() {
               icon="check"
               onPress={() => void handleSave()}
               disabled={saving}
+              textScale={textScale}
             />
 
             <VerificationSection
@@ -226,6 +243,6 @@ export default function ProfileScreen() {
 
         <PaymentMethodsSection />
       </ScrollView>
-    </View>
+    </ScreenFrame>
   );
 }

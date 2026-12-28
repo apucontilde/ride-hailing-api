@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { ScrollView } from 'react-native';
 import { Button, ErrorRow, SectionHeader, TextField, useTheme } from '@poc/ui';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 
 export interface ResetPasswordScreenProps {
   readonly initialToken: string;
@@ -18,6 +20,7 @@ export default function ResetPasswordScreen({
   busy = false,
 }: ResetPasswordScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [token, setToken] = useState(initialToken);
   const [newPassword, setNewPassword] = useState('');
 
@@ -28,8 +31,10 @@ export default function ResetPasswordScreen({
   const canSubmit = !busy && token.trim().length > 0 && newPassword.length > 0;
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.color.bg }}>
+    <ScreenFrame>
       <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
         contentContainerStyle={{
           flexGrow: 1,
           justifyContent: 'center',
@@ -37,7 +42,7 @@ export default function ResetPasswordScreen({
           gap: theme.space[3],
         }}
       >
-        <SectionHeader title="Set a new password" eyebrow="RESET PASSWORD" />
+        <SectionHeader title="Set a new password" eyebrow="RESET PASSWORD" textScale={textScale} />
         <TextField
           label="Reset token"
           value={token}
@@ -45,6 +50,7 @@ export default function ResetPasswordScreen({
           testID="rider-reset-token"
           autoCapitalize="none"
           autoCorrect={false}
+          textScale={textScale}
         />
         <TextField
           label="New password"
@@ -55,6 +61,7 @@ export default function ResetPasswordScreen({
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
+          textScale={textScale}
         />
         {error ? <ErrorRow message={error} variant="banner" /> : null}
         <Button
@@ -62,9 +69,10 @@ export default function ResetPasswordScreen({
           label={busy ? 'Resetting…' : 'Reset password'}
           onPress={() => onReset(token, newPassword)}
           disabled={!canSubmit}
+          textScale={textScale}
         />
-        <Button label="Back to sign in" variant="quiet" onPress={onLogin} />
+        <Button label="Back to sign in" variant="quiet" onPress={onLogin} textScale={textScale} />
       </ScrollView>
-    </View>
+    </ScreenFrame>
   );
 }

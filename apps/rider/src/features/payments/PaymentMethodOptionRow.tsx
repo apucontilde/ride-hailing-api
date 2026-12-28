@@ -1,5 +1,6 @@
 import { Pressable, Text, View } from 'react-native';
 import { Icon, bodyText, metaText, useTheme } from '@poc/ui';
+import { useTextScale } from '../a11y/textScale';
 
 export interface PaymentMethodOptionRowProps {
   readonly label: string;
@@ -20,6 +21,7 @@ export function PaymentMethodOptionRow({
   testID,
 }: PaymentMethodOptionRowProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const ink = disabled ? theme.color.muted : selected ? theme.color.action : theme.color.fg;
 
   return (
@@ -45,14 +47,18 @@ export function PaymentMethodOptionRow({
       }}
     >
       <View style={{ flex: 1, gap: theme.space[1] }}>
-        <Text style={{ color: ink, ...bodyText(theme) }}>{label}</Text>
+        <Text style={{ color: ink, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+          {label}
+        </Text>
         {detail ? (
-          <Text style={{ color: theme.color.muted, ...metaText(theme) }}>{detail}</Text>
+          <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+            {detail}
+          </Text>
         ) : null}
       </View>
       {selected ? (
         <View accessibilityLabel="Selected" accessibilityRole="image">
-          <Icon name="check" size={theme.font.body} color={theme.color.action} />
+          <Icon name="check" size={Math.round(theme.font.body * textScale)} color={theme.color.action} />
         </View>
       ) : null}
     </Pressable>

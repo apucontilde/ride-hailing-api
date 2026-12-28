@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Text, View } from 'react-native';
 import { Button, ErrorRow, Sheet, useTheme } from '@poc/ui';
+import { useTextScale } from '../a11y/textScale';
 import { canCancelRide } from './state';
 
 export interface CancelRideControlProps {
@@ -16,6 +17,7 @@ export interface CancelRideControlProps {
  */
 export function CancelRideControl({ status, busy, error, onCancel }: CancelRideControlProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [confirming, setConfirming] = useState(false);
 
   if (!canCancelRide(status)) {
@@ -34,6 +36,7 @@ export function CancelRideControl({ status, busy, error, onCancel }: CancelRideC
           variant="quiet"
           onPress={() => setConfirming(true)}
           disabled={busy}
+          textScale={textScale}
         />
         {error ? <ErrorRow testID="rider-cancel-error" message={error} variant="banner" /> : null}
       </View>
@@ -42,7 +45,7 @@ export function CancelRideControl({ status, busy, error, onCancel }: CancelRideC
 
   return (
     <Sheet title="Cancel this ride?" eyebrow="CONFIRM" density="compact" variant="flat">
-      <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>
+      <Text style={{ color: theme.color.muted, fontSize: theme.font.base * textScale }}>
         Cancel the ride and return to the request screen?
       </Text>
       {error ? <ErrorRow testID="rider-cancel-error" message={error} variant="banner" /> : null}
@@ -53,6 +56,7 @@ export function CancelRideControl({ status, busy, error, onCancel }: CancelRideC
         variant="primary"
         onPress={onCancel}
         disabled={busy}
+        textScale={textScale}
       />
       <Button
         testID="rider-cancel-dismiss"
@@ -60,6 +64,7 @@ export function CancelRideControl({ status, busy, error, onCancel }: CancelRideC
         variant="secondary"
         onPress={() => setConfirming(false)}
         disabled={busy}
+        textScale={textScale}
       />
     </Sheet>
   );

@@ -20,6 +20,8 @@ import {
   pushNotificationIsError,
   type PushRegistrationState,
 } from '../../services/pushCore';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import { formatApiMoney, tierIdFor, tierLabelFor } from '../ride/format';
 import { estimateBreakdownRows } from '../ride/estimateBreakdown';
 import { routeSummaryText } from '../ride/routeSummary';
@@ -125,6 +127,7 @@ export default function HomeScreen({
   onRetryPaymentMethods,
 }: HomeScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const effectivePaymentMethodId = resolveSelectedPaymentMethodId(
     paymentMethods,
     selectedPaymentMethodId,
@@ -164,9 +167,10 @@ export default function HomeScreen({
   const notificationError = notifications ? pushNotificationIsError(notifications) : false;
 
   return (
-    <View
+    <ScreenFrame
       testID="rider-home"
-      style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}
+      keyboard={false}
+      style={{ flexDirection: portrait ? 'column' : 'row' }}
     >
       <View style={{ flex: 58 }}>
         <MapView
@@ -179,11 +183,23 @@ export default function HomeScreen({
         />
         {routeState.status === 'estimate' ? (
           <View testID="rider-route-banner">
-            <MapOverlay tone="estimate" caption="Estimated · not fully road-routed" density="compact" floating={false} />
+            <MapOverlay
+              tone="estimate"
+              caption="Estimated · not fully road-routed"
+              density="compact"
+              floating={false}
+              textScale={textScale}
+            />
           </View>
         ) : null}
         {showEtaUnavailable ? (
-          <StatusChip testID="rider-eta-unavailable" label="ETA unavailable" tone="neutral" density="compact" />
+          <StatusChip
+            testID="rider-eta-unavailable"
+            label="ETA unavailable"
+            tone="neutral"
+            density="compact"
+            textScale={textScale}
+          />
         ) : null}
       </View>
 
@@ -197,7 +213,7 @@ export default function HomeScreen({
           gap: theme.space[2],
         }}
       >
-        <SectionHeader title="Where to?" eyebrow="LIVE QUOTE" />
+        <SectionHeader title="Where to?" eyebrow="LIVE QUOTE" textScale={textScale} />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2], paddingBottom: theme.space[2] }}>
           <Pressable
             testID="rider-pickup"
@@ -214,10 +230,14 @@ export default function HomeScreen({
               borderBottomWidth: theme.border.width,
             }}
           >
-            <Icon name="circle-dot" size={theme.font.heading} color={theme.color.action} />
+            <Icon name="circle-dot" size={Math.round(theme.font.heading * textScale)} color={theme.color.action} />
             <View style={{ flex: 1, gap: theme.space[1] }}>
-              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Pickup</Text>
-              <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{pickupLabel}</Text>
+              <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                Pickup
+              </Text>
+              <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                {pickupLabel}
+              </Text>
             </View>
           </Pressable>
 
@@ -231,26 +251,30 @@ export default function HomeScreen({
                 density="compact"
                 onPress={onUseCurrentLocation}
                 disabled={locationStatus === 'loading'}
+                textScale={textScale}
               />
               {locationStatus === 'loading' ? (
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                   Locating…
                 </Text>
               ) : null}
               {locationStatus === 'denied' || locationStatus === 'error' ? (
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                   {locationStatus === 'denied'
                     ? 'Location permission denied. Choose pickup manually.'
                     : 'Could not determine your location. Try again.'}
                 </Text>
               ) : null}
               {locationAddressStatus === 'loading' ? (
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                   Resolving address…
                 </Text>
               ) : null}
               {locationAddressStatus === 'empty' ? (
-                <Text testID="rider-location-address-empty" style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text
+                  testID="rider-location-address-empty"
+                  style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}
+                >
                   Address unavailable for this location.
                 </Text>
               ) : null}
@@ -270,6 +294,7 @@ export default function HomeScreen({
                       variant="secondary"
                       density="compact"
                       onPress={onRetryLocationAddress}
+                      textScale={textScale}
                     />
                   ) : null}
                 </View>
@@ -300,12 +325,16 @@ export default function HomeScreen({
                 paddingVertical: theme.space[2],
               }}
             >
-              <Icon name="map-pin" size={theme.font.heading} color={theme.color.fg} />
+              <Icon name="map-pin" size={Math.round(theme.font.heading * textScale)} color={theme.color.fg} />
               <View testID="rider-dropoff" style={{ flex: 1, gap: theme.space[1] }}>
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Dropoff</Text>
-                <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{dropoffLabel}</Text>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                  Dropoff
+                </Text>
+                <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                  {dropoffLabel}
+                </Text>
               </View>
-              <Icon name="search" size={theme.font.body} color={theme.color.muted} />
+              <Icon name="search" size={Math.round(theme.font.body * textScale)} color={theme.color.muted} />
             </Pressable>
             {dropoff && onClearDropoff ? (
               <IconButton
@@ -315,6 +344,7 @@ export default function HomeScreen({
                 variant="quiet"
                 density="compact"
                 onPress={onClearDropoff}
+                textScale={textScale}
               />
             ) : null}
           </View>
@@ -328,6 +358,7 @@ export default function HomeScreen({
                 density="compact"
                 onPress={onSwap}
                 disabled={pickup === null || dropoff === null}
+                textScale={textScale}
               />
             </View>
           ) : null}
@@ -338,8 +369,8 @@ export default function HomeScreen({
                 key={`${index}-${stop.lat}-${stop.lng}`}
                 style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}
               >
-                <Icon name="map-pin" size={theme.font.body} color={theme.color.muted} />
-                <Text style={{ flex: 1, color: theme.color.fg, ...bodyText(theme) }}>
+                <Icon name="map-pin" size={Math.round(theme.font.body * textScale)} color={theme.color.muted} />
+                <Text style={{ flex: 1, color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                   {stop.label ?? `Stop ${index + 1}`}
                 </Text>
                 {onReorderStop ? (
@@ -351,6 +382,7 @@ export default function HomeScreen({
                     density="compact"
                     onPress={() => onReorderStop(index)}
                     disabled={stops.length < 2}
+                    textScale={textScale}
                   />
                 ) : null}
                 {onRemoveStop ? (
@@ -361,6 +393,7 @@ export default function HomeScreen({
                     variant="quiet"
                     density="compact"
                     onPress={() => onRemoveStop(index)}
+                    textScale={textScale}
                   />
                 ) : null}
               </View>
@@ -374,21 +407,26 @@ export default function HomeScreen({
                 density="compact"
                 onPress={onAddStop}
                 disabled={stops.length >= RIDE_MAX_STOPS}
+                textScale={textScale}
               />
             ) : null}
           </View>
 
           {routeSummary ? (
             <View testID="rider-route-summary" style={{ gap: theme.space[1] }}>
-              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Route summary</Text>
-              <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{routeSummary}</Text>
+              <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                Route summary
+              </Text>
+              <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                {routeSummary}
+              </Text>
             </View>
           ) : null}
 
           {pickup ? (
             <View testID="rider-nearby-drivers" style={{ gap: theme.space[1] }}>
               {nearbyDrivers.status === 'ready' && nearbyDrivers.count !== undefined ? (
-                <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+                <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                   {nearbyDrivers.count === 0
                     ? 'No nearby drivers'
                     : `${nearbyDrivers.count} nearby ${nearbyDrivers.count === 1 ? 'driver' : 'drivers'}`}
@@ -403,11 +441,12 @@ export default function HomeScreen({
                       variant="secondary"
                       density="compact"
                       onPress={onRetryNearbyDrivers}
+                      textScale={textScale}
                     />
                   ) : null}
                 </View>
               ) : (
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                   Loading nearby drivers…
                 </Text>
               )}
@@ -424,7 +463,7 @@ export default function HomeScreen({
                   density="compact"
                 />
               ) : (
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                   {notificationCopy}
                 </Text>
               )}
@@ -434,26 +473,46 @@ export default function HomeScreen({
           {quoteError ? (
             <View style={{ gap: theme.space[2] }}>
               <ErrorRow message={quoteError} />
-              <Button testID="rider-route-retry" label="Retry" icon="refresh" variant="secondary" onPress={onRetryQuote} />
+              <Button
+                testID="rider-route-retry"
+                label="Retry"
+                icon="refresh"
+                variant="secondary"
+                onPress={onRetryQuote}
+                textScale={textScale}
+              />
             </View>
           ) : null}
           {requestError ? <ErrorRow message={requestError} /> : null}
-          {loading ? <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Updating quote…</Text> : null}
+          {loading ? (
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+              Updating quote…
+            </Text>
+          ) : null}
 
           <View testID="rider-quote" style={{ gap: theme.space[1] }}>
-            <Text style={{ color: theme.color.fg, ...bodyText(theme), fontWeight: theme.font.strong }}>
+            <Text
+              style={{
+                color: theme.color.fg,
+                ...bodyText(theme),
+                fontSize: theme.font.body * textScale,
+                fontWeight: theme.font.strong,
+              }}
+            >
               Choose a price tier
             </Text>
             {pickup === null ? (
-              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+              <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                 Choose a pickup to see prices.
               </Text>
             ) : dropoff === null ? (
-              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+              <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                 Choose a destination to see prices.
               </Text>
             ) : estimates.length === 0 && !quoteError && !loading ? (
-              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>No prices available</Text>
+              <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                No prices available
+              </Text>
             ) : null}
             {estimates.map((estimate, index) => {
               const id = tierIdFor(estimate.vehicle_type, index);
@@ -468,6 +527,7 @@ export default function HomeScreen({
                     total={formatApiMoney(estimate.total, estimate.currency ?? currency)}
                     selected={selected}
                     onPress={() => onSelectTier(id)}
+                    textScale={textScale}
                   />
                   {selected && selectedEstimate ? (
                     <View
@@ -489,8 +549,12 @@ export default function HomeScreen({
                             gap: theme.space[2],
                           }}
                         >
-                          <Text style={{ color: theme.color.muted, ...metaText(theme) }}>{row.label}</Text>
-                          <Text style={{ color: theme.color.fg, ...metaText(theme) }}>{row.value}</Text>
+                          <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                            {row.label}
+                          </Text>
+                          <Text style={{ color: theme.color.fg, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                            {row.value}
+                          </Text>
                         </View>
                       ))}
                     </View>
@@ -502,11 +566,18 @@ export default function HomeScreen({
 
           {onSelectPaymentMethod ? (
             <View testID="rider-request-payment" style={{ gap: theme.space[1] }}>
-              <Text style={{ color: theme.color.fg, ...bodyText(theme), fontWeight: theme.font.strong }}>
+              <Text
+                style={{
+                  color: theme.color.fg,
+                  ...bodyText(theme),
+                  fontSize: theme.font.body * textScale,
+                  fontWeight: theme.font.strong,
+                }}
+              >
                 Payment method
               </Text>
               {paymentMethodsLoading ? (
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                   Loading payment methods…
                 </Text>
               ) : null}
@@ -539,7 +610,7 @@ export default function HomeScreen({
                     />
                   ))}
                   {paymentMethods.length === 0 ? (
-                    <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                    <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                       No saved payment methods. You can still request a ride.
                     </Text>
                   ) : null}
@@ -556,9 +627,10 @@ export default function HomeScreen({
             icon="check"
             onPress={onRequest}
             disabled={confirmDisabled}
+            textScale={textScale}
           />
         </View>
       </View>
-    </View>
+    </ScreenFrame>
   );
 }

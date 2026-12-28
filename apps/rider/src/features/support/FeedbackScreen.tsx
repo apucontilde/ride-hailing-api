@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text } from 'react-native';
 import {
   Button,
   ErrorRow,
@@ -9,6 +9,8 @@ import {
   useTheme,
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import {
   canSubmitFeedback,
   feedbackRequestBody,
@@ -22,6 +24,7 @@ export interface FeedbackScreenProps {
 /** Side-effect-free feedback form; clears the draft only after a successful POST. */
 export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [type, setType] = useState('');
   const [message, setMessage] = useState('');
   const [rideId, setRideId] = useState(currentRideId ?? '');
@@ -59,8 +62,10 @@ export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
   const submitDisabled = !canSubmitFeedback(message, busy);
 
   return (
-    <View testID="rider-feedback" style={{ flex: 1, backgroundColor: theme.color.bg }}>
+    <ScreenFrame testID="rider-feedback">
       <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
         contentContainerStyle={{
           padding: theme.space[4],
           gap: theme.space[3],
@@ -69,7 +74,7 @@ export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
           alignSelf: 'center',
         }}
       >
-        <SectionHeader title="Feedback" eyebrow="SUPPORT" />
+        <SectionHeader title="Feedback" eyebrow="SUPPORT" textScale={textScale} />
 
         <TextField
           label="Type"
@@ -82,6 +87,7 @@ export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
           placeholder="e.g. app_issue"
           autoCapitalize="none"
           autoCorrect={false}
+          textScale={textScale}
         />
 
         <TextField
@@ -93,6 +99,7 @@ export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
             setSent(undefined);
           }}
           placeholder="Tell us what happened"
+          textScale={textScale}
         />
 
         <TextField
@@ -106,6 +113,7 @@ export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
           placeholder="Current ride"
           autoCapitalize="none"
           autoCorrect={false}
+          textScale={textScale}
         />
 
         {error ? (
@@ -120,7 +128,7 @@ export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
           <Text
             testID="rider-feedback-sent"
             accessibilityLiveRegion="polite"
-            style={{ color: theme.color.fg, ...bodyText(theme) }}
+            style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.base * textScale }}
           >
             {sent}
           </Text>
@@ -132,8 +140,9 @@ export default function FeedbackScreen({ currentRideId }: FeedbackScreenProps) {
           icon="message-square"
           onPress={() => void submit()}
           disabled={submitDisabled}
+          textScale={textScale}
         />
       </ScrollView>
-    </View>
+    </ScreenFrame>
   );
 }

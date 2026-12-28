@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { ScrollView, Text } from 'react-native';
 import { Button, ErrorRow, SectionHeader, TextField, metaText, useTheme } from '@poc/ui';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 
 export interface RegisterScreenProps {
   readonly onRegister: (email: string, phone: string, password: string) => void;
@@ -16,6 +18,7 @@ export default function RegisterScreen({
   busy = false,
 }: RegisterScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
@@ -26,8 +29,10 @@ export default function RegisterScreen({
     && password.length > 0;
 
   return (
-    <View testID="rider-register" style={{ flex: 1, backgroundColor: theme.color.bg }}>
+    <ScreenFrame testID="rider-register">
       <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={{ flex: 1 }}
         contentContainerStyle={{
           flexGrow: 1,
           justifyContent: 'center',
@@ -35,7 +40,7 @@ export default function RegisterScreen({
           gap: theme.space[3],
         }}
       >
-        <SectionHeader title="Create account" eyebrow="RIDER SIGN UP" />
+        <SectionHeader title="Create account" eyebrow="RIDER SIGN UP" textScale={textScale} />
         <TextField
           label="Email"
           placeholder="rider@example.com"
@@ -45,6 +50,7 @@ export default function RegisterScreen({
           keyboardType="email-address"
           autoCapitalize="none"
           autoCorrect={false}
+          textScale={textScale}
         />
         <TextField
           label="Phone"
@@ -55,6 +61,7 @@ export default function RegisterScreen({
           keyboardType="phone-pad"
           autoCapitalize="none"
           autoCorrect={false}
+          textScale={textScale}
         />
         <TextField
           label="Password"
@@ -64,6 +71,7 @@ export default function RegisterScreen({
           secureTextEntry
           autoCapitalize="none"
           autoCorrect={false}
+          textScale={textScale}
         />
         {error ? <ErrorRow message={error} variant="banner" /> : null}
         <Button
@@ -71,12 +79,13 @@ export default function RegisterScreen({
           label={busy ? 'Creating account…' : 'Create account'}
           onPress={() => onRegister(email, phone, password)}
           disabled={!canSubmit}
+          textScale={textScale}
         />
-        <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
           Rider accounts use your email, phone, and password.
         </Text>
-        <Button label="Back to sign in" variant="quiet" onPress={onLogin} />
+        <Button label="Back to sign in" variant="quiet" onPress={onLogin} textScale={textScale} />
       </ScrollView>
-    </View>
+    </ScreenFrame>
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Text, View, useWindowDimensions } from 'react-native';
+import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import {
   AppearanceControl,
   Button,
@@ -11,6 +11,8 @@ import {
 } from '@poc/ui';
 import type { AppearancePreference } from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import MapView from '../map/MapView';
 import { ensurePermission, currentPosition } from '../../services/location';
 import { socialProviderLabel } from './social';
@@ -68,6 +70,7 @@ export default function LoginScreen({
   onSocialErrorDismiss,
 }: LoginScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const [email, setEmail] = useState('');
@@ -94,13 +97,9 @@ export default function LoginScreen({
   }, []);
 
   return (
-    <View
+    <ScreenFrame
       testID="rider-login"
-      style={{
-        flex: 1,
-        backgroundColor: theme.color.bg,
-        flexDirection: portrait ? 'column' : 'row',
-      }}
+      style={{ flexDirection: portrait ? 'column' : 'row' }}
     >
       <View style={{ flex: 1, minHeight: portrait ? theme.size.touchMin * 6 : undefined }}>
         <MapView
@@ -110,40 +109,49 @@ export default function LoginScreen({
           driver={{ ...mapCenter, label: 'You' }}
         />
       </View>
-      <View
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
         style={{
-          flex: portrait ? undefined : 1,
+          ...(portrait ? { flexShrink: 1 } : { flex: 1 }),
+          minWidth: portrait ? undefined : theme.size.touchMin * 6,
+        }}
+        contentContainerStyle={{
+          flexGrow: 1,
           padding: theme.space[4],
           gap: theme.space[3],
           justifyContent: 'center',
           backgroundColor: theme.color.bg,
-          minWidth: portrait ? undefined : theme.size.touchMin * 6,
         }}
       >
-        <SectionHeader title="Ride hailing" eyebrow="RIDER SIGN IN" />
+        <SectionHeader title="Ride hailing" eyebrow="RIDER SIGN IN" textScale={textScale} />
         <TextField
           label="Email"
           placeholder="rider@example.com"
           value={email}
           onChangeText={setEmail}
           testID="rider-login-email"
+          textScale={textScale}
         />
         <TextField
           label="Password"
           value={password}
           onChangeText={setPassword}
           testID="rider-login-password"
+          textScale={textScale}
         />
         <Button
           testID="rider-login-submit"
           label={busy ? 'Signing in…' : 'Sign in'}
           onPress={() => onLogin(email, password)}
           disabled={busy || email.length === 0 || password.length === 0}
+          textScale={textScale}
         />
         {notice ? (
-          <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{notice}</Text>
+          <Text style={{ color: theme.color.fg, fontSize: theme.font.base * textScale }}>
+            {notice}
+          </Text>
         ) : null}
-        <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>
+        <Text style={{ color: theme.color.muted, fontSize: theme.font.base * textScale }}>
           Sign in to request a ride.
         </Text>
         <View style={{ gap: theme.space[2] }}>
@@ -152,17 +160,19 @@ export default function LoginScreen({
             label="Create account"
             variant="quiet"
             onPress={onRegister}
+            textScale={textScale}
           />
           <Button
             testID="rider-forgot-password"
             label="Forgot password?"
             variant="quiet"
             onPress={onForgotPassword}
+            textScale={textScale}
           />
         </View>
         {socialProviders.length > 0 && onSocial ? (
           <View testID="rider-social" style={{ gap: theme.space[2] }}>
-            <SectionHeader title="Social sign-in" eyebrow="RIDER" />
+            <SectionHeader title="Social sign-in" eyebrow="RIDER" textScale={textScale} />
             <View style={{ flexDirection: 'row', gap: theme.space[2], flexWrap: 'wrap' }}>
               {socialProviders.map((provider) => {
                 const selected = (socialProviderChoice || socialProviders[0]) === provider;
@@ -177,6 +187,7 @@ export default function LoginScreen({
                       onSocialErrorDismiss?.();
                     }}
                     disabled={socialBusy}
+                    textScale={textScale}
                   />
                 );
               })}
@@ -192,6 +203,7 @@ export default function LoginScreen({
               testID="rider-social-token"
               autoCapitalize="none"
               autoCorrect={false}
+              textScale={textScale}
             />
             {socialError ? (
               <ErrorRow
@@ -206,12 +218,13 @@ export default function LoginScreen({
               label={socialBusy ? 'Signing in…' : 'Sign in with provider token'}
               onPress={() => onSocial(socialProviderChoice || socialProviders[0] || '', socialToken.trim())}
               disabled={socialBusy || socialToken.trim().length === 0}
+              textScale={textScale}
             />
           </View>
         ) : null}
         <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
-      </View>
+      </ScrollView>
       <Toast testID="rider-login-error" message={error} tone="error" onDismiss={onErrorDismiss} />
-    </View>
+    </ScreenFrame>
   );
 }

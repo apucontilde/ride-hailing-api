@@ -4,11 +4,13 @@ import {
   Button,
   ErrorRow,
   RatingSheet,
-  SectionHeader,
   TierRow,
   numericText,
   useTheme,
 } from '@poc/ui';
+import { LiveStatusHeader } from '../a11y/LiveStatusHeader';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import { receiptBreakdown } from './receiptBreakdown';
 import { riderStatusCopy } from './state';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
@@ -46,18 +48,34 @@ export default function ReceiptScreen({
   payment,
 }: ReceiptScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const breakdown = receiptBreakdown(receipt?.receipt);
   const statusCopy = riderStatusCopy('completed');
   const hasContext = breakdown.context !== undefined;
 
   return (
-    <View testID="rider-receipt" style={{ flex: 1, backgroundColor: theme.color.bg, padding: theme.space[4], gap: theme.space[3] }}>
-      <SectionHeader title={statusCopy.primary} eyebrow={statusCopy.eyebrow} />
-      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[3] }}>
+    <ScreenFrame
+      testID="rider-receipt"
+      style={{ padding: theme.space[4], gap: theme.space[3] }}
+    >
+      <LiveStatusHeader copy={statusCopy} textScale={textScale} />
+      <ScrollView
+        style={{ flex: 1 }}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ gap: theme.space[3] }}
+      >
         <View style={{ gap: theme.space[1] }}>
-          <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Final charge</Text>
+          <Text style={{ color: theme.color.muted, fontSize: theme.font.base * textScale }}>
+            Final charge
+          </Text>
           <View testID="rider-receipt-total">
-            <Text style={{ color: theme.color.fg, fontSize: theme.font.title, ...numericText(theme) }}>
+            <Text
+              style={{
+                color: theme.color.fg,
+                fontSize: theme.font.title * textScale,
+                ...numericText(theme),
+              }}
+            >
               {breakdown.total}
             </Text>
           </View>
@@ -81,12 +99,13 @@ export default function ReceiptScreen({
                     total={row.value}
                     variant="static"
                     density="compact"
+                    textScale={textScale}
                   />
                 ))}
               </View>
             ) : null}
             {breakdown.context ? (
-              <Text style={{ color: theme.color.muted, fontSize: theme.font.meta }}>
+              <Text style={{ color: theme.color.muted, fontSize: theme.font.meta * textScale }}>
                 {breakdown.context}
               </Text>
             ) : null}
@@ -104,6 +123,7 @@ export default function ReceiptScreen({
                 variant="secondary"
                 density="compact"
                 onPress={onRetryReceipt}
+                textScale={textScale}
               />
             ) : null}
           </View>
@@ -124,6 +144,7 @@ export default function ReceiptScreen({
             error={ratingError}
             submittedScore={ratedScore}
             onSubmit={onSubmitRating}
+            textScale={textScale}
           />
         ) : null}
       </ScrollView>
@@ -142,9 +163,16 @@ export default function ReceiptScreen({
           variant="secondary"
           onPress={onRate}
           disabled={ratedScore !== undefined}
+          textScale={textScale}
         />
-        <Button testID="rider-receipt-done" label="Done" icon="check" onPress={onDone} />
+        <Button
+          testID="rider-receipt-done"
+          label="Done"
+          icon="check"
+          onPress={onDone}
+          textScale={textScale}
+        />
       </View>
-    </View>
+    </ScreenFrame>
   );
 }

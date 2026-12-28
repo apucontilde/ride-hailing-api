@@ -3,11 +3,13 @@ import type { RouteRenderState } from '@poc/mapkit';
 import {
   Button,
   MapOverlay,
-  SectionHeader,
   StatusChip,
   useTheme,
 } from '@poc/ui';
 import type { ApiPoint } from '../../services/api';
+import { LiveStatusHeader } from '../a11y/LiveStatusHeader';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import MapView from '../map/MapView';
 import { CancelRideControl } from './CancelRideControl';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
@@ -41,14 +43,16 @@ export default function MatchingScreen({
   payment,
 }: MatchingScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const statusCopy = riderStatusCopy(status, { error, etaSeconds });
 
   return (
-    <View
+    <ScreenFrame
       testID="rider-matching"
-      style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}
+      keyboard={false}
+      style={{ flexDirection: portrait ? 'column' : 'row' }}
     >
       <View style={{ flex: 58 }}>
         <MapView
@@ -60,11 +64,23 @@ export default function MatchingScreen({
         />
         {routeState.status === 'estimate' ? (
           <View testID="rider-route-banner">
-            <MapOverlay tone="estimate" caption="Estimated · not fully road-routed" density="compact" floating={false} />
+            <MapOverlay
+              tone="estimate"
+              caption="Estimated · not fully road-routed"
+              density="compact"
+              floating={false}
+              textScale={textScale}
+            />
           </View>
         ) : null}
         {!error && isUnknownEta(etaSeconds) ? (
-          <StatusChip testID="rider-eta-unavailable" label="ETA unavailable" tone="neutral" density="compact" />
+          <StatusChip
+            testID="rider-eta-unavailable"
+            label="ETA unavailable"
+            tone="neutral"
+            density="compact"
+            textScale={textScale}
+          />
         ) : null}
       </View>
 
@@ -77,13 +93,17 @@ export default function MatchingScreen({
           gap: theme.space[2],
         }}
       >
-        <View testID="rider-matching-status">
-          <SectionHeader title={statusCopy.primary} eyebrow={statusCopy.eyebrow} />
-        </View>
+        <LiveStatusHeader testID="rider-matching-status" copy={statusCopy} textScale={textScale} />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2] }}>
           {error ? (
             <View style={{ gap: theme.space[2] }}>
-              <Button testID="rider-route-retry" label="Retry" icon="refresh" onPress={onRetryRoute} />
+              <Button
+                testID="rider-route-retry"
+                label="Retry"
+                icon="refresh"
+                onPress={onRetryRoute}
+                textScale={textScale}
+              />
             </View>
           ) : null}
           {payment ? <RidePaymentSection {...payment} /> : null}
@@ -95,6 +115,6 @@ export default function MatchingScreen({
           />
         </ScrollView>
       </View>
-    </View>
+    </ScreenFrame>
   );
 }

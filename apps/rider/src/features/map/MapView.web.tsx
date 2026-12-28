@@ -24,6 +24,7 @@ import {
   webRouteLine,
 } from '@poc/mapkit/web';
 import { LocatorControl, useTheme } from '@poc/ui';
+import { useTextScale } from '../a11y/textScale';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature } from './routeGeoJson';
 import { useRiderLocation } from './useRiderLocation';
@@ -43,6 +44,7 @@ export default function MapView({
   driverMarkerTestID,
 }: RiderMapProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const tokens = useMemo(() => mapKitTokens(theme), [theme]);
   const webOptions = webMapOptions(tokens);
   const routeLine = webRouteLine(route, tokens);
@@ -304,7 +306,13 @@ export default function MapView({
           alignItems: 'center',
         }}
       >
-        <Text style={{ color: theme.color.fg, fontSize: theme.font.base, backgroundColor: theme.color.surface }}>
+        <Text
+          style={{
+            color: theme.color.fg,
+            fontSize: theme.font.base * textScale,
+            backgroundColor: theme.color.surface,
+          }}
+        >
           {MAP_ATTRIBUTION}
         </Text>
       </View>

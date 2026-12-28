@@ -10,6 +10,7 @@ import {
   useTheme,
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
+import { useTextScale } from '../a11y/textScale';
 import {
   formatPreferencesInput,
   parsePreferencesInput,
@@ -25,6 +26,7 @@ import {
  */
 export default function PreferencesSection() {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [stored, setStored] = useState<PreferencesObject | undefined>(undefined);
@@ -119,10 +121,10 @@ export default function PreferencesSection() {
 
   return (
     <View testID="rider-preferences" style={{ gap: theme.space[3] }}>
-      <SectionHeader title="Preferences" eyebrow="RIDER ACCOUNT" />
+      <SectionHeader title="Preferences" eyebrow="RIDER ACCOUNT" textScale={textScale} />
 
       {loading ? (
-        <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+        <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
           Loading preferences…
         </Text>
       ) : null}
@@ -140,7 +142,7 @@ export default function PreferencesSection() {
           {isEmpty ? (
             <Text
               testID="rider-preferences-empty"
-              style={{ color: theme.color.muted, ...metaText(theme) }}
+              style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}
             >
               No preferences saved yet.
             </Text>
@@ -155,6 +157,7 @@ export default function PreferencesSection() {
             autoCapitalize="none"
             autoCorrect={false}
             density="compact"
+            textScale={textScale}
           />
 
           {saveError !== undefined ? (
@@ -164,7 +167,7 @@ export default function PreferencesSection() {
             <Text
               testID="rider-preferences-saved"
               accessibilityLiveRegion="polite"
-              style={{ color: theme.color.fg, ...bodyText(theme) }}
+              style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}
             >
               Preferences saved
             </Text>
@@ -176,6 +179,7 @@ export default function PreferencesSection() {
             icon="check"
             onPress={() => void handleSave()}
             disabled={saving}
+            textScale={textScale}
           />
         </>
       ) : null}

@@ -1,6 +1,6 @@
 declare module '@poc/ui' {
   import type { ReactElement, ReactNode } from 'react';
-  import type { TextStyle } from 'react-native';
+  import type { AccessibilityState, TextStyle, ViewStyle } from 'react-native';
 
   export type TokenMode = 'rider' | 'driver';
   export type AppearancePreference = 'system' | 'light' | 'dark';
@@ -42,7 +42,11 @@ declare module '@poc/ui' {
     easing: string;
   }
 
-  export function TokenProvider(props: { mode?: TokenMode; appearance?: 'light' | 'dark'; children: ReactNode }): ReactElement;
+  export function TokenProvider(props: {
+    mode?: TokenMode;
+    appearance?: 'light' | 'dark';
+    children: ReactNode;
+  }): ReactElement;
   export function useTheme(override?: TokenMode): UiTheme;
   export function themeFor(mode: TokenMode): UiTheme;
   export function numericText(theme: UiTheme): TextStyle;
@@ -53,11 +57,41 @@ declare module '@poc/ui' {
   export function metaText(theme: UiTheme): TextStyle;
   export function microLabelText(theme: UiTheme): TextStyle;
 
+  export type IconName = string;
+  export interface IconProps {
+    name: IconName;
+    size?: number;
+    color?: string;
+    filled?: boolean;
+  }
+  export function Icon(props: IconProps): ReactElement;
+
   export interface AppearanceControlProps {
     value: AppearancePreference;
     onChange: (value: AppearancePreference) => void;
+    testID?: string;
+    choiceTestIDPrefix?: string;
   }
   export function AppearanceControl(props: AppearanceControlProps): ReactElement;
+
+  export interface IconButtonProps {
+    name: IconName;
+    accessibilityLabel: string;
+    onPress?: () => void;
+    variant?: 'primary' | 'secondary' | 'quiet';
+    density?: Density;
+    mode?: TokenMode;
+    disabled?: boolean;
+    selected?: boolean;
+    filled?: boolean;
+    size?: number;
+    textScale?: number;
+    accessibilityHint?: string;
+    accessibilityState?: AccessibilityState;
+    testID?: string;
+    style?: ViewStyle;
+  }
+  export function IconButton(props: IconButtonProps): ReactElement;
 
   export type ButtonVariant = 'primary' | 'secondary' | 'quiet';
   export interface ButtonProps {
@@ -67,8 +101,13 @@ declare module '@poc/ui' {
     density?: Density;
     mode?: TokenMode;
     disabled?: boolean;
+    icon?: IconName;
+    iconFilled?: boolean;
     accessibilityLabel?: string;
+    accessibilityHint?: string;
+    accessibilityState?: AccessibilityState;
     testID?: string;
+    textScale?: number;
   }
   export function Button(props: ButtonProps): ReactElement;
 
@@ -79,10 +118,13 @@ declare module '@poc/ui' {
     onChangeText?: (value: string) => void;
     placeholder?: string;
     helperText?: string;
+    icon?: IconName;
     secureTextEntry?: boolean;
+    editable?: boolean;
     keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
     autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
     autoCorrect?: boolean;
+    textScale?: number;
     variant?: TextFieldVariant;
     density?: Density;
     mode?: TokenMode;
@@ -105,6 +147,7 @@ declare module '@poc/ui' {
   export interface TierRowProps {
     label: string;
     total: string;
+    accessibilityLabel?: string;
     detail?: string;
     badge?: string;
     selected?: boolean;
@@ -113,6 +156,7 @@ declare module '@poc/ui' {
     variant?: TierRowVariant;
     density?: Density;
     mode?: TokenMode;
+    textScale?: number;
     testID?: string;
   }
   export function TierRow(props: TierRowProps): ReactElement;
@@ -124,6 +168,7 @@ declare module '@poc/ui' {
     density?: Density;
     mode?: TokenMode;
     testID?: string;
+    textScale?: number;
   }
   export function StatusChip(props: StatusChipProps): ReactElement;
 
@@ -136,6 +181,7 @@ declare module '@poc/ui' {
     floating?: boolean;
     density?: Density;
     mode?: TokenMode;
+    textScale?: number;
   }
   export function MapOverlay(props: MapOverlayProps): ReactElement;
 
@@ -190,6 +236,7 @@ declare module '@poc/ui' {
   export interface EmptyStateProps {
     title: string;
     message: string;
+    icon?: IconName;
     actionLabel?: string;
     onAction?: () => void;
     variant?: EmptyStateVariant;
@@ -229,6 +276,7 @@ declare module '@poc/ui' {
     trailing?: ReactNode;
     density?: Density;
     mode?: TokenMode;
+    textScale?: number;
   }
   export function SectionHeader(props: SectionHeaderProps): ReactElement;
 
@@ -249,8 +297,54 @@ declare module '@poc/ui' {
     onPress: () => void;
     testID?: string;
     mode?: TokenMode;
+    textScale?: number;
   }
   export function PlaceResultRow(props: PlaceResultRowProps): ReactElement;
+
+  export interface MenuButtonProps {
+    readonly onPress: () => void;
+    readonly open?: boolean;
+    readonly label?: string;
+    readonly testID?: string;
+    readonly mode?: TokenMode;
+  }
+  export function MenuButton(props: MenuButtonProps): ReactElement;
+
+  export interface SidebarMenuItem {
+    readonly id: string;
+    readonly label: string;
+    readonly description?: string;
+    readonly icon?: IconName;
+    readonly state?: 'available' | 'planned';
+    readonly active?: boolean;
+    readonly onPress?: () => void;
+    readonly testID?: string;
+  }
+
+  export interface SidebarMenuProps {
+    readonly open: boolean;
+    readonly items: readonly SidebarMenuItem[];
+    readonly onClose: () => void;
+    readonly title?: string;
+    readonly eyebrow?: string;
+    readonly footer?: ReactNode;
+    readonly testID?: string;
+    readonly closeTestID?: string;
+    readonly mode?: TokenMode;
+  }
+  export function SidebarMenu(props: SidebarMenuProps): ReactElement;
+
+  export interface TopBarProps {
+    readonly leading?: ReactNode;
+    readonly title?: string;
+    readonly eyebrow?: string;
+    readonly trailing?: ReactNode;
+    readonly density?: Density;
+    readonly mode?: TokenMode;
+    readonly testID?: string;
+    readonly textScale?: number;
+  }
+  export function TopBar(props: TopBarProps): ReactElement;
 
   export const RATING_SCORES: readonly [1, 2, 3, 4, 5];
   export const RATING_COPY_DEFAULTS: {

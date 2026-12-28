@@ -1,14 +1,15 @@
-import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import { ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RouteRenderState } from '@poc/mapkit';
 import {
   Button,
   MapOverlay,
-  SectionHeader,
   StatusChip,
-  bodyText,
   useTheme,
 } from '@poc/ui';
 import type { ApiPoint } from '../../services/api';
+import { LiveStatusHeader } from '../a11y/LiveStatusHeader';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import type { MapPoint } from '../map/types';
 import MapView from '../map/MapView';
 import { CancelRideControl } from './CancelRideControl';
@@ -49,15 +50,17 @@ export default function TripScreen({
   payment,
 }: TripScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const destinationLabel = dropoff.label ?? 'Destination';
   const statusCopy = riderStatusCopy(status, { error, etaSeconds, destinationLabel });
 
   return (
-    <View
+    <ScreenFrame
       testID="rider-trip"
-      style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}
+      keyboard={false}
+      style={{ flexDirection: portrait ? 'column' : 'row' }}
     >
       <View style={{ flex: 58 }}>
         <MapView
@@ -72,11 +75,23 @@ export default function TripScreen({
         />
         {routeState.status === 'estimate' ? (
           <View testID="rider-route-banner">
-            <MapOverlay tone="estimate" caption="Estimated · not fully road-routed" density="compact" floating={false} />
+            <MapOverlay
+              tone="estimate"
+              caption="Estimated · not fully road-routed"
+              density="compact"
+              floating={false}
+              textScale={textScale}
+            />
           </View>
         ) : null}
         {!error && isUnknownEta(etaSeconds) ? (
-          <StatusChip testID="rider-eta-unavailable" label="ETA unavailable" tone="neutral" density="compact" />
+          <StatusChip
+            testID="rider-eta-unavailable"
+            label="ETA unavailable"
+            tone="neutral"
+            density="compact"
+            textScale={textScale}
+          />
         ) : null}
       </View>
 
@@ -90,16 +105,17 @@ export default function TripScreen({
           gap: theme.space[2],
         }}
       >
-        <View testID="rider-trip-status">
-          <SectionHeader title={statusCopy.primary} eyebrow={statusCopy.eyebrow} />
-        </View>
+        <LiveStatusHeader testID="rider-trip-status" copy={statusCopy} textScale={textScale} />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2] }}>
-          {!error && statusCopy.supporting ? (
-            <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>{statusCopy.supporting}</Text>
-          ) : null}
           {error ? (
             <View style={{ gap: theme.space[2] }}>
-              <Button testID="rider-route-retry" label="Retry" icon="refresh" onPress={onRetryRoute} />
+              <Button
+                testID="rider-route-retry"
+                label="Retry"
+                icon="refresh"
+                onPress={onRetryRoute}
+                textScale={textScale}
+              />
             </View>
           ) : null}
           {payment ? <RidePaymentSection {...payment} /> : null}
@@ -118,10 +134,11 @@ export default function TripScreen({
               icon="route"
               variant="secondary"
               onPress={onChangeDestination}
+              textScale={textScale}
             />
           </View>
         ) : null}
       </View>
-    </View>
+    </ScreenFrame>
   );
 }

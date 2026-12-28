@@ -12,6 +12,8 @@ import {
   useTheme,
 } from '@poc/ui';
 import type { ApiPoint } from '../../services/api';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import FavoritesSection from '../favorites/FavoritesSection';
 import { favoriteToPlace, type FavoritePoint } from '../favorites/favorites';
 import { useFavorites } from '../favorites/useFavorites';
@@ -70,6 +72,7 @@ export default function PlaceSearchScreen({
   favoriteSaveLabel = 'Save current place',
 }: PlaceSearchScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const copy = placeSearchCopy(mode);
@@ -90,12 +93,10 @@ export default function PlaceSearchScreen({
           ...(detailTarget.placeId === undefined ? {} : { placeId: detailTarget.placeId }),
         };
   return (
-    <View
+    <ScreenFrame
       testID="rider-place-search"
       style={{
-        flex: 1,
         flexDirection: portrait ? 'column' : 'row',
-        backgroundColor: theme.color.bg,
       }}
     >
       <View
@@ -122,119 +123,150 @@ export default function PlaceSearchScreen({
           backgroundColor: theme.color.surface,
         }}
       >
-        <SectionHeader title={copy.title} eyebrow="SEARCH PLACES" />
-        <TextField
-          testID="rider-place-query"
-          label="Place"
-          icon="search"
-          placeholder={copy.placeholder}
-          value={query}
-          onChangeText={onQueryChange}
-        />
-        {error ? (
-          <View style={{ gap: theme.space[2] }}>
-            <ErrorRow message={error} />
-            <Button testID="rider-place-retry" label="Retry" icon="refresh" variant="secondary" onPress={onRetry} />
-          </View>
-        ) : null}
-        {loading ? <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Searching…</Text> : null}
-        {detail.placeId !== undefined ? (
-          <View
-            testID="rider-place-detail"
-            style={{
-              gap: theme.space[2],
-              backgroundColor: theme.color.bg,
-              borderColor: theme.color.line,
-              borderWidth: theme.border.width,
-              borderRadius: theme.radius.md,
-              padding: theme.space[3],
-            }}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space[2] }}>
-              <Text style={{ flex: 1, color: theme.color.fg, fontWeight: theme.font.strong, ...bodyText(theme) }}>
-                {detailTarget?.name ?? 'Place details'}
-              </Text>
-              <Button
-                testID="rider-place-detail-close"
-                label="Close"
-                icon="x"
-                variant="quiet"
-                density="compact"
-                onPress={onCloseDetail}
-              />
-            </View>
-            {detail.loading ? (
-              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Loading place details…</Text>
-            ) : null}
-            {!detail.loading && detail.error !== undefined ? (
-              <View style={{ gap: theme.space[2] }}>
-                {detail.errorKind === 'not-found' ? (
-                  <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Place not found</Text>
-                ) : null}
-                <ErrorRow testID="rider-place-detail-error" message={detail.error} />
-                <Button
-                  testID="rider-place-detail-retry"
-                  label="Retry"
-                  icon="refresh"
-                  variant="secondary"
-                  density="compact"
-                  onPress={onRetryDetail}
-                />
-              </View>
-            ) : null}
-            {!detail.loading && detail.error === undefined && detail.empty ? (
-              <View style={{ gap: theme.space[2] }}>
-                <EmptyState
-                  title="Place details unavailable"
-                  message="The backend returned no details for this place."
-                  icon="map-pin"
-                  variant="compact"
-                  density="compact"
-                />
-                <Button
-                  testID="rider-place-detail-retry"
-                  label="Retry"
-                  icon="refresh"
-                  variant="secondary"
-                  density="compact"
-                  onPress={onRetryDetail}
-                />
-              </View>
-            ) : null}
-            {!detail.loading && detail.error === undefined && !detail.empty && detail.place ? (
-              <View style={{ gap: theme.space[1] }}>
-                <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{detail.place.name}</Text>
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
-                  {detail.place.address ?? 'Address unavailable'}
-                </Text>
-                {detail.place.category ? (
-                  <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
-                    {detail.place.category}
-                  </Text>
-                ) : null}
-                {typeof detail.place.lat === 'number' && typeof detail.place.lng === 'number' ? (
-                  <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
-                    {`${detail.place.lat.toFixed(5)}, ${detail.place.lng.toFixed(5)}`}
-                  </Text>
-                ) : null}
-                {detailSelectable ? (
-                  <Button
-                    testID="rider-place-detail-select"
-                    label="Select place"
-                    icon="check"
-                    variant="secondary"
-                    density="compact"
-                    onPress={() => onSelect(detailSelectable)}
-                  />
-                ) : null}
-              </View>
-            ) : null}
-          </View>
-        ) : null}
         <ScrollView
           style={{ flex: 1 }}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingBottom: theme.space[2], gap: theme.space[3] }}
         >
+          <SectionHeader title={copy.title} eyebrow="SEARCH PLACES" textScale={textScale} />
+          <TextField
+            testID="rider-place-query"
+            label="Place"
+            icon="search"
+            placeholder={copy.placeholder}
+            value={query}
+            onChangeText={onQueryChange}
+            textScale={textScale}
+          />
+          {error ? (
+            <View style={{ gap: theme.space[2] }}>
+              <ErrorRow message={error} />
+              <Button
+                testID="rider-place-retry"
+                label="Retry"
+                icon="refresh"
+                variant="secondary"
+                onPress={onRetry}
+                textScale={textScale}
+              />
+            </View>
+          ) : null}
+          {loading ? (
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+              Searching…
+            </Text>
+          ) : null}
+          {detail.placeId !== undefined ? (
+            <View
+              testID="rider-place-detail"
+              style={{
+                gap: theme.space[2],
+                backgroundColor: theme.color.bg,
+                borderColor: theme.color.line,
+                borderWidth: theme.border.width,
+                borderRadius: theme.radius.md,
+                padding: theme.space[3],
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: theme.space[2] }}>
+                <Text
+                  style={{
+                    flex: 1,
+                    color: theme.color.fg,
+                    fontWeight: theme.font.strong,
+                    ...bodyText(theme),
+                    fontSize: theme.font.body * textScale,
+                  }}
+                >
+                  {detailTarget?.name ?? 'Place details'}
+                </Text>
+                <Button
+                  testID="rider-place-detail-close"
+                  label="Close"
+                  icon="x"
+                  variant="quiet"
+                  density="compact"
+                  onPress={onCloseDetail}
+                  textScale={textScale}
+                />
+              </View>
+              {detail.loading ? (
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                  Loading place details…
+                </Text>
+              ) : null}
+              {!detail.loading && detail.error !== undefined ? (
+                <View style={{ gap: theme.space[2] }}>
+                  {detail.errorKind === 'not-found' ? (
+                    <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                      Place not found
+                    </Text>
+                  ) : null}
+                  <ErrorRow testID="rider-place-detail-error" message={detail.error} />
+                  <Button
+                    testID="rider-place-detail-retry"
+                    label="Retry"
+                    icon="refresh"
+                    variant="secondary"
+                    density="compact"
+                    onPress={onRetryDetail}
+                    textScale={textScale}
+                  />
+                </View>
+              ) : null}
+              {!detail.loading && detail.error === undefined && detail.empty ? (
+                <View style={{ gap: theme.space[2] }}>
+                  <EmptyState
+                    title="Place details unavailable"
+                    message="The backend returned no details for this place."
+                    icon="map-pin"
+                    variant="compact"
+                    density="compact"
+                  />
+                  <Button
+                    testID="rider-place-detail-retry"
+                    label="Retry"
+                    icon="refresh"
+                    variant="secondary"
+                    density="compact"
+                    onPress={onRetryDetail}
+                    textScale={textScale}
+                  />
+                </View>
+              ) : null}
+              {!detail.loading && detail.error === undefined && !detail.empty && detail.place ? (
+                <View style={{ gap: theme.space[1] }}>
+                  <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                    {detail.place.name}
+                  </Text>
+                  <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                    {detail.place.address ?? 'Address unavailable'}
+                  </Text>
+                  {detail.place.category ? (
+                    <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                      {detail.place.category}
+                    </Text>
+                  ) : null}
+                  {typeof detail.place.lat === 'number' && typeof detail.place.lng === 'number' ? (
+                    <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                      {`${detail.place.lat.toFixed(5)}, ${detail.place.lng.toFixed(5)}`}
+                    </Text>
+                  ) : null}
+                  {detailSelectable ? (
+                    <Button
+                      testID="rider-place-detail-select"
+                      label="Select place"
+                      icon="check"
+                      variant="secondary"
+                      density="compact"
+                      onPress={() => onSelect(detailSelectable)}
+                      textScale={textScale}
+                    />
+                  ) : null}
+                </View>
+              ) : null}
+            </View>
+          ) : null}
           <FavoritesSection
             favorites={favorites.favorites}
             loading={favorites.loading}
@@ -260,6 +292,7 @@ export default function PlaceSearchScreen({
                 name={place.name}
                 address={place.address}
                 onPress={() => onSelect(place)}
+                textScale={textScale}
               />
               <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
                 <Button
@@ -270,15 +303,22 @@ export default function PlaceSearchScreen({
                   density="compact"
                   accessibilityLabel={`Details for ${place.name}`}
                   onPress={() => onOpenDetail(place)}
+                  textScale={textScale}
                 />
               </View>
             </View>
           ))}
         </ScrollView>
         {onConfirm ? (
-          <Button testID="rider-confirm-destination" label={confirmLabel} icon="check" onPress={onConfirm} />
+          <Button
+            testID="rider-confirm-destination"
+            label={confirmLabel}
+            icon="check"
+            onPress={onConfirm}
+            textScale={textScale}
+          />
         ) : null}
       </View>
-    </View>
+    </ScreenFrame>
   );
 }

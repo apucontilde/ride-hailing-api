@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { useColorScheme, View } from 'react-native';
+import { SafeAreaView, useColorScheme, View } from 'react-native';
 import { hasKnownEta, type ModelRide } from '@ride-hailing/api-client';
 import { getDefaultStorage, loginFailureMessage, toApiFailure } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
@@ -1167,7 +1167,7 @@ function RiderApp() {
   };
 
   return (
-    <View testID="rider-app-root" style={{ flex: 1, backgroundColor: theme.color.bg }}>
+    <SafeAreaView testID="rider-app-root" style={{ flex: 1, backgroundColor: theme.color.bg }}>
       {stage === 'login' ? (
         authScreen === 'register' ? (
           <RegisterScreen
@@ -1417,7 +1417,7 @@ function RiderApp() {
       )}
 
       <StatusBar style={appearanceState.appearance === 'dark' ? 'light' : 'dark'} />
-    </View>
+    </SafeAreaView>
   );
 }
 

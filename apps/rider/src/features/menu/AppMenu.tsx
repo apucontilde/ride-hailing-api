@@ -1,5 +1,6 @@
 import { BackButton, Button, MenuButton, SidebarMenu, AppearanceControl, TopBar } from '@poc/ui';
 import type { AppearancePreference, SidebarMenuItem } from '@poc/ui';
+import { useTextScale } from '../a11y/textScale';
 import { isRiderMenuSection, type RiderMenuSection, type RiderStage } from '../ride/state';
 
 export interface RiderTopBarProps {
@@ -11,9 +12,11 @@ export interface RiderTopBarProps {
 
 /** Top-bar composition: screen Back on the left, global Menu on the right. */
 export function RiderTopBar({ open, stage, onOpen, onBack }: RiderTopBarProps) {
+  const textScale = useTextScale();
   return (
     <TopBar
       testID="rider-top-bar"
+      textScale={textScale}
       leading={
         stage === 'search' ? (
           <BackButton testID="rider-place-back" onPress={onBack} label="Back" />
@@ -49,6 +52,7 @@ export function RiderAppMenu({
   onAppearanceChange,
   onSignOut,
 }: RiderAppMenuProps) {
+  const textScale = useTextScale();
   const activeRide = stage === 'matching' || stage === 'trip';
   const sectionItem = (
     id: RiderMenuSection,
@@ -101,6 +105,7 @@ export function RiderAppMenu({
             variant="quiet"
             testID="rider-menu-sign-out"
             onPress={onSignOut}
+            textScale={textScale}
           />
         </>
       }

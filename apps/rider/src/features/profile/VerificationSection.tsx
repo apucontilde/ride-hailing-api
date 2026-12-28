@@ -10,6 +10,7 @@ import {
   useTheme,
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
+import { useTextScale } from '../a11y/textScale';
 import {
   verificationSuccessMessage,
   type VerificationChannel,
@@ -33,6 +34,7 @@ export default function VerificationSection({
   onVerified,
 }: VerificationSectionProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [channel, setChannel] = useState<VerificationChannel>('email');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
@@ -94,7 +96,7 @@ export default function VerificationSection({
 
   return (
     <View testID="rider-verify" style={{ gap: theme.space[3] }}>
-      <SectionHeader title="Verification" eyebrow="RIDER ACCOUNT" />
+      <SectionHeader title="Verification" eyebrow="RIDER ACCOUNT" textScale={textScale} />
       <View style={{ flexDirection: 'row', gap: theme.space[2], flexWrap: 'wrap' }}>
         <Button
           testID="rider-verify-email"
@@ -102,6 +104,7 @@ export default function VerificationSection({
           variant={channel === 'email' ? 'secondary' : 'quiet'}
           onPress={() => selectChannel('email')}
           disabled={busy}
+          textScale={textScale}
         />
         <Button
           testID="rider-verify-phone"
@@ -109,19 +112,20 @@ export default function VerificationSection({
           variant={channel === 'phone' ? 'secondary' : 'quiet'}
           onPress={() => selectChannel('phone')}
           disabled={busy}
+          textScale={textScale}
         />
       </View>
 
       {status === true ? (
-        <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+        <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
           {channel === 'email' ? 'Email verified' : 'Phone verified'}
         </Text>
       ) : status === false ? (
-        <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
           {channel === 'email' ? 'Email not verified' : 'Phone not verified'}
         </Text>
       ) : (
-        <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
           Verification status is not reported by the profile API.
         </Text>
       )}
@@ -139,8 +143,9 @@ export default function VerificationSection({
         keyboardType="numeric"
         autoCapitalize="none"
         autoCorrect={false}
+        textScale={textScale}
       />
-      <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+      <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
         Codes are single-use and expire. Requesting or resending a code is not
         available in the app yet.
       </Text>
@@ -152,7 +157,7 @@ export default function VerificationSection({
         <Text
           testID="rider-verify-success"
           accessibilityLiveRegion="polite"
-          style={{ color: theme.color.fg, ...bodyText(theme) }}
+          style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.base * textScale }}
         >
           {success}
         </Text>
@@ -164,6 +169,7 @@ export default function VerificationSection({
         icon="check"
         onPress={() => void handleSubmit()}
         disabled={busy || code.trim().length === 0}
+        textScale={textScale}
       />
     </View>
   );

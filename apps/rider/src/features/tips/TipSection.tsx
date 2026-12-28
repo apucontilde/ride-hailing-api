@@ -10,6 +10,7 @@ import {
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
 import { newIdempotencyKey } from '../../services/idempotency';
+import { useTextScale } from '../a11y/textScale';
 import {
   createTipSubmitGate,
   parseTipAmountInput,
@@ -44,6 +45,7 @@ export default function TipSection({
   receiptResolved,
 }: TipSectionProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [capability, setCapability] = useState<'loading' | 'enabled' | 'disabled'>('loading');
   const capabilityRequestRef = useRef(0);
   const [selectedPresetCents, setSelectedPresetCents] = useState<number | undefined>(undefined);
@@ -160,6 +162,7 @@ export default function TipSection({
         style={{
           color: theme.color.fg,
           ...bodyText(theme),
+          fontSize: theme.font.body * textScale,
           fontWeight: theme.font.strong,
         }}
       >
@@ -170,7 +173,7 @@ export default function TipSection({
         <Text
           testID="rider-tip-sent"
           accessibilityLiveRegion="polite"
-          style={{ color: theme.color.fg, ...bodyText(theme) }}
+          style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}
         >
           {`Tip sent: ${sentView.label}`}
         </Text>
@@ -190,6 +193,7 @@ export default function TipSection({
                     accessibilityState={{ selected }}
                     onPress={() => handleSelectPreset(preset.cents)}
                     disabled={busy}
+                    textScale={textScale}
                   />
                 );
               })}
@@ -206,10 +210,11 @@ export default function TipSection({
             autoCapitalize="none"
             autoCorrect={false}
             density="compact"
+            textScale={textScale}
           />
 
           {presets.length === 0 ? (
-            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
               Enter an amount greater than 0.
             </Text>
           ) : null}
@@ -231,6 +236,7 @@ export default function TipSection({
             density="compact"
             onPress={() => void handleSubmit()}
             disabled={busy}
+            textScale={textScale}
           />
         </>
       )}

@@ -9,6 +9,7 @@ import {
   metaText,
   useTheme,
 } from '@poc/ui';
+import { useTextScale } from '../a11y/textScale';
 import {
   canChangeRidePayment,
   canRetryRidePayment,
@@ -54,6 +55,7 @@ export function RidePaymentSection({
   onRetryPayment,
 }: RidePaymentSectionProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [pickerOpen, setPickerOpen] = useState(false);
   const snapshot = paymentStatusFromRide(ride);
   const copy = ridePaymentCopy(snapshot);
@@ -74,20 +76,29 @@ export function RidePaymentSection({
   return (
     <View style={{ gap: theme.space[2] }}>
       <View testID="rider-ride-payment-method" style={{ gap: theme.space[1] }}>
-        <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Payment method</Text>
-        <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{methodLabel}</Text>
+        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+          Payment method
+        </Text>
+        <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+          {methodLabel}
+        </Text>
         {methodDetail ? (
-          <Text style={{ color: theme.color.muted, ...metaText(theme) }}>{methodDetail}</Text>
+          <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+            {methodDetail}
+          </Text>
         ) : null}
       </View>
 
-      <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}>
-        <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Payment status</Text>
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: theme.space[2] }}>
+        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+          Payment status
+        </Text>
         <StatusChip
           testID="rider-ride-payment-status"
           label={copy.statusLabel}
           tone={snapshot.status === 'paid' ? 'accent' : 'neutral'}
           density="compact"
+          textScale={textScale}
         />
       </View>
 
@@ -103,10 +114,17 @@ export function RidePaymentSection({
             gap: theme.space[1],
           }}
         >
-          <Text style={{ color: theme.color.fg, ...bodyText(theme), fontWeight: theme.font.strong }}>
+          <Text
+            style={{
+              color: theme.color.fg,
+              ...bodyText(theme),
+              fontSize: theme.font.body * textScale,
+              fontWeight: theme.font.strong,
+            }}
+          >
             Payment failed
           </Text>
-          <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+          <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
             {copy.failureLabel}
           </Text>
         </View>
@@ -124,7 +142,7 @@ export function RidePaymentSection({
         <Text
           testID="rider-ride-payment-unavailable"
           accessibilityLiveRegion="polite"
-          style={{ color: theme.color.muted, ...metaText(theme) }}
+          style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}
         >
           Retrying is not available.
         </Text>
@@ -139,13 +157,14 @@ export function RidePaymentSection({
           density="compact"
           onPress={() => setPickerOpen((open) => !open)}
           disabled={busy}
+          textScale={textScale}
         />
       ) : null}
 
       {canChange && pickerOpen ? (
         <View style={{ gap: theme.space[1] }}>
           {methodsLoading ? (
-            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
               Loading payment methods…
             </Text>
           ) : null}
@@ -167,7 +186,7 @@ export function RidePaymentSection({
                 onPress={() => onChangePaymentMethod(null)}
               />
               {methods.length === 0 ? (
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                   No saved payment methods.
                 </Text>
               ) : null}
@@ -203,9 +222,10 @@ export function RidePaymentSection({
             density="compact"
             onPress={onRetryPayment}
             disabled={busy || (errorKind === 'retry' && retryNonRetryable)}
+            textScale={textScale}
           />
         ) : (
-          <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+          <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
             Choose a payment method to continue payment.
           </Text>
         )

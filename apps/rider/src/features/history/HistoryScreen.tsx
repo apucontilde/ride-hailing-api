@@ -14,6 +14,8 @@ import {
   useTheme,
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import { receiptBreakdown } from '../ride/receiptBreakdown';
 import {
   historyRowFromRide,
@@ -35,21 +37,30 @@ function ReceiptDetail({
   readonly onRetry: () => void;
 }) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const breakdown = receiptBreakdown(receipt?.receipt);
 
   return (
     <View testID="rider-history-detail" style={{ gap: theme.space[3] }}>
       {ride ? (
         <View style={{ gap: theme.space[1] }}>
-          <StatusChip label={ride.status} tone="neutral" density="compact" />
-          <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{ride.pickup}</Text>
-          <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>{ride.dropoff}</Text>
-          <Text style={{ color: theme.color.muted, ...metaText(theme) }}>{ride.date}</Text>
+          <StatusChip label={ride.status} tone="neutral" density="compact" textScale={textScale} />
+          <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+            {ride.pickup}
+          </Text>
+          <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+            {ride.dropoff}
+          </Text>
+          <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+            {ride.date}
+          </Text>
         </View>
       ) : null}
 
       {loading ? (
-        <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>Loading receipt…</Text>
+        <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+          Loading receipt…
+        </Text>
       ) : null}
 
       {!loading && error ? (
@@ -61,6 +72,7 @@ function ReceiptDetail({
             icon="refresh"
             variant="secondary"
             onPress={onRetry}
+            textScale={textScale}
           />
         </View>
       ) : null}
@@ -68,12 +80,14 @@ function ReceiptDetail({
       {!loading && !error ? (
         <>
           <View style={{ gap: theme.space[1] }}>
-            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Final charge</Text>
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+              Final charge
+            </Text>
             <Text
               testID="rider-receipt-total"
               style={{
                 color: theme.color.fg,
-                fontSize: theme.font.title,
+                fontSize: theme.font.title * textScale,
                 ...numericText(theme),
               }}
             >
@@ -97,12 +111,13 @@ function ReceiptDetail({
                   total={row.value}
                   variant="static"
                   density="compact"
+                  textScale={textScale}
                 />
               ))}
             </View>
           ) : null}
           {breakdown.context ? (
-            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
               {breakdown.context}
             </Text>
           ) : null}
@@ -115,6 +130,7 @@ function ReceiptDetail({
 /** Read-only ride history with a per-row receipt detail fetched on demand. */
 export default function HistoryScreen() {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [rides, setRides] = useState<readonly ModelRide[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -187,11 +203,9 @@ export default function HistoryScreen() {
   }, []);
 
   return (
-    <View
-      testID="rider-history"
-      style={{ flex: 1, backgroundColor: theme.color.bg }}
-    >
+    <ScreenFrame testID="rider-history" keyboard={false}>
       <ScrollView
+        style={{ flex: 1 }}
         contentContainerStyle={{
           padding: theme.space[4],
           gap: theme.space[3],
@@ -200,7 +214,7 @@ export default function HistoryScreen() {
           alignSelf: 'center',
         }}
       >
-        <SectionHeader title="Ride history" eyebrow="PAST TRIPS" />
+        <SectionHeader title="Ride history" eyebrow="PAST TRIPS" textScale={textScale} />
 
         {selectedId ? (
           <>
@@ -210,6 +224,7 @@ export default function HistoryScreen() {
               variant="quiet"
               icon="arrow-left"
               onPress={closeReceipt}
+              textScale={textScale}
             />
             <ReceiptDetail
               ride={selectedRow}
@@ -222,7 +237,7 @@ export default function HistoryScreen() {
         ) : (
           <>
             {loading ? (
-              <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+              <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                 Loading ride history…
               </Text>
             ) : null}
@@ -236,6 +251,7 @@ export default function HistoryScreen() {
                   icon="refresh"
                   variant="secondary"
                   onPress={retry}
+                  textScale={textScale}
                 />
               </View>
             ) : null}
@@ -272,28 +288,29 @@ export default function HistoryScreen() {
                     <View
                       style={{
                         flexDirection: 'row',
+                        flexWrap: 'wrap',
                         alignItems: 'center',
                         justifyContent: 'space-between',
                         gap: theme.space[2],
                       }}
                     >
-                      <StatusChip label={row.status} tone="neutral" density="compact" />
-                      <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                      <StatusChip label={row.status} tone="neutral" density="compact" textScale={textScale} />
+                      <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                         {row.date}
                       </Text>
                     </View>
                     <View style={{ gap: theme.space[1] }}>
-                      <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+                      <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                         {row.pickup}
                       </Text>
-                      <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                      <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                         {row.dropoff}
                       </Text>
                     </View>
                     <Text
                       style={{
                         color: theme.color.fg,
-                        fontSize: theme.font.base,
+                        fontSize: theme.font.base * textScale,
                         ...numericText(theme),
                       }}
                     >
@@ -306,6 +323,6 @@ export default function HistoryScreen() {
           </>
         )}
       </ScrollView>
-    </View>
+    </ScreenFrame>
   );
 }

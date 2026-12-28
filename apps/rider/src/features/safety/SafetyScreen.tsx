@@ -12,6 +12,8 @@ import {
   useTheme,
 } from '@poc/ui';
 import { apiFailureMessage, riderApi, type ApiPoint } from '../../services/api';
+import { ScreenFrame } from '../a11y/ScreenFrame';
+import { useTextScale } from '../a11y/textScale';
 import MapView from '../map/MapView';
 import type { MapPoint } from '../map/types';
 import { etaLabel, statusLabel } from '../ride/state';
@@ -45,6 +47,7 @@ export default function SafetyScreen({
   rideActive = false,
 }: SafetyScreenProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | undefined>(undefined);
@@ -78,8 +81,9 @@ export default function SafetyScreen({
   };
 
   return (
-    <View testID="rider-safety" style={{ flex: 1, backgroundColor: theme.color.bg }}>
+    <ScreenFrame testID="rider-safety" keyboard={false}>
       <ScrollView
+        style={{ flex: 1 }}
         contentContainerStyle={{
           padding: theme.space[4],
           gap: theme.space[3],
@@ -88,7 +92,7 @@ export default function SafetyScreen({
           alignSelf: 'center',
         }}
       >
-        <SectionHeader title="Safety & SOS" eyebrow="EMERGENCY" />
+        <SectionHeader title="Safety & SOS" eyebrow="EMERGENCY" textScale={textScale} />
 
         {hasRideContext && pickup && dropoff ? (
           <View
@@ -127,24 +131,33 @@ export default function SafetyScreen({
                 label={statusLabel(status ?? (rideId ? 'pending' : undefined))}
                 tone="neutral"
                 density="compact"
+                textScale={textScale}
               />
               <View style={{ gap: theme.space[1] }}>
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Pickup</Text>
-                <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{pickupLabel}</Text>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                  Pickup
+                </Text>
+                <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                  {pickupLabel}
+                </Text>
               </View>
               <View style={{ gap: theme.space[1] }}>
-                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Destination</Text>
-                <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{dropoffLabel}</Text>
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                  Destination
+                </Text>
+                <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                  {dropoffLabel}
+                </Text>
               </View>
-              <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+              <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                 {driver ? 'Driver location available' : 'Driver location unavailable'}
               </Text>
-              <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+              <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                 {etaLabel(etaSeconds)}
               </Text>
             </>
           ) : (
-            <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+            <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
               No active ride. Your SOS still uses your current location when available.
             </Text>
           )}
@@ -159,6 +172,7 @@ export default function SafetyScreen({
             variant="secondary"
             onPress={() => void sendSos()}
             disabled={busy || !coordinate}
+            textScale={textScale}
           />
         ) : null}
 
@@ -166,14 +180,14 @@ export default function SafetyScreen({
           <Text
             testID="rider-safety-result"
             accessibilityLiveRegion="assertive"
-            style={{ color: theme.color.fg, ...bodyText(theme) }}
+            style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}
           >
             {result}
           </Text>
         ) : null}
 
         {!coordinate ? (
-          <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+          <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
             Location unavailable. Choose a pickup to share a real coordinate.
           </Text>
         ) : null}
@@ -189,12 +203,13 @@ export default function SafetyScreen({
             }}
             disabled={busy}
             accessibilityHint="Opens a confirmation before sending an SOS alert"
+            textScale={textScale}
           />
         ) : null}
 
         {confirming ? (
           <Sheet title="Send SOS alert?" eyebrow="CONFIRM" density="compact" variant="flat">
-            <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+            <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
               This sends an emergency alert with your current coordinates.
             </Text>
             <Button
@@ -203,6 +218,7 @@ export default function SafetyScreen({
               icon="alert-circle"
               onPress={() => void sendSos()}
               disabled={busy || !coordinate}
+              textScale={textScale}
             />
             <Button
               testID="rider-safety-cancel"
@@ -210,10 +226,11 @@ export default function SafetyScreen({
               variant="secondary"
               onPress={() => setConfirming(false)}
               disabled={busy}
+              textScale={textScale}
             />
           </Sheet>
         ) : null}
       </ScrollView>
-    </View>
+    </ScreenFrame>
   );
 }

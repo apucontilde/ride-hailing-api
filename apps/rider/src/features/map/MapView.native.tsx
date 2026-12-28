@@ -19,6 +19,7 @@ import {
 } from '@poc/mapkit';
 import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
 import { Icon, LocatorControl, useTheme } from '@poc/ui';
+import { useTextScale } from '../a11y/textScale';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature, routeLinePaint } from './routeGeoJson';
 import { useRiderLocation } from './useRiderLocation';
@@ -38,6 +39,7 @@ export default function MapView({
   driverMarkerTestID,
 }: RiderMapProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
   const tokens = mapKitTokens(theme);
   const nativeOptions = nativeMapOptions(tokens);
   const nativeLine = nativePolylineProps(route, tokens);
@@ -262,7 +264,13 @@ export default function MapView({
           alignItems: 'center',
         }}
       >
-        <Text style={{ color: theme.color.fg, fontSize: theme.font.base, backgroundColor: theme.color.surface }}>
+        <Text
+          style={{
+            color: theme.color.fg,
+            fontSize: theme.font.base * textScale,
+            backgroundColor: theme.color.surface,
+          }}
+        >
           {MAP_ATTRIBUTION}
         </Text>
       </View>

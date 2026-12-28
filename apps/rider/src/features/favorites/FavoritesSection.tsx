@@ -1,3 +1,4 @@
+import React from 'react';
 import { Text, View } from 'react-native';
 import {
   Button,
@@ -8,6 +9,7 @@ import {
   metaText,
   useTheme,
 } from '@poc/ui';
+import { stacksAtTextScale, useTextScale } from '../a11y/textScale';
 import type { RiderFavorite } from './favorites';
 
 export interface FavoritesSectionProps {
@@ -39,11 +41,13 @@ export default function FavoritesSection({
   onSave,
 }: FavoritesSectionProps) {
   const theme = useTheme();
+  const textScale = useTextScale();
+  const stacked = stacksAtTextScale(textScale);
   return (
     <View testID="rider-favorites" style={{ gap: theme.space[2] }}>
-      <SectionHeader title="Saved places" eyebrow="FAVORITES" />
+      <SectionHeader title="Saved places" eyebrow="FAVORITES" textScale={textScale} />
       {loading ? (
-        <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
           Loading saved places…
         </Text>
       ) : null}
@@ -57,7 +61,7 @@ export default function FavoritesSection({
         />
       ) : null}
       {!loading && !error && favorites.length === 0 ? (
-        <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+        <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
           No saved places yet.
         </Text>
       ) : null}
@@ -65,17 +69,24 @@ export default function FavoritesSection({
         <View
           key={favorite.id}
           style={{
-            flexDirection: 'row',
-            alignItems: 'center',
+            flexDirection: stacked ? 'column' : 'row',
+            alignItems: stacked ? 'stretch' : 'center',
             gap: theme.space[2],
           }}
         >
-          <View style={{ flex: 1 }}>
+          <View
+            style={{
+              flex: stacked ? undefined : 1,
+              minWidth: 0,
+              width: stacked ? '100%' : undefined,
+            }}
+          >
             <PlaceResultRow
               testID={`rider-favorite-${favorite.id}`}
               name={favorite.name}
               address={favorite.address.length > 0 ? favorite.address : undefined}
               onPress={() => onSelect(favorite)}
+              textScale={textScale}
             />
           </View>
           <Button
@@ -86,6 +97,7 @@ export default function FavoritesSection({
             density="compact"
             accessibilityLabel={`Remove ${favorite.name}`}
             onPress={() => onRemove(favorite)}
+            textScale={textScale}
           />
         </View>
       ))}
@@ -98,6 +110,7 @@ export default function FavoritesSection({
           density="compact"
           onPress={onSave}
           disabled={saving}
+          textScale={textScale}
         />
       ) : null}
     </View>

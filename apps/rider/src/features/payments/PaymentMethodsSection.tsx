@@ -10,6 +10,7 @@ import {
   useTheme,
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
+import { stacksAtTextScale, useTextScale } from '../a11y/textScale';
 import {
   paymentMethodDetail,
   paymentMethodFromApi,
@@ -26,6 +27,8 @@ type MethodType = 'card' | 'wallet';
  */
 export default function PaymentMethodsSection() {
   const theme = useTheme();
+  const textScale = useTextScale();
+  const stacked = stacksAtTextScale(textScale);
   const { methods, loading, error: loadError, reload, updateMethods } = usePaymentMethods(true);
   const [methodType, setMethodType] = useState<MethodType>('card');
   const [brand, setBrand] = useState('');
@@ -95,10 +98,10 @@ export default function PaymentMethodsSection() {
 
   return (
     <View testID="rider-payment-methods" style={{ gap: theme.space[3] }}>
-      <SectionHeader title="Payment methods" eyebrow="PAYMENTS" />
+      <SectionHeader title="Payment methods" eyebrow="PAYMENTS" textScale={textScale} />
 
       {loading ? (
-        <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+        <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
           Loading payment methods…
         </Text>
       ) : null}
@@ -110,7 +113,7 @@ export default function PaymentMethodsSection() {
       {!loading && !loadError ? (
         <>
           {methods.length === 0 ? (
-            <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+            <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
               No payment methods saved.
             </Text>
           ) : (
@@ -127,8 +130,8 @@ export default function PaymentMethodsSection() {
                   key={method.id}
                   testID={`rider-payment-method-${method.id}`}
                   style={{
-                    flexDirection: 'row',
-                    alignItems: 'center',
+                    flexDirection: stacked ? 'column' : 'row',
+                    alignItems: stacked ? 'stretch' : 'center',
                     gap: theme.space[2],
                     paddingHorizontal: theme.space[2],
                     paddingVertical: theme.space[2],
@@ -136,12 +139,19 @@ export default function PaymentMethodsSection() {
                     borderBottomWidth: theme.border.width,
                   }}
                 >
-                  <View style={{ flex: 1, gap: theme.space[1] }}>
-                    <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+                  <View
+                    style={{
+                      flex: stacked ? undefined : 1,
+                      minWidth: 0,
+                      width: stacked ? '100%' : undefined,
+                      gap: theme.space[1],
+                    }}
+                  >
+                    <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                       {paymentMethodLabel(method)}
                     </Text>
                     {paymentMethodDetail(method) ? (
-                      <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                      <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
                         {paymentMethodDetail(method)}
                       </Text>
                     ) : null}
@@ -154,6 +164,7 @@ export default function PaymentMethodsSection() {
                     density="compact"
                     onPress={() => void handleRemove(method.id)}
                     disabled={busy}
+                    textScale={textScale}
                   />
                 </View>
               ))}
@@ -163,10 +174,17 @@ export default function PaymentMethodsSection() {
           {actionError ? <ErrorRow testID="rider-payment-error" message={actionError} /> : null}
 
           <View style={{ gap: theme.space[2] }}>
-            <Text style={{ color: theme.color.fg, ...bodyText(theme), fontWeight: theme.font.strong }}>
+            <Text
+              style={{
+                color: theme.color.fg,
+                ...bodyText(theme),
+                fontSize: theme.font.body * textScale,
+                fontWeight: theme.font.strong,
+              }}
+            >
               Add payment method
             </Text>
-            <View style={{ flexDirection: 'row', gap: theme.space[2] }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.space[2] }}>
               <Button
                 testID="rider-payment-method-type-card"
                 label="Card"
@@ -175,6 +193,7 @@ export default function PaymentMethodsSection() {
                 accessibilityState={{ selected: methodType === 'card' }}
                 onPress={() => switchType('card')}
                 disabled={busy}
+                textScale={textScale}
               />
               <Button
                 testID="rider-payment-method-type-wallet"
@@ -184,6 +203,7 @@ export default function PaymentMethodsSection() {
                 accessibilityState={{ selected: methodType === 'wallet' }}
                 onPress={() => switchType('wallet')}
                 disabled={busy}
+                textScale={textScale}
               />
             </View>
             <TextField
@@ -195,6 +215,7 @@ export default function PaymentMethodsSection() {
               autoCapitalize="none"
               autoCorrect={false}
               density="compact"
+              textScale={textScale}
             />
             {methodType === 'card' ? (
               <>
@@ -208,6 +229,7 @@ export default function PaymentMethodsSection() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   density="compact"
+                  textScale={textScale}
                 />
                 <TextField
                   label="Expiry month"
@@ -219,6 +241,7 @@ export default function PaymentMethodsSection() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   density="compact"
+                  textScale={textScale}
                 />
                 <TextField
                   label="Expiry year"
@@ -230,6 +253,7 @@ export default function PaymentMethodsSection() {
                   autoCapitalize="none"
                   autoCorrect={false}
                   density="compact"
+                  textScale={textScale}
                 />
               </>
             ) : null}
@@ -239,6 +263,7 @@ export default function PaymentMethodsSection() {
               icon="card"
               onPress={() => void handleAdd()}
               disabled={busy}
+              textScale={textScale}
             />
           </View>
         </>
