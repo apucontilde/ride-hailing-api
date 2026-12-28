@@ -26,6 +26,13 @@ import { routeSummaryText } from '../ride/routeSummary';
 import { etaLabel, isUnknownEta } from '../ride/state';
 import { RIDE_MAX_STOPS } from '../ride/itinerary';
 import MapView from '../map/MapView';
+import { PaymentMethodOptionRow } from '../payments/PaymentMethodOptionRow';
+import {
+  paymentMethodDetail,
+  paymentMethodLabel,
+  resolveSelectedPaymentMethodId,
+  type RiderPaymentMethodView,
+} from '../payments/payments';
 import type { NearbyDriversState } from './useNearbyDrivers';
 
 export type RiderLocationStatus = 'idle' | 'loading' | 'ready' | 'denied' | 'error';
@@ -60,6 +67,12 @@ export interface HomeScreenProps {
   readonly onSelectTier: (tierId: string) => void;
   readonly onRetryQuote: () => void;
   readonly onRequest: () => void;
+  readonly paymentMethods?: readonly RiderPaymentMethodView[];
+  readonly paymentMethodsLoading?: boolean;
+  readonly paymentMethodsError?: string | undefined;
+  readonly selectedPaymentMethodId?: string | undefined;
+  readonly onSelectPaymentMethod?: (paymentMethodId: string | undefined) => void;
+  readonly onRetryPaymentMethods?: (() => void) | undefined;
 }
 
 const NO_NEARBY_DRIVERS: NearbyDriversState = {
@@ -98,8 +111,18 @@ export default function HomeScreen({
   onSelectTier,
   onRetryQuote,
   onRequest,
+  paymentMethods = [],
+  paymentMethodsLoading = false,
+  paymentMethodsError,
+  selectedPaymentMethodId,
+  onSelectPaymentMethod,
+  onRetryPaymentMethods,
 }: HomeScreenProps) {
   const theme = useTheme();
+  const effectivePaymentMethodId = resolveSelectedPaymentMethodId(
+    paymentMethods,
+    selectedPaymentMethodId,
+  );
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const estimateEta = etaLabel(etaSeconds);
@@ -440,6 +463,54 @@ export default function HomeScreen({
               );
             })}
           </View>
+
+          {onSelectPaymentMethod ? (
+            <View testID="rider-request-payment" style={{ gap: theme.space[1] }}>
+              <Text style={{ color: theme.color.fg, ...bodyText(theme), fontWeight: theme.font.strong }}>
+                Payment method
+              </Text>
+              {paymentMethodsLoading ? (
+                <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                  Loading payment methods…
+                </Text>
+              ) : null}
+              {!paymentMethodsLoading && paymentMethodsError ? (
+                <ErrorRow
+                  testID="rider-request-payment-error"
+                  message={paymentMethodsError}
+                  onRetry={onRetryPaymentMethods}
+                  variant="inline"
+                  density="compact"
+                />
+              ) : null}
+              {!paymentMethodsLoading && !paymentMethodsError ? (
+                <>
+                  <PaymentMethodOptionRow
+                    testID="rider-request-payment-none"
+                    label="No payment method"
+                    detail="Request without a saved method"
+                    selected={effectivePaymentMethodId === undefined}
+                    onPress={() => onSelectPaymentMethod(undefined)}
+                  />
+                  {paymentMethods.map((method) => (
+                    <PaymentMethodOptionRow
+                      key={method.id}
+                      testID={`rider-request-payment-option-${method.id}`}
+                      label={paymentMethodLabel(method)}
+                      detail={paymentMethodDetail(method)}
+                      selected={effectivePaymentMethodId === method.id}
+                      onPress={() => onSelectPaymentMethod(method.id)}
+                    />
+                  ))}
+                  {paymentMethods.length === 0 ? (
+                    <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                      No saved payment methods. You can still request a ride.
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
+            </View>
+          ) : null}
         </ScrollView>
 
         <View style={{ paddingTop: theme.space[2], paddingBottom: theme.space[3] }}>

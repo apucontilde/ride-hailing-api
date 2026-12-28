@@ -45,6 +45,12 @@ import {
   type RiderStage,
 } from './src/features/ride/state';
 import { canSubmitRating } from './src/features/ride/rating';
+import type { RidePaymentSectionProps } from './src/features/payments/RidePaymentSection';
+import {
+  paymentRetryErrorState,
+  resolveSelectedPaymentMethodId,
+} from './src/features/payments/payments';
+import { usePaymentMethods } from './src/features/payments/usePaymentMethods';
 import { useLocationPing } from './src/features/ride/useLocationPing';
 import { useNearbyDrivers } from './src/features/home/useNearbyDrivers';
 import { RiderAppMenu, RiderTopBar } from './src/features/menu/AppMenu';
@@ -98,6 +104,10 @@ function RiderApp() {
     ratingBusy,
     ratingError,
     ratedScore,
+    paymentBusy,
+    paymentError,
+    paymentErrorKind,
+    paymentRetryNonRetryable,
     tripRouteError,
     requestError,
     pendingDestination,
@@ -124,10 +134,14 @@ function RiderApp() {
   const [locationStatus, setLocationStatus] = useState<RiderLocationStatus>('idle');
   const locationRequestRef = useRef(0);
   const [selectedTier, setSelectedTier] = useState<string | undefined>(undefined);
+  const [selectedPaymentMethodId, setSelectedPaymentMethodId] = useState<string | undefined>(undefined);
   const [requestBusy, setRequestBusy] = useState(false);
+  const requestBusyRef = useRef(false);
   const cancelBusyRef = useRef(false);
   const ratingBusyRef = useRef(false);
   const ratingSubmittedRef = useRef(false);
+  const paymentBusyRef = useRef(false);
+  const paymentRequestRef = useRef(0);
   const restoreRequestRef = useRef(0);
   const authEpochRef = useRef(0);
 
@@ -147,6 +161,10 @@ function RiderApp() {
 
   const quote = useLiveQuote(pickup, dropoff, intermediateStops, stage === 'home' && !booting);
   const nearbyDrivers = useNearbyDrivers(pickup, stage === 'home' && !booting);
+  const paymentMethodsActive = !booting
+    && menuSection === null
+    && (stage === 'home' || stage === 'matching' || stage === 'trip' || stage === 'receipt');
+  const paymentMethodList = usePaymentMethods(paymentMethodsActive);
   const etaSeconds = riderEtaForStage(stage, quote.etaSeconds, rideEta);
   const displayedRouteError = stage === 'home' ? quote.error : tripRouteError;
   const visibleStage: RiderStage = menuSection ?? stage;
@@ -506,7 +524,16 @@ function RiderApp() {
   };
 
   const handleRequest = async (): Promise<void> => {
-    if (selectedTier === undefined || requestBusy || pickup === null || dropoff === null) return;
+    if (
+      selectedTier === undefined
+      || requestBusy
+      || requestBusyRef.current
+      || pickup === null
+      || dropoff === null
+    ) {
+      return;
+    }
+    requestBusyRef.current = true;
     setRequestBusy(true);
     dispatch({ type: 'setRequestError', message: undefined });
     const authEpoch = authEpochRef.current;
@@ -514,6 +541,10 @@ function RiderApp() {
       (estimate, estimateIndex) => tierIdFor(estimate.vehicle_type, estimateIndex) === selectedTier,
     );
     const chosen = index >= 0 ? quote.estimates[index] : undefined;
+    const paymentMethodId = resolveSelectedPaymentMethodId(
+      paymentMethodList.methods,
+      selectedPaymentMethodId,
+    );
     try {
       const created = await riderApi.requestRide(
         {
@@ -521,6 +552,7 @@ function RiderApp() {
           dropoff,
           stops: intermediateStops,
           vehicleType: chosen?.vehicle_type,
+          ...(paymentMethodId !== undefined ? { paymentMethodId } : {}),
         },
         newIdempotencyKey(),
       );
@@ -531,6 +563,7 @@ function RiderApp() {
       if (authEpoch !== authEpochRef.current) return;
       dispatch({ type: 'setRequestError', message: apiFailureMessage(cause) });
     } finally {
+      requestBusyRef.current = false;
       setRequestBusy(false);
     }
   };
@@ -703,6 +736,97 @@ function RiderApp() {
     }
   };
 
+  const handleChangePaymentMethod = async (paymentMethodId: string | null): Promise<void> => {
+    const rideId = lifecycleRef.current.ride?.id;
+    if (!rideId || paymentBusyRef.current) return;
+    paymentBusyRef.current = true;
+    const requestId = paymentRequestRef.current + 1;
+    paymentRequestRef.current = requestId;
+    const authEpoch = authEpochRef.current;
+    dispatch({ type: 'paymentStarted', rideId, requestId });
+    try {
+      const response = await riderApi.updateRidePaymentMethod(rideId, paymentMethodId);
+      if (authEpoch !== authEpochRef.current || session.current() === null) return;
+      if (!response.ride) {
+        dispatch({
+          type: 'paymentFailed',
+          rideId,
+          requestId,
+          kind: 'change',
+          message: 'The server did not return the updated ride.',
+        });
+        return;
+      }
+      dispatch({ type: 'paymentSucceeded', rideId, requestId, ride: response.ride });
+    } catch (cause) {
+      if (authEpoch !== authEpochRef.current) return;
+      const failure = toApiFailure(cause);
+      dispatch({
+        type: 'paymentFailed',
+        rideId,
+        requestId,
+        kind: 'change',
+        message: failure.message,
+      });
+    } finally {
+      if (paymentRequestRef.current === requestId) paymentBusyRef.current = false;
+    }
+  };
+
+  const handleRetryRidePayment = async (): Promise<void> => {
+    const rideId = lifecycleRef.current.ride?.id;
+    if (!rideId || paymentBusyRef.current) return;
+    paymentBusyRef.current = true;
+    const requestId = paymentRequestRef.current + 1;
+    paymentRequestRef.current = requestId;
+    const authEpoch = authEpochRef.current;
+    dispatch({ type: 'paymentStarted', rideId, requestId });
+    try {
+      const response = await riderApi.retryRidePayment(rideId, newIdempotencyKey());
+      if (authEpoch !== authEpochRef.current || session.current() === null) return;
+      if (!response.ride) {
+        dispatch({
+          type: 'paymentFailed',
+          rideId,
+          requestId,
+          kind: 'retry',
+          message: 'The server did not return the updated ride.',
+        });
+        return;
+      }
+      dispatch({ type: 'paymentSucceeded', rideId, requestId, ride: response.ride });
+    } catch (cause) {
+      if (authEpoch !== authEpochRef.current) return;
+      const failure = toApiFailure(cause);
+      const state = paymentRetryErrorState(failure);
+      dispatch({
+        type: 'paymentFailed',
+        rideId,
+        requestId,
+        kind: 'retry',
+        message: state.message,
+        nonRetryable: state.nonRetryable,
+      });
+    } finally {
+      if (paymentRequestRef.current === requestId) paymentBusyRef.current = false;
+    }
+  };
+
+  const ridePaymentProps: RidePaymentSectionProps = {
+    ride,
+    status: rideStatus ?? ride?.status,
+    methods: paymentMethodList.methods,
+    methodsLoading: paymentMethodList.loading,
+    methodsError: paymentMethodList.error,
+    onRetryMethods: paymentMethodList.reload,
+    busy: paymentBusy,
+    error: paymentError,
+    errorKind: paymentErrorKind,
+    retryNonRetryable: paymentRetryNonRetryable,
+    onChangePaymentMethod: (paymentMethodId) => void handleChangePaymentMethod(paymentMethodId),
+    onRetryPayment: () => void handleRetryRidePayment(),
+  };
+
   const handleRate = (): void => {
     if (!ride?.id || ratingSubmittedRef.current) return;
     dispatch({ type: 'ratingToggled', rideId: ride.id });
@@ -730,7 +854,9 @@ function RiderApp() {
   const handleDone = (): void => {
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
+    paymentBusyRef.current = false;
     setSelectedTier(undefined);
+    setSelectedPaymentMethodId(undefined);
     dispatch({ type: 'rideDone' });
   };
 
@@ -739,6 +865,9 @@ function RiderApp() {
     dispatch({ type: 'setMenuSection', section: null });
     authEpochRef.current += 1;
     restoreRequestRef.current += 1;
+    paymentRequestRef.current += 1;
+    paymentBusyRef.current = false;
+    requestBusyRef.current = false;
     rideSocket.stop();
     pushGenerationRef.current += 1;
     const registeredToken = pushTokenRef.current;
@@ -769,6 +898,7 @@ function RiderApp() {
       cancelBusyRef.current = false;
       dispatch({ type: 'signOut' });
       setSelectedTier(undefined);
+      setSelectedPaymentMethodId(undefined);
       setAuthScreen('login');
       setAuthError(undefined);
       setAuthBusy(false);
@@ -885,6 +1015,12 @@ function RiderApp() {
                 onSelectTier={setSelectedTier}
                 onRetryQuote={handleRetryRoute}
                 onRequest={handleRequest}
+                paymentMethods={paymentMethodList.methods}
+                paymentMethodsLoading={paymentMethodList.loading}
+                paymentMethodsError={paymentMethodList.error}
+                selectedPaymentMethodId={selectedPaymentMethodId}
+                onSelectPaymentMethod={setSelectedPaymentMethodId}
+                onRetryPaymentMethods={paymentMethodList.reload}
               />
             ) : null}
 
@@ -915,6 +1051,7 @@ function RiderApp() {
                 cancelError={cancelError}
                 onCancel={() => void handleCancelRide()}
                 onRetryRoute={handleRetryRoute}
+                payment={ridePaymentProps}
               />
             ) : null}
 
@@ -939,6 +1076,7 @@ function RiderApp() {
                   dispatch({ type: 'stage', stage: 'search' });
                 }}
                 onRetryRoute={handleRetryRoute}
+                payment={ridePaymentProps}
               />
             ) : null}
 
@@ -953,6 +1091,7 @@ function RiderApp() {
                 onRate={handleRate}
                 onSubmitRating={handleSubmitRating}
                 onDone={handleDone}
+                payment={ridePaymentProps}
               />
             ) : null}
               </>

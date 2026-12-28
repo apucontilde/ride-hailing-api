@@ -11,6 +11,10 @@ import {
   type HandlerMessageResponse,
   type HandlerNavigationRouteResponse,
   type HandlerNearbyDriversResponse,
+  type HandlerPaymentAttemptResponse,
+  type HandlerPaymentMethodListResponse,
+  type HandlerPaymentMethodRequest,
+  type HandlerPaymentMethodResponse,
   type HandlerPlacesResponse,
   type HandlerRegisterResponse,
   type HandlerRideListResponse,
@@ -56,6 +60,7 @@ export interface RideRequestInput {
   readonly dropoff: ApiPoint;
   readonly stops?: readonly ApiPoint[];
   readonly vehicleType?: string;
+  readonly paymentMethodId?: string;
 }
 
 export interface FeedbackInput {
@@ -302,10 +307,46 @@ export class RiderApi {
     if (input.pickup.label !== undefined) body.pickup_address = input.pickup.label;
     if (input.dropoff.label !== undefined) body.dropoff_address = input.dropoff.label;
     if (input.vehicleType !== undefined) body.vehicle_type = input.vehicleType;
+    if (
+      typeof input.paymentMethodId === 'string'
+      && input.paymentMethodId.trim().length > 0
+    ) {
+      body.payment_method_id = input.paymentMethodId;
+    }
     return this.call(OPERATIONS.postRides, {
       body,
       headers: { 'Idempotency-Key': idempotencyKey },
     });
+  }
+
+  paymentMethods(): Promise<HandlerPaymentMethodListResponse> {
+    return this.call(OPERATIONS.getRiderPaymentMethods);
+  }
+
+  addPaymentMethod(body: HandlerPaymentMethodRequest): Promise<HandlerPaymentMethodResponse> {
+    return this.call(OPERATIONS.postRiderPaymentMethods, { body });
+  }
+
+  deletePaymentMethod(id: string): Promise<HandlerMessageResponse> {
+    return this.call(OPERATIONS.deleteRiderPaymentMethodsById, { path: { id } });
+  }
+
+  updateRidePaymentMethod(
+    rideId: string,
+    paymentMethodId: string | null,
+  ): Promise<HandlerRideResponse> {
+    return this.call(OPERATIONS.putRidesByIdPayment, {
+      body: { payment_method_id: paymentMethodId },
+      path: { id: rideId },
+    });
+  }
+
+  retryRidePayment(rideId: string, idempotencyKey?: string): Promise<HandlerPaymentAttemptResponse> {
+    const args: CallArgs = { path: { id: rideId } };
+    if (idempotencyKey !== undefined && idempotencyKey.length > 0) {
+      args.headers = { 'Idempotency-Key': idempotencyKey };
+    }
+    return this.call(OPERATIONS.postRidesByIdPaymentAttempts, args);
   }
 
   currentRide(): Promise<HandlerRideWithStopsResponse> {

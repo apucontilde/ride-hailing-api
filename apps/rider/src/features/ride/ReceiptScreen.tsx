@@ -4,6 +4,7 @@ import { Button, ErrorRow, SectionHeader, TierRow, numericText, useTheme } from 
 import { RatingSheet } from './RatingSheet';
 import { receiptBreakdown } from './receiptBreakdown';
 import { riderStatusCopy } from './state';
+import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
 
 export interface ReceiptScreenProps {
   readonly receipt?: HandlerRideReceiptResponse;
@@ -15,6 +16,7 @@ export interface ReceiptScreenProps {
   readonly onRate: () => void;
   readonly onSubmitRating: (score: number, comment?: string) => Promise<boolean>;
   readonly onDone: () => void;
+  readonly payment?: RidePaymentSectionProps;
 }
 
 export default function ReceiptScreen({
@@ -27,6 +29,7 @@ export default function ReceiptScreen({
   onRate,
   onSubmitRating,
   onDone,
+  payment,
 }: ReceiptScreenProps) {
   const theme = useTheme();
   const breakdown = receiptBreakdown(receipt?.receipt);
@@ -75,6 +78,7 @@ export default function ReceiptScreen({
             ) : null}
           </View>
         ) : null}
+        {payment ? <RidePaymentSection {...payment} /> : null}
         {receiptError ? <ErrorRow message={receiptError} /> : null}
         {ratingOpen ? (
           <RatingSheet

@@ -10,6 +10,7 @@ import {
 import type { ApiPoint } from '../../services/api';
 import MapView from '../map/MapView';
 import { CancelRideControl } from './CancelRideControl';
+import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
 import { isUnknownEta, riderStatusCopy } from './state';
 
 export interface MatchingScreenProps {
@@ -23,6 +24,7 @@ export interface MatchingScreenProps {
   readonly cancelError: string | undefined;
   readonly onCancel: () => void;
   readonly onRetryRoute: () => void;
+  readonly payment?: RidePaymentSectionProps;
 }
 
 export default function MatchingScreen({
@@ -36,6 +38,7 @@ export default function MatchingScreen({
   cancelError,
   onCancel,
   onRetryRoute,
+  payment,
 }: MatchingScreenProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
@@ -83,6 +86,7 @@ export default function MatchingScreen({
               <Button testID="rider-route-retry" label="Retry" icon="refresh" onPress={onRetryRoute} />
             </View>
           ) : null}
+          {payment ? <RidePaymentSection {...payment} /> : null}
           <CancelRideControl
             status={status}
             busy={cancelBusy}

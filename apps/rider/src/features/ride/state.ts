@@ -6,6 +6,10 @@ import {
   type RideUpdatedMessage,
 } from '@ride-hailing/api-client';
 import type { MapPoint } from '../map/types';
+import {
+  mergeRidePaymentFields,
+  paymentPatchFromRideMessage,
+} from '../payments/payments';
 import type { PlaceResult } from './places';
 
 export type RiderStage =
@@ -267,6 +271,11 @@ export interface RiderLifecycleState {
   readonly ratingBusy: boolean;
   readonly ratingError: string | undefined;
   readonly ratedScore: number | undefined;
+  readonly paymentBusy: boolean;
+  readonly paymentError: string | undefined;
+  readonly paymentErrorKind: 'change' | 'retry' | undefined;
+  readonly paymentRetryNonRetryable: boolean;
+  readonly paymentRequestId: number;
   readonly terminalRideId: string | undefined;
   readonly terminalStatus: RiderTerminalStatus | undefined;
 }
@@ -294,6 +303,11 @@ export function initialRiderLifecycleState(
     ratingBusy: false,
     ratingError: undefined,
     ratedScore: undefined,
+    paymentBusy: false,
+    paymentError: undefined,
+    paymentErrorKind: undefined,
+    paymentRetryNonRetryable: false,
+    paymentRequestId: 0,
     terminalRideId: undefined,
     terminalStatus: undefined,
   };
@@ -341,6 +355,25 @@ export type RiderLifecycleAction =
   | { readonly type: 'ratingStarted'; readonly rideId: string }
   | { readonly type: 'ratingSucceeded'; readonly rideId: string; readonly score: number }
   | { readonly type: 'ratingFailed'; readonly rideId: string; readonly message: string }
+  | {
+      readonly type: 'paymentStarted';
+      readonly rideId: string;
+      readonly requestId: number;
+    }
+  | {
+      readonly type: 'paymentFailed';
+      readonly rideId: string;
+      readonly requestId: number;
+      readonly kind: 'change' | 'retry';
+      readonly message: string;
+      readonly nonRetryable?: boolean;
+    }
+  | {
+      readonly type: 'paymentSucceeded';
+      readonly rideId: string;
+      readonly requestId: number;
+      readonly ride: ModelRide;
+    }
   | { readonly type: 'rideDone' }
   | { readonly type: 'signOut' };
 
@@ -364,6 +397,11 @@ function clearRideLocalFields(state: RiderLifecycleState): RiderLifecycleState {
     ratingBusy: false,
     ratingError: undefined,
     ratedScore: undefined,
+    paymentBusy: false,
+    paymentError: undefined,
+    paymentErrorKind: undefined,
+    paymentRetryNonRetryable: false,
+    paymentRequestId: 0,
   };
 }
 
@@ -451,14 +489,20 @@ function reduceRideUpdated(
   if (messageRideId !== undefined && state.ride === null) return state;
   if (state.ride === null) return state;
 
+  const paymentPatch = paymentPatchFromRideMessage(message);
   if (status === undefined) {
     const nextEta = etaFromRideMessage(message);
     const nextDriver = driverPointFromRideMessage(message);
-    if (nextEta === undefined && nextDriver === undefined) return state;
+    if (nextEta === undefined && nextDriver === undefined && paymentPatch === undefined) {
+      return state;
+    }
     return {
       ...state,
       ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
       ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
+      ...(paymentPatch !== undefined && state.ride !== null
+        ? { ride: { ...state.ride, ...paymentPatch } }
+        : {}),
     };
   }
 
@@ -479,6 +523,7 @@ function reduceRideUpdated(
     if (state.terminalStatus === 'completed' && state.terminalRideId === rideId) return state;
     return {
       ...state,
+      ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
       rideStatus: 'completed',
       stage: 'receipt',
       menuSection: null,
@@ -503,6 +548,7 @@ function reduceRideUpdated(
   const nextStage = stageForStatus(status, state.stage);
   return {
     ...state,
+    ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
     rideStatus: status,
     stage: nextStage,
     ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
@@ -589,6 +635,39 @@ export function riderLifecycleReducer(
     case 'ratingFailed':
       if (state.ride?.id !== action.rideId) return state;
       return { ...state, ratingBusy: false, ratingError: action.message };
+    case 'paymentStarted':
+      if (state.ride?.id !== action.rideId) return state;
+      return {
+        ...state,
+        paymentBusy: true,
+        paymentError: undefined,
+        paymentErrorKind: undefined,
+        paymentRetryNonRetryable: false,
+        paymentRequestId: action.requestId,
+      };
+    case 'paymentFailed':
+      if (state.ride?.id !== action.rideId) return state;
+      if (state.paymentRequestId !== action.requestId) return state;
+      return {
+        ...state,
+        paymentBusy: false,
+        paymentError: action.message,
+        paymentErrorKind: action.kind,
+        paymentRetryNonRetryable: action.kind === 'retry' && action.nonRetryable === true,
+      };
+    case 'paymentSucceeded': {
+      if (state.ride?.id !== action.rideId) return state;
+      if (state.paymentRequestId !== action.requestId) return state;
+      if (action.ride.id !== undefined && action.ride.id !== action.rideId) return state;
+      return {
+        ...state,
+        ride: mergeRidePaymentFields(state.ride, action.ride),
+        paymentBusy: false,
+        paymentError: undefined,
+        paymentErrorKind: undefined,
+        paymentRetryNonRetryable: false,
+      };
+    }
     case 'rideDone':
       return {
         ...clearRideLocalFields(state),

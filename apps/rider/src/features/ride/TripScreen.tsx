@@ -12,6 +12,7 @@ import type { ApiPoint } from '../../services/api';
 import type { MapPoint } from '../map/types';
 import MapView from '../map/MapView';
 import { CancelRideControl } from './CancelRideControl';
+import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
 import { isUnknownEta, riderStatusCopy } from './state';
 
 export interface TripScreenProps {
@@ -28,6 +29,7 @@ export interface TripScreenProps {
   readonly onCancel: () => void;
   readonly onChangeDestination: () => void;
   readonly onRetryRoute: () => void;
+  readonly payment?: RidePaymentSectionProps;
 }
 
 export default function TripScreen({
@@ -44,6 +46,7 @@ export default function TripScreen({
   onCancel,
   onChangeDestination,
   onRetryRoute,
+  payment,
 }: TripScreenProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
@@ -99,6 +102,7 @@ export default function TripScreen({
               <Button testID="rider-route-retry" label="Retry" icon="refresh" onPress={onRetryRoute} />
             </View>
           ) : null}
+          {payment ? <RidePaymentSection {...payment} /> : null}
           <CancelRideControl
             status={status}
             busy={cancelBusy}
