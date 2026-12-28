@@ -3,7 +3,6 @@ package database
 import (
 	"fmt"
 	"log"
-	"time"
 
 	"github.com/jmoiron/sqlx"
 	_ "github.com/lib/pq"
@@ -17,9 +16,11 @@ func Connect(cfg *config.Config) (*sqlx.DB, error) {
 		return nil, fmt.Errorf("failed to connect to database: %w", err)
 	}
 
-	db.SetMaxOpenConns(25)
-	db.SetMaxIdleConns(10)
-	db.SetConnMaxLifetime(5 * time.Minute)
+	// Pool sizing and the aggregate datasource budget are documented in
+	// internal/database/pool_budget.go (api_plans/[perf]_response_compression_and_pools.md D4).
+	db.SetMaxOpenConns(MainPoolMaxOpenConns)
+	db.SetMaxIdleConns(MainPoolMaxIdleConns)
+	db.SetConnMaxLifetime(MainPoolConnMaxLifetime)
 
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("failed to ping database: %w", err)

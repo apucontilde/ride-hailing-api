@@ -85,6 +85,9 @@ func run() error {
 
 	addr := ":" + cfg.ServerPort
 	log.Printf("server starting on %s", addr)
+	// HTTP/1.1 only: cleartext h2c is deliberately deferred (api_plans/
+	// [perf]_response_compression_and_pools.md D3); re-evaluate when a TLS
+	// terminator exists, since Go enables HTTP/2 automatically over TLS.
 	if err := r.Run(addr); err != nil {
 		return fmt.Errorf("server failed: %w", err)
 	}

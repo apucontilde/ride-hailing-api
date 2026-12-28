@@ -281,6 +281,12 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// in production; must run before DebugLogger so they share the request_id.
 	r.Use(middleware.ErrorLogger())
 
+	// Gzip responses >= 2048 bytes (Vary: Accept-Encoding enforced) per
+	// api_plans/[perf]_response_compression_and_pools.md D1/D2. Registered
+	// before DebugLogger so debug logs still capture the uncompressed body.
+	// Cleartext HTTP/2 (h2c) stays deliberately off (D3).
+	r.Use(middleware.Compression())
+
 	if cfg.DebugLogging {
 		r.Use(middleware.DebugLogger())
 	}
