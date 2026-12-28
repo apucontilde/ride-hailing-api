@@ -1,6 +1,6 @@
 import { ApiError } from '@ride-hailing/api-client';
 import { describe, expect, it } from 'vitest';
-import { toApiFailure, toErrorEnvelope } from '../src/api.js';
+import { toApiFailure, toErrorEnvelope, loginFailureMessage, INVALID_CREDENTIALS_MESSAGE } from '../src/api.js';
 import { isRetryable, withRetry } from '../src/retry.js';
 import { createSessionStore, parseSession } from '../src/session.js';
 import { createStorage, detectPlatform } from '../src/storage/index.js';
@@ -94,6 +94,13 @@ describe('error contract and retry', () => {
       error: { code: 'INTERNAL', message: 'failed to calculate route' },
     });
     expect(JSON.stringify(toErrorEnvelope(failure))).not.toContain('secret');
+  });
+
+  it('normalizes bad credentials to one shared message for both apps', () => {
+    expect(loginFailureMessage(new ApiError(401, 'UNAUTHORIZED', 'invalid credentials')))
+      .toBe(INVALID_CREDENTIALS_MESSAGE);
+    expect(loginFailureMessage(new ApiError(500, 'INTERNAL', 'failed to reach the service')))
+      .toBe('failed to reach the service');
   });
 
   it('retries 5xx but never 4xx', async () => {

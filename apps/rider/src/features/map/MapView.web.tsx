@@ -39,12 +39,13 @@ export default function MapView({
   useEffect(() => {
     const host = hostRef.current;
     if (!host || mapRef.current) return;
+    const first = driver ?? pickup ?? dropoff;
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
         container: host,
         style: styleUrl,
-        center: [pickup?.lng ?? 0, pickup?.lat ?? 0],
+        center: [first?.lng ?? 0, first?.lat ?? 0],
         zoom: 13,
         attributionControl: false,
       });

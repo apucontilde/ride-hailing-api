@@ -19,6 +19,7 @@
 | --- | --- | --- |
 | Login | `rider-login` | Login screen root |
 | Login | `rider-login-email`, `rider-login-password`, `rider-login-submit` | Credentials + submit |
+| Login | `rider-login-map`, `rider-login-error` | Live map on the sign-in screen + transient credential-failure toast |
 | Home | `rider-home`, `rider-home-map` | Home screen + MapLibre host |
 | Home | `rider-pickup`, `rider-dropoff`, `rider-quote` | Pickup/dropoff labels + quote sheet |
 | Quote | `rider-tier-<tierId>`, `rider-request` | Tier row + confirm request |
@@ -38,6 +39,7 @@
 | Login | `driver-login-email`, `driver-login-password`, `driver-login-submit` | Credentials + submit |
 | Online | `driver-online`, `driver-online-toggle`, `driver-map` | Home + online switch + map |
 | Offer | `driver-offer`, `driver-offer-countdown`, `driver-offer-accept`, `driver-offer-pass` | Offer sheet and explicit actions |
+| Login | `driver-login-map`, `driver-login-error` | Live map on the sign-in screen + transient credential-failure toast |
 | Honesty | `driver-route-banner`, `driver-route-retry`, `driver-eta-unavailable` | Same honesty rules as rider |
 | Trip | `driver-trip`, `driver-trip-stage`, `driver-trip-start`, `driver-trip-complete` | Enroute/arrived/in-progress/complete |
 | Receipt | `driver-receipt`, `driver-receipt-total` | Final fare breakdown |

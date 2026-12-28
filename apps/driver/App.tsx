@@ -395,7 +395,11 @@ function DriverApp() {
           <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>{bootError}</Text>
         </View>
       ) : !authenticated ? (
-        <LoginScreen onAuthenticated={onAuthenticated} />
+        <LoginScreen
+          onAuthenticated={onAuthenticated}
+          appearancePreference={appearanceState.appearancePreference}
+          onAppearanceChange={appearanceState.setAppearancePreference}
+        />
       ) : (
         <>
           {stage === 'none' ? (

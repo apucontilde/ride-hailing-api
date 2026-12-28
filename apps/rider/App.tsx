@@ -5,7 +5,7 @@ import type {
   HandlerRideReceiptResponse,
   ModelRide,
 } from '@ride-hailing/api-client';
-import { getDefaultStorage } from '@poc/core';
+import { getDefaultStorage, loginFailureMessage } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, useTheme } from '@poc/ui';
 import LoginScreen from './src/features/auth/LoginScreen';
@@ -255,7 +255,7 @@ function RiderApp() {
       await restoreCurrentRide();
       setStage((current) => (current === 'login' ? 'home' : current));
     } catch (cause) {
-      setLoginError(apiFailureMessage(cause));
+      setLoginError(loginFailureMessage(cause));
     } finally {
       setLoginBusy(false);
     }
@@ -365,6 +365,7 @@ function RiderApp() {
         <LoginScreen
           onLogin={handleLogin}
           error={loginError}
+          onErrorDismiss={() => setLoginError(undefined)}
           busy={loginBusy || booting}
           appearancePreference={appearanceState.appearancePreference}
           onAppearanceChange={appearanceState.setAppearancePreference}

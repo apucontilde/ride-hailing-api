@@ -67,6 +67,19 @@ export function toErrorEnvelope(failure: ApiFailure): {
   return { error: { code: failure.code, message: failure.message } };
 }
 
+/**
+ * One canonical invalid-credentials message shared by the rider and driver
+ * apps, so a bad sign-in reads identically in both. Every other failure keeps
+ * the API's public message verbatim.
+ */
+export const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password.';
+
+/** Public login-failure copy: the shared text for bad credentials, else the API's message. */
+export function loginFailureMessage(error: unknown): string {
+  const failure = toApiFailure(error);
+  return failure.code === 'UNAUTHORIZED' ? INVALID_CREDENTIALS_MESSAGE : failure.message;
+}
+
 export type CoreApiClientConfig = ApiClientConfig;
 
 /** Thin error-contract layer over the generated client. */

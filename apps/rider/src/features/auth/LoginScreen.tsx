@@ -1,26 +1,69 @@
-import { useState } from 'react';
-import { Text, View } from 'react-native';
-import { AppearanceControl, Button, ErrorRow, SectionHeader, TextField, useTheme } from '@poc/ui';
+import { useEffect, useState } from 'react';
+import { Text, View, useWindowDimensions } from 'react-native';
+import { AppearanceControl, Button, SectionHeader, TextField, Toast, useTheme } from '@poc/ui';
 import type { AppearancePreference } from '@poc/ui';
+import type { RouteRenderState } from '@poc/mapkit';
+import MapView from '../map/MapView';
+import { ensurePermission, currentPosition } from '../../services/location';
 
 export interface LoginScreenProps {
   readonly onLogin: (email: string, password: string) => void;
   readonly error?: string;
+  readonly onErrorDismiss: () => void;
   readonly busy?: boolean;
   readonly appearancePreference: AppearancePreference;
   readonly onAppearanceChange: (preference: AppearancePreference) => void;
 }
 
+const DEFAULT_CITIES: ReadonlyArray<{ lat: number; lng: number; label: string }> = [
+  { lat: 37.7749, lng: -122.4194, label: 'San Francisco' },
+  { lat: 40.7128, lng: -74.006, label: 'New York' },
+  { lat: 51.5074, lng: -0.1278, label: 'London' },
+  { lat: 48.8566, lng: 2.3522, label: 'Paris' },
+  { lat: 35.6762, lng: 139.6503, label: 'Tokyo' },
+  { lat: -33.8688, lng: 151.2093, label: 'Sydney' },
+  { lat: 52.52, lng: 13.405, label: 'Berlin' },
+  { lat: 1.3521, lng: 103.8198, label: 'Singapore' },
+];
+
+const NO_ROUTE: RouteRenderState = { status: 'error' };
+
+function pickDefaultCity(): { lat: number; lng: number } {
+  const city = DEFAULT_CITIES[Math.floor(Math.random() * DEFAULT_CITIES.length)] ?? DEFAULT_CITIES[0];
+  return { lat: city.lat, lng: city.lng };
+}
+
 export default function LoginScreen({
   onLogin,
   error,
+  onErrorDismiss,
   busy = false,
   appearancePreference,
   onAppearanceChange,
 }: LoginScreenProps) {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const portrait = height >= width;
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [mapCenter, setMapCenter] = useState<{ lat: number; lng: number }>(() => pickDefaultCity());
+  const [mapKey, setMapKey] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const granted = await ensurePermission();
+      if (!granted || cancelled) return;
+      const fix = await currentPosition();
+      if (!cancelled && fix) {
+        setMapCenter({ lat: fix.lat, lng: fix.lng });
+        setMapKey((value) => value + 1);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <View
@@ -28,36 +71,53 @@ export default function LoginScreen({
       style={{
         flex: 1,
         backgroundColor: theme.color.bg,
-        padding: theme.space[4],
-        gap: theme.space[3],
-        justifyContent: 'center',
+        flexDirection: portrait ? 'column' : 'row',
       }}
     >
-      <SectionHeader title="Ride hailing" eyebrow="SIGN IN" />
-      <TextField
-        label="Email"
-        placeholder="rider@example.com"
-        value={email}
-        onChangeText={setEmail}
-        testID="rider-login-email"
-      />
-      <TextField
-        label="Password"
-        value={password}
-        onChangeText={setPassword}
-        testID="rider-login-password"
-      />
-      {error ? <ErrorRow message={error} /> : null}
-      <Button
-        testID="rider-login-submit"
-        label={busy ? 'Signing in…' : 'Sign in'}
-        onPress={() => onLogin(email, password)}
-        disabled={busy || email.length === 0 || password.length === 0}
-      />
-      <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>
-        Same account, role chosen after sign-in
-      </Text>
-      <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
+      <View style={{ flex: 1, minHeight: portrait ? theme.size.touchMin * 6 : undefined }}>
+        <MapView
+          key={`rider-login-map-${mapKey}`}
+          testID="rider-login-map"
+          route={NO_ROUTE}
+          driver={{ ...mapCenter, label: 'You' }}
+        />
+      </View>
+      <View
+        style={{
+          flex: portrait ? undefined : 1,
+          padding: theme.space[4],
+          gap: theme.space[3],
+          justifyContent: 'center',
+          backgroundColor: theme.color.bg,
+          minWidth: portrait ? undefined : theme.size.touchMin * 6,
+        }}
+      >
+        <SectionHeader title="Ride hailing" eyebrow="RIDER SIGN IN" />
+        <TextField
+          label="Email"
+          placeholder="rider@example.com"
+          value={email}
+          onChangeText={setEmail}
+          testID="rider-login-email"
+        />
+        <TextField
+          label="Password"
+          value={password}
+          onChangeText={setPassword}
+          testID="rider-login-password"
+        />
+        <Button
+          testID="rider-login-submit"
+          label={busy ? 'Signing in…' : 'Sign in'}
+          onPress={() => onLogin(email, password)}
+          disabled={busy || email.length === 0 || password.length === 0}
+        />
+        <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>
+          Sign in to request a ride.
+        </Text>
+        <AppearanceControl value={appearancePreference} onChange={onAppearanceChange} />
+      </View>
+      <Toast testID="rider-login-error" message={error} tone="error" onDismiss={onErrorDismiss} />
     </View>
   );
 }
