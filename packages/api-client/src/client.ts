@@ -55,6 +55,10 @@ export class ApiError extends Error {
 
   /** 5xx (and 429) are outages or throttling; 4xx are caller-fixable. */
   get isRetryable(): boolean {
+    // PAYMENT_UNAVAILABLE is a 503 configuration gap (no charge processor
+    // configured), not a transient outage: retrying the same request cannot
+    // fix it, so the shared client treats it as non-retryable.
+    if (this.code === 'PAYMENT_UNAVAILABLE') return false;
     return this.status >= 500 || this.status === 429;
   }
 }

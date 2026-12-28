@@ -218,7 +218,8 @@ func TestRequestIDContextHelpers(t *testing.T) {
 	if got := RequestIDFromContext(WithRequestID(context.Background(), "  req-1  ")); got != "req-1" {
 		t.Fatalf("request id = %q, want req-1", got)
 	}
-	if got := RequestIDFromContext(nil); got != "" {
+	var nilCtx context.Context
+	if got := RequestIDFromContext(nilCtx); got != "" {
 		t.Fatalf("nil context request id = %q, want empty", got)
 	}
 }

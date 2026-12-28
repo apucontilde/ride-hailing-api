@@ -169,10 +169,16 @@ func (s *DispatchService) finishWithoutDriver(ride *model.Ride) {
 		s.traceRecorder().end(ride.ID)
 	}()
 
-	if err := s.rideRepo.UpdateRideStatus(ride.ID, "no_driver_available", nil); err != nil {
+	updated, err := s.rideRepo.UpdateRideStatusFrom(ride.ID, []string{"pending"}, "no_driver_available", nil)
+	if err != nil {
 		s.traceRecorder().noteTerminalError(ride.ID, fmt.Errorf("persist no_driver_available: %w", err))
 		log.Printf("ride %s: failed to persist no_driver_available: %v "+
 			"(not pushing the rider a status the database does not hold)", ride.ID, err)
+		return
+	}
+	if !updated {
+		s.traceRecorder().noteNotPending(ride.ID)
+		log.Printf("ride %s: not marking no_driver_available: ride is no longer pending", ride.ID)
 		return
 	}
 	s.pushNoDriverAvailable(ride)

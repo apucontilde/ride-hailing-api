@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -22,7 +23,11 @@ type RideRepository interface {
 	FindCurrentRideByDriver(driverID string) (*model.Ride, error)
 	FindRidesByRider(riderID string, limit, offset int) ([]model.Ride, int, error)
 	FindRidesByDriver(driverID string, limit, offset int) ([]model.Ride, int, error)
-	UpdateRideStatus(rideID, status string, timestamp *time.Time) error
+	// UpdateRideStatusFrom is the conditional status transition
+	// (api_plans/[rides]_cancel_accept_race.md): it updates only when the ride
+	// is still in one of expectedFrom and reports whether this caller won. A
+	// false result is a lost race/idempotent outcome, never a silent overwrite.
+	UpdateRideStatusFrom(rideID string, expectedFrom []string, status string, timestamp *time.Time) (bool, error)
 	// Actuals (migration 021, api_plans/[tracking]_actual_trip_distance.md).
 	InsertRideTrackPoint(rideID string, lat, lng float64, at time.Time) error
 	FindRideTrackPoints(rideID string) ([]model.RideTrackPoint, error)
@@ -39,7 +44,7 @@ type RideRepository interface {
 	// status machine.
 	FinalizeRideFare(rideID string, baseFare, distanceFare, timeFare, totalFare float64, gradeUpliftPct *float64) (finalized bool, err error)
 	// Payment lifecycle (migration 027,
-	// api_plans/[payments]_ride_payment_lifecycle.md).
+	// api_plans/STATUS.md [payments]).
 	//
 	// UpdateRidePaymentMethod swaps the linked method and resets the payment
 	// lifecycle to pending (clearing any prior paid/failed timestamps/reason) in
@@ -47,6 +52,10 @@ type RideRepository interface {
 	// writes paid_at and clears failures; failed writes failed_at + the public
 	// reason; pending clears both and the reason.
 	UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error
+	// UpdateRidePaymentMethodForRider locks the ride row, enforces ownership +
+	// allowed status + no active payment attempt + method ownership, then
+	// updates and resets the payment lifecycle atomically.
+	UpdateRidePaymentMethodForRider(ctx context.Context, req UpdateRidePaymentMethodRequest) (*model.Ride, error)
 	UpdateRidePaymentStatus(rideID, status, reason string, at time.Time) error
 	AssignDriver(rideID, driverID string) error
 	CreateEvent(event *model.RideEvent) error
@@ -56,6 +65,13 @@ type RideRepository interface {
 }
 
 var _ RideRepository = (*RideRepo)(nil)
+
+// UpdateRidePaymentMethodRequest is the locked payment-method update contract.
+type UpdateRidePaymentMethodRequest struct {
+	RideID          string
+	RiderID         string
+	PaymentMethodID *string
+}
 
 type RideRepo struct {
 	db *sqlx.DB
@@ -367,6 +383,51 @@ func (r *RideRepo) UpdateRideStatus(rideID, status string, timestamp *time.Time)
 	return wrapDB("update ride status", err)
 }
 
+// updateRideStatusFromQuery is the expected-state conditional counterpart of
+// updateRideStatusQuery: it keeps the same fixed column switch and appends
+// `AND status = ANY($expected)` so only one caller can win a transition. The
+// no-timestamp-column form for statuses such as no_driver_available is
+// preserved exactly (bug #26).
+func updateRideStatusFromQuery(status string) (query string, withTimestamp bool) {
+	col := rideStatusTimestampColumn(status)
+	if col == "" {
+		return "UPDATE rides SET status=$1, updated_at=NOW() WHERE id=$2 AND status = ANY($3)", false
+	}
+	return fmt.Sprintf(
+		"UPDATE rides SET status=$1, %s=$2, updated_at=NOW() WHERE id=$3 AND status = ANY($4)",
+		col,
+	), true
+}
+
+func (r *RideRepo) UpdateRideStatusFrom(rideID string, expectedFrom []string, status string, timestamp *time.Time) (bool, error) {
+	if len(expectedFrom) == 0 {
+		return false, fmt.Errorf("update ride status from: expectedFrom must not be empty")
+	}
+	now := timestamp
+	if now == nil {
+		t := time.Now()
+		now = &t
+	}
+	query, withTimestamp := updateRideStatusFromQuery(status)
+	var (
+		res sql.Result
+		err error
+	)
+	if withTimestamp {
+		res, err = r.db.Exec(query, status, *now, rideID, pq.Array(expectedFrom))
+	} else {
+		res, err = r.db.Exec(query, status, rideID, pq.Array(expectedFrom))
+	}
+	if err != nil {
+		return false, wrapDB("update ride status from", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return false, wrapDB("update ride status from rows affected", err)
+	}
+	return rows == 1, nil
+}
+
 // InsertRideTrackPoint appends one accepted driver fix to the ride's trace
 // (migration 021). It is APPEND-ONLY on purpose: the hot location endpoint
 // never reads-then-writes rides.actual_distance_m, so concurrent pings cannot
@@ -450,11 +511,48 @@ func (r *RideRepo) FinalizeRideFare(rideID string, baseFare, distanceFare, timeF
 	return rows == 1, nil
 }
 
+func hasActivePaymentAttempt(ctx context.Context, tx *sqlx.Tx, rideID string) (bool, error) {
+	var active bool
+	if err := tx.GetContext(ctx, &active, `
+		SELECT EXISTS(
+			SELECT 1 FROM payment_attempts
+			WHERE ride_id = $1 AND status IN ('pending','processing')
+		)`, rideID); err != nil {
+		return false, err
+	}
+	return active, nil
+}
+
 // UpdateRidePaymentMethod links a new rider-owned payment method and resets the
-// payment lifecycle to pending, clearing any previous outcome/failure. The
-// service enforces ownership/status rules before calling this.
+// payment lifecycle to pending, clearing any previous outcome/failure. It is a
+// conditional/typed write (never an unconditional WHERE id=$2): the ride row is
+// locked and an active payment attempt or locked ride state rejects the change.
+// The higher-level UpdateRidePaymentMethodForRider is the ownership-aware form
+// used by the service; this compatibility entrypoint applies the same guards.
 func (r *RideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error {
-	res, err := r.db.Exec(`
+	tx, err := r.db.BeginTxx(context.Background(), nil)
+	if err != nil {
+		return wrapDB("begin ride payment method update", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var status, paymentStatus string
+	if qerr := tx.QueryRowx(`
+		SELECT status, payment_status FROM rides WHERE id = $1 FOR UPDATE`, rideID).
+		Scan(&status, &paymentStatus); qerr != nil {
+		return wrapDB("lock ride for payment method update", qerr)
+	}
+	if !model.RidePaymentMethodChangeAllowed(status, paymentStatus) {
+		return fmt.Errorf("update ride payment method: %w", ErrPaymentMethodLocked)
+	}
+	active, aerr := hasActivePaymentAttempt(context.Background(), tx, rideID)
+	if aerr != nil {
+		return wrapDB("check active payment attempt", aerr)
+	}
+	if active {
+		return ErrPaymentAttemptInProgress
+	}
+	res, err := tx.Exec(`
 		UPDATE rides
 		SET payment_method_id = $1,
 		    payment_status = 'pending',
@@ -473,7 +571,73 @@ func (r *RideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *strin
 	if rows == 0 {
 		return fmt.Errorf("update ride payment method: %w: %w", ErrNotFound, sql.ErrNoRows)
 	}
+	if err := tx.Commit(); err != nil {
+		return wrapDB("commit ride payment method update", err)
+	}
 	return nil
+}
+
+// UpdateRidePaymentMethodForRider performs the payment-method change inside one
+// transaction: lock the ride row FOR UPDATE, verify rider ownership and the
+// allowed status/payment lifecycle, reject while a payment attempt is active,
+// verify the new method belongs to the rider, then update the ride and clear
+// its payment outcome together. All mutations lock in ride-before-method order.
+func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req UpdateRidePaymentMethodRequest) (*model.Ride, error) {
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, wrapDB("begin ride payment method update", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	ride := &model.Ride{}
+	if qerr := tx.GetContext(ctx, ride, `
+		SELECT * FROM rides WHERE id = $1 FOR UPDATE`, req.RideID); qerr != nil {
+		return nil, wrapDB("lock ride for payment method update", qerr)
+	}
+	if ride.RiderID != req.RiderID {
+		return nil, fmt.Errorf("lock ride for payment method update: %w: %w", ErrNotFound, sql.ErrNoRows)
+	}
+	if !model.RidePaymentMethodChangeAllowed(ride.Status, ride.PaymentStatus) {
+		return nil, fmt.Errorf("update ride payment method: %w", ErrPaymentMethodLocked)
+	}
+	active, aerr := hasActivePaymentAttempt(ctx, tx, req.RideID)
+	if aerr != nil {
+		return nil, wrapDB("check active payment attempt", aerr)
+	}
+	if active {
+		return nil, ErrPaymentAttemptInProgress
+	}
+	if req.PaymentMethodID != nil {
+		var methodID string
+		merr := tx.GetContext(ctx, &methodID, `
+			SELECT id FROM rider_payment_methods
+			WHERE id = $1 AND rider_id = $2
+			FOR KEY SHARE`, *req.PaymentMethodID, ride.RiderID)
+		if errors.Is(merr, sql.ErrNoRows) {
+			return nil, fmt.Errorf("check payment method ownership: %w: %w", ErrPaymentMethodNotFound, sql.ErrNoRows)
+		}
+		if merr != nil {
+			return nil, wrapDB("check payment method ownership", merr)
+		}
+	}
+
+	updated := &model.Ride{}
+	if qerr := tx.GetContext(ctx, updated, `
+		UPDATE rides
+		SET payment_method_id = $1,
+		    payment_status = 'pending',
+		    payment_paid_at = NULL,
+		    payment_failed_at = NULL,
+		    payment_failure_reason = '',
+		    updated_at = NOW()
+		WHERE id = $2
+		RETURNING *`, req.PaymentMethodID, req.RideID); qerr != nil {
+		return nil, wrapDB("update ride payment method", qerr)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, wrapDB("commit ride payment method update", err)
+	}
+	return updated, nil
 }
 
 // UpdateRidePaymentStatus persists a payment lifecycle outcome. The query is a
@@ -495,6 +659,9 @@ func (r *RideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at tim
 			WHERE id = $1`
 		args = []any{rideID, at}
 	case model.PaymentStatusFailed:
+		// Public contract: only the fixed failure-code set may be persisted in
+		// payment_failure_reason. Any caller-supplied provider text is mapped
+		// to the generic code instead of leaking onto the ride JSON.
 		query = `
 			UPDATE rides
 			SET payment_status = 'failed',
@@ -503,7 +670,7 @@ func (r *RideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at tim
 			    payment_failure_reason = $3,
 			    updated_at = NOW()
 			WHERE id = $1`
-		args = []any{rideID, at, reason}
+		args = []any{rideID, at, model.NormalizePaymentFailureCode(reason)}
 	case model.PaymentStatusPending:
 		query = `
 			UPDATE rides

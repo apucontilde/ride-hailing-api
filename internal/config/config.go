@@ -40,15 +40,11 @@ type Config struct {
 	PlacesMaxRadiusM   float64
 	PlacesDefaultLimit int
 
-	// RoutingEngine selects the shortest-path implementation: "native" (the
-	// in-process A* engine) or "pgrouting" (pgRouting via pgr_dijkstra).
-	// Whitelisted at load; anything else falls back to "native", the
-	// INTENDED PERMANENT default — the plan-03 benchmark gate is closed, not
-	// pending, and a typo therefore degrades to the FASTER engine. Numbers:
-	// api_plans/STATUS.md ([routing] decisions). `pgrouting` stays supported
-	// for engine-parity/validation work and as the fallback target the factory
-	// falls back TO when the extension is missing.
-	RoutingEngine string
+	// Features holds the default-off opt-in capability flags
+	// (api_plans/STATUS.md [features]). Per-region overrides
+	// live in region_features and win over these env defaults; absent/empty
+	// regions fall back to the env value. Both parse fail-closed to false.
+	Features FeatureFlags
 	// RoutingSnapRadiusM is the max distance (meters) a pin may snap to a road
 	// vertex to count as covered; beyond it the route endpoints answer 200 +
 	// is_estimate instead of snapping to a road tens of km away. A non-positive
@@ -114,6 +110,12 @@ type Config struct {
 	// driver_earnings_and_withdraw.md). Money is integer cents everywhere in
 	// this subsystem — the earnings endpoints never deal in major units.
 	Payout Payout
+
+	// PaymentChargeTimeout bounds one external payment-provider charge call
+	// (PAYMENT_CHARGE_TIMEOUT, default DefaultPaymentChargeTimeout). The
+	// attempt is committed before the call and finalized after it, so the
+	// timeout never wraps a long DB transaction.
+	PaymentChargeTimeout time.Duration
 
 	// Auth configures email/phone verification codes and provider-backed social
 	// login (api_plans/[auth]_verification_and_social.md).
@@ -190,6 +192,19 @@ type Payout struct {
 	CommissionRate float64
 }
 
+// FeatureFlags are the deployment-wide defaults for opt-in capabilities. They
+// are off unless explicitly enabled; a region_features row can override either
+// value for one routing region.
+type FeatureFlags struct {
+	// TipsEnabled is FEATURE_TIPS_ENABLED's value (default false): enables
+	// POST /api/v1/rides/:id/tip and advertises the rider tip capability.
+	TipsEnabled bool
+	// PGRoutingEnabled is FEATURE_PGROUTING_ENABLED's value (default false):
+	// selects pgRouting for regions whose datasource actually has the
+	// extension. Native A* remains the default and permanent fallback.
+	PGRoutingEnabled bool
+}
+
 // Fare defaults (api_plans/STATUS.md [fare]). USD is the
 // documented default currency; the cap is tunable without a redeploy so the
 // rider never sees an uncapped multiplier.
@@ -235,6 +250,10 @@ const (
 	// DefaultPayoutCommissionRate is PAYOUT_COMMISSION_RATE's shipped default:
 	// 0 = no cut, the driver is credited the full fare.
 	DefaultPayoutCommissionRate = 0.0
+
+	// DefaultPaymentChargeTimeout is PAYMENT_CHARGE_TIMEOUT's shipped default
+	// (15s): a sane upper bound for one card charge HTTP call.
+	DefaultPaymentChargeTimeout = 15 * time.Second
 )
 
 // RoutingElevation configures the native engine's elevation cost model
@@ -372,7 +391,10 @@ func Load() *Config {
 		PlacesMaxRadiusM:   float64(getInt("PLACES_MAX_RADIUS_M", 50000)),
 		PlacesDefaultLimit: getInt("PLACES_DEFAULT_LIMIT", 10),
 
-		RoutingEngine:             routingEngineFromEnv(),
+		Features: FeatureFlags{
+			TipsEnabled:      featureFlagFromEnv("FEATURE_TIPS_ENABLED"),
+			PGRoutingEnabled: featureFlagFromEnv("FEATURE_PGROUTING_ENABLED"),
+		},
 		RoutingSnapRadiusM:        getFloat("ROUTING_SNAP_RADIUS_M", defaultRoutingSnapRadiusM),
 		RoutingDefaultRegion:      getEnv("ROUTING_DEFAULT_REGION", ""),
 		RoutingMaxRegionsInMemory: getInt("ROUTING_MAX_REGIONS_IN_MEMORY", 0),
@@ -407,6 +429,8 @@ func Load() *Config {
 			Currency:         getEnv("PAYOUT_CURRENCY", DefaultPayoutCurrency),
 			CommissionRate:   payoutCommissionFromEnv(),
 		},
+
+		PaymentChargeTimeout: getDuration("PAYMENT_CHARGE_TIMEOUT", DefaultPaymentChargeTimeout),
 
 		Auth: AuthConfig{
 			VerificationCodeTTL: getDuration("AUTH_VERIFICATION_CODE_TTL", 10*time.Minute),
@@ -480,18 +504,19 @@ func getDuration(key string, fallback time.Duration) time.Duration {
 	return fallback
 }
 
-// routingEngineFromEnv whitelists ROUTING_ENGINE to native|pgrouting; any other
-// value (including unset) means the native in-process A* engine, which is the
-// intentional permanent default (see the RoutingEngine field comment and
-// api_plans/STATUS.md's [routing] decisions for the benchmark evidence). A
-// typo therefore degrades to the FASTER engine, never to the slower one.
-func routingEngineFromEnv() string {
-	switch getEnv("ROUTING_ENGINE", "native") {
-	case "native", "pgrouting":
-		return getEnv("ROUTING_ENGINE", "native")
-	default:
-		return "native"
+// featureFlagFromEnv parses a default-off FEATURE_*_ENABLED boolean fail-closed:
+// unset, empty, and garbage all mean false. Only values strconv.ParseBool
+// recognises as true enable the capability.
+func featureFlagFromEnv(key string) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return false
 	}
+	enabled, err := strconv.ParseBool(v)
+	if err != nil {
+		return false
+	}
+	return enabled
 }
 
 // routingElevationEnabledFromEnv whitelists ROUTING_ELEVATION. Unset or empty

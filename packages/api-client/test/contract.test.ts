@@ -2,7 +2,20 @@ import { describe, expect, it, vi } from 'vitest';
 import { ApiClientBase, ApiError, defineOperation } from '../src/client.js';
 import { formatCents } from '../src/money.js';
 import { hasKnownEta } from '../src/ws.js';
-import { errorResponseSchema, handlerEstimateSchema, handlerNavigationRouteResponseSchema } from '../src/generated/schemas.js';
+import {
+  errorResponseSchema,
+  handlerEstimateSchema,
+  handlerNavigationRouteResponseSchema,
+  handlerPaymentAttemptResponseSchema,
+  handlerPaymentMethodListResponseSchema,
+  handlerPaymentMethodResponseSchema,
+  handlerPreferencesResponseSchema,
+  handlerRideReceiptResponseSchema,
+  handlerRideRequestSchema,
+  handlerTipResponseSchema,
+  handlerUpdateRidePaymentMethodRequestSchema,
+  modelRideSchema,
+} from '../src/generated/schemas.js';
 
 describe('generated contract', () => {
   it('parses the public error envelope and rejects a broken one', () => {
@@ -38,6 +51,47 @@ describe('generated contract', () => {
     });
     expect(parsed.is_estimate).toBe(true);
     expect(parsed.elevation_aware).toBe(false);
+  });
+
+  it('models payment request nullability and enum/typed payment DTOs', () => {
+    const create = { pickup_lat: 1, pickup_lng: 2, dropoff_lat: 3, dropoff_lng: 4 };
+    expect(handlerRideRequestSchema.parse({ ...create, payment_method_id: null }).payment_method_id).toBeNull();
+    expect(handlerRideRequestSchema.parse(create).payment_method_id).toBeUndefined();
+
+    expect(handlerUpdateRidePaymentMethodRequestSchema.safeParse({}).success).toBe(false);
+    expect(handlerUpdateRidePaymentMethodRequestSchema.parse({ payment_method_id: null }).payment_method_id).toBeNull();
+    expect(handlerUpdateRidePaymentMethodRequestSchema.parse({ payment_method_id: 'pm-1' }).payment_method_id).toBe('pm-1');
+
+    expect(modelRideSchema.parse({ payment_status: 'paid' }).payment_status).toBe('paid');
+    expect(modelRideSchema.safeParse({ payment_status: 'captured' }).success).toBe(false);
+
+    expect(handlerPaymentMethodListResponseSchema.parse({ payment_methods: [] }).payment_methods).toEqual([]);
+    const method = {
+      id: 'pm-1',
+      method_type: 'card',
+      brand: 'visa',
+      last4: '4242',
+      exp_month: 12,
+      exp_year: 2030,
+      created_at: '2026-12-28T00:00:00Z',
+    };
+    expect(handlerPaymentMethodResponseSchema.parse({ message: 'payment method added', payment_method: method }).payment_method.id)
+      .toBe('pm-1');
+    expect(handlerPaymentMethodResponseSchema.parse({
+      message: 'payment method added',
+      payment_method: { ...method, method_type: 'wallet', exp_month: null, exp_year: null },
+    }).payment_method.exp_month).toBeNull();
+
+    expect(handlerPreferencesResponseSchema.parse({ preferences: { theme: 'dark' } }).preferences.theme).toBe('dark');
+    expect(handlerTipResponseSchema.parse({
+      tip: { id: 't1', ride_id: 'r1', amount: 5, currency: 'USD', created_at: '2026-12-28T00:00:00Z' },
+    }).tip.amount).toBe(5);
+    expect(handlerPaymentAttemptResponseSchema.parse({
+      ride: { payment_status: 'failed', payment_failure_reason: 'card_declined' },
+    }).ride.payment_status).toBe('failed');
+
+    expect(handlerRideReceiptResponseSchema.parse({ receipt: { total: 12.5, tip_amount: 5 } }).receipt.tip_amount).toBe(5);
+    expect(handlerRideReceiptResponseSchema.parse({ receipt: { total: 12.5 } }).receipt.tip_amount).toBeUndefined();
   });
 
   it('only accepts positive finite sane ETAs, preserving 300 as unknown', () => {
@@ -82,6 +136,11 @@ describe('transport', () => {
 
   it('is not retryable for a 422', () => {
     expect(new ApiError(422, 'VALIDATION_ERROR', 'pickup_lat is required').isRetryable).toBe(false);
+  });
+
+  it('treats 503 PAYMENT_UNAVAILABLE as non-retryable while other 503s stay retryable', () => {
+    expect(new ApiError(503, 'PAYMENT_UNAVAILABLE', 'payment processing is unavailable').isRetryable).toBe(false);
+    expect(new ApiError(503, 'INTERNAL', 'failed to retry payment').isRetryable).toBe(true);
   });
 
   it('appends query params and sends the bearer token only on protected operations', async () => {

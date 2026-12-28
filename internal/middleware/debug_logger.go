@@ -25,11 +25,37 @@ var sensitivePatterns []fieldPattern
 func init() {
 	fields := []string{`password`, `new_password`, `refresh_token`, `reset_token`, `token`, `access_token`, `code`}
 	for _, f := range fields {
-		sensitivePatterns = append(sensitivePatterns, fieldPattern{
-			re:    regexp.MustCompile(`"` + f + `"\s*:\s*"[^"]*"`),
-			field: f,
-		})
+		addSensitivePattern(regexp.QuoteMeta(f), f)
 	}
+	// Card data a client might wrongly send in an unknown-field body (for
+	// example POST /rider/payment-methods): reject it, and never log it even
+	// when DEBUG_LOGGING=true. Patterns are case-insensitive and accept the
+	// common underscore/hyphen/camelCase spellings.
+	cardFields := []struct {
+		pattern string
+		field   string
+	}{
+		{`card[_-]?number`, "card_number"},
+		{`cardnumber`, "card_number"},
+		{`pan`, "pan"},
+		{`cvv`, "cvv"},
+		{`cvv2`, "cvv"},
+		{`cvc`, "cvc"},
+		{`cvc2`, "cvc"},
+		{`card[_-]?cvc`, "card_cvc"},
+		{`card[_-]?cvv`, "card_cvv"},
+		{`security[_-]?code`, "security_code"},
+	}
+	for _, f := range cardFields {
+		addSensitivePattern(f.pattern, f.field)
+	}
+}
+
+func addSensitivePattern(pattern, field string) {
+	sensitivePatterns = append(sensitivePatterns, fieldPattern{
+		re:    regexp.MustCompile(`(?i)"` + pattern + `"\s*:\s*(?:"[^"]*"|[^,}\s]+)`),
+		field: field,
+	})
 }
 
 func maskSensitive(body []byte) []byte {

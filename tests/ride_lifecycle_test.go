@@ -76,12 +76,11 @@ func TestRideShowsInDriverOptions(t *testing.T) {
 		t.Errorf("expected offer ride_id %s, got %v", rideID, offerData["ride_id"])
 	}
 
-	// The driver can pull the ride's details while it is still pending.
+	// Object authorization: until this driver is assigned to the ride, the
+	// direct ride read is hidden (404) so an unassigned driver cannot probe a
+	// pending ride by id; the offer itself arrives over the WebSocket.
 	detailResp := ts.DoRequest("GET", "/api/v1/driver/rides/"+rideID, driverToken, nil)
-	detailResp.AssertStatus(t, http.StatusOK)
-	detailResp.AssertJSONHas(t, "ride.status", "pending")
-	detailResp.AssertJSONHas(t, "ride.pickup_lat")
-	detailResp.AssertJSONHas(t, "ride.pickup_lng")
+	detailResp.AssertStatus(t, http.StatusNotFound)
 
 	// US-6 polling fallback: rides/current reflects the live request while searching.
 	currentResp := ts.DoRequest("GET", "/api/v1/rides/current", riderToken, nil)

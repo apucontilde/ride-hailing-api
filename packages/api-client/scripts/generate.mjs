@@ -247,7 +247,7 @@ function tsType(param) {
 function bodyType(param) {
   const schema = param?.schema;
   if (schema?.$ref) return `types.${refName(schema.$ref)}`;
-  if (schema?.type === 'object' && schema.properties) return 'Record<string, unknown>';
+  if (schema?.type === 'object' && (schema.properties || schema.additionalProperties)) return 'Record<string, unknown>';
   return 'unknown';
 }
 
@@ -404,6 +404,13 @@ function renderTypes(order) {
     ['Earnings', 'ClientEarnings'],
     ['EarningsSummary', 'ClientEarningsSummary'],
     ['WithdrawalResponse', 'ClientWithdrawalResponse'],
+    ['PaymentMethod', 'ModelPaymentMethod'],
+    ['RideTip', 'ModelRideTip'],
+    ['PaymentMethodListResponse', 'HandlerPaymentMethodListResponse'],
+    ['PaymentMethodResponse', 'HandlerPaymentMethodResponse'],
+    ['PreferencesResponse', 'HandlerPreferencesResponse'],
+    ['TipResponse', 'HandlerTipResponse'],
+    ['PaymentAttemptResponse', 'HandlerPaymentAttemptResponse'],
   ];
   const names = new Set(order.map((entry) => entry.name));
   for (const [alias, target] of aliases) {

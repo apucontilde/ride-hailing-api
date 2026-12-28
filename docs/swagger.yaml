@@ -1,5 +1,18 @@
 basePath: /
 definitions:
+    features.FeatureState:
+        properties:
+            enabled:
+                type: boolean
+            region_enabled:
+                type: boolean
+            region_id:
+                type: string
+            regions:
+                additionalProperties:
+                    type: boolean
+                type: object
+        type: object
     handler.DeviceResponse:
         properties:
             device:
@@ -186,6 +199,25 @@ definitions:
         properties:
             drivers: {}
         type: object
+    handler.PaymentAttemptResponse:
+        properties:
+            ride:
+                $ref: '#/definitions/model.Ride'
+        type: object
+    handler.PaymentMethodListResponse:
+        properties:
+            payment_methods:
+                items:
+                    $ref: '#/definitions/model.PaymentMethod'
+                type: array
+        type: object
+    handler.PaymentMethodResponse:
+        properties:
+            message:
+                type: string
+            payment_method:
+                $ref: '#/definitions/model.PaymentMethod'
+        type: object
     handler.PlacesResponse:
         properties:
             places: {}
@@ -196,6 +228,12 @@ definitions:
                 type: number
             lng:
                 type: number
+        type: object
+    handler.PreferencesResponse:
+        properties:
+            preferences:
+                additionalProperties: {}
+                type: object
         type: object
     handler.PromotionsResponse:
         properties:
@@ -298,6 +336,11 @@ definitions:
                         type: number
                     time_fare:
                         type: number
+                    tip_amount:
+                        description: |-
+                            TipAmount is the additive, optional tip recorded on the ride. It is
+                            omitted when no tip exists (and never shown to drivers).
+                        type: number
                     total:
                         type: number
                 type: object
@@ -344,12 +387,10 @@ definitions:
             message:
                 type: string
         type: object
-    handler.StubResponse:
+    handler.TipResponse:
         properties:
-            message:
-                type: string
-            status:
-                type: string
+            tip:
+                $ref: '#/definitions/model.RideTip'
         type: object
     handler.TokenPair:
         properties:
@@ -375,6 +416,10 @@ definitions:
         properties:
             commit:
                 type: string
+            features:
+                additionalProperties:
+                    $ref: '#/definitions/features.FeatureState'
+                type: object
             version:
                 type: string
         type: object
@@ -492,6 +537,19 @@ definitions:
                 type: string
         required:
             - refresh_token
+        type: object
+    handler.paymentMethodRequest:
+        properties:
+            brand:
+                type: string
+            exp_month:
+                type: integer
+            exp_year:
+                type: integer
+            last4:
+                type: string
+            method_type:
+                type: string
         type: object
     handler.rateRideRequest:
         properties:
@@ -612,6 +670,13 @@ definitions:
             lng:
                 type: number
         type: object
+    handler.tipRequest:
+        properties:
+            amount:
+                type: number
+            payment_method_id:
+                type: string
+        type: object
     handler.updateDriverRequest:
         properties:
             first_name:
@@ -714,6 +779,23 @@ definitions:
             user_id:
                 type: string
         type: object
+    model.PaymentMethod:
+        properties:
+            brand:
+                type: string
+            created_at:
+                type: string
+            exp_month:
+                type: integer
+            exp_year:
+                type: integer
+            id:
+                type: string
+            last4:
+                type: string
+            method_type:
+                type: string
+        type: object
     model.Ride:
         properties:
             accepted_at:
@@ -799,6 +881,10 @@ definitions:
             payment_paid_at:
                 type: string
             payment_status:
+                enum:
+                    - pending
+                    - paid
+                    - failed
                 type: string
             pickup_address:
                 type: string
@@ -844,6 +930,19 @@ definitions:
             sequence:
                 type: integer
             updated_at:
+                type: string
+        type: object
+    model.RideTip:
+        properties:
+            amount:
+                type: number
+            created_at:
+                type: string
+            currency:
+                type: string
+            id:
+                type: string
+            ride_id:
                 type: string
         type: object
     model.Rider:
@@ -1558,21 +1657,44 @@ paths:
                 - driver
     /api/v1/driver/rides/{id}/cancel:
         post:
+            description: |-
+                Cancels the caller's ride (rider owner or assigned driver). Repeat
+                cancels of an already-cancelled ride return 200 with the current ride.
             operationId: postDriver-rides-ByID-cancel
             parameters:
-                - in: path
+                - description: Ride ID
+                  in: path
                   name: id
                   required: true
-                  schema:
-                    type: string
+                  type: string
+            produces:
+                - application/json
             responses:
                 "200":
                     description: OK
+                    schema:
+                        $ref: '#/definitions/handler.RideResponse'
+                "404":
+                    description: Ride not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Ride can no longer be cancelled
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to cancel ride
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: POST /api/v1/driver/rides/{id}/cancel
+            summary: Cancel a ride
             tags:
-                - driver
+                - rides
     /api/v1/driver/rides/{id}/decline:
         post:
             operationId: postDriver-rides-ByID-decline
@@ -2358,7 +2480,7 @@ paths:
                 - rider
     /api/v1/rider/me/preferences:
         get:
-            description: Placeholder for endpoints pending payment integration and other future work.
+            description: Returns the authenticated rider's stored preferences object; a rider with no stored preferences gets {}.
             operationId: getRider-me-preferences
             produces:
                 - application/json
@@ -2366,20 +2488,51 @@ paths:
                 "200":
                     description: OK
                     schema:
-                        $ref: '#/definitions/handler.StubResponse'
+                        $ref: '#/definitions/handler.PreferencesResponse'
+                "500":
+                    description: Failed to load preferences
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: Not yet implemented (stub)
+            summary: Get rider preferences
             tags:
-                - platform
+                - rider
         put:
+            consumes:
+                - application/json
+            description: Replaces the authenticated rider's opaque preferences object (JSON object, max 16 KiB).
             operationId: putRider-me-preferences
+            parameters:
+                - description: Preferences object
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    additionalProperties: true
+                    type: object
+            produces:
+                - application/json
             responses:
                 "200":
                     description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PreferencesResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Preferences must be a JSON object of 16 KiB or less
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to save preferences
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: PUT /api/v1/rider/me/preferences
+            summary: Store rider preferences
             tags:
                 - rider
     /api/v1/rider/me/status:
@@ -2412,40 +2565,120 @@ paths:
                 - rider
     /api/v1/rider/payment-methods:
         get:
+            description: Returns the authenticated rider's stored non-sensitive payment-method metadata, newest first.
             operationId: getRider-payment-methods
+            produces:
+                - application/json
             responses:
                 "200":
                     description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentMethodListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load payment methods
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: GET /api/v1/rider/payment-methods
+            summary: List rider payment methods
             tags:
                 - rider
         post:
+            consumes:
+                - application/json
+            description: Stores safe display metadata for a card or wallet. Full PAN/CVV/provider secrets are rejected.
             operationId: postRider-payment-methods
+            parameters:
+                - description: Payment method metadata
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.paymentMethodRequest'
+            produces:
+                - application/json
             responses:
-                "200":
-                    description: OK
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.PaymentMethodResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to save payment method
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: POST /api/v1/rider/payment-methods
+            summary: Add a rider payment method
             tags:
                 - rider
     /api/v1/rider/payment-methods/{id}:
         delete:
+            description: Deletes an owned payment method. Returns 409 when the method is referenced by an active ride or a pending/failed payment.
             operationId: deleteRider-payment-methods-ByID
             parameters:
-                - in: path
+                - description: Payment method ID (UUID)
+                  in: path
                   name: id
                   required: true
-                  schema:
-                    type: string
+                  type: string
+            produces:
+                - application/json
             responses:
                 "200":
                     description: OK
+                    schema:
+                        $ref: '#/definitions/handler.MessageResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Payment method not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Payment method is used by a ride
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid payment method id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to delete payment method
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: DELETE /api/v1/rider/payment-methods/{id}
+            summary: Delete a rider payment method
             tags:
                 - rider
     /api/v1/rider/ratings:
@@ -2548,6 +2781,9 @@ paths:
                 - rides
     /api/v1/rides/{id}/cancel:
         post:
+            description: |-
+                Cancels the caller's ride (rider owner or assigned driver). Repeat
+                cancels of an already-cancelled ride return 200 with the current ride.
             operationId: postRides-ByID-cancel
             parameters:
                 - description: Ride ID
@@ -2562,8 +2798,20 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.RideResponse'
-                "400":
-                    description: Ride cannot be cancelled
+                "404":
+                    description: Ride not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Ride can no longer be cancelled
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to cancel ride
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
             security:
@@ -2627,24 +2875,25 @@ paths:
             summary: Change a ride's destination
             tags:
                 - rides
-    /api/v1/rides/{id}/payment-method:
+    /api/v1/rides/{id}/payment:
         put:
             consumes:
                 - application/json
             description: |-
                 Links a rider-owned payment method to a ride that is still open
                 (pending, accepted, driver_arrived or in_progress), or to a ride
-                whose payment previously failed so the rider can recover. The
-                payment lifecycle resets to pending and any prior failure is
-                cleared. Completed/cancelled rides without a failed payment are locked.
-            operationId: putRides-ByID-payment-method
+                whose payment previously failed so the rider can recover. Send
+                payment_method_id: null to unlink the method (there is no default
+                method). The payment lifecycle resets to pending and any prior
+                failure is cleared. Completed/paid or cancelled rides are locked.
+            operationId: putRides-ByID-payment
             parameters:
                 - description: Ride ID
                   in: path
                   name: id
                   required: true
                   type: string
-                - description: Payment method
+                - description: Payment method id, or null to unlink
                   in: body
                   name: body
                   required: true
@@ -2659,6 +2908,14 @@ paths:
                         $ref: '#/definitions/handler.RideResponse'
                 "400":
                     description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "404":
@@ -2679,17 +2936,19 @@ paths:
                         $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: Change a ride's payment method
+            summary: Change or unlink a ride's payment method
             tags:
                 - rides
-    /api/v1/rides/{id}/payment/retry:
+    /api/v1/rides/{id}/payment/attempts:
         post:
             description: |-
-                Attempts the external charge again for a completed ride that is
-                not already paid, usually after the rider changed the payment
-                method. A processor decline is recorded as payment_status=failed
-                and returned on the ride; no fake success is ever written.
-            operationId: postRides-ByID-payment-retry
+                Creates and claims a new payment attempt for a completed ride that is
+                not already paid, usually after the rider changed the payment method
+                (or to recover a completed non-paid ride). No request body is
+                required; Idempotency-Key is honored when supplied. A processor
+                decline is recorded as payment_status=failed plus the public
+                failure code and returned on the ride; no fake success is ever written.
+            operationId: postRides-ByID-payment-attempts
             parameters:
                 - description: Ride ID
                   in: path
@@ -2702,7 +2961,15 @@ paths:
                 "200":
                     description: OK
                     schema:
-                        $ref: '#/definitions/handler.RideResponse'
+                        $ref: '#/definitions/handler.PaymentAttemptResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
                 "404":
                     description: Ride not found
                     schema:
@@ -2713,6 +2980,10 @@ paths:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "422":
                     description: Invalid ride id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to retry payment
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "503":
@@ -2793,19 +3064,64 @@ paths:
                 - rides
     /api/v1/rides/{id}/tip:
         post:
+            consumes:
+                - application/json
+            description: Records an accounting-only, idempotent tip on the caller's completed ride. Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled.
             operationId: postRides-ByID-tip
             parameters:
-                - in: path
+                - description: Ride ID
+                  in: path
                   name: id
                   required: true
+                  type: string
+                - description: Tip amount and optional payment method
+                  in: body
+                  name: body
+                  required: true
                   schema:
-                    type: string
+                    $ref: '#/definitions/handler.tipRequest'
+            produces:
+                - application/json
             responses:
                 "200":
-                    description: OK
+                    description: Stored tip replayed
+                    schema:
+                        $ref: '#/definitions/handler.TipResponse'
+                "201":
+                    description: Tip created
+                    schema:
+                        $ref: '#/definitions/handler.TipResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Ride or payment method not found, or tips are disabled
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Ride is not completed
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to record tip
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: POST /api/v1/rides/{id}/tip
+            summary: Record a tip for a completed ride
             tags:
                 - rides
     /api/v1/rides/current:
@@ -2895,7 +3211,13 @@ paths:
                 - platform
     /api/v1/version:
         get:
+            description: Public endpoint. Returns the global env default for each feature flag plus any per-region overrides. Pass ?region_id= to also get the resolved value for one region.
             operationId: getVersion
+            parameters:
+                - description: Optional routing region id to resolve effective feature values for
+                  in: query
+                  name: region_id
+                  type: string
             produces:
                 - application/json
             responses:
@@ -2903,7 +3225,7 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.VersionResponse'
-            summary: Get the API version
+            summary: Get the API version and opt-in feature capabilities
             tags:
                 - platform
     /health:

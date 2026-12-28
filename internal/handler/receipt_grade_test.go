@@ -43,6 +43,8 @@ func TestGetRideReceiptEchoesAppliedGradeUplift(t *testing.T) {
 	}
 
 	c, w := newTestContext()
+	c.Set("user_id", ride.RiderID)
+	c.Set("role", "rider")
 	c.Params = gin.Params{{Key: "id", Value: ride.ID}}
 	NewRideHandler(nil, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
 

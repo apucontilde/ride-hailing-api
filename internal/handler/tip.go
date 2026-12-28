@@ -9,6 +9,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ride-hailing-api/internal/authz"
+	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 )
@@ -18,17 +20,44 @@ type tipRequest struct {
 	PaymentMethodID *string  `json:"payment_method_id"`
 }
 
-// TipDriver serves POST /api/v1/rides/:id/tip. It records an accounting-only,
-// idempotent tip on the caller's completed ride; no external provider is
-// called.
+// TipDriver godoc
+//
+//	@Summary		Record a tip for a completed ride
+//	@Description	Records an accounting-only, idempotent tip on the caller's completed ride. Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled.
+//	@Tags			rides
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id		path		string		true	"Ride ID"
+//	@Param			body	body		tipRequest	true	"Tip amount and optional payment method"
+//	@Success		201		{object}	TipResponse		"Tip created"
+//	@Success		200		{object}	TipResponse		"Stored tip replayed"
+//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
+//	@Failure		401		{object}	ErrorResponse	"Authentication required"
+//	@Failure		403		{object}	ErrorResponse	"Rider access required"
+//	@Failure		404		{object}	ErrorResponse	"Ride or payment method not found, or tips are disabled"
+//	@Failure		409		{object}	ErrorResponse	"Ride is not completed"
+//	@Failure		422		{object}	ErrorResponse	"Validation error"
+//	@Failure		500		{object}	ErrorResponse	"Failed to record tip"
+//	@Router			/api/v1/rides/{id}/tip [post]
+//
+// It records an accounting-only tip on the caller's completed ride; no external
+// provider is called.
 func (h *RideHandler) TipDriver(c *gin.Context) {
 	if h.tipRepo == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to record tip",
 			errors.New("tip repository is not configured"))
 		return
 	}
-	if role, ok := c.Get("role"); ok && role != "rider" {
+	actor := actorFromContext(c)
+	if !actor.HasRole(authz.RoleRider) {
 		fail(c, http.StatusForbidden, "FORBIDDEN", "rider access required", nil)
+		return
+	}
+	if actor.UserID == "" {
+		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
+			unauthenticated: "authentication required",
+		}, nil)
 		return
 	}
 
@@ -36,6 +65,28 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 	if !uuidRE.MatchString(rideID) {
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
 			fmt.Errorf("[tips] invalid ride_id value=%q", rideID))
+		return
+	}
+
+	if h.rideRepo == nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to record tip",
+			errors.New("ride repository is not configured"))
+		return
+	}
+	ride, err := h.rideRepo.FindByID(rideID)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "ride is not completed", "failed to record tip")
+		return
+	}
+	// Shared opt-in gate (api_plans/STATUS.md [features]): when
+	// tips are disabled for the ride's fare region (or globally), the endpoint
+	// behaves as unavailable before any validation/write path runs.
+	regionID := ""
+	if ride.FareRegionID != nil {
+		regionID = *ride.FareRegionID
+	}
+	if h.featureFlags == nil || !h.featureFlags.IsEnabled(features.FeatureTips, regionID) {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "tips are not available", nil)
 		return
 	}
 
@@ -68,14 +119,22 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 		}
 	}
 
-	userID, _ := c.Get("user_id")
+	if failAuthz(c, authz.CanModifyRide(actor, *ride, authz.RideActionTip), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		invalidState:    "ride is not completed",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+
 	tip := &model.RideTip{
 		RideID:          rideID,
-		RiderID:         userID.(string),
+		RiderID:         actor.UserID,
 		PaymentMethodID: paymentMethodID,
 		Amount:          *req.Amount,
 	}
-	created, err := h.tipRepo.CreateTip(tip)
+	storedTip, created, err := h.tipRepo.CreateTip(tip)
 	if err != nil {
 		if errors.Is(err, repository.ErrPaymentMethodNotFound) {
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", err)
@@ -84,5 +143,9 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 		respondRepo(c, err, "ride not found", "ride is not completed", "failed to record tip")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"tip": created})
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	c.JSON(status, TipResponse{Tip: *storedTip})
 }

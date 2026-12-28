@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"context"
 	crand "crypto/rand"
 	"database/sql"
 	"fmt"
@@ -461,6 +462,12 @@ type MockRideRepo struct {
 	// by InsertRideTrackPoint while a ride is in_progress.
 	trackPoints map[string][]model.RideTrackPoint
 
+	// paymentMethods validates method ownership in the locked payment-method
+	// update mock; activeAttemptCheck mirrors the production active-attempt
+	// guard (nil means no active attempt).
+	paymentMethods     repository.PaymentMethodRepository
+	activeAttemptCheck func(rideID string) bool
+
 	// FailNext, when non-nil, is returned by the next operation that checks it
 	// (CreateEvent/CreateRating write branches, and the FindRatingsByRater read
 	// used by the GET .../ratings error-contract test) and then cleared. It
@@ -487,6 +494,18 @@ func (m *MockRideRepo) SetFailNext(err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.FailNext = err
+}
+
+func (m *MockRideRepo) SetPaymentMethodRepository(repo repository.PaymentMethodRepository) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.paymentMethods = repo
+}
+
+func (m *MockRideRepo) SetActiveAttemptChecker(fn func(rideID string) bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.activeAttemptCheck = fn
 }
 
 // CreateRide mirrors the real repository's single-transaction write: the ride
@@ -762,15 +781,23 @@ func (m *MockRideRepo) FindRatingsByRater(raterID, raterRole, rideID string, lim
 func (m *MockRideRepo) UpdateRideStatus(rideID, status string, timestamp *time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.updateRideStatusLocked(rideID, status, timestamp)
+}
+
+func (m *MockRideRepo) updateRideStatusLocked(rideID, status string, timestamp *time.Time) error {
 	r, ok := m.rides[rideID]
 	if !ok {
 		return fmt.Errorf("load ride: %w", repository.ErrNotFound)
 	}
 	r.Status = status
-	r.UpdatedAt = time.Now()
+	now := time.Now()
+	if !now.After(r.UpdatedAt) {
+		now = r.UpdatedAt.Add(time.Nanosecond)
+	}
+	r.UpdatedAt = now
 	ts := timestamp
 	if ts == nil {
-		t := time.Now()
+		t := now
 		ts = &t
 	}
 	switch status {
@@ -788,6 +815,50 @@ func (m *MockRideRepo) UpdateRideStatus(rideID, status string, timestamp *time.T
 	return nil
 }
 
+func (m *MockRideRepo) UpdateRideStatusFrom(rideID string, expectedFrom []string, toStatus string, timestamp *time.Time) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return false, err
+	}
+	if len(expectedFrom) == 0 {
+		return false, fmt.Errorf("update ride status from: expectedFrom must not be empty")
+	}
+	r, ok := m.rides[rideID]
+	if !ok {
+		return false, fmt.Errorf("update ride status from: %w", repository.ErrNotFound)
+	}
+	matched := false
+	for _, from := range expectedFrom {
+		if r.Status == from {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false, nil
+	}
+	if err := m.updateRideStatusLocked(rideID, toStatus, timestamp); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// EventsForRide returns a copy of the recorded ride_events rows for rideID, so
+// contract tests can assert idempotent cancellation writes no duplicate event.
+func (m *MockRideRepo) EventsForRide(rideID string) []*model.RideEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []*model.RideEvent
+	for _, e := range m.events {
+		if e.RideID == rideID {
+			cp := *e
+			out = append(out, &cp)
+		}
+	}
+	return out
+}
+
 func (m *MockRideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -795,6 +866,41 @@ func (m *MockRideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *s
 	if !ok {
 		return fmt.Errorf("update ride payment method: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
 	}
+	if m.activeAttemptCheck != nil && m.activeAttemptCheck(rideID) {
+		return repository.ErrPaymentAttemptInProgress
+	}
+	m.applyPaymentMethodChangeLocked(r, paymentMethodID)
+	return nil
+}
+
+func cloneStringPtrForMock(p *string) *string {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func cloneRideForMock(r *model.Ride) *model.Ride {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.PaymentMethodID = cloneStringPtrForMock(r.PaymentMethodID)
+	cp.PaymentPaidAt = nil
+	if r.PaymentPaidAt != nil {
+		t := *r.PaymentPaidAt
+		cp.PaymentPaidAt = &t
+	}
+	cp.PaymentFailedAt = nil
+	if r.PaymentFailedAt != nil {
+		t := *r.PaymentFailedAt
+		cp.PaymentFailedAt = &t
+	}
+	return &cp
+}
+
+func (m *MockRideRepo) applyPaymentMethodChangeLocked(r *model.Ride, paymentMethodID *string) {
 	if paymentMethodID == nil {
 		r.PaymentMethodID = nil
 	} else {
@@ -806,12 +912,75 @@ func (m *MockRideRepo) UpdateRidePaymentMethod(rideID string, paymentMethodID *s
 	r.PaymentFailedAt = nil
 	r.PaymentFailureReason = ""
 	r.UpdatedAt = time.Now()
-	return nil
+}
+
+func (m *MockRideRepo) UpdateRidePaymentMethodForRider(_ context.Context, req repository.UpdateRidePaymentMethodRequest) (*model.Ride, error) {
+	// Read + validate the method before taking the ride lock so the mock's
+	// lock order stays ride -> attempt and never inverts with delete.
+	if req.PaymentMethodID != nil {
+		m.mu.Lock()
+		methods := m.paymentMethods
+		m.mu.Unlock()
+		if methods != nil {
+			if _, err := methods.FindByRiderAndID(req.RiderID, *req.PaymentMethodID); err != nil {
+				return nil, err
+			}
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	r, ok := m.rides[req.RideID]
+	if !ok {
+		return nil, fmt.Errorf("lock ride for payment method update: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	if r.RiderID != req.RiderID {
+		return nil, fmt.Errorf("lock ride for payment method update: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	if !model.RidePaymentMethodChangeAllowed(r.Status, r.PaymentStatus) {
+		return nil, fmt.Errorf("update ride payment method: %w", repository.ErrPaymentMethodLocked)
+	}
+	if m.activeAttemptCheck != nil && m.activeAttemptCheck(req.RideID) {
+		return nil, repository.ErrPaymentAttemptInProgress
+	}
+	m.applyPaymentMethodChangeLocked(r, req.PaymentMethodID)
+	return cloneRideForMock(r), nil
 }
 
 func (m *MockRideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return err
+	}
+	return m.applyRidePaymentStatusLocked(rideID, status, reason, at, nil)
+}
+
+// applyAttemptFinalization mirrors FinalizeAttempt's conditional ride update:
+// the attempt outcome only lands while the ride still points at the attempt's
+// method and was not already paid.
+func (m *MockRideRepo) applyAttemptFinalization(rideID string, attemptMethodID *string, status, reason string, at time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.rides[rideID]
+	if !ok {
+		return fmt.Errorf("finalize payment attempt ride: %w", repository.ErrNotFound)
+	}
+	if (r.PaymentMethodID == nil) != (attemptMethodID == nil) {
+		return nil
+	}
+	if r.PaymentMethodID != nil && attemptMethodID != nil && *r.PaymentMethodID != *attemptMethodID {
+		return nil
+	}
+	if r.PaymentStatus == model.PaymentStatusPaid {
+		return nil
+	}
+	return m.applyRidePaymentStatusLocked(rideID, status, reason, at, nil)
+}
+
+func (m *MockRideRepo) applyRidePaymentStatusLocked(rideID, status, reason string, at time.Time, _ *string) error {
 	r, ok := m.rides[rideID]
 	if !ok {
 		return fmt.Errorf("update ride payment status: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
@@ -826,7 +995,7 @@ func (m *MockRideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at
 		r.PaymentStatus = model.PaymentStatusFailed
 		r.PaymentPaidAt = nil
 		r.PaymentFailedAt = &at
-		r.PaymentFailureReason = reason
+		r.PaymentFailureReason = model.NormalizePaymentFailureCode(reason)
 	case model.PaymentStatusPending:
 		r.PaymentStatus = model.PaymentStatusPending
 		r.PaymentPaidAt = nil
@@ -840,7 +1009,8 @@ func (m *MockRideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at
 }
 
 // PaymentMethodInUse mirrors the production DELETE conflict predicate: a
-// method referenced by an active ride or an unresolved failed payment is in use.
+// method referenced by an active ride, an unresolved pending/failed payment is
+// in use.
 func (m *MockRideRepo) PaymentMethodInUse(paymentMethodID string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -850,7 +1020,8 @@ func (m *MockRideRepo) PaymentMethodInUse(paymentMethodID string) bool {
 		}
 		if r.Status == "pending" || r.Status == "accepted" ||
 			r.Status == "driver_arrived" || r.Status == "in_progress" ||
-			r.PaymentStatus == model.PaymentStatusFailed {
+			r.PaymentStatus == model.PaymentStatusFailed ||
+			r.PaymentStatus == model.PaymentStatusPending {
 			return true
 		}
 	}

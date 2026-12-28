@@ -151,54 +151,67 @@ func TestRoutingSnapRadiusConfigFromEnv(t *testing.T) {
 	}
 }
 
-// ROUTING_ENGINE (api_plans [routing]_native_engine_default, bug #1): `native`
-// is the intentional PERMANENT default — the benchmark gate that once left the
-// choice "pending" is closed. This test pins it so a future edit cannot quietly
-// reopen the decision by flipping the default, and so the whitelist's failure
-// direction stays pinned too: a typo must degrade to the FASTER engine.
-func TestRoutingEngineDefaultIsNative(t *testing.T) {
+// Shared opt-in feature flags (api_plans/STATUS.md [features]):
+// both features ship OFF by default, and parsing fails CLOSED for unset,
+// empty, garbage, or non-true values. Region overrides live in region_features,
+// not env.
+func TestFeatureFlagsConfigFromEnv(t *testing.T) {
 	cases := []struct {
-		name string
-		env  map[string]string
-		want string
+		name          string
+		env           map[string]string
+		wantTips      bool
+		wantPGRouting bool
 	}{
 		{
-			name: "unset_defaults_to_native",
-			want: "native",
+			name: "unset_defaults_off",
 		},
 		{
-			name: "explicit_native",
-			env:  map[string]string{"ROUTING_ENGINE": "native"},
-			want: "native",
+			name:          "explicit_true",
+			env:           map[string]string{"FEATURE_TIPS_ENABLED": "true", "FEATURE_PGROUTING_ENABLED": "true"},
+			wantTips:      true,
+			wantPGRouting: true,
 		},
 		{
-			// The opt-in stays supported, for parity/validation work.
-			name: "explicit_pgrouting",
-			env:  map[string]string{"ROUTING_ENGINE": "pgrouting"},
-			want: "pgrouting",
+			name:          "explicit_false",
+			env:           map[string]string{"FEATURE_TIPS_ENABLED": "false", "FEATURE_PGROUTING_ENABLED": "false"},
+			wantTips:      false,
+			wantPGRouting: false,
 		},
 		{
-			// A typo must not select an engine nobody asked for.
-			name: "typo_falls_back_to_native",
-			env:  map[string]string{"ROUTING_ENGINE": "pgroutng"},
-			want: "native",
+			name:          "empty_is_off",
+			env:           map[string]string{"FEATURE_TIPS_ENABLED": "", "FEATURE_PGROUTING_ENABLED": ""},
+			wantTips:      false,
+			wantPGRouting: false,
 		},
 		{
-			name: "case_mismatch_falls_back_to_native",
-			env:  map[string]string{"ROUTING_ENGINE": "Native"},
-			want: "native",
+			name:          "garbage_fails_closed",
+			env:           map[string]string{"FEATURE_TIPS_ENABLED": "yes please", "FEATURE_PGROUTING_ENABLED": "enabled"},
+			wantTips:      false,
+			wantPGRouting: false,
+		},
+		{
+			name:          "mixed_values_are_independent",
+			env:           map[string]string{"FEATURE_TIPS_ENABLED": "1", "FEATURE_PGROUTING_ENABLED": "0"},
+			wantTips:      true,
+			wantPGRouting: false,
 		},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("ROUTING_ENGINE", "")
+			for _, k := range []string{"FEATURE_TIPS_ENABLED", "FEATURE_PGROUTING_ENABLED"} {
+				t.Setenv(k, "")
+			}
 			for k, v := range tc.env {
 				t.Setenv(k, v)
 			}
 
-			if got := Load().RoutingEngine; got != tc.want {
-				t.Errorf("RoutingEngine = %q, want %q", got, tc.want)
+			got := Load().Features
+			if got.TipsEnabled != tc.wantTips {
+				t.Errorf("Features.TipsEnabled = %v, want %v", got.TipsEnabled, tc.wantTips)
+			}
+			if got.PGRoutingEnabled != tc.wantPGRouting {
+				t.Errorf("Features.PGRoutingEnabled = %v, want %v", got.PGRoutingEnabled, tc.wantPGRouting)
 			}
 		})
 	}
@@ -249,7 +262,7 @@ func TestRoutingElevationConfigFromEnv(t *testing.T) {
 			wantMinCover: 0.9,
 		},
 		{
-			// A typo must fail CLOSED (off), like ROUTING_ENGINE's whitelist.
+			// A typo must fail CLOSED (off), like the opt-in feature flags.
 			name:         "typo_fails_closed",
 			env:          map[string]string{"ROUTING_ELEVATION": "maybe"},
 			wantEnabled:  false,

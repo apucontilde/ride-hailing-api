@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
@@ -28,6 +29,8 @@ type PlatformHandler struct {
 	// maxStops is config RIDE_MAX_STOPS, shared with the create path via
 	// service.BuildItinerary (api_plans/[fare]_waypoint_fare.md §5).
 	maxStops int
+	// featureFlags resolves the shared opt-in feature flags for /version.
+	featureFlags features.Resolver
 }
 
 func NewPlatformHandler(
@@ -60,6 +63,12 @@ func (h *PlatformHandler) SetRiderServicesRepositories(
 ) {
 	h.paymentMethods = paymentMethods
 	h.preferences = preferences
+}
+
+// SetFeatureFlags wires the shared opt-in feature-flag resolver used by
+// GET /api/v1/version without changing the historical constructor signature.
+func (h *PlatformHandler) SetFeatureFlags(flags features.Resolver) {
+	h.featureFlags = flags
 }
 
 type sosRequest struct {
@@ -649,24 +658,24 @@ func (h *PlatformHandler) DriverRiderInfo(c *gin.Context) {
 
 // Version godoc
 //
-//	@Summary	Get the API version
-//	@Tags		platform
-//	@Produce	json
-//	@Success	200	{object}	VersionResponse
-//	@Router		/api/v1/version [get]
-func (h *PlatformHandler) Version(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"version": "0.1.0", "commit": "development"})
-}
-
-// StubPayment godoc
-//
-//	@Summary		Not yet implemented (stub)
-//	@Description	Placeholder for endpoints pending payment integration and other future work.
+//	@Summary		Get the API version and opt-in feature capabilities
+//	@Description	Public endpoint. Returns the global env default for each feature flag plus any per-region overrides. Pass ?region_id= to also get the resolved value for one region.
 //	@Tags			platform
 //	@Produce		json
-//	@Security		BearerAuth
-//	@Success		200	{object}	StubResponse
-//	@Router			/api/v1/rider/me/preferences [get]
+//	@Param			region_id	query		string	false	"Optional routing region id to resolve effective feature values for"
+//	@Success		200			{object}	VersionResponse
+//	@Router			/api/v1/version [get]
+func (h *PlatformHandler) Version(c *gin.Context) {
+	regionID := c.Query("region_id")
+	c.JSON(http.StatusOK, VersionResponse{
+		Version:  "0.1.0",
+		Commit:   "development",
+		Features: features.VersionPayload(h.featureFlags, regionID),
+	})
+}
+
+// StubPayment is the placeholder response for unimplemented routes; those
+// routes are synthesized by cmd/openapi without a response schema.
 func (h *PlatformHandler) StubPayment(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"status":  "stub",

@@ -55,14 +55,14 @@ type Ride struct {
 	ActualDistanceM *float64 `db:"actual_distance_m" json:"actual_distance_m"`
 
 	// Payment lifecycle (migration 027,
-	// api_plans/[payments]_ride_payment_lifecycle.md). PaymentMethodID points
+	// api_plans/STATUS.md [payments]). PaymentMethodID points
 	// at the rider's own rider_payment_methods row; nil keeps legacy/no-method
 	// rides honest. PaymentStatus is an accounting state of the ride and is
 	// never evidence that an external provider captured a charge: paid is
 	// written only after a processor success, failed records a declined/errored
 	// attempt plus a public-safe failure reason.
 	PaymentMethodID      *string    `db:"payment_method_id" json:"payment_method_id"`
-	PaymentStatus        string     `db:"payment_status" json:"payment_status"`
+	PaymentStatus        string     `db:"payment_status" json:"payment_status" enums:"pending,paid,failed"`
 	PaymentPaidAt        *time.Time `db:"payment_paid_at" json:"payment_paid_at"`
 	PaymentFailedAt      *time.Time `db:"payment_failed_at" json:"payment_failed_at"`
 	PaymentFailureReason string     `db:"payment_failure_reason" json:"payment_failure_reason"`

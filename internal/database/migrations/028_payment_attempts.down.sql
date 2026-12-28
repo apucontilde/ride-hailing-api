@@ -1,0 +1,9 @@
+-- 028_payment_attempts.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To drop the table by hand, reverse the dependency order:
+--
+-- DROP INDEX IF EXISTS idx_payment_attempts_ride_created;
+-- DROP INDEX IF EXISTS uq_payment_attempts_active_ride;
+-- DROP TABLE IF EXISTS payment_attempts;

@@ -74,6 +74,27 @@ func (r *arrivalRideRepo) UpdateRideStatus(rideID, status string, _ *time.Time) 
 	return nil
 }
 
+func (r *arrivalRideRepo) UpdateRideStatusFrom(rideID string, expectedFrom []string, toStatus string, timestamp *time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.updateErr != nil {
+		return false, r.updateErr
+	}
+	matched := false
+	for _, from := range expectedFrom {
+		if r.ride.Status == from {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false, nil
+	}
+	r.statusUpdates = append(r.statusUpdates, toStatus)
+	r.ride.Status = toStatus
+	return true, nil
+}
+
 func (r *arrivalRideRepo) CreateEvent(event *model.RideEvent) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()

@@ -3,6 +3,7 @@ package handler
 import (
 	"time"
 
+	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 )
 
@@ -147,7 +148,39 @@ type RideReceiptResponse struct {
 		// leg: the booked value before completion, the recomputed final value
 		// after, so it reconciles with DistanceFare.
 		GradeUpliftPct float64 `json:"grade_uplift_pct"`
+		// TipAmount is the additive, optional tip recorded on the ride. It is
+		// omitted when no tip exists (and never shown to drivers).
+		TipAmount *float64 `json:"tip_amount,omitempty"`
 	} `json:"receipt"`
+}
+
+// PaymentMethodListResponse is returned by GET /api/v1/rider/payment-methods.
+type PaymentMethodListResponse struct {
+	PaymentMethods []model.PaymentMethod `json:"payment_methods"`
+}
+
+// PaymentMethodResponse is returned by POST /api/v1/rider/payment-methods.
+type PaymentMethodResponse struct {
+	Message       string              `json:"message"`
+	PaymentMethod model.PaymentMethod `json:"payment_method"`
+}
+
+// PreferencesResponse is returned by GET and PUT /api/v1/rider/me/preferences.
+// Preferences is an opaque JSON object (defaults to {} for a new rider).
+type PreferencesResponse struct {
+	Preferences map[string]any `json:"preferences"`
+}
+
+// TipResponse is returned by POST /api/v1/rides/:id/tip.
+type TipResponse struct {
+	Tip model.RideTip `json:"tip"`
+}
+
+// PaymentAttemptResponse is returned by POST /api/v1/rides/:id/payment/attempts.
+// It carries the ride outcome (payment_status plus any public failure code and
+// timestamps) after the attempt is finalized.
+type PaymentAttemptResponse struct {
+	Ride *model.Ride `json:"ride"`
 }
 
 // NearbyDriversResponse is returned by GET /api/v1/geo/nearby-drivers.
@@ -286,10 +319,14 @@ type DriverRiderInfoResponse struct {
 	} `json:"rider"`
 }
 
-// VersionResponse is returned by GET /api/v1/version.
+// VersionResponse is returned by GET /api/v1/version. Features is additive:
+// each feature reports its global env default (enabled), explicit per-region
+// overrides (regions), and — when ?region_id= is supplied — the effective
+// resolved value for that region (region_id/region_enabled).
 type VersionResponse struct {
-	Version string `json:"version"`
-	Commit  string `json:"commit"`
+	Version  string                           `json:"version"`
+	Commit   string                           `json:"commit"`
+	Features map[string]features.FeatureState `json:"features"`
 }
 
 // StubResponse is returned by endpoints that are not yet implemented.

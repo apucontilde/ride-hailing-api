@@ -21,6 +21,21 @@ var (
 	// ErrConflict: a uniqueness or state conflict the caller could resolve —
 	// duplicate email/phone, a ride already accepted, a stale state machine.
 	ErrConflict = errors.New("conflict")
+
+	// ErrPaymentAttemptInProgress: another caller already owns the ride's
+	// active (pending/processing) payment attempt. Handlers map it to 409
+	// CONFLICT; a caller must never start a second concurrent charge.
+	ErrPaymentAttemptInProgress = errors.New("payment attempt already in progress")
+
+	// ErrPaymentAttemptConflict: a CAS-guarded attempt transition lost its
+	// expected prior state (for example a second finalize on an already
+	// terminal attempt).
+	ErrPaymentAttemptConflict = errors.New("payment attempt state conflict")
+
+	// ErrPaymentMethodLocked: the ride's status/payment lifecycle no longer
+	// allows changing its payment method (terminal ride without a failed
+	// payment, or a paid ride).
+	ErrPaymentMethodLocked = errors.New("payment method is locked for this ride")
 )
 
 // ErrPinUncovered is a routing DATA gap: this pin's nearest road vertex is

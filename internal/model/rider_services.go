@@ -3,7 +3,7 @@ package model
 import "time"
 
 // PaymentMethod is the safe, non-sensitive display metadata of a rider's
-// payment method (api_plans/[payments]_rider_payment_methods.md). It never
+// payment method (api_plans/STATUS.md [payments]). It never
 // carries a full PAN, CVV or provider secret.
 type PaymentMethod struct {
 	ID         string    `db:"id" json:"id"`
@@ -17,7 +17,7 @@ type PaymentMethod struct {
 }
 
 // Payment lifecycle states stored on rides.payment_status (migration 027,
-// api_plans/[payments]_ride_payment_lifecycle.md). They are accounting states
+// api_plans/STATUS.md [payments]). They are accounting states
 // only; no external charge provider is implied by PaymentStatusPaid.
 const (
 	PaymentStatusPending = "pending"
@@ -26,7 +26,7 @@ const (
 )
 
 // RideTip is the accounting record of a rider's tip on a completed ride
-// (api_plans/[tips]_rider_tips.md). No external charge or payout provider is
+// (api_plans/STATUS.md [payments]). No external charge or payout provider is
 // involved in this stage.
 type RideTip struct {
 	ID              string    `db:"id" json:"id"`

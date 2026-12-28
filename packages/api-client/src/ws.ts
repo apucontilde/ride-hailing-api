@@ -21,6 +21,8 @@ export interface RideUpdatedMessage {
   type: 'ride.updated';
   ride_id?: string;
   status?: 'pending' | 'accepted' | 'driver_arrived' | 'in_progress' | 'completed' | 'cancelled' | 'no_driver_available';
+  /** Additive on completion events; mirrors rides.payment_status. */
+  payment_status?: 'pending' | 'paid' | 'failed';
   fare?: {
     total?: number;
     currency?: string;

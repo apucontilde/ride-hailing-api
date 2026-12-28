@@ -1,8 +1,16 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 83e325ec37950d9f…).
+// Source: docs/swagger.json (sha256 e60464902c78e331…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
+
+
+export const FeaturesFeatureStateSchema = z.object({
+  "enabled": z.boolean().optional(),
+  "region_enabled": z.boolean().optional(),
+  "region_id": z.string().optional(),
+  "regions": z.record(z.string(), z.boolean()).optional(),
+}).catchall(z.unknown());
 
 
 export const ModelDeviceTokenSchema = z.object({
@@ -183,8 +191,81 @@ export const HandlerNearbyDriversResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const ModelRideSchema = z.object({
+  "accepted_at": z.string().nullable().optional(),
+  "actual_distance_m": z.number().nullable().optional(),
+  "actual_duration_s": z.number().int().nullable().optional(),
+  "base_fare": z.number().optional(),
+  "cancellation_fee": z.number().optional(),
+  "cancelled_at": z.string().nullable().optional(),
+  "completed_at": z.string().nullable().optional(),
+  "created_at": z.string().optional(),
+  "distance_fare": z.number().optional(),
+  "driver_arrived_at": z.string().nullable().optional(),
+  "driver_id": z.string().nullable().optional(),
+  "dropoff_address": z.string().optional(),
+  "dropoff_lat": z.number().optional(),
+  "dropoff_lng": z.number().optional(),
+  "fare_currency": z.string().nullable().optional(),
+  "fare_rate_id": z.string().nullable().optional(),
+  "fare_region_id": z.string().nullable().optional(),
+  "grade_ascent_m": z.number().nullable().optional(),
+  "grade_uplift_pct": z.number().nullable().optional(),
+  "id": z.string().optional(),
+  "payment_failed_at": z.string().nullable().optional(),
+  "payment_failure_reason": z.string().optional(),
+  "payment_method_id": z.string().nullable().optional(),
+  "payment_paid_at": z.string().nullable().optional(),
+  "payment_status": z.enum(["pending", "paid", "failed"]).optional(),
+  "pickup_address": z.string().optional(),
+  "pickup_lat": z.number().optional(),
+  "pickup_lng": z.number().optional(),
+  "requested_at": z.string().nullable().optional(),
+  "rider_id": z.string().optional(),
+  "started_at": z.string().nullable().optional(),
+  "status": z.string().optional(),
+  "surge_multiplier": z.number().optional(),
+  "time_fare": z.number().optional(),
+  "total_fare": z.number().optional(),
+  "updated_at": z.string().optional(),
+  "vehicle_type": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentAttemptResponseSchema = z.object({
+  "ride": ModelRideSchema,
+}).catchall(z.unknown());
+
+
+export const ModelPaymentMethodSchema = z.object({
+  "brand": z.string(),
+  "created_at": z.string(),
+  "exp_month": z.number().int().nullable(),
+  "exp_year": z.number().int().nullable(),
+  "id": z.string(),
+  "last4": z.string(),
+  "method_type": z.string(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentMethodListResponseSchema = z.object({
+  "payment_methods": z.array(ModelPaymentMethodSchema),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentMethodResponseSchema = z.object({
+  "message": z.string(),
+  "payment_method": ModelPaymentMethodSchema,
+}).catchall(z.unknown());
+
+
 export const HandlerPlacesResponseSchema = z.object({
   "places": z.unknown().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPreferencesResponseSchema = z.object({
+  "preferences": z.record(z.string(), z.unknown()),
 }).catchall(z.unknown());
 
 
@@ -260,49 +341,9 @@ export const HandlerRideReceiptResponseSchema = z.object({
   "region_id": z.string().optional(),
   "surge_multiplier": z.number().optional(),
   "time_fare": z.number().optional(),
+  "tip_amount": z.number().nullable().optional(),
   "total": z.number().optional(),
 }).catchall(z.unknown()).optional(),
-}).catchall(z.unknown());
-
-
-export const ModelRideSchema = z.object({
-  "accepted_at": z.string().nullable().optional(),
-  "actual_distance_m": z.number().nullable().optional(),
-  "actual_duration_s": z.number().int().nullable().optional(),
-  "base_fare": z.number().optional(),
-  "cancellation_fee": z.number().optional(),
-  "cancelled_at": z.string().nullable().optional(),
-  "completed_at": z.string().nullable().optional(),
-  "created_at": z.string().optional(),
-  "distance_fare": z.number().optional(),
-  "driver_arrived_at": z.string().nullable().optional(),
-  "driver_id": z.string().nullable().optional(),
-  "dropoff_address": z.string().optional(),
-  "dropoff_lat": z.number().optional(),
-  "dropoff_lng": z.number().optional(),
-  "fare_currency": z.string().nullable().optional(),
-  "fare_rate_id": z.string().nullable().optional(),
-  "fare_region_id": z.string().nullable().optional(),
-  "grade_ascent_m": z.number().nullable().optional(),
-  "grade_uplift_pct": z.number().nullable().optional(),
-  "id": z.string().optional(),
-  "payment_failed_at": z.string().nullable().optional(),
-  "payment_failure_reason": z.string().optional(),
-  "payment_method_id": z.string().nullable().optional(),
-  "payment_paid_at": z.string().nullable().optional(),
-  "payment_status": z.string().optional(),
-  "pickup_address": z.string().optional(),
-  "pickup_lat": z.number().optional(),
-  "pickup_lng": z.number().optional(),
-  "requested_at": z.string().nullable().optional(),
-  "rider_id": z.string().optional(),
-  "started_at": z.string().nullable().optional(),
-  "status": z.string().optional(),
-  "surge_multiplier": z.number().optional(),
-  "time_fare": z.number().optional(),
-  "total_fare": z.number().optional(),
-  "updated_at": z.string().optional(),
-  "vehicle_type": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -350,9 +391,17 @@ export const HandlerSOSResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
-export const HandlerStubResponseSchema = z.object({
-  "message": z.string().optional(),
-  "status": z.string().optional(),
+export const ModelRideTipSchema = z.object({
+  "amount": z.number(),
+  "created_at": z.string(),
+  "currency": z.string(),
+  "id": z.string(),
+  "ride_id": z.string(),
+}).catchall(z.unknown());
+
+
+export const HandlerTipResponseSchema = z.object({
+  "tip": ModelRideTipSchema,
 }).catchall(z.unknown());
 
 
@@ -364,6 +413,7 @@ export const HandlerTokenPairSchema = z.object({
 
 export const HandlerVersionResponseSchema = z.object({
   "commit": z.string().optional(),
+  "features": z.record(z.string(), FeaturesFeatureStateSchema).optional(),
   "version": z.string().optional(),
 }).catchall(z.unknown());
 
@@ -430,6 +480,15 @@ export const HandlerLogoutRequestSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerPaymentMethodRequestSchema = z.object({
+  "brand": z.string().optional(),
+  "exp_month": z.number().int().optional(),
+  "exp_year": z.number().int().optional(),
+  "last4": z.string().optional(),
+  "method_type": z.string(),
+}).catchall(z.unknown());
+
+
 export const HandlerRateRideRequestSchema = z.object({
   "comment": z.string().optional(),
   "score": z.number().int(),
@@ -458,7 +517,7 @@ export const HandlerRideRequestSchema = z.object({
   "dropoff_address": z.string().optional(),
   "dropoff_lat": z.number(),
   "dropoff_lng": z.number(),
-  "payment_method_id": z.string().optional(),
+  "payment_method_id": z.string().nullable().optional(),
   "pickup_address": z.string().optional(),
   "pickup_lat": z.number(),
   "pickup_lng": z.number(),
@@ -479,6 +538,12 @@ export const HandlerSosRequestSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerTipRequestSchema = z.object({
+  "amount": z.number(),
+  "payment_method_id": z.string().nullable().optional(),
+}).catchall(z.unknown());
+
+
 export const HandlerUpdateDriverRequestSchema = z.object({
   "first_name": z.string().optional(),
   "last_name": z.string().optional(),
@@ -487,7 +552,7 @@ export const HandlerUpdateDriverRequestSchema = z.object({
 
 
 export const HandlerUpdateRidePaymentMethodRequestSchema = z.object({
-  "payment_method_id": z.string().optional(),
+  "payment_method_id": z.string().nullable(),
 }).catchall(z.unknown());
 
 
@@ -551,6 +616,7 @@ export const ClientWithdrawalResponseSchema = z.object({
   "earnings": ClientEarningsSchema,
 }).catchall(z.unknown());
 
+export const featuresFeatureStateSchema = FeaturesFeatureStateSchema;
 export const modelDeviceTokenSchema = ModelDeviceTokenSchema;
 export const handlerDeviceResponseSchema = HandlerDeviceResponseSchema;
 export const handlerDriverLocationResponseSchema = HandlerDriverLocationResponseSchema;
@@ -574,7 +640,13 @@ export const handlerMessageResponseSchema = HandlerMessageResponseSchema;
 export const handlerPolylinePointSchema = HandlerPolylinePointSchema;
 export const handlerNavigationRouteResponseSchema = HandlerNavigationRouteResponseSchema;
 export const handlerNearbyDriversResponseSchema = HandlerNearbyDriversResponseSchema;
+export const modelRideSchema = ModelRideSchema;
+export const handlerPaymentAttemptResponseSchema = HandlerPaymentAttemptResponseSchema;
+export const modelPaymentMethodSchema = ModelPaymentMethodSchema;
+export const handlerPaymentMethodListResponseSchema = HandlerPaymentMethodListResponseSchema;
+export const handlerPaymentMethodResponseSchema = HandlerPaymentMethodResponseSchema;
 export const handlerPlacesResponseSchema = HandlerPlacesResponseSchema;
+export const handlerPreferencesResponseSchema = HandlerPreferencesResponseSchema;
 export const handlerPromotionsResponseSchema = HandlerPromotionsResponseSchema;
 export const handlerQueueResponseSchema = HandlerQueueResponseSchema;
 export const handlerRatingItemSchema = HandlerRatingItemSchema;
@@ -584,14 +656,14 @@ export const handlerRegisterResponseSchema = HandlerRegisterResponseSchema;
 export const modelRideStopSchema = ModelRideStopSchema;
 export const handlerRideListResponseSchema = HandlerRideListResponseSchema;
 export const handlerRideReceiptResponseSchema = HandlerRideReceiptResponseSchema;
-export const modelRideSchema = ModelRideSchema;
 export const handlerRideResponseSchema = HandlerRideResponseSchema;
 export const handlerRideWithStopsResponseSchema = HandlerRideWithStopsResponseSchema;
 export const modelRiderSchema = ModelRiderSchema;
 export const handlerRiderProfileResponseSchema = HandlerRiderProfileResponseSchema;
 export const handlerRiderResponseSchema = HandlerRiderResponseSchema;
 export const handlerSOSResponseSchema = HandlerSOSResponseSchema;
-export const handlerStubResponseSchema = HandlerStubResponseSchema;
+export const modelRideTipSchema = ModelRideTipSchema;
+export const handlerTipResponseSchema = HandlerTipResponseSchema;
 export const handlerTokenPairSchema = HandlerTokenPairSchema;
 export const handlerVersionResponseSchema = HandlerVersionResponseSchema;
 export const handlerChangeDestinationRequestSchema = HandlerChangeDestinationRequestSchema;
@@ -603,6 +675,7 @@ export const handlerForgotPasswordRequestSchema = HandlerForgotPasswordRequestSc
 export const handlerLocationUpdateSchema = HandlerLocationUpdateSchema;
 export const handlerLoginRequestSchema = HandlerLoginRequestSchema;
 export const handlerLogoutRequestSchema = HandlerLogoutRequestSchema;
+export const handlerPaymentMethodRequestSchema = HandlerPaymentMethodRequestSchema;
 export const handlerRateRideRequestSchema = HandlerRateRideRequestSchema;
 export const handlerRefreshRequestSchema = HandlerRefreshRequestSchema;
 export const handlerRegisterRequestSchema = HandlerRegisterRequestSchema;
@@ -610,6 +683,7 @@ export const handlerResetPasswordRequestSchema = HandlerResetPasswordRequestSche
 export const handlerRideRequestSchema = HandlerRideRequestSchema;
 export const handlerSocialLoginRequestSchema = HandlerSocialLoginRequestSchema;
 export const handlerSosRequestSchema = HandlerSosRequestSchema;
+export const handlerTipRequestSchema = HandlerTipRequestSchema;
 export const handlerUpdateDriverRequestSchema = HandlerUpdateDriverRequestSchema;
 export const handlerUpdateRidePaymentMethodRequestSchema = HandlerUpdateRidePaymentMethodRequestSchema;
 export const handlerUpdateRideStatusRequestSchema = HandlerUpdateRideStatusRequestSchema;

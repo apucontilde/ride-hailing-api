@@ -79,6 +79,18 @@ function patchProperties(definition, patches) {
   return { ...definition, properties };
 }
 
+function patchNestedProperties(definition, parent, patches) {
+  const child = definition?.properties?.[parent];
+  if (!child) return definition;
+  return {
+    ...definition,
+    properties: {
+      ...definition.properties,
+      [parent]: patchProperties(child, patches),
+    },
+  };
+}
+
 // Swagger 2.0 has no `nullable` keyword, but the guide documents SQL NULLs on
 // these fields. Marking them x-nullable in memory keeps the generated schemas
 // honest without changing the wire contract or the Go structs.
@@ -104,6 +116,7 @@ export const definitionPatches = {
     actual_distance_m: { 'x-nullable': true },
     actual_duration_s: { 'x-nullable': true },
     payment_method_id: { 'x-nullable': true },
+    payment_status: { enum: ['pending', 'paid', 'failed'] },
     payment_paid_at: { 'x-nullable': true },
     payment_failed_at: { 'x-nullable': true },
     requested_at: { 'x-nullable': true },
@@ -112,6 +125,66 @@ export const definitionPatches = {
     started_at: { 'x-nullable': true },
     completed_at: { 'x-nullable': true },
     cancelled_at: { 'x-nullable': true },
+  }),
+  // POST /rides accepts an optional payment_method_id (and null/omitted means
+  // no linked method).
+  'handler.rideRequest': (definition) => patchProperties(definition, {
+    payment_method_id: { 'x-nullable': true },
+  }),
+  // PUT /rides/:id/payment requires payment_method_id, but the value itself is
+  // nullable: explicit null unlinks the method while a missing key is a 422.
+  'handler.updateRidePaymentMethodRequest': (definition) => ({
+    ...patchProperties(definition, {
+      payment_method_id: { 'x-nullable': true },
+    }),
+    required: ['payment_method_id'],
+  }),
+  'handler.tipRequest': (definition) => ({
+    ...patchProperties(definition, {
+      payment_method_id: { 'x-nullable': true },
+    }),
+    required: ['amount'],
+  }),
+  'handler.paymentMethodRequest': (definition) => ({
+    ...definition,
+    required: ['method_type'],
+  }),
+  'handler.PaymentMethodListResponse': (definition) => ({
+    ...definition,
+    required: ['payment_methods'],
+  }),
+  'handler.PaymentMethodResponse': (definition) => ({
+    ...definition,
+    required: ['message', 'payment_method'],
+  }),
+  'handler.PreferencesResponse': (definition) => ({
+    ...definition,
+    required: ['preferences'],
+  }),
+  'handler.TipResponse': (definition) => ({
+    ...definition,
+    required: ['tip'],
+  }),
+  'handler.PaymentAttemptResponse': (definition) => ({
+    ...definition,
+    required: ['ride'],
+  }),
+  // The receipt carries an additive optional tip_amount (pointer field,
+  // omitted when the ride has no tip and never exposed to drivers).
+  'handler.RideReceiptResponse': (definition) => patchNestedProperties(definition, 'receipt', {
+    tip_amount: { 'x-nullable': true },
+  }),
+  // Payment-method display metadata pointers are null when absent.
+  'model.PaymentMethod': (definition) => ({
+    ...patchProperties(definition, {
+      exp_month: { 'x-nullable': true },
+      exp_year: { 'x-nullable': true },
+    }),
+    required: ['id', 'method_type', 'brand', 'last4', 'exp_month', 'exp_year', 'created_at'],
+  }),
+  'model.RideTip': (definition) => ({
+    ...definition,
+    required: ['id', 'ride_id', 'amount', 'currency', 'created_at'],
   }),
 };
 

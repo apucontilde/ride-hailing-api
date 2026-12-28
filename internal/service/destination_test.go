@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"sync"
 	"testing"
@@ -42,6 +43,43 @@ func (s *stubRideRepo) FindRidesByDriver(string, int, int) ([]model.Ride, int, e
 	return nil, 0, nil
 }
 func (s *stubRideRepo) UpdateRideStatus(string, string, *time.Time) error { return nil }
+func (s *stubRideRepo) UpdateRideStatusFrom(_ string, expectedFrom []string, status string, timestamp *time.Time) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ride == nil {
+		return false, repository.ErrNotFound
+	}
+	matched := false
+	for _, from := range expectedFrom {
+		if s.ride.Status == from {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false, nil
+	}
+	ts := timestamp
+	if ts == nil {
+		t := time.Now()
+		ts = &t
+	}
+	s.ride.Status = status
+	s.ride.UpdatedAt = time.Now()
+	switch status {
+	case "accepted":
+		s.ride.AcceptedAt = ts
+	case "driver_arrived":
+		s.ride.DriverArrivedAt = ts
+	case "in_progress":
+		s.ride.StartedAt = ts
+	case "completed":
+		s.ride.CompletedAt = ts
+	case "cancelled":
+		s.ride.CancelledAt = ts
+	}
+	return true, nil
+}
 func (s *stubRideRepo) InsertRideTrackPoint(string, float64, float64, time.Time) error {
 	return nil
 }
@@ -54,6 +92,9 @@ func (s *stubRideRepo) FinalizeRideFare(string, float64, float64, float64, float
 }
 func (s *stubRideRepo) UpdateRidePaymentMethod(string, *string) error {
 	return nil
+}
+func (s *stubRideRepo) UpdateRidePaymentMethodForRider(context.Context, repository.UpdateRidePaymentMethodRequest) (*model.Ride, error) {
+	return nil, nil
 }
 func (s *stubRideRepo) UpdateRidePaymentStatus(string, string, string, time.Time) error {
 	return nil

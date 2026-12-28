@@ -9,7 +9,7 @@ import (
 )
 
 // PreferencesRepository stores each rider's opaque JSON preferences object
-// (api_plans/[preferences]_rider_preferences.md). Reads and writes are scoped
+// (api_plans/STATUS.md [preferences]). Reads and writes are scoped
 // to the authenticated user.
 type PreferencesRepository interface {
 	// Get returns the stored JSON object, or the empty object "{}" when the

@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -149,8 +150,34 @@ func (r *fakeRideRepo) UpdateRideStatus(rideID, status string, _ *time.Time) err
 	r.status = status
 	return nil
 }
+func (r *fakeRideRepo) UpdateRideStatusFrom(rideID string, expectedFrom []string, toStatus string, timestamp *time.Time) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.updateErr != nil {
+		return false, r.updateErr
+	}
+	if len(expectedFrom) == 0 {
+		return false, errors.New("expectedFrom must not be empty")
+	}
+	matched := false
+	for _, from := range expectedFrom {
+		if r.status == from || (r.status == "" && from == "pending") {
+			matched = true
+			break
+		}
+	}
+	if !matched {
+		return false, nil
+	}
+	r.statusUpdates = append(r.statusUpdates, toStatus)
+	r.status = toStatus
+	return true, nil
+}
 func (r *fakeRideRepo) UpdateRidePaymentMethod(string, *string) error {
 	return nil
+}
+func (r *fakeRideRepo) UpdateRidePaymentMethodForRider(context.Context, repository.UpdateRidePaymentMethodRequest) (*model.Ride, error) {
+	return nil, nil
 }
 func (r *fakeRideRepo) UpdateRidePaymentStatus(string, string, string, time.Time) error {
 	return nil

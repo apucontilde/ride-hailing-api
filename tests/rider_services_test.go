@@ -19,6 +19,7 @@ import (
 type riderServicesFixture struct {
 	*testutil.TestServer
 	payments    *testutil.MockPaymentMethodRepo
+	attempts    *testutil.MockPaymentAttemptRepo
 	preferences *testutil.MockPreferencesRepo
 	tips        *testutil.MockTipRepo
 }
@@ -35,6 +36,8 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	cfg.RateLimitLogin = 9999
 	cfg.RateLimitGeneral = 99999
 	cfg.RateLimitRide = 99999
+	// Tips are opt-in and default off; this fixture exercises the enabled path.
+	cfg.Features.TipsEnabled = true
 
 	userRepo := testutil.NewMockUserRepo()
 	rideRepo := testutil.NewMockRideRepo()
@@ -45,7 +48,12 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	feedbackRepo := testutil.NewMockFeedbackRepo()
 	earningsRepo := testutil.NewMockEarningsRepo()
 	payments := testutil.NewMockPaymentMethodRepo()
-	payments.SetInUseChecker(rideRepo.PaymentMethodInUse)
+	attempts := testutil.NewMockPaymentAttemptRepo(rideRepo)
+	rideRepo.SetPaymentMethodRepository(payments)
+	rideRepo.SetActiveAttemptChecker(attempts.HasActiveAttempt)
+	payments.SetInUseChecker(func(id string) bool {
+		return rideRepo.PaymentMethodInUse(id) || attempts.HasActiveAttemptForMethod(id)
+	})
 	preferences := testutil.NewMockPreferencesRepo()
 	tips := testutil.NewMockTipRepo(rideRepo, payments)
 
@@ -55,6 +63,7 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 		router.WithFareRepository(testutil.NewMockFareRepo()),
 		router.WithEarningsRepository(earningsRepo),
 		router.WithPaymentMethodRepository(payments),
+		router.WithPaymentAttemptRepository(attempts),
 		router.WithPreferencesRepository(preferences),
 		router.WithTipRepository(tips),
 	}
@@ -76,6 +85,7 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	return &riderServicesFixture{
 		TestServer:  srv,
 		payments:    payments,
+		attempts:    attempts,
 		preferences: preferences,
 		tips:        tips,
 	}
@@ -463,7 +473,7 @@ func TestTipsEndpoints(t *testing.T) {
 		"amount":            12.5,
 		"payment_method_id": pmID,
 	})
-	resp.AssertStatus(t, http.StatusOK)
+	resp.AssertStatus(t, http.StatusCreated)
 	resp.AssertJSONHas(t, "tip.ride_id", ride.ID)
 	resp.AssertJSONHas(t, "tip.amount", 12.5)
 	resp.AssertJSONHas(t, "tip.currency", "USD")

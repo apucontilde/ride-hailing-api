@@ -72,3 +72,23 @@ func TestUpdateRideStatusQuery(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateRideStatusFromQuery pins the conditional counterpart: the same
+// fixed timestamp-column map plus `AND status = ANY($n)`, with the
+// no-timestamp-column form preserved for no_driver_available.
+func TestUpdateRideStatusFromQuery(t *testing.T) {
+	query, withTimestamp := updateRideStatusFromQuery("cancelled")
+	if !withTimestamp {
+		t.Fatal("cancelled must use a timestamp column")
+	}
+	if want := "UPDATE rides SET status=$1, cancelled_at=$2, updated_at=NOW() WHERE id=$3 AND status = ANY($4)"; query != want {
+		t.Errorf("query = %q, want %q", query, want)
+	}
+	query, withTimestamp = updateRideStatusFromQuery("no_driver_available")
+	if withTimestamp {
+		t.Fatal("no_driver_available must omit the timestamp column")
+	}
+	if want := "UPDATE rides SET status=$1, updated_at=NOW() WHERE id=$2 AND status = ANY($3)"; query != want {
+		t.Errorf("query = %q, want %q", query, want)
+	}
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/model"
 )
 
@@ -101,9 +102,10 @@ func isFourDigits(s string) bool {
 }
 
 // validatePaymentMethodRequest enforces the safe-metadata contract: card
-// last4 must be exactly 4 digits and card expiry must be present/current or
-// later; wallet accepts optional metadata but still validates any provided
-// value. Full PAN/CVV/provider secrets have no request fields at all.
+// last4 must be exactly 4 digits and card expiry must be current or later in
+// UTC (valid through the end of its expiry month); wallet accepts optional
+// metadata but still validates any provided value. Full PAN/CVV/provider
+// secrets have no request fields at all.
 func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMethod, string, error) {
 	var pm model.PaymentMethod
 	methodType := strings.TrimSpace(req.MethodType)
@@ -119,7 +121,8 @@ func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMetho
 		return pm, "Invalid brand", fmt.Errorf("[payment-methods] brand exceeds 32 characters")
 	}
 	last4 := strings.TrimSpace(req.Last4)
-	nowYear := time.Now().UTC().Year()
+	now := time.Now().UTC()
+	nowYear := now.Year()
 
 	if methodType == "card" {
 		if !isFourDigits(last4) {
@@ -130,6 +133,9 @@ func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMetho
 		}
 		if req.ExpYear == nil || *req.ExpYear < nowYear {
 			return pm, "Invalid exp_year", fmt.Errorf("[payment-methods] card exp_year must be %d or later", nowYear)
+		}
+		if !CardExpiryValid(*req.ExpMonth, *req.ExpYear, now) {
+			return pm, "Invalid expiry", fmt.Errorf("[payment-methods] card expiry must be current or later in UTC")
 		}
 	} else {
 		if last4 != "" && !isFourDigits(last4) {
@@ -151,15 +157,38 @@ func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMetho
 	return pm, "", nil
 }
 
-// ListPaymentMethods serves GET /api/v1/rider/payment-methods.
+// ListPaymentMethods godoc
+//
+//	@Summary		List rider payment methods
+//	@Description	Returns the authenticated rider's stored non-sensitive payment-method metadata, newest first.
+//	@Tags			rider
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Success		200	{object}	PaymentMethodListResponse
+//	@Failure		401	{object}	ErrorResponse	"Authentication required"
+//	@Failure		403	{object}	ErrorResponse	"Rider access required"
+//	@Failure		500	{object}	ErrorResponse	"Failed to load payment methods"
+//	@Router			/api/v1/rider/payment-methods [get]
 func (h *PlatformHandler) ListPaymentMethods(c *gin.Context) {
 	if h.paymentMethods == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load payment methods",
 			errors.New("payment method repository is not configured"))
 		return
 	}
-	userID, _ := c.Get("user_id")
-	methods, err := h.paymentMethods.ListByRider(userID.(string))
+	actor := actorFromContext(c)
+	if actor.UserID == "" {
+		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
+			unauthenticated: "authentication required",
+		}, nil)
+		return
+	}
+	if !actor.HasRole(authz.RoleRider) {
+		failAuthz(c, authz.Deny(authz.ReasonForbidden), authzErrorMessages{
+			forbidden: "rider access required",
+		}, nil)
+		return
+	}
+	methods, err := h.paymentMethods.ListByRider(actor.UserID)
 	if err != nil {
 		respondRepo(c, err, "", "", "failed to load payment methods")
 		return
@@ -167,17 +196,44 @@ func (h *PlatformHandler) ListPaymentMethods(c *gin.Context) {
 	if methods == nil {
 		methods = []model.PaymentMethod{}
 	}
-	c.JSON(http.StatusOK, gin.H{"payment_methods": methods})
+	c.JSON(http.StatusOK, PaymentMethodListResponse{PaymentMethods: methods})
 }
 
-// CreatePaymentMethod serves POST /api/v1/rider/payment-methods.
+// CreatePaymentMethod godoc
+//
+//	@Summary		Add a rider payment method
+//	@Description	Stores safe display metadata for a card or wallet. Full PAN/CVV/provider secrets are rejected.
+//	@Tags			rider
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		paymentMethodRequest	true	"Payment method metadata"
+//	@Success		201		{object}	PaymentMethodResponse
+//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
+//	@Failure		401		{object}	ErrorResponse	"Authentication required"
+//	@Failure		403		{object}	ErrorResponse	"Rider access required"
+//	@Failure		422		{object}	ErrorResponse	"Validation error"
+//	@Failure		500		{object}	ErrorResponse	"Failed to save payment method"
+//	@Router			/api/v1/rider/payment-methods [post]
 func (h *PlatformHandler) CreatePaymentMethod(c *gin.Context) {
 	if h.paymentMethods == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to save payment method",
 			errors.New("payment method repository is not configured"))
 		return
 	}
-	userID, _ := c.Get("user_id")
+	actor := actorFromContext(c)
+	if actor.UserID == "" {
+		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
+			unauthenticated: "authentication required",
+		}, nil)
+		return
+	}
+	if !actor.HasRole(authz.RoleRider) {
+		failAuthz(c, authz.Deny(authz.ReasonForbidden), authzErrorMessages{
+			forbidden: "rider access required",
+		}, nil)
+		return
+	}
 
 	var req paymentMethodRequest
 	if !bindStrictJSON(c, &req, maxPaymentMethodBodyBytes, "[payment-methods]") {
@@ -189,17 +245,32 @@ func (h *PlatformHandler) CreatePaymentMethod(c *gin.Context) {
 		return
 	}
 
-	if err := h.paymentMethods.CreatePaymentMethod(userID.(string), &pm); err != nil {
+	if err := h.paymentMethods.CreatePaymentMethod(actor.UserID, &pm); err != nil {
 		respondRepo(c, err, "", "", "failed to save payment method")
 		return
 	}
-	c.JSON(http.StatusCreated, gin.H{
-		"message":        "payment method added",
-		"payment_method": pm,
+	c.JSON(http.StatusCreated, PaymentMethodResponse{
+		Message:       "payment method added",
+		PaymentMethod: pm,
 	})
 }
 
-// DeletePaymentMethod serves DELETE /api/v1/rider/payment-methods/:id.
+// DeletePaymentMethod godoc
+//
+//	@Summary		Delete a rider payment method
+//	@Description	Deletes an owned payment method. Returns 409 when the method is referenced by an active ride or a pending/failed payment.
+//	@Tags			rider
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id	path		string	true	"Payment method ID (UUID)"
+//	@Success		200	{object}	MessageResponse
+//	@Failure		401	{object}	ErrorResponse	"Authentication required"
+//	@Failure		403	{object}	ErrorResponse	"Rider access required"
+//	@Failure		404	{object}	ErrorResponse	"Payment method not found"
+//	@Failure		409	{object}	ErrorResponse	"Payment method is used by a ride"
+//	@Failure		422	{object}	ErrorResponse	"Invalid payment method id"
+//	@Failure		500	{object}	ErrorResponse	"Failed to delete payment method"
+//	@Router			/api/v1/rider/payment-methods/{id} [delete]
 func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 	if h.paymentMethods == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to delete payment method",
@@ -212,16 +283,50 @@ func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 			fmt.Errorf("[payment-methods] invalid payment method id=%q", id))
 		return
 	}
-	userID, _ := c.Get("user_id")
-	if err := h.paymentMethods.DeletePaymentMethod(userID.(string), id); err != nil {
+	actor := actorFromContext(c)
+	if actor.UserID == "" {
+		failAuthz(c, authz.Deny(authz.ReasonUnauthenticated), authzErrorMessages{
+			unauthenticated: "authentication required",
+		}, nil)
+		return
+	}
+	method, err := h.paymentMethods.FindByRiderAndID(actor.UserID, id)
+	if err != nil {
 		respondRepo(c, err, "payment method not found", "payment method is used by a ride", "failed to delete payment method")
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"message": "payment method deleted"})
+	if method == nil {
+		fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found",
+			errors.New("payment method repository returned nil method"))
+		return
+	}
+	if failAuthz(c, authz.CanManagePaymentMethod(actor, *method), authzErrorMessages{
+		hidden:          "payment method not found",
+		forbidden:       "forbidden",
+		invalidState:    "payment method is not in a valid state",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+	if err := h.paymentMethods.DeletePaymentMethod(actor.UserID, id); err != nil {
+		respondRepo(c, err, "payment method not found", "payment method is used by a ride", "failed to delete payment method")
+		return
+	}
+	c.JSON(http.StatusOK, MessageResponse{Message: "payment method deleted"})
 }
 
-// GetPreferences serves GET /api/v1/rider/me/preferences. A rider with no
-// stored row gets the empty object, never null or 404.
+// GetPreferences godoc
+//
+//	@Summary		Get rider preferences
+//	@Description	Returns the authenticated rider's stored preferences object; a rider with no stored preferences gets {}.
+//	@Tags			rider
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Success		200	{object}	PreferencesResponse
+//	@Failure		500	{object}	ErrorResponse	"Failed to load preferences"
+//	@Router			/api/v1/rider/me/preferences [get]
+//
+// A rider with no stored row gets the empty object, never null or 404.
 func (h *PlatformHandler) GetPreferences(c *gin.Context) {
 	if h.preferences == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load preferences",
@@ -234,14 +339,35 @@ func (h *PlatformHandler) GetPreferences(c *gin.Context) {
 		respondRepo(c, err, "", "", "failed to load preferences")
 		return
 	}
-	if len(raw) == 0 {
-		raw = json.RawMessage(`{}`)
+	prefs := map[string]any{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &prefs); err != nil {
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load preferences", err)
+			return
+		}
 	}
-	c.JSON(http.StatusOK, gin.H{"preferences": raw})
+	if prefs == nil {
+		prefs = map[string]any{}
+	}
+	c.JSON(http.StatusOK, PreferencesResponse{Preferences: prefs})
 }
 
-// PutPreferences serves PUT /api/v1/rider/me/preferences. The preference
-// object is opaque, but it must be a JSON object no larger than 16 KiB.
+// PutPreferences godoc
+//
+//	@Summary		Store rider preferences
+//	@Description	Replaces the authenticated rider's opaque preferences object (JSON object, max 16 KiB).
+//	@Tags			rider
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		map[string]interface{}	true	"Preferences object"
+//	@Success		200	{object}	PreferencesResponse
+//	@Failure		400	{object}	ErrorResponse	"Malformed request body"
+//	@Failure		422	{object}	ErrorResponse	"Preferences must be a JSON object of 16 KiB or less"
+//	@Failure		500	{object}	ErrorResponse	"Failed to save preferences"
+//	@Router			/api/v1/rider/me/preferences [put]
+//
+// The preference object is opaque, but it must be a JSON object no larger than 16 KiB.
 func (h *PlatformHandler) PutPreferences(c *gin.Context) {
 	if h.preferences == nil {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to save preferences",
@@ -284,8 +410,15 @@ func (h *PlatformHandler) PutPreferences(c *gin.Context) {
 		respondRepo(c, err, "", "", "failed to save preferences")
 		return
 	}
-	if len(raw) == 0 {
-		raw = json.RawMessage(`{}`)
+	prefs := map[string]any{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &prefs); err != nil {
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to save preferences", err)
+			return
+		}
 	}
-	c.JSON(http.StatusOK, gin.H{"preferences": raw})
+	if prefs == nil {
+		prefs = map[string]any{}
+	}
+	c.JSON(http.StatusOK, PreferencesResponse{Preferences: prefs})
 }

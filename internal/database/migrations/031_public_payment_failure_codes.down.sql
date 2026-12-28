@@ -1,0 +1,8 @@
+-- 031_public_payment_failure_codes.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To drop the constraints by hand:
+--
+-- ALTER TABLE payment_attempts DROP CONSTRAINT IF EXISTS payment_attempts_failure_code_public_check;
+-- ALTER TABLE rides DROP CONSTRAINT IF EXISTS rides_payment_failure_reason_public_check;

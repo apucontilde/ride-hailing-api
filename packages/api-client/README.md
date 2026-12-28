@@ -33,8 +33,9 @@ Never hand-edit `src/generated/**`; `api:check` compares byte-for-byte.
 ## Hand-written surface
 
 - `src/client.ts` — fetch transport, `ApiError`, error-envelope parser and
-  `isRetryable` (5xx/429 only). `message` is rendered verbatim; never replace
-  it with an exception string.
+  `isRetryable` (5xx/429, except `503 PAYMENT_UNAVAILABLE` which is a
+  non-retryable configuration gap). `message` is rendered verbatim; never
+  replace it with an exception string.
 - `src/money.ts` — rides/estimates/receipts are **major units**, driver
   earnings/withdrawals are **integer cents**. Always pass the returned
   `fare_currency`/`currency` to the formatter; never hardcode a symbol.

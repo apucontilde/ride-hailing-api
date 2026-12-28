@@ -1,7 +1,9 @@
 package testutil
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -140,6 +142,222 @@ func (m *MockPaymentMethodRepo) FindByRiderAndID(riderID, id string) (*model.Pay
 	return &cp, nil
 }
 
+// MockPaymentAttemptRepo is the in-memory durable payment-attempt store. It
+// mirrors the production CAS rules (one active attempt per ride, stale
+// processing reclaim reuses the same key, terminal finalize updates the ride
+// conditionally) and lets tests inject persistence failures.
+type MockPaymentAttemptRepo struct {
+	mu           sync.Mutex
+	rideRepo     *MockRideRepo
+	attempts     map[string]*model.PaymentAttempt
+	order        []string
+	failNext     error
+	failFinalize error
+}
+
+func NewMockPaymentAttemptRepo(rideRepo *MockRideRepo) *MockPaymentAttemptRepo {
+	return &MockPaymentAttemptRepo{
+		rideRepo: rideRepo,
+		attempts: make(map[string]*model.PaymentAttempt),
+	}
+}
+
+func (m *MockPaymentAttemptRepo) SetFailNext(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failNext = err
+}
+
+func (m *MockPaymentAttemptRepo) SetFailNextFinalize(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failFinalize = err
+}
+
+func cloneAttempt(a *model.PaymentAttempt) *model.PaymentAttempt {
+	cp := *a
+	cp.PaymentMethodID = cloneStringPtr(a.PaymentMethodID)
+	if a.FinishedAt != nil {
+		t := *a.FinishedAt
+		cp.FinishedAt = &t
+	}
+	return &cp
+}
+
+func (m *MockPaymentAttemptRepo) CreateOrClaimAttempt(ctx context.Context, req repository.ClaimAttemptRequest) (*model.PaymentAttempt, error) {
+	return m.ClaimAttempt(ctx, req)
+}
+
+func (m *MockPaymentAttemptRepo) ClaimAttempt(_ context.Context, req repository.ClaimAttemptRequest) (*model.PaymentAttempt, error) {
+	if m.rideRepo != nil {
+		if ride, err := m.rideRepo.FindByID(req.RideID); err == nil {
+			if ride.PaymentStatus == model.PaymentStatusPaid {
+				return nil, repository.ErrPaymentAttemptConflict
+			}
+			if ride.PaymentMethodID != nil {
+				req.PaymentMethodID = cloneStringPtr(ride.PaymentMethodID)
+			}
+			if req.RiderID == "" {
+				req.RiderID = ride.RiderID
+			}
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.takeFailLocked(); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	for i := len(m.order) - 1; i >= 0; i-- {
+		a := m.attempts[m.order[i]]
+		if a == nil || a.RideID != req.RideID {
+			continue
+		}
+		if a.Status != model.PaymentAttemptStatusPending && a.Status != model.PaymentAttemptStatusProcessing {
+			continue
+		}
+		if a.Status == model.PaymentAttemptStatusPending {
+			a.Status = model.PaymentAttemptStatusProcessing
+			a.StartedAt = now
+			return cloneAttempt(a), nil
+		}
+		if !req.StaleBefore.IsZero() && !a.StartedAt.After(req.StaleBefore) {
+			a.StartedAt = now
+			return cloneAttempt(a), nil
+		}
+		return nil, repository.ErrPaymentAttemptInProgress
+	}
+	id := newID()
+	a := &model.PaymentAttempt{
+		ID:                     id,
+		RideID:                 req.RideID,
+		RiderID:                req.RiderID,
+		PaymentMethodID:        cloneStringPtr(req.PaymentMethodID),
+		Status:                 model.PaymentAttemptStatusProcessing,
+		AmountCents:            req.AmountCents,
+		Currency:               req.Currency,
+		ProviderIdempotencyKey: "pay_" + id,
+		CreatedAt:              now,
+		StartedAt:              now,
+	}
+	m.attempts[id] = a
+	m.order = append(m.order, id)
+	return cloneAttempt(a), nil
+}
+
+func (m *MockPaymentAttemptRepo) FinalizeAttempt(_ context.Context, req repository.FinalizeAttemptRequest) (*model.PaymentAttempt, error) {
+	m.mu.Lock()
+	if err := m.takeFailFinalizeLocked(); err != nil {
+		m.mu.Unlock()
+		return nil, err
+	}
+	a, ok := m.attempts[req.AttemptID]
+	if !ok {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("finalize payment attempt: %w: %w", repository.ErrNotFound, errors.New("missing attempt"))
+	}
+	if a.Status != model.PaymentAttemptStatusProcessing {
+		m.mu.Unlock()
+		return nil, fmt.Errorf("finalize payment attempt: %w", repository.ErrPaymentAttemptConflict)
+	}
+	at := req.FinishedAt
+	if at.IsZero() {
+		at = time.Now()
+	}
+	a.Status = req.Status
+	a.ProviderChargeID = req.ProviderChargeID
+	a.FailureCode = req.FailureCode
+	if req.Status == model.PaymentAttemptStatusFailed {
+		a.FailureCode = model.NormalizePaymentFailureCode(req.FailureCode)
+	}
+	a.FailureDetail = req.FailureDetail
+	a.FinishedAt = &at
+	out := cloneAttempt(a)
+	rideRepo := m.rideRepo
+	methodID := cloneStringPtr(a.PaymentMethodID)
+	rideID := a.RideID
+	status := a.Status
+	m.mu.Unlock()
+
+	if rideRepo != nil {
+		reason := ""
+		if status == model.PaymentAttemptStatusFailed {
+			reason = model.NormalizePaymentFailureCode(req.FailureCode)
+		}
+		if err := rideRepo.applyAttemptFinalization(rideID, methodID, ridePaymentStatus(status), reason, at); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+func ridePaymentStatus(attemptStatus string) string {
+	if attemptStatus == model.PaymentAttemptStatusPaid {
+		return model.PaymentStatusPaid
+	}
+	return model.PaymentStatusFailed
+}
+
+func (m *MockPaymentAttemptRepo) takeFailLocked() error {
+	err := m.failNext
+	m.failNext = nil
+	return err
+}
+
+func (m *MockPaymentAttemptRepo) takeFailFinalizeLocked() error {
+	err := m.failFinalize
+	m.failFinalize = nil
+	return err
+}
+
+func (m *MockPaymentAttemptRepo) FindAttemptsByRide(_ context.Context, rideID string) ([]model.PaymentAttempt, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]model.PaymentAttempt, 0)
+	for i := len(m.order) - 1; i >= 0; i-- {
+		a := m.attempts[m.order[i]]
+		if a != nil && a.RideID == rideID {
+			out = append(out, *cloneAttempt(a))
+		}
+	}
+	return out, nil
+}
+
+func (m *MockPaymentAttemptRepo) LatestAttempt(_ context.Context, rideID string) (*model.PaymentAttempt, error) {
+	attempts, err := m.FindAttemptsByRide(context.Background(), rideID)
+	if err != nil {
+		return nil, err
+	}
+	if len(attempts) == 0 {
+		return nil, fmt.Errorf("load latest payment attempt: %w", repository.ErrNotFound)
+	}
+	cp := attempts[0]
+	return &cp, nil
+}
+
+func (m *MockPaymentAttemptRepo) HasActiveAttempt(rideID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.attempts {
+		if a.RideID == rideID && (a.Status == model.PaymentAttemptStatusPending || a.Status == model.PaymentAttemptStatusProcessing) {
+			return true
+		}
+	}
+	return false
+}
+
+func (m *MockPaymentAttemptRepo) HasActiveAttemptForMethod(methodID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.attempts {
+		if a.PaymentMethodID != nil && *a.PaymentMethodID == methodID &&
+			(a.Status == model.PaymentAttemptStatusPending || a.Status == model.PaymentAttemptStatusProcessing) {
+			return true
+		}
+	}
+	return false
+}
+
 // MockPreferencesRepo is the in-memory rider preferences store.
 type MockPreferencesRepo struct {
 	mu       sync.Mutex
@@ -238,31 +456,41 @@ func (m *MockTipRepo) takeFail() error {
 	return err
 }
 
-func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, error) {
+func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 	if err := m.takeFail(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if m.rideRepo == nil {
-		return nil, fmt.Errorf("load ride for tip: %w", repository.ErrNotFound)
+		return nil, false, fmt.Errorf("load ride for tip: %w", repository.ErrNotFound)
 	}
 	ride, err := m.rideRepo.FindByID(tip.RideID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if ride.RiderID != tip.RiderID {
-		return nil, fmt.Errorf("load ride for tip: %w", repository.ErrNotFound)
+		return nil, false, fmt.Errorf("load ride for tip: %w", repository.ErrNotFound)
 	}
 	if ride.Status != "completed" {
-		return nil, fmt.Errorf("tip ride status %q: %w", ride.Status, repository.ErrConflict)
+		return nil, false, fmt.Errorf("tip ride status %q: %w", ride.Status, repository.ErrConflict)
 	}
+	// Replay/duplicate FIRST (mirrors TipRepo.CreateTip): return the stored
+	// tip before validating a newly supplied payment method.
+	m.mu.Lock()
+	if existing, ok := m.tips[tip.RideID]; ok {
+		cp := *existing
+		m.mu.Unlock()
+		return &cp, false, nil
+	}
+	m.mu.Unlock()
+
 	var paymentMethodID *string
 	if tip.PaymentMethodID != nil && *tip.PaymentMethodID != "" {
 		if m.paymentRepo == nil {
-			return nil, fmt.Errorf("check tip payment method: %w", repository.ErrPaymentMethodNotFound)
+			return nil, false, fmt.Errorf("check tip payment method: %w", repository.ErrPaymentMethodNotFound)
 		}
 		methods, lerr := m.paymentRepo.ListByRider(tip.RiderID)
 		if lerr != nil {
-			return nil, lerr
+			return nil, false, lerr
 		}
 		found := false
 		for _, pm := range methods {
@@ -272,7 +500,7 @@ func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, error) {
 			}
 		}
 		if !found {
-			return nil, fmt.Errorf("check tip payment method: %w", repository.ErrPaymentMethodNotFound)
+			return nil, false, fmt.Errorf("check tip payment method: %w", repository.ErrPaymentMethodNotFound)
 		}
 		id := *tip.PaymentMethodID
 		paymentMethodID = &id
@@ -282,7 +510,7 @@ func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, error) {
 	defer m.mu.Unlock()
 	if existing, ok := m.tips[tip.RideID]; ok {
 		cp := *existing
-		return &cp, nil
+		return &cp, false, nil
 	}
 	currency := "USD"
 	if ride.FareCurrency != nil && *ride.FareCurrency != "" {
@@ -299,7 +527,7 @@ func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, error) {
 	}
 	m.tips[tip.RideID] = stored
 	cp := *stored
-	return &cp, nil
+	return &cp, true, nil
 }
 
 func (m *MockTipRepo) FindTipByRideID(rideID string) (*model.RideTip, error) {

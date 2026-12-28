@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -11,6 +13,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"ride-hailing-api/internal/authz"
+	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service"
@@ -21,9 +25,11 @@ type RideHandler struct {
 	dispatchService *service.DispatchService
 	rideRepo        repository.RideRepository
 	// tipRepo records accounting-only tips on completed rides
-	// (api_plans/[tips]_rider_tips.md). nil keeps legacy/db-less harnesses
+	// (api_plans/STATUS.md [payments]). nil keeps legacy/db-less harnesses
 	// buildable; TipDriver fails closed with a 5xx.
 	tipRepo repository.TipRepository
+	// featureFlags resolves the shared opt-in feature flags (tips guard).
+	featureFlags features.Resolver
 	// maxStops is config RIDE_MAX_STOPS, the shared itinerary cap.
 	maxStops int
 }
@@ -39,9 +45,14 @@ func NewRideHandler(rideService *service.RideService, dispatchService *service.D
 }
 
 // SetTipRepository wires the ride-tip store without changing the historical
-// NewRideHandler signature (api_plans/[tips]_rider_tips.md).
+// NewRideHandler signature (api_plans/STATUS.md [payments]).
 func (h *RideHandler) SetTipRepository(repo repository.TipRepository) {
 	h.tipRepo = repo
+}
+
+// SetFeatureFlags wires the shared opt-in feature-flag resolver (tips guard).
+func (h *RideHandler) SetFeatureFlags(flags features.Resolver) {
+	h.featureFlags = flags
 }
 
 // coordinateStopsRequest is the shared coordinate + ordered-stops shape of the
@@ -75,6 +86,37 @@ type rideRequest struct {
 
 type updateRidePaymentMethodRequest struct {
 	PaymentMethodID *string `json:"payment_method_id"`
+	// Present records whether the request body actually carried the
+	// payment_method_id key. Absent and explicit null both decode the pointer
+	// as nil, but null means unlink while absent is a 422.
+	Present bool `json:"-"`
+}
+
+// UnmarshalJSON decodes the payment-method update body while keeping the
+// strict unknown-field rejection of bindStrictJSON and distinguishing a
+// missing payment_method_id from an explicit null (unlink).
+func (r *updateRidePaymentMethodRequest) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		PaymentMethodID json.RawMessage `json:"payment_method_id"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.PaymentMethodID == nil {
+		return nil
+	}
+	r.Present = true
+	if string(raw.PaymentMethodID) == "null" {
+		return nil
+	}
+	var id string
+	if err := json.Unmarshal(raw.PaymentMethodID, &id); err != nil {
+		return err
+	}
+	r.PaymentMethodID = &id
+	return nil
 }
 
 // stopRequest is one waypoint of a ride request.
@@ -303,6 +345,9 @@ func (h *RideHandler) GetCurrentRide(c *gin.Context) {
 	// array, never null, so a client never has to branch on it.
 	stops := []model.RideStop{}
 	if r, ok := ride.(*model.Ride); ok && r != nil {
+		if driverDisplayRole(role) {
+			ride = driverSafeRide(r)
+		}
 		loaded, err := h.rideRepo.FindStopsByRideID(r.ID)
 		if err != nil {
 			respondRepo(c, err, "", "", "failed to load ride stops")
@@ -312,6 +357,33 @@ func (h *RideHandler) GetCurrentRide(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"ride": ride, "stops": stops})
+}
+
+// driverDisplayRole reports whether a caller should receive the driver-safe
+// ride projection. Drivers may see the ride and its settled public payment
+// status, but never payment-method metadata (method id).
+func driverDisplayRole(role any) bool {
+	s, _ := role.(string)
+	return s == string(authz.RoleDriver)
+}
+
+func driverSafeRide(ride *model.Ride) *model.Ride {
+	if ride == nil {
+		return nil
+	}
+	cp := *ride
+	cp.PaymentMethodID = nil
+	return &cp
+}
+
+func driverSafeRides(rides []model.Ride) []model.Ride {
+	out := make([]model.Ride, len(rides))
+	for i := range rides {
+		cp := rides[i]
+		cp.PaymentMethodID = nil
+		out[i] = cp
+	}
+	return out
 }
 
 // GetRideByID godoc
@@ -331,6 +403,14 @@ func (h *RideHandler) GetRideByID(c *gin.Context) {
 		respondRepo(c, err, "ride not found", "", "failed to load ride")
 		return
 	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanReadRide(actor, *ride), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
 
 	// The itinerary is part of the answer, not a nice-to-have: a ride rendered
 	// with "stops": [] and no error is a confident, road-less itinerary, which
@@ -342,7 +422,11 @@ func (h *RideHandler) GetRideByID(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"ride": ride, "stops": stops})
+	responseRide := ride
+	if actor.HasRole(authz.RoleDriver) && !actor.HasRole(authz.RoleRider) {
+		responseRide = driverSafeRide(ride)
+	}
+	c.JSON(http.StatusOK, gin.H{"ride": responseRide, "stops": stops})
 }
 
 // UpdateDestination godoc
@@ -425,25 +509,28 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 
 // UpdatePaymentMethod godoc
 //
-//	@Summary		Change a ride's payment method
+//	@Summary		Change or unlink a ride's payment method
 //	@Description	Links a rider-owned payment method to a ride that is still open
 //	@Description	(pending, accepted, driver_arrived or in_progress), or to a ride
-//	@Description	whose payment previously failed so the rider can recover. The
-//	@Description	payment lifecycle resets to pending and any prior failure is
-//	@Description	cleared. Completed/cancelled rides without a failed payment are locked.
+//	@Description	whose payment previously failed so the rider can recover. Send
+//	@Description	payment_method_id: null to unlink the method (there is no default
+//	@Description	method). The payment lifecycle resets to pending and any prior
+//	@Description	failure is cleared. Completed/paid or cancelled rides are locked.
 //	@Tags			rides
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
 //	@Param			id		path		string							true	"Ride ID"
-//	@Param			body	body		updateRidePaymentMethodRequest	true	"Payment method"
+//	@Param			body	body		updateRidePaymentMethodRequest	true	"Payment method id, or null to unlink"
 //	@Success		200		{object}	RideResponse
 //	@Failure		400		{object}	ErrorResponse	"Malformed request body"
+//	@Failure		401		{object}	ErrorResponse	"Authentication required"
+//	@Failure		403		{object}	ErrorResponse	"Rider access required"
 //	@Failure		404		{object}	ErrorResponse	"Ride or payment method not found"
 //	@Failure		409		{object}	ErrorResponse	"Payment method can no longer be changed"
 //	@Failure		422		{object}	ErrorResponse	"Validation error"
 //	@Failure		500		{object}	ErrorResponse	"Failed to update payment method"
-//	@Router			/api/v1/rides/{id}/payment-method [put]
+//	@Router			/api/v1/rides/{id}/payment [put]
 func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	id := c.Param("id")
 	if !uuidRE.MatchString(id) {
@@ -456,16 +543,25 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	if !bindStrictJSON(c, &req, maxPaymentMethodBodyBytes, "[rides]") {
 		return
 	}
-	if req.PaymentMethodID == nil || strings.TrimSpace(*req.PaymentMethodID) == "" {
+	if !req.Present {
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "payment_method_id is required",
 			fmt.Errorf("[rides] update payment method: missing payment_method_id"))
 		return
 	}
-	paymentMethodID := strings.TrimSpace(*req.PaymentMethodID)
-	if !uuidRE.MatchString(paymentMethodID) {
-		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid payment_method_id",
-			fmt.Errorf("[rides] update payment method: invalid payment_method_id value=%q", paymentMethodID))
-		return
+	var paymentMethodID *string
+	if req.PaymentMethodID != nil {
+		trimmed := strings.TrimSpace(*req.PaymentMethodID)
+		if trimmed == "" {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "payment_method_id is required",
+				fmt.Errorf("[rides] update payment method: empty payment_method_id"))
+			return
+		}
+		if !uuidRE.MatchString(trimmed) {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid payment_method_id",
+				fmt.Errorf("[rides] update payment method: invalid payment_method_id value=%q", trimmed))
+			return
+		}
+		paymentMethodID = &trimmed
 	}
 
 	userID, _ := c.Get("user_id")
@@ -476,34 +572,41 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", err)
 		case errors.Is(err, service.ErrNotRideRider), errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
-		case errors.Is(err, service.ErrPaymentMethodLocked):
+		case errors.Is(err, service.ErrPaymentMethodLocked),
+			errors.Is(err, repository.ErrPaymentAttemptInProgress),
+			errors.Is(err, repository.ErrConflict):
 			fail(c, http.StatusConflict, "CONFLICT", "payment method can no longer be changed", err)
 		default:
 			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update payment method", err)
 		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ride": ride})
+	c.JSON(http.StatusOK, RideResponse{Ride: ride})
 }
 
-// RetryPayment godoc
+// CreatePaymentAttempt godoc
 //
 //	@Summary		Retry a failed ride payment
-//	@Description	Attempts the external charge again for a completed ride that is
-//	@Description	not already paid, usually after the rider changed the payment
-//	@Description	method. A processor decline is recorded as payment_status=failed
-//	@Description	and returned on the ride; no fake success is ever written.
+//	@Description	Creates and claims a new payment attempt for a completed ride that is
+//	@Description	not already paid, usually after the rider changed the payment method
+//	@Description	(or to recover a completed non-paid ride). No request body is
+//	@Description	required; Idempotency-Key is honored when supplied. A processor
+//	@Description	decline is recorded as payment_status=failed plus the public
+//	@Description	failure code and returned on the ride; no fake success is ever written.
 //	@Tags			rides
 //	@Produce		json
 //	@Security		BearerAuth
 //	@Param			id	path		string	true	"Ride ID"
-//	@Success		200	{object}	RideResponse
+//	@Success		200	{object}	PaymentAttemptResponse
+//	@Failure		401	{object}	ErrorResponse	"Authentication required"
+//	@Failure		403	{object}	ErrorResponse	"Rider access required"
 //	@Failure		404	{object}	ErrorResponse	"Ride not found"
 //	@Failure		409	{object}	ErrorResponse	"Payment cannot be retried"
 //	@Failure		422	{object}	ErrorResponse	"Invalid ride id"
+//	@Failure		500	{object}	ErrorResponse	"Failed to retry payment"
 //	@Failure		503	{object}	ErrorResponse	"Payment processing is unavailable"
-//	@Router			/api/v1/rides/{id}/payment/retry [post]
-func (h *RideHandler) RetryPayment(c *gin.Context) {
+//	@Router			/api/v1/rides/{id}/payment/attempts [post]
+func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 	id := c.Param("id")
 	if !uuidRE.MatchString(id) {
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
@@ -516,7 +619,10 @@ func (h *RideHandler) RetryPayment(c *gin.Context) {
 		switch {
 		case errors.Is(err, service.ErrNotRideRider), errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
-		case errors.Is(err, service.ErrPaymentRetryNotAllowed):
+		case errors.Is(err, service.ErrPaymentRetryNotAllowed),
+			errors.Is(err, repository.ErrPaymentAttemptInProgress),
+			errors.Is(err, repository.ErrPaymentAttemptConflict),
+			errors.Is(err, repository.ErrConflict):
 			fail(c, http.StatusConflict, "CONFLICT", "payment cannot be retried", err)
 		case errors.Is(err, service.ErrPaymentProcessorUnavailable):
 			fail(c, http.StatusServiceUnavailable, "PAYMENT_UNAVAILABLE", "payment processing is unavailable", err)
@@ -525,7 +631,7 @@ func (h *RideHandler) RetryPayment(c *gin.Context) {
 		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"ride": ride})
+	c.JSON(http.StatusOK, PaymentAttemptResponse{Ride: ride})
 }
 
 // GetRideHistory godoc
@@ -569,6 +675,11 @@ func (h *RideHandler) GetRideHistory(c *gin.Context) {
 	if err != nil {
 		respondRepo(c, err, "rides not found", "", "failed to load ride history")
 		return
+	}
+	if driverDisplayRole(role) {
+		if rideList, ok := rides.([]model.Ride); ok {
+			rides = driverSafeRides(rideList)
+		}
 	}
 
 	totalPages := (total + perPage - 1) / perPage
@@ -680,20 +791,45 @@ func (h *RideHandler) GetRatings(c *gin.Context) {
 // CancelRide godoc
 //
 //	@Summary	Cancel a ride
+//	@Description	Cancels the caller's ride (rider owner or assigned driver). Repeat
+//	@Description	cancels of an already-cancelled ride return 200 with the current ride.
 //	@Tags		rides
 //	@Produce	json
 //	@Security	BearerAuth
 //	@Param		id	path		string	true	"Ride ID"
 //	@Success	200	{object}	RideResponse
-//	@Failure	400	{object}	ErrorResponse	"Ride cannot be cancelled"
+//	@Failure	404	{object}	ErrorResponse	"Ride not found"
+//	@Failure	409	{object}	ErrorResponse	"Ride can no longer be cancelled"
+//	@Failure	422	{object}	ErrorResponse	"Validation error"
+//	@Failure	500	{object}	ErrorResponse	"Failed to cancel ride"
 //	@Router		/api/v1/rides/{id}/cancel [post]
+//	@Router		/api/v1/driver/rides/{id}/cancel [post]
 func (h *RideHandler) CancelRide(c *gin.Context) {
 	id := c.Param("id")
-	actor, _ := c.Get("role")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[rides] cancel ride: invalid ride_id value=%q", id))
+		return
+	}
 
-	ride, err := h.rideService.CancelRide(id, actor.(string))
+	roleValue, _ := c.Get("role")
+	actor, _ := roleValue.(string)
+	userValue, _ := c.Get("user_id")
+	callerID, _ := userValue.(string)
+
+	ride, err := h.rideService.CancelRide(id, actor, callerID)
 	if err != nil {
-		fail(c, http.StatusBadRequest, "BAD_REQUEST", "ride cannot be cancelled", err)
+		switch {
+		case errors.Is(err, service.ErrNotRideRider),
+			errors.Is(err, service.ErrNotRideDriver),
+			errors.Is(err, repository.ErrNotFound):
+			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
+		case errors.Is(err, service.ErrCannotCancel),
+			errors.Is(err, repository.ErrConflict):
+			fail(c, http.StatusConflict, "CONFLICT", "ride can no longer be cancelled", err)
+		default:
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to cancel ride", err)
+		}
 		return
 	}
 
@@ -848,6 +984,14 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 		respondRepo(c, err, "ride not found", "", "failed to load ride")
 		return
 	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanReadReceipt(actor, *ride), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
 
 	regionID := ""
 	if ride.FareRegionID != nil {
@@ -862,26 +1006,28 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 		gradeUplift = *ride.GradeUpliftPct
 	}
 
-	receipt := gin.H{
-		"base_fare":        ride.BaseFare,
-		"distance_fare":    ride.DistanceFare,
-		"time_fare":        ride.TimeFare,
-		"surge_multiplier": ride.SurgeMultiplier,
-		"total":            ride.TotalFare,
-		"region_id":        regionID,
-		"currency":         currency,
-		"grade_uplift_pct": gradeUplift,
-	}
+	var response RideReceiptResponse
+	response.Receipt.BaseFare = ride.BaseFare
+	response.Receipt.DistanceFare = ride.DistanceFare
+	response.Receipt.TimeFare = ride.TimeFare
+	response.Receipt.SurgeMultiplier = ride.SurgeMultiplier
+	response.Receipt.Total = ride.TotalFare
+	response.Receipt.RegionID = regionID
+	response.Receipt.Currency = currency
+	response.Receipt.GradeUpliftPct = gradeUplift
 	// Additive only: a recorded tip never alters the stored final charge.
-	if h.tipRepo != nil {
+	// Drivers receive the fare breakdown but not the rider's tip amount
+	// (payment/tip metadata is projected role-specifically).
+	if h.tipRepo != nil && (!actor.HasRole(authz.RoleDriver) || actor.HasRole(authz.RoleRider)) {
 		if tip, tipErr := h.tipRepo.FindTipByRideID(ride.ID); tipErr == nil && tip != nil {
-			receipt["tip_amount"] = tip.Amount
+			amount := tip.Amount
+			response.Receipt.TipAmount = &amount
 		} else if tipErr != nil && !errors.Is(tipErr, repository.ErrNotFound) {
 			log.Printf("ride %s: receipt tip lookup failed: %v", ride.ID, tipErr)
 		}
 	}
 
-	c.JSON(http.StatusOK, gin.H{"receipt": receipt})
+	c.JSON(http.StatusOK, response)
 }
 
 // TipDriver is implemented in internal/handler/tip.go.

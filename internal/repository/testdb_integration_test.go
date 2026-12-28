@@ -30,7 +30,7 @@ import (
 type ridesSchema int
 
 const (
-	// ridesFull mirrors migrations 005 + 019–023 and carries every column
+	// ridesFull mirrors migrations 005 + 019–023 + 027 and carries every column
 	// model.Ride maps, so a `SELECT * ... INTO model.Ride` round-trips. Used by
 	// the ride_stops and fare_snapshot suites.
 	ridesFull ridesSchema = iota
@@ -76,6 +76,13 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 			grade_ascent_m          DOUBLE PRECISION,
 			actual_duration_s       INTEGER,
 			actual_distance_m       DOUBLE PRECISION,
+			payment_method_id       UUID,
+			payment_status          TEXT          NOT NULL DEFAULT 'pending'
+				CHECK (payment_status IN ('pending','paid','failed')),
+			payment_paid_at         TIMESTAMPTZ,
+			payment_failed_at       TIMESTAMPTZ,
+			payment_failure_reason  TEXT          NOT NULL DEFAULT ''
+				CHECK (payment_failure_reason IN ('', 'card_declined', 'expired_card', 'insufficient_funds', 'processing_error', 'payment_failed')),
 			quoted_base_fare        DOUBLE PRECISION,
 			quoted_distance_fare    DOUBLE PRECISION,
 			quoted_time_fare        DOUBLE PRECISION,
