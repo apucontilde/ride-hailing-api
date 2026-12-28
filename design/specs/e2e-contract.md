@@ -38,6 +38,10 @@
 | Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-base`, `rider-receipt-distance`, `rider-receipt-time`, `rider-receipt-conditions`, `rider-receipt-uplift`, `rider-receipt-rate`, `rider-receipt-done` | Completion, breakdown, + receipt actions |
 | Rating | `rider-rating`, `rider-rating-score-1`…`rider-rating-score-5`, `rider-rating-comment`, `rider-rating-submit`, `rider-rating-submitted`, `rider-rating-error` | Accessible 1–5 rating, optional comment, submit, and result |
 | Appearance | `rider-appearance-settings`, `rider-appearance-system`, `rider-appearance-light`, `rider-appearance-dark` | Login appearance root + System/Light/Dark choices (request-ride screen has none; the menu owns authenticated appearance) |
+| Profile | `rider-profile`, `rider-profile-name`, `rider-profile-email`, `rider-profile-save`, `rider-profile-error`, `rider-profile-saved` | Rider account profile view/edit and result states |
+| History | `rider-history`, `rider-history-row-<rideId>`, `rider-history-error`, `rider-history-retry`, `rider-history-empty` | Read-only ride history list, retry/empty states, and receipt detail entry |
+| Safety | `rider-safety`, `rider-safety-sos`, `rider-safety-confirm`, `rider-safety-cancel`, `rider-safety-result`, `rider-safety-error` | Explicit-confirm SOS action and API result/error |
+| Support | `rider-feedback`, `rider-feedback-type`, `rider-feedback-message`, `rider-feedback-submit`, `rider-feedback-error`, `rider-feedback-sent` | Feedback form, submit state, and result/error |
 | Menu | `rider-top-bar`, `rider-menu-open`, `rider-menu`, `rider-menu-close` | Shared top bar, sidebar trigger in the trailing slot, drawer root, and explicit close action |
 | Menu | `rider-menu-item-<id>`, `rider-menu-appearance-settings`, `rider-menu-appearance-system`, `rider-menu-appearance-light`, `rider-menu-appearance-dark`, `rider-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 
@@ -57,6 +61,10 @@
 | Receipt | `driver-receipt`, `driver-receipt-total` | One final-fare total + compact breakdown |
 | Payment | `driver-receipt-payment-status`, `driver-receipt-payment-failed` | Read-only rider payment status; failure copy appears only when failed (mapped public code, never raw server/provider text) |
 | Earnings | `driver-earnings-today`, `driver-earnings`, `driver-earnings-month` | Today/Available/This month integer-cent ledger; Today is `Not reported` when the API has no today field |
+| Earnings | `driver-earnings-screen`, `driver-earnings-refresh`, `driver-earnings-error` | Dedicated earnings surface, refresh control, and retryable error state |
+| History | `driver-history`, `driver-history-row-<rideId>`, `driver-history-error`, `driver-history-retry`, `driver-history-empty` | Read-only trip history list, retry/empty states, and receipt detail entry |
+| Profile | `driver-profile`, `driver-profile-name`, `driver-profile-email`, `driver-profile-save`, `driver-profile-error`, `driver-profile-saved` | Driver account profile view/edit and result states |
+| Support | `driver-feedback`, `driver-feedback-type`, `driver-feedback-message`, `driver-feedback-submit`, `driver-feedback-error`, `driver-feedback-sent` | Feedback form, submit state, and result/error |
 | Rating | `driver-rate-rider`, `driver-rate-score-1`…`driver-rate-score-5`, `driver-rate-comment`, `driver-rate-submit`, `driver-rating-submitted` | Accessible 1-5 control, optional comment, submit, success announcement |
 | Appearance | `driver-appearance-settings`, `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark` | Login appearance root + System/light/dark choices (online screen has none; the menu owns authenticated appearance) |
 | Menu | `driver-top-bar`, `driver-menu-open`, `driver-menu`, `driver-menu-close` | Shared top bar, sidebar trigger in the trailing slot, drawer root, and explicit close action |

@@ -1,0 +1,311 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import type { HandlerRideReceiptResponse, ModelRide } from '@ride-hailing/api-client';
+import {
+  Button,
+  EmptyState,
+  ErrorRow,
+  SectionHeader,
+  StatusChip,
+  TierRow,
+  bodyText,
+  metaText,
+  numericText,
+  useTheme,
+} from '@poc/ui';
+import { apiFailureMessage, riderApi } from '../../services/api';
+import { receiptBreakdown } from '../ride/receiptBreakdown';
+import {
+  historyRowFromRide,
+  parseHistoryRides,
+  type RideHistoryRowView,
+} from './history';
+
+function ReceiptDetail({
+  ride,
+  receipt,
+  loading,
+  error,
+  onRetry,
+}: {
+  readonly ride: RideHistoryRowView | undefined;
+  readonly receipt: HandlerRideReceiptResponse | undefined;
+  readonly loading: boolean;
+  readonly error: string | undefined;
+  readonly onRetry: () => void;
+}) {
+  const theme = useTheme();
+  const breakdown = receiptBreakdown(receipt?.receipt);
+
+  return (
+    <View testID="rider-history-detail" style={{ gap: theme.space[3] }}>
+      {ride ? (
+        <View style={{ gap: theme.space[1] }}>
+          <StatusChip label={ride.status} tone="neutral" density="compact" />
+          <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>{ride.pickup}</Text>
+          <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>{ride.dropoff}</Text>
+          <Text style={{ color: theme.color.muted, ...metaText(theme) }}>{ride.date}</Text>
+        </View>
+      ) : null}
+
+      {loading ? (
+        <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>Loading receipt…</Text>
+      ) : null}
+
+      {!loading && error ? (
+        <View style={{ gap: theme.space[2] }}>
+          <ErrorRow testID="rider-history-error" message={error} />
+          <Button
+            testID="rider-history-retry"
+            label="Retry"
+            icon="refresh"
+            variant="secondary"
+            onPress={onRetry}
+          />
+        </View>
+      ) : null}
+
+      {!loading && !error ? (
+        <>
+          <View style={{ gap: theme.space[1] }}>
+            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>Final charge</Text>
+            <Text
+              testID="rider-receipt-total"
+              style={{
+                color: theme.color.fg,
+                fontSize: theme.font.title,
+                ...numericText(theme),
+              }}
+            >
+              {breakdown.total}
+            </Text>
+          </View>
+          {breakdown.rows.length > 0 ? (
+            <View
+              style={{
+                backgroundColor: theme.color.surface,
+                borderColor: theme.color.line,
+                borderWidth: theme.border.width,
+                borderRadius: theme.radius.md,
+              }}
+            >
+              {breakdown.rows.map((row) => (
+                <TierRow
+                  key={row.testID}
+                  testID={row.testID}
+                  label={row.label}
+                  total={row.value}
+                  variant="static"
+                  density="compact"
+                />
+              ))}
+            </View>
+          ) : null}
+          {breakdown.context ? (
+            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+              {breakdown.context}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+/** Read-only ride history with a per-row receipt detail fetched on demand. */
+export default function HistoryScreen() {
+  const theme = useTheme();
+  const [rides, setRides] = useState<readonly ModelRide[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [version, setVersion] = useState(0);
+  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  const [receipt, setReceipt] = useState<HandlerRideReceiptResponse | undefined>(undefined);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptError, setReceiptError] = useState<string | undefined>(undefined);
+  const [receiptVersion, setReceiptVersion] = useState(0);
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setError(undefined);
+    riderApi.rideHistory()
+      .then((response) => {
+        if (alive) setRides(parseHistoryRides(response));
+      })
+      .catch((cause: unknown) => {
+        if (alive) {
+          setRides([]);
+          setError(apiFailureMessage(cause));
+        }
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [version]);
+
+  useEffect(() => {
+    if (!selectedId) {
+      setReceipt(undefined);
+      setReceiptError(undefined);
+      setReceiptLoading(false);
+      return;
+    }
+    let alive = true;
+    setReceipt(undefined);
+    setReceiptError(undefined);
+    setReceiptLoading(true);
+    riderApi.receipt(selectedId)
+      .then((response) => {
+        if (alive) setReceipt(response);
+      })
+      .catch((cause: unknown) => {
+        if (alive) setReceiptError(apiFailureMessage(cause));
+      })
+      .finally(() => {
+        if (alive) setReceiptLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [selectedId, receiptVersion]);
+
+  const rows = useMemo(
+    () => rides.map((ride) => ({ ride, row: historyRowFromRide(ride) })),
+    [rides],
+  );
+  const selectedRow = rows.find((entry) => entry.row.id === selectedId)?.row;
+  const retry = useCallback(() => setVersion((value) => value + 1), []);
+  const closeReceipt = useCallback(() => {
+    setSelectedId(undefined);
+    setReceipt(undefined);
+    setReceiptError(undefined);
+    setReceiptVersion(0);
+  }, []);
+
+  return (
+    <View
+      testID="rider-history"
+      style={{ flex: 1, backgroundColor: theme.color.bg }}
+    >
+      <ScrollView
+        contentContainerStyle={{
+          padding: theme.space[4],
+          gap: theme.space[3],
+          maxWidth: theme.size.touchMin * 12,
+          width: '100%',
+          alignSelf: 'center',
+        }}
+      >
+        <SectionHeader title="Ride history" eyebrow="PAST TRIPS" />
+
+        {selectedId ? (
+          <>
+            <Button
+              testID="rider-history-back"
+              label="Back to history"
+              variant="quiet"
+              icon="arrow-left"
+              onPress={closeReceipt}
+            />
+            <ReceiptDetail
+              ride={selectedRow}
+              receipt={receipt}
+              loading={receiptLoading}
+              error={receiptError}
+              onRetry={() => setReceiptVersion((value) => value + 1)}
+            />
+          </>
+        ) : (
+          <>
+            {loading ? (
+              <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                Loading ride history…
+              </Text>
+            ) : null}
+
+            {!loading && error ? (
+              <View style={{ gap: theme.space[2] }}>
+                <ErrorRow testID="rider-history-error" message={error} />
+                <Button
+                  testID="rider-history-retry"
+                  label="Retry"
+                  icon="refresh"
+                  variant="secondary"
+                  onPress={retry}
+                />
+              </View>
+            ) : null}
+
+            {!loading && !error && rows.length === 0 ? (
+              <View testID="rider-history-empty">
+                <EmptyState
+                  title="No rides yet"
+                  message="Completed rides and their receipts will appear here."
+                  icon="clock"
+                />
+              </View>
+            ) : null}
+
+            {!loading && !error && rows.length > 0 ? (
+              <View style={{ gap: theme.space[2] }}>
+                {rows.map(({ row }) => (
+                  <Pressable
+                    key={row.id}
+                    testID={`rider-history-row-${row.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Ride ${row.status}, ${row.pickup} to ${row.dropoff}`}
+                    onPress={() => setSelectedId(row.id)}
+                    style={{
+                      minHeight: theme.size.touchMin,
+                      padding: theme.space[3],
+                      gap: theme.space[2],
+                      backgroundColor: theme.color.surface,
+                      borderColor: theme.color.line,
+                      borderWidth: theme.border.width,
+                      borderRadius: theme.radius.md,
+                    }}
+                  >
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: theme.space[2],
+                      }}
+                    >
+                      <StatusChip label={row.status} tone="neutral" density="compact" />
+                      <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                        {row.date}
+                      </Text>
+                    </View>
+                    <View style={{ gap: theme.space[1] }}>
+                      <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+                        {row.pickup}
+                      </Text>
+                      <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                        {row.dropoff}
+                      </Text>
+                    </View>
+                    <Text
+                      style={{
+                        color: theme.color.fg,
+                        fontSize: theme.font.base,
+                        ...numericText(theme),
+                      }}
+                    >
+                      {row.fare}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </View>
+  );
+}

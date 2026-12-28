@@ -16,11 +16,15 @@ import ResetPasswordScreen from './src/features/auth/ResetPasswordScreen';
 import { resetTokenFromResponse } from './src/features/auth/resetToken';
 import HomeScreen from './src/features/home/HomeScreen';
 import { useLiveQuote } from './src/features/home/useLiveQuote';
+import HistoryScreen from './src/features/history/HistoryScreen';
 import type { MapPoint } from './src/features/map/types';
 import { routeStateFromApi } from './src/features/map/route';
+import ProfileScreen from './src/features/profile/ProfileScreen';
 import MatchingScreen from './src/features/ride/MatchingScreen';
 import ReceiptScreen from './src/features/ride/ReceiptScreen';
 import TripScreen from './src/features/ride/TripScreen';
+import SafetyScreen from './src/features/safety/SafetyScreen';
+import FeedbackScreen from './src/features/support/FeedbackScreen';
 import { tierIdFor } from './src/features/ride/format';
 import {
   addStop,
@@ -45,6 +49,7 @@ import {
   riderEtaForStage,
   stageForStatus,
   stageFromRide,
+  type RiderMenuSection,
   type RiderStage,
 } from './src/features/ride/state';
 import { canSubmitRating } from './src/features/ride/rating';
@@ -76,6 +81,7 @@ function RiderApp() {
   const [stage, setStage] = useState<RiderStage>('login');
   const [booting, setBooting] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuSection, setMenuSection] = useState<RiderMenuSection | null>(null);
   const [authScreen, setAuthScreen] = useState<AuthScreen>('login');
   const [authError, setAuthError] = useState<string | undefined>(undefined);
   const [authBusy, setAuthBusy] = useState(false);
@@ -136,6 +142,7 @@ function RiderApp() {
   const nearbyDrivers = useNearbyDrivers(pickup, stage === 'home' && !booting);
   const etaSeconds = riderEtaForStage(stage, quote.etaSeconds, rideEta);
   const displayedRouteError = stage === 'home' ? quote.error : tripRouteError;
+  const visibleStage: RiderStage = menuSection ?? stage;
 
   const locateCurrentLocation = useCallback(async (): Promise<void> => {
     const requestId = locationRequestRef.current + 1;
@@ -179,6 +186,27 @@ function RiderApp() {
   // A stage change (including a WS-driven offer/acceptance) never leaves a drawer open.
   useEffect(() => {
     setMenuOpen(false);
+  }, [stage]);
+
+  // History is read-only and must never hide an active ride stage.
+  useEffect(() => {
+    if (
+      menuSection === 'history'
+      && (stage === 'matching' || stage === 'trip' || stage === 'receipt')
+    ) {
+      setMenuSection(null);
+    }
+  }, [menuSection, stage]);
+
+  const openMenuSection = useCallback((section: RiderMenuSection): void => {
+    setMenuOpen(false);
+    if (
+      section === 'history'
+      && (stage === 'matching' || stage === 'trip' || stage === 'receipt')
+    ) {
+      return;
+    }
+    setMenuSection(section);
   }, [stage]);
 
   const restoreCurrentRide = useCallback(async () => {
@@ -701,6 +729,7 @@ function RiderApp() {
 
   const handleSignOut = async (): Promise<void> => {
     setMenuOpen(false);
+    setMenuSection(null);
     rideSocket.stop();
     pushGenerationRef.current += 1;
     const registeredToken = pushTokenRef.current;
@@ -814,9 +843,13 @@ function RiderApp() {
         <>
           <RiderTopBar
             open={menuOpen}
-            stage={stage}
+            stage={visibleStage}
             onOpen={() => setMenuOpen(true)}
             onBack={() => {
+              if (menuSection !== null) {
+                setMenuSection(null);
+                return;
+              }
               if (searchMode === 'destination') {
                 setStage('trip');
                 return;
@@ -826,6 +859,8 @@ function RiderApp() {
             }}
           />
           <View style={{ flex: 1 }}>
+            {menuSection === null ? (
+              <>
             {stage === 'home' ? (
               <HomeScreen
                 pickup={pickup}
@@ -927,16 +962,43 @@ function RiderApp() {
                 onDone={handleDone}
               />
             ) : null}
+              </>
+            ) : (
+              <>
+                {menuSection === 'profile' ? <ProfileScreen /> : null}
+                {menuSection === 'history' ? <HistoryScreen /> : null}
+                {menuSection === 'safety' ? (
+                  <SafetyScreen
+                    rideId={ride?.id}
+                    ridePickup={ride && typeof ride.pickup_lat === 'number' && typeof ride.pickup_lng === 'number'
+                      ? { lat: ride.pickup_lat, lng: ride.pickup_lng }
+                      : undefined}
+                    pickup={pickup}
+                    dropoff={dropoff}
+                    driver={driver}
+                    status={rideStatus ?? ride?.status}
+                    etaSeconds={etaSeconds}
+                    rideActive={stage === 'matching' || stage === 'trip'}
+                  />
+                ) : null}
+                {menuSection === 'feedback' ? (
+                  <FeedbackScreen currentRideId={ride?.id} />
+                ) : null}
+              </>
+            )}
           </View>
           <RiderAppMenu
             open={menuOpen}
             stage={stage}
+            section={menuSection}
             appearancePreference={appearanceState.appearancePreference}
             onClose={() => setMenuOpen(false)}
             onHome={() => {
               setMenuOpen(false);
+              setMenuSection(null);
               if (stage !== 'matching' && stage !== 'trip') setStage('home');
             }}
+            onNavigate={openMenuSection}
             onAppearanceChange={appearanceState.setAppearancePreference}
             onSignOut={() => void handleSignOut()}
           />

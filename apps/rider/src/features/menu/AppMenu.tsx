@@ -1,6 +1,6 @@
 import { BackButton, Button, MenuButton, SidebarMenu, AppearanceControl, TopBar } from '@poc/ui';
 import type { AppearancePreference, SidebarMenuItem } from '@poc/ui';
-import type { RiderStage } from '../ride/state';
+import { isRiderMenuSection, type RiderMenuSection, type RiderStage } from '../ride/state';
 
 export interface RiderTopBarProps {
   readonly open: boolean;
@@ -17,6 +17,8 @@ export function RiderTopBar({ open, stage, onOpen, onBack }: RiderTopBarProps) {
       leading={
         stage === 'search' ? (
           <BackButton testID="rider-place-back" onPress={onBack} label="Back" />
+        ) : isRiderMenuSection(stage) ? (
+          <BackButton testID="rider-section-back" onPress={onBack} label="Back" />
         ) : undefined
       }
       trailing={<MenuButton testID="rider-menu-open" onPress={onOpen} open={open} />}
@@ -27,9 +29,11 @@ export function RiderTopBar({ open, stage, onOpen, onBack }: RiderTopBarProps) {
 export interface RiderAppMenuProps {
   readonly open: boolean;
   readonly stage: RiderStage;
+  readonly section?: RiderMenuSection | null;
   readonly appearancePreference: AppearancePreference;
   readonly onClose: () => void;
   readonly onHome: () => void;
+  readonly onNavigate?: (section: RiderMenuSection) => void;
   readonly onAppearanceChange: (preference: AppearancePreference) => void;
   readonly onSignOut: () => void;
 }
@@ -37,13 +41,29 @@ export interface RiderAppMenuProps {
 export function RiderAppMenu({
   open,
   stage,
+  section = null,
   appearancePreference,
   onClose,
   onHome,
+  onNavigate,
   onAppearanceChange,
   onSignOut,
 }: RiderAppMenuProps) {
   const activeRide = stage === 'matching' || stage === 'trip';
+  const sectionItem = (
+    id: RiderMenuSection,
+    label: string,
+    description: string,
+    icon: SidebarMenuItem['icon'],
+  ): SidebarMenuItem => ({
+    id,
+    label,
+    description,
+    icon,
+    state: 'available',
+    active: section === id,
+    onPress: onNavigate ? () => onNavigate(id) : undefined,
+  });
   const items: readonly SidebarMenuItem[] = [
     {
       id: 'home',
@@ -51,13 +71,13 @@ export function RiderAppMenu({
       description: activeRide ? 'Return to the active trip' : 'Map and live quote',
       icon: 'home',
       state: 'available',
-      active: stage === 'home' || stage === 'search' || activeRide,
+      active: section === null && (stage === 'home' || stage === 'search' || activeRide),
       onPress: onHome,
     },
-    { id: 'history', label: 'Ride history', description: 'Past trips and receipts', icon: 'clock', state: 'planned' },
-    { id: 'profile', label: 'Profile', description: 'Account details', icon: 'user', state: 'planned' },
-    { id: 'safety', label: 'Safety & SOS', description: 'Emergency alert from your trip', icon: 'shield', state: 'planned' },
-    { id: 'feedback', label: 'Feedback', description: 'Report a problem', icon: 'message-square', state: 'planned' },
+    sectionItem('history', 'Ride history', 'Past trips and receipts', 'clock'),
+    sectionItem('profile', 'Profile', 'Account details', 'user'),
+    sectionItem('safety', 'Safety & SOS', 'Emergency alert from your trip', 'shield'),
+    sectionItem('feedback', 'Feedback', 'Report a problem', 'message-square'),
   ];
 
   return (

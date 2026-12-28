@@ -1,7 +1,23 @@
 import { hasKnownEta, type ModelRideStop, type RideUpdatedMessage } from '@ride-hailing/api-client';
 import type { MapPoint } from '../map/types';
 
-export type RiderStage = 'login' | 'home' | 'search' | 'matching' | 'trip' | 'receipt';
+export type RiderStage =
+  | 'login'
+  | 'home'
+  | 'search'
+  | 'matching'
+  | 'trip'
+  | 'receipt'
+  | 'profile'
+  | 'history'
+  | 'safety'
+  | 'feedback';
+
+export type RiderMenuSection = 'profile' | 'history' | 'safety' | 'feedback';
+
+export function isRiderMenuSection(stage: RiderStage): stage is RiderMenuSection {
+  return stage === 'profile' || stage === 'history' || stage === 'safety' || stage === 'feedback';
+}
 
 export type RideStatus =
   | 'pending'

@@ -5,6 +5,7 @@ import {
   type CallArgs,
   type HandlerDeviceResponse,
   type HandlerEstimatesPriceResponse,
+  type HandlerFeedbackResponse,
   type HandlerGeocodeResponse,
   type HandlerLoginResponse,
   type HandlerMessageResponse,
@@ -12,11 +13,15 @@ import {
   type HandlerNearbyDriversResponse,
   type HandlerPlacesResponse,
   type HandlerRegisterResponse,
+  type HandlerRideListResponse,
   type HandlerRideReceiptResponse,
   type HandlerRideResponse,
   type HandlerRideWithStopsResponse,
   type HandlerRiderProfileResponse,
+  type HandlerRiderResponse,
+  type HandlerSOSResponse,
   type HandlerTokenPair,
+  type HandlerUpdateRiderRequest,
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
 import { stopsForApi } from '../features/ride/itinerary';
@@ -51,6 +56,12 @@ export interface RideRequestInput {
   readonly dropoff: ApiPoint;
   readonly stops?: readonly ApiPoint[];
   readonly vehicleType?: string;
+}
+
+export interface FeedbackInput {
+  readonly type?: string;
+  readonly message: string;
+  readonly ride_id?: string;
 }
 
 export function apiFailureMessage(error: unknown): string {
@@ -186,6 +197,38 @@ export class RiderApi {
 
   me(): Promise<HandlerRiderProfileResponse> {
     return this.call(OPERATIONS.getRiderMe);
+  }
+
+  updateProfile(input: HandlerUpdateRiderRequest): Promise<HandlerRiderResponse> {
+    return this.call(OPERATIONS.putRiderMe, { body: input });
+  }
+
+  rideHistory(page = 1, perPage = 20): Promise<HandlerRideListResponse> {
+    return this.call(OPERATIONS.getRidesHistory, {
+      query: { page, per_page: perPage },
+    });
+  }
+
+  history(page = 1, perPage = 20): Promise<HandlerRideListResponse> {
+    return this.rideHistory(page, perPage);
+  }
+
+  sos(point: ApiPoint): Promise<HandlerSOSResponse> {
+    return this.call(OPERATIONS.postSos, {
+      body: { lat: point.lat, lng: point.lng },
+    });
+  }
+
+  sendSos(point: ApiPoint): Promise<HandlerSOSResponse> {
+    return this.sos(point);
+  }
+
+  feedback(input: FeedbackInput): Promise<HandlerFeedbackResponse> {
+    return this.call(OPERATIONS.postFeedback, { body: input });
+  }
+
+  sendFeedback(input: FeedbackInput): Promise<HandlerFeedbackResponse> {
+    return this.feedback(input);
   }
 
   registerDevice(platform: PushPlatform, token: string): Promise<HandlerDeviceResponse> {
