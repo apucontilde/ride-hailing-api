@@ -74,8 +74,8 @@
 - **Always-visible sidebar menu scaffold (authenticated stages):** role-agnostic `MenuButton` /
   `SidebarMenu` primitives (token-only drawer, explicit Close, disabled `Planned` item rows,
   appearance + sign-out footer) are mounted on every authenticated rider stage except login;
-  the rider composition supplies Home (available), Ride history, Profile, Safety & SOS, and
-  Feedback (planned), with stage-driven auto-close and session-clearing sign out. The shared
+  the rider composition supplies Home, Ride history, Profile, Safety & SOS, and Feedback, with
+  stage-driven auto-close and session-clearing sign out. The shared
   `TopBar` layout row puts Back in the leading slot (only rider search) and the menu trigger
   in the trailing slot so they never overlap —
   `packages/ui/src/components/TopBar.tsx:24-85`,
@@ -245,22 +245,7 @@ npx expo run:android --variant release
 npm run test:android
 ```
 
-Theme landing matrix (2026-12-16): `npm run verify` OK; `npm run lint`, `npm run test:unit`
-(68 tests), `npm run visual:baselines` (96 screenshots), and the Playwright E2E suite all pass.
-
-Rider shell landing matrix (2026-12-16): `npm run lint`, `npm run test:unit` (69 tests),
-`npm run design:check`, `npm run design:parity`, `npm run build:apps`, and rider-only Playwright
-E2E pass. Visual baselines are 124/128 unchanged; four concurrent `OfferCard` ETA baselines remain
-unreviewed, and Android E2E was not run on this host.
-
-Rider trip-state matrix (2026-12-20): `npm run lint`, `npm run test:unit` (76 tests),
-`npm run build:apps`, `npm run api:check`, and `npm run design:parity` pass.
-`npm run visual:baselines` reached rider trip-state screenshots but exited on an iframe
-`/index.json` Storybook fetch timeout with 36 existing driver-ledger baseline diffs reported;
-it was not updated or approved. Independent adversarial review confirmed landed.
-
-Last full matrix (2026-11-28): `npm run verify` OK (5/5 Playwright, 44 baselines unchanged),
-`npm run lint`, `npm run test:unit`, `npm run design:parity`, `npm run design:check`,
-`npm run api:check`, `npm run visual:baselines`, `go test -count=1 ./...`, and
-`npm run test:android` (2/2 Maestro flows) all green. Android artifacts:
-`C:\Users\Ricardo\.maestro\tests\2026-11-28_194825`.
+Current verification: run command block above on the final tree; `npm run design:parity`,
+`npm run test:unit`, `npm run lint`, `npm run api:check`, and app builds are required gates; native
+Android checks run only on the Windows emulator host. Earlier per-feature landing matrices are in
+git history.

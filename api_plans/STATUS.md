@@ -574,6 +574,23 @@ The index below keeps every used bug number resolvable for cross-file references
 - **`gin-contrib/etag` does not exist** (GitHub and pkg.go.dev both 404) — any ETag work is
   in-repo code.
 
+## Decisions already taken — [payments] / [auth] / [features] / [rides] (do not re-litigate)
+
+- **Payments are accounting state:** nil processor leaves `pending`; declines record `failed` + a
+  fixed public code without undoing completion/driver credit; retries are explicit durable attempts
+  (`POST /rides/:id/payment/attempts`) with CAS/idempotency; completed non-paid rides remain
+  recoverable; no fake `paid` and no payment WS broadcasts.
+- **Authorization:** central `internal/authz` policy; foreign objects are hidden as 404; assigned
+  drivers get read-only receipts with no payment method id/failure detail/tip amount; raw provider
+  text/PAN/CVV never public.
+- **Features:** `FEATURE_TIPS_ENABLED` and `FEATURE_PGROUTING_ENABLED` default false; per-region
+  `region_features` overrides win; `GET /api/v1/version` is the app capability source; pgRouting
+  needs both flag and extension, with native A* permanent default/fallback.
+- **Rides/dispatch:** conditional CAS transitions (`UpdateRideStatusFrom`, 409 on lost races);
+  only the offered driver accepts through the single WS+HTTP `HandleAccept` funnel; offers are
+  generation-guarded, re-read before offers, and withdrawn on cancel/decline/timeout with canonical
+  `ride.accept_failed`/`ride.offer_closed` frames.
+
 ## Invariants
 
 - `NavigationRepository.GetShortestPath(...)` is **frozen**; richer capabilities ride on optional
@@ -581,8 +598,9 @@ The index below keeps every used bug number resolvable for cross-file references
 - Route cost stays **meters** (`AggCost == distance`); pgRouting runs over meter-cost edges — never
   "fix" `road_network_edges_pgr.cost`.
 - The native A\* engine stays alive as the per-region fallback behind the `pgrouting` feature flag; never delete it.
-- Migrations are **append-only**; the runner executes only `*.up.sql`, version = numeric prefix
-  before the first `_`.
+- Migrations are **append-only and self-healing for existing tables**: the runner executes only
+  `*.up.sql` (version = numeric prefix before the first `_`); evolve legacy tables with
+  `IF NOT EXISTS`/`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` before adding indexes.
 - **No assumption that pgRouting is installed**: `pgr_*` is gated behind extension-present and
   every failure degrades gracefully.
 - Success paths and status codes for *valid* requests never change.

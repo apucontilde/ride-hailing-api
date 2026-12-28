@@ -15,58 +15,119 @@ Go + Gin ride-hailing backend with PostGIS spatial queries, pgRouting navigation
 ```
 cmd/server/main.go → internal/router/router.go
                           ├── middleware (auth, rate-limit, idempotency, debug logging)
-                          ├── handler (health, auth, rider, driver, ride, geo, platform)
-                          ├── service (auth, fare, navigation, ride, dispatch, rider)
-                          ├── repository (user_repo, ride_repo, geo_repo, navigation_repo)
-                          ├── websocket (ride offers, ride updates, driver location)
-                          └── model (user, ride, geo, misc)
+                          ├── authz (central actor/object authorization policy)
+                          ├── features (opt-in tips/pgRouting flags + region_features + /version)
+                          ├── handler (health, auth, rider, driver, ride, geo, platform, favorites)
+                          ├── service (auth, fare, navigation, ride, dispatch, payment, arrival)
+                          ├── repository (users, rides, geo, routing, fares, payments, favorites, audit/outbox)
+                          ├── websocket (offers/accept funnel, ride updates, driver location)
+                          └── model + internal/database (migrations)
 
-internal/database (Postgres connection + migrations)
+cmd/{server,e2eserver,elevtool,faretool,openapi,ridetool}
+packages/{api-client,core,tokens,theme,ui,mapkit,test-kit} + apps/{rider,driver} + e2e/
 ```
 
 ## Goals
 
-- Build a ride-hailing backend with PostGIS-backed geospatial queries and pgRouting-based navigation.
-- Keep rider and driver flows under one auth system with role-based access control.
-- Support the core trip lifecycle end to end: request, dispatch, accept, track, complete, and rate.
-- Provide real-time rider-driver communication through WebSockets.
-- Keep the Expo rider/driver apps aligned with the API surface via the generated client at `packages/api-client/`.
+- PostGIS geospatial queries, native in-process A* routing by default, and per-region opt-in pgRouting.
+- One auth system with role-based and object-level authorization; server-owned ride/dispatch transitions.
+- Real-time rider/driver communication over WebSockets, honest payment accounting, and a generated client contract.
 
 ## Running tests
 
 ```bash
-# All tests (no infrastructure needed)
-go test -v -count=1 ./...
+# Unit/mock suite — no database needed
+go test -count=1 ./...
 
-# Run with race detector
-go test -v -race -count=1 ./...
+# DB-backed integration tests — requires a running Postgres with PostGIS
+go test -count=1 -tags=integration ./internal/repository ./internal/service ./tests
+
+# Go lint (golangci-lint v2)
+make lint
+
+# Expo/web gates (Node >=20, npm ci first)
+npm run lint && npm run test:unit && npm run api:check
+npm run design:parity && npm run visual:baselines
+npm run build:apps && npm test
 ```
+
+> `go test -race ./tests/` has known pre-existing races in `testutil.MockRideRepo`; do not treat those
+> as new regressions. Integration-tag tests skip silently when Postgres is absent, so a DB-less run
+> is not proof the integration gate passed.
 
 ## Running the server
 
 ```bash
-# Start PostgreSQL (Docker path)
+# Start PostgreSQL (Docker path) and seed the required region fare card
 docker compose up -d
+make seed-fares
 
-# Start the API server
+# Start the API server (applies pending migrations at boot)
 go run ./cmd/server
-
-# Tests against live DB (skips mock-only tests)
-go test -v -count=1 ./...
 ```
 
-> Docker is one way to get PostgreSQL; on Windows you can run it natively instead
-> — see [Windows, no Docker](#windows-no-docker). **Redis is not needed on either
-> path**: the API has no Redis client, import, or connection anywhere.
+> Docker is one way to get PostgreSQL; on Windows use [Windows, no Docker](#windows-no-docker).
+> **Redis is not needed on either path**: the API has no Redis client, import, or connection.
+
+## Feature flags and optional capabilities
+
+Opt-in capabilities are **default-off** and discovered from `GET /api/v1/version` (apps must not
+hardcode them):
+
+- `FEATURE_TIPS_ENABLED=false` — accounting-only tips; disabled tips return `404`.
+- `FEATURE_PGROUTING_ENABLED=false` — per-region pgRouting opt-in; native A* remains default/fallback.
+- `region_features` rows override the env default per region (override wins; absent uses the env default).
+
+## Contract workflow and dev companion
+
+After changing HTTP routes or DTOs, update annotations/DTOs and run the normal pipeline — never
+hand-edit generated files:
+
+```bash
+swag init -g cmd/server/main.go --parseInternal --output docs --outputTypes json --quiet
+go run ./cmd/openapi docs/swagger.json
+npm run api:generate && npm run api:check
+```
+
+`cmd/ridetool` is a public-API-only dev companion for moving a live trip forward (real offers/geofence,
+no fake endpoints). See [`cmd/ridetool/README.md`](cmd/ridetool/README.md):
+
+```bash
+go run ./cmd/ridetool status --email driver1@test.com --password SecurePass1
+go run ./cmd/ridetool step --email driver1@test.com --password SecurePass1 --to completed
+```
 
 ## Guide
 
 ```bash
 make build      # compile binary
-make run        # run server
-make test       # run all tests
+make run        # run server (migrations apply at boot)
+make test       # unit/mock tests
+make test-integration # DB-backed tests
 make seed       # seed test data (requires running DB)
+make seed-fares # required per-region fare card
 ```
+
+## Current capabilities and remaining work
+
+**Landed:** auth/JWT sessions; places autocomplete/geocode/details; dispatch + offer/accept race
+safety; server-owned proximity arrival geofence; ride lifecycle/cancel/accept hardening; native A*
+routing + opt-in pgRouting; versioned regional fares, actuals recompute, driver earnings/withdraw
+ledger; payment-method metadata, preferences, favorites, tips (accounting-only/opt-in), durable
+payment attempts/CAS and recovery; audit/outbox foundations; per-region feature flags; shared UI/map
+primitives; Expo rider/driver thin loops plus profile/history/safety/feedback/rating/payments screens;
+`cmd/ridetool`.
+
+**Remaining / deferred:** real payment processor, ledger/webhooks/refunds/reconciliation (stage 05);
+promotions/promo codes; cancellation fees/reasons; tax/fees/currency rules; admin/support ops APIs;
+production push provider; OIDC/JWKS social hardening and verification UI; driver documents/vehicle;
+heatmap/isochrone/driver queue/rider-info stubs; shared multi-instance state (Postgres-first, no
+Redis), observability/audit wiring, HTTP cache semantics; CI/CD. Authoritative plan state lives in
+[`api_plans/STATUS.md`](api_plans/STATUS.md), [`rider_app_plans/STATUS.md`](rider_app_plans/STATUS.md),
+and [`driver_app_plans/STATUS.md`](driver_app_plans/STATUS.md).
+
+**Docs map:** [`AGENTS.md`](AGENTS.md) (operating rules/env facts), [`RIDER_API_GUIDE.md`](RIDER_API_GUIDE.md)
+(HTTP/WS contract), `design/specs/` (design + E2E selector contract), `cmd/ridetool/README.md`.
 
 ## Windows, no Docker
 
@@ -100,12 +161,10 @@ The script is idempotent and does, in order:
    <https://download.osgeo.org/postgis/windows/pg16/> and re-run with
    `-PostGISZip <path>`.
 3. **Creates role/database** — `ridehail` / `ridehailing` (matching the config
-   defaults) if absent. `ridehail` is created as a **superuser**, matching
-   `docker-compose.yml` (`POSTGRES_USER: ridehail` makes the Postgres image
-   create that role as a superuser): migration `012` unconditionally drops and
-   re-creates the `pgrouting` extension, which is not *trusted*, so a plain
-   owner fails it with `permission denied to create extension "pgrouting"`.
-   PostGIS is also created as the superuser here.
+   defaults) if absent. PostGIS is the hard requirement; the default native routing
+   path does not need the `pgrouting` extension, and migrations never create/drop it.
+   The local convenience role is still created as superuser so an optional
+   pgRouting-enabled region can install the extension explicitly if desired.
 4. **Applies migrations** by booting the server once (there is no separate
    migrate CLI; the runner is embedded and runs at boot), waits for
    `/health/ready`, then stops it. The first boot also seeds places from
@@ -266,24 +325,14 @@ curl -s -H "Authorization: Bearer <token>" \
 A `200` with a road-following polyline (San José → Liberia) confirms the
 country-wide graph; a `500`/straight-line fallback means it didn't load.
 
-## Missing features & future goals
+## Deferred and future directions
 
-### High priority
-- **Payment integration** — payment methods, tips, withdrawals, promos, and payouts are still stubbed
-- **Places/geocoding** — autocomplete works; geocode reverse-maps a pin to the nearest place, and place details still return placeholder data
-- **Driver/rider extras** — vehicle documents, earnings, ratings, favorites, and preferences are mostly stubbed
-- **Safety/workflow persistence** — SOS, feedback, and device registration need durable storage and follow-up flows
-- **Social login** — OAuth flows for Google/Apple are not implemented
-
-### Medium priority
-- **Admin endpoints** — no admin dashboard or management routes
-- **Push notifications** — device token registration is exposed, but there is no delivery pipeline yet
-- **Heatmap analytics** — endpoint exists, but it still returns placeholder imagery
-- **Richer ride operations** — queueing, rider info, arrival notifications, and destination updates are thin wrappers today
-
-### Low priority
-- **Rate limiting with Redis** — current limiters are in-memory and single-instance only
-- **CI/CD pipeline** — no GitHub Actions, Docker build, or deployment config
-- **POC screen depth** — the Expo apps cover the thin core loop only, not full production UI
-- **Android background tracking** — open owner-locked stage 02
-  (`rider_app_plans/02_[expo]_background_tracking.md`; the `[expo]` head landed 2026-11-28)
+- **Payments:** real processor adapter, first-class payment ledger, webhooks/refunds/reconciliation
+  (`api_plans/05_[payments]_payment_domain_model.md`); production stays honestly `pending` with no
+  configured processor.
+- **Rider/driver extras still open:** promotions/promo codes, rider tips/preferences/places UI
+  polish, map locator shared primitive, driver background tracking on-device validation, social
+  OAuth/OIDC hardening and verification UI, admin/support APIs, analytics screens, CI/CD.
+- **Platform:** multi-instance shared state (Postgres-first, **no Redis**), observability/audit
+  wiring, HTTP cache semantics, and production push provider.
+- See the domain `STATUS.md` files for authoritative open plans, evidence, and known bugs.

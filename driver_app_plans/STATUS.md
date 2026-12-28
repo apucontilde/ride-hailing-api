@@ -175,8 +175,8 @@
 - **Always-visible sidebar menu scaffold (authenticated stages):** role-agnostic `MenuButton` /
   `SidebarMenu` primitives (token-only drawer, explicit Close, disabled `Planned` item rows,
   appearance + sign-out footer) are mounted on every authenticated driver stage except login/boot;
-  the driver composition supplies Online & offers (available), Earnings, Trip history, Profile,
-  and Feedback (planned), with stage-driven auto-close and session-clearing sign out. The
+  the driver composition supplies Online & offers, Earnings, Trip history, Profile, and Feedback,
+  with stage-driven auto-close and session-clearing sign out. The
   shared `TopBar` layout row keeps the menu trigger in the trailing slot (driver has no
   screen-level Back) —
   `packages/ui/src/components/TopBar.tsx:24-85`,
@@ -249,12 +249,7 @@ npx expo run:android --variant release
 npm run test:android
 ```
 
-Trip-state landing matrix (2026-12-16): `npm run lint`, `npm run test:unit` (71/71), `npm run design:parity`, `npm run visual:baselines` (184/184 unchanged), and the 390x844/412x915 driver trip-state Playwright gate passed; adversarial review confirmed no significant remaining issues.
-
-Offer landing matrix (2026-12-16): `npm run verify` OK (Playwright 8/8, unit 70/70, visual 156/156 unchanged), `npm run lint`, `npm run test:unit`, `npm run design:parity`, `npm run visual:baselines`; adversarial review found no significant remaining issues.
-
-Last full matrix (2026-11-28): `npm run verify` OK (5/5 Playwright, 44 baselines unchanged),
-`npm run lint`, `npm run test:unit`, `npm run design:parity`, `npm run design:check`,
-`npm run api:check`, `npm run visual:baselines`, `go test -count=1 ./...`, and
-`npm run test:android` (2/2 Maestro flows) all green. Android artifacts:
-`C:\Users\Ricardo\.maestro\tests\2026-11-28_194825`.
+Current verification: run command block above on the final tree; `npm run design:parity`,
+`npm run test:unit`, `npm run lint`, `npm run api:check`, and app builds are required gates; native
+Android checks run only on the Windows emulator host. Earlier per-feature landing matrices are in
+git history.

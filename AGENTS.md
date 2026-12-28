@@ -7,7 +7,7 @@ Operating rules for agents working in this repo. Read before changing anything.
 - **Go API** at repo root: `cmd/{server,e2eserver,elevtool,faretool,openapi,ridetool}` (entry `cmd/server`),
   plus `cmd/ridetool` (dev companion CLI to move a live trip through the public API; see
   `cmd/ridetool/README.md`),
-  `internal/{config,middleware,handler,repository,service,router,routing,websocket,model,database}`.
+  `internal/{config,middleware,handler,repository,service,router,routing,websocket,model,database,authz,features}`.
 - **Expo + TypeScript npm workspace**: `apps/rider/` and `apps/driver/` (Expo 54, React 19,
   React Native 0.81) plus `packages/` — `api-client` (generated from `docs/swagger.json`), `core`
   (API/WS/auth runtime), `tokens`, `theme`, `ui` (role-agnostic components + Storybook), `mapkit`
@@ -58,6 +58,7 @@ Operating rules for agents working in this repo. Read before changing anything.
 | Expo verify (tokens, lint, web E2E) | `npm run verify` (= `build:apps` + `verify` pipeline; see fact 1) |
 | Expo unit / visual / design gates | `npm run test:unit` / `npm run visual:baselines` / `npm run design:parity` |
 | Android emulator (Windows host) | `npm run test:android` (= Maestro flows against local release APKs; see fact 1) |
+| Advance a live trip (dev CLI) | `go run ./cmd/ridetool step --email driver1@test.com --password SecurePass1 --to completed` (see `cmd/ridetool/README.md`) |
 
 Server config is env-driven (`internal/config/config.go`): `SERVER_PORT` (8080),
 `DB_HOST/DB_PORT/DB_USER/DB_PASSWORD/DB_NAME` (`ridehail`/`ridehail_pass`/`ridehailing` @
@@ -110,11 +111,10 @@ required per-region deploy step. Money is cents internally, major units on the r
      `api.js` uses `http://127.0.0.1:8099`. No EAS, no store signing.
    - A WSL harness can run the web gates but **cannot** close the emulator gates. From WSL, native
      Windows commands need `cmd.exe /c "pushd \\wsl.localhost\Ubuntu-22.04\home\ricardo\repos\ride-hailing-api && <cmd>"`.
-2. **`golangci-lint` IS available** — v2.14.0 at `~/go/bin/golangci-lint` (WSL), so `make lint`
-   works there; native Windows has **v1.64.8** (`%USERPROFILE%\go\bin\golangci-lint.exe`) which
-   cannot read the v2 config — upgrade first with
-   `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0` (Go 1.25 is
-   installed; replaces the v1 binary in place). `.golangci.yml` is **schema version 2**
+2. **`golangci-lint` IS available** — v2.14.0 at `~/go/bin/golangci-lint` (WSL) and at
+   `%USERPROFILE%\go\bin\golangci-lint.exe` on native Windows, so `make lint` works; if an older
+   v1 binary is present, upgrade with
+   `go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0`. `.golangci.yml` is **schema version 2**
    (`linters.default: none` + `linters.enable`,
    `govet.enable: [shadow]`, `gofmt` under `formatters`); validate edits with
    `golangci-lint config verify`. Keep the tree lint-clean. `make lint` caps output at
@@ -140,7 +140,10 @@ required per-region deploy step. Money is cents internally, major units on the r
    `ENABLE_PGROUTING=true`. The old global `ROUTING_ENGINE` env var is gone.
 4. **Migrations** (`internal/database/migrate.go`): only `migrations/*.up.sql` are embedded and
    executed (alphabetical; version = numeric prefix before the first `_`); `.down.sql` is
-   documentation only. Startup applies pending migrations.
+   documentation only. Startup applies pending migrations. Migrations are **append-only and
+   self-healing for existing schemas**: evolve legacy tables with `IF NOT EXISTS`/`ALTER TABLE ...
+   ADD COLUMN IF NOT EXISTS` before creating indexes (e.g. 033 over the 007 `rider_favorites` table),
+   and keep the fresh-DB path working too.
 5. **Road graph is cached in-process.** After `make import-osm` (or any change to
    `road_network_*_pgr`) restart the API or the route endpoint serves the old graph. Same after any
    elevation backfill: the graph holds `EleM` values loaded at boot, and `make import-osm` never
@@ -157,13 +160,18 @@ required per-region deploy step. Money is cents internally, major units on the r
    convergence pass on reused volumes and never creates/drops the pgRouting extension.
 7. **Tests use mocks, not the live DB.** `tests/` boots via `testutil.NewTestServerE()` with mock
    repos (`MockNavigationRepo` returns 5000 m / 454 s) and `db=nil`, so `go test ./...` passes without
-   Docker. Filter gin noise with `grep -E "^(--- FAIL|ok|FAIL)"`.
+   Docker. Filter gin noise with `grep -E "^(--- FAIL|ok|FAIL)"`. DB-backed tests need
+   `go test -tags=integration ...` and a live Postgres; they **skip silently** when the DB is absent,
+   so a DB-less integration run is not proof of green.
 8. **HTTP error contract** (api_plans `[errors]`): handlers answer
    `{"error":{"code":...,"message":...}}` via `internal/handler/respond.go`
    (`fail`/`respondRepo`/`bindJSON`). Repo errors → 404 `NOT_FOUND` / 409 `CONFLICT` / 500 `INTERNAL`;
    validation → 422 `VALIDATION_ERROR` with human field names; malformed bodies → 400 `BAD_REQUEST`.
    `message` is public (the Expo apps render it verbatim) — never put `err.Error()` there; attach it as the
-   cause. See `RIDER_API_GUIDE.md` `## Errors`.
+   cause. Foreign/unauthorized objects are **hidden as 404** through `internal/authz`; role-visible
+   denials use 403 only where policy says so. Payment failure reasons use the fixed public code set;
+   `503 PAYMENT_UNAVAILABLE` is intentionally **non-retryable** in the shared client. See
+   `RIDER_API_GUIDE.md` `## Errors`.
 9. **Redis is not a dependency.** No `go-redis` in `go.mod`, no client, no import, no connection
    anywhere — `RedisHost`/`RedisPort` (`internal/config/config.go:20-21,300-301`) are set from env and
    never read, `docker-compose.yml`'s `redis` service is orphaned, and `/health/ready` hardcodes
@@ -207,6 +215,41 @@ region). Cross-region trips are also estimates (intercity deferred). Each region
 may name a `datasource` (own Postgres); one pool per datasource and one lazily built, evictable native
 graph per region, so a down datasource degrades only its own regions — never a 500 for other cities.
 Same-DB regions (`datasource` NULL) behave as stage 05.
+
+## Cross-cutting invariants
+
+- **Contract sync is part of the change:** update Swagger annotations/DTOs, regenerate
+  `docs/swagger.{json,yaml}` via `swag init` + `cmd/openapi`, regenerate the client with
+  `npm run api:generate`, update `RIDER_API_GUIDE.md`/tests, and pass `npm run api:check`. Never
+  hand-edit generated output.
+- **Authorization/security:** use the centralized `internal/authz` actor/object policies; never
+  leak foreign-object existence (hidden 404); keep driver projections free of payment method id,
+  provider data, failure detail, and rider tip amount; never expose raw provider text/PAN/CVV.
+- **Payments:** `payment_status` is accounting state, not fake charge evidence — nil processor
+  leaves `pending`; declines record `failed` + public code without undoing completion/driver credit;
+  retries are explicit durable attempts (`POST /rides/:id/payment/attempts`) with CAS/idempotency;
+  completed non-paid rides remain recoverable; never report `paid` without processor success.
+- **Ride/dispatch concurrency:** status transitions are conditional/CAS (`UpdateRideStatusFrom`,
+  409 on lost races); only the currently offered driver may accept, through the single WS+HTTP
+  `HandleAccept` funnel; offers are generation-guarded, re-read before offering, and withdrawn on
+  cancel/decline/timeout with canonical WS frames.
+- **Client state:** apps reconcile to server-authoritative state (pure lifecycle reducer, epoch/
+  generation guards, terminal tombstones, ambiguous-create `GET /rides/current` recovery, WS
+  recovery when local ride is missing). Never show Home/`rider-request` while an active ride exists;
+  never auto-retry cancel; pure helpers/unit tests for every race.
+- **Shared UI/design:** one role-agnostic primitive in `packages/` for shared flows (no role checks,
+  no app-local duplicate/shim); preserve/review selector contracts in `design/specs/e2e-contract.md`
+  before changes; update Storybook compositions and visual baselines intentionally.
+- **Feature flags:** opt-in features are default-off env flags (`FEATURE_TIPS_ENABLED`/
+  `FEATURE_PGROUTING_ENABLED`), `region_features` overrides win per region, and `GET /api/v1/version`
+  is the app capability source; pgRouting requires both region flag and extension availability,
+  with native A* permanent default/fallback.
+- **Plans/docs/evidence:** land verified work in `STATUS.md`, delete landed plan files, trim partial
+  plans, and update `depends_on`/references/AGENTS/README/env/scripts when routes/env names change.
+  Adversarial verification precedes landing claims; stale docs/comments are findings, not cosmetic.
+- **Verification discipline:** run `go test -count=1 ./...`, `go vet ./...`, `golangci-lint` (`0`
+  issues on touched code), targeted integration tests with live DB where required, and the relevant
+  Expo gates. Parallel agents can produce transient unrelated failures — verify the final tree.
 
 ## Conventions
 
