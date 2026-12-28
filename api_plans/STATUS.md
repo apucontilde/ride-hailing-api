@@ -68,6 +68,18 @@
 - Additive elevation response fields: raw `total_ascent_m`/`total_descent_m` +
   `elevation_aware`, always present (0/false when off), raw metres never the weighted cost —
   `internal/handler/platform.go` (`Route`), `internal/handler/responses.go:229-246`.
+- **Duration calibration derivation (partial — data-blocked):** read-only deterministic
+  `cmd/calibtool` derives per-segment signed grade vs observed speed from completed rides'
+  `ride_track_points` with the shipped teleport/jitter gates, edge snapping, fixed grade bins,
+  distance-weighted held-out split, outlier policy, grade-coverage and acceptance bar, writing
+  `data/elevation_duration_calibration/{segments.csv,bins.csv,manifest.json}` plus documented
+  schema/fit procedure/provenance in that directory's `README.md` (tracked via a `.gitignore`
+  exception). Local read-only run: 0 qualifying rides / 0 accepted segments (only 2 track points;
+  no completed ride with both actual duration and distance), so `acceptance.met=false` and the
+  duration-model stage remains blocked on real calibration data or a reconciled external
+  reference; synthetic tests cover gates/join/bins/split/validation — `cmd/calibtool/**`,
+  `data/elevation_duration_calibration/**`. Shared helper/parity mirrors remain because routing
+  internals are unexported.
 
 ### [errors]
 - Taxonomy: two sentinels (`ErrNotFound`, `ErrConflict`) + a `wrapDB` classifier
@@ -505,7 +517,7 @@ The index below keeps every used bug number resolvable for cross-file references
 
 | File | Tag | What remains |
 | --- | --- | --- |
-| `[elevation]_duration_calibration_data.md` | elevation | **Chain head** — derive + document the per-segment grade-vs-observed-speed calibration dataset from `ride_track_points` (read-only tool + artifact/schema + fit procedure + coverage report); blocked only on meeting its acceptance bar, **not** on the trace's absence |
+| `[elevation]_duration_calibration_data.md` | elevation | **Chain head — partial, data-blocked** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. Remaining: collect real completed ride traces meeting the acceptance bar (or reconcile an external speed-by-grade reference) before `01_` may choose constants |
 | `01_[elevation]_duration_model.md` | elevation | Grade-aware `total_duration_s`; **blocked** on the calibration-data head. Distance stays true meters; the elevation flip changes no duration |
 | `[elevation]_pgrouting_parity.md` | elevation | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |
 | `[routing]_intercity.md` | routing | **Deferred** — holds the archived overlay-ports/planner design |
