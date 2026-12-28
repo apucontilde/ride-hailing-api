@@ -29,11 +29,16 @@ const (
 // (api_plans/STATUS.md [payments]). No external charge or payout provider is
 // involved in this stage.
 type RideTip struct {
-	ID              string    `db:"id" json:"id"`
-	RideID          string    `db:"ride_id" json:"ride_id"`
-	RiderID         string    `db:"rider_id" json:"-"`
-	PaymentMethodID *string   `db:"payment_method_id" json:"-"`
-	Amount          float64   `db:"amount" json:"amount"`
-	Currency        string    `db:"currency" json:"currency"`
-	CreatedAt       time.Time `db:"created_at" json:"created_at"`
+	ID              string  `db:"id" json:"id"`
+	RideID          string  `db:"ride_id" json:"ride_id"`
+	RiderID         string  `db:"rider_id" json:"-"`
+	PaymentMethodID *string `db:"payment_method_id" json:"-"`
+	Amount          float64 `db:"amount" json:"amount"`
+	// AmountCents is the integer minor-unit accounting amount written once at
+	// the tip boundary (migration 035); the legacy float Amount stays for the
+	// existing API display only.
+	AmountCents int64     `db:"amount_cents" json:"amount_cents"`
+	Currency    string    `db:"currency" json:"currency"`
+	PaymentID   *string   `db:"payment_id" json:"payment_id"`
+	CreatedAt   time.Time `db:"created_at" json:"created_at"`
 }

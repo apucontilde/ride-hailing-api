@@ -28,16 +28,19 @@ func (d swaggerDoc) ReadDoc() string { return string(d) }
 
 // wiring carries the store/provider overrides a db-less harness injects.
 type wiring struct {
-	deviceTokens    repository.DeviceTokenRepository
-	feedback        repository.FeedbackRepository
-	fare            repository.FareRepository
-	earnings        repository.EarningsRepository
-	paymentMethods  repository.PaymentMethodRepository
-	paymentAttempts repository.PaymentAttemptRepository
-	preferences     repository.PreferencesRepository
-	tips            repository.TipRepository
-	favorites       repository.FavoriteRepository
-	pushProvider    push.Provider
+	deviceTokens       repository.DeviceTokenRepository
+	feedback           repository.FeedbackRepository
+	fare               repository.FareRepository
+	earnings           repository.EarningsRepository
+	paymentMethods     repository.PaymentMethodRepository
+	paymentAttempts    repository.PaymentAttemptRepository
+	paymentDomain      repository.PaymentDomainRepository
+	paymentWebhookAuth service.PaymentWebhookVerifier
+	paymentProvider    service.PaymentProviderAdapter
+	preferences        repository.PreferencesRepository
+	tips               repository.TipRepository
+	favorites          repository.FavoriteRepository
+	pushProvider       push.Provider
 	// paymentProcessor is the optional external-charge seam for ride payment
 	// completion/retry (api_plans/STATUS.md [payments]). nil is
 	// the honest no-provider default; tests inject a deterministic processor.
@@ -87,6 +90,23 @@ func WithPaymentMethodRepository(r repository.PaymentMethodRepository) Option {
 // WithPaymentAttemptRepository injects the durable payment-attempt store.
 func WithPaymentAttemptRepository(r repository.PaymentAttemptRepository) Option {
 	return func(w *wiring) { w.paymentAttempts = r }
+}
+
+// WithPaymentDomainRepository injects the first-class payment domain store
+// (obligations, ledger, refunds/disputes, webhooks, reconciliation).
+func WithPaymentDomainRepository(r repository.PaymentDomainRepository) Option {
+	return func(w *wiring) { w.paymentDomain = r }
+}
+
+// WithPaymentWebhookVerifier overrides the provider webhook verifier (tests).
+// Production builds the HMAC verifier from PAYMENT_WEBHOOK_SECRET.
+func WithPaymentWebhookVerifier(v service.PaymentWebhookVerifier) Option {
+	return func(w *wiring) { w.paymentWebhookAuth = v }
+}
+
+// WithPaymentProviderAdapter overrides the full provider adapter seam.
+func WithPaymentProviderAdapter(a service.PaymentProviderAdapter) Option {
+	return func(w *wiring) { w.paymentProvider = a }
 }
 
 // WithPreferencesRepository injects the rider preferences store
@@ -203,6 +223,14 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	if paymentAttemptRepo == nil && db != nil {
 		paymentAttemptRepo = repository.NewPaymentAttemptRepo(db)
 	}
+	paymentDomainRepo := configured.paymentDomain
+	if paymentDomainRepo == nil && db != nil {
+		paymentDomainRepo = repository.NewPaymentDomainRepo(db)
+	}
+	paymentWebhookVerifier := configured.paymentWebhookAuth
+	if paymentWebhookVerifier == nil {
+		paymentWebhookVerifier = service.NewHMACWebhookVerifierFromEnv()
+	}
 	preferencesRepo := configured.preferences
 	if preferencesRepo == nil && db != nil {
 		preferencesRepo = repository.NewPreferencesRepo(db)
@@ -266,7 +294,9 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// ownership validation on create/update + optional completion charge seam.
 	rideService.SetPaymentMethodRepository(paymentMethodRepo)
 	rideService.SetPaymentAttemptRepository(paymentAttemptRepo)
+	rideService.SetPaymentDomainRepository(paymentDomainRepo)
 	rideService.SetPaymentProcessor(configured.paymentProcessor)
+	rideService.SetPaymentProviderAdapter(configured.paymentProvider)
 	rideService.SetPaymentChargeTimeout(cfg.PaymentChargeTimeout)
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	wsHub.SetDispatchHandler(dispatchService)
@@ -281,6 +311,8 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rideHandler := handler.NewRideHandler(rideService, dispatchService, rideRepo, cfg.RideMaxStops)
 	rideHandler.SetTipRepository(tipRepo)
 	rideHandler.SetFeatureFlags(featureFlags)
+	rideHandler.SetPaymentDomainRepository(paymentDomainRepo)
+	paymentHandler := handler.NewPaymentHandler(paymentDomainRepo, paymentAttemptRepo, paymentWebhookVerifier)
 	platformHandler := handler.NewPlatformHandler(navService, fareService, placesRepo,
 		deviceRepo, feedbackRepo, cfg.PlacesMaxRadiusM, cfg.PlacesDefaultLimit,
 		cfg.RideMaxStops)
@@ -383,7 +415,25 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rides.POST("/:id/tip", middleware.RequireRole("rider"), idempotencyMw, rideHandler.TipDriver)
 	rides.PUT("/:id/destination", middleware.RequireRole("rider"), rideHandler.UpdateDestination)
 	rides.PUT("/:id/payment", middleware.RequireRole("rider"), idempotencyMw, rideHandler.UpdatePaymentMethod)
+	rides.GET("/:id/payment", paymentHandler.GetRidePayment)
 	rides.POST("/:id/payment/attempts", middleware.RequireRole("rider"), idempotencyMw, rideHandler.CreatePaymentAttempt)
+
+	// Payment domain read APIs + signed provider webhook endpoint
+	// (api_plans/[payments]_payment_domain_model.md).
+	payments := r.Group("/api/v1/payments")
+	payments.Use(authMw, generalRL.Middleware())
+	payments.GET("/:id", paymentHandler.GetPayment)
+	r.POST("/api/v1/payments/webhooks/:provider", paymentHandler.PaymentWebhook)
+
+	// Admin/ops payment hooks: write routes require admin + payments:write,
+	// ops-report is admin/support read-only.
+	adminPayments := r.Group("/api/v1/admin/payments")
+	adminPayments.Use(authMw)
+	adminPayments.GET("/ops-report", paymentHandler.AdminPaymentOpsReport)
+	adminPayments.POST("/reconciliation", paymentHandler.AdminReconcile)
+	adminPayments.POST("/:id/refunds", idempotencyMw, paymentHandler.AdminCreateRefund)
+	adminPayments.POST("/:id/disputes", idempotencyMw, paymentHandler.AdminCreateDispute)
+	adminPayments.PATCH("/:id/disputes/:disputeId", paymentHandler.AdminResolveDispute)
 
 	// Navigation
 	nav := r.Group("/api/v1/navigation")

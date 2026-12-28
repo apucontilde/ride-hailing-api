@@ -38,7 +38,7 @@ func NewTipRepo(db *sqlx.DB) *TipRepo {
 	return &TipRepo{db: db}
 }
 
-const rideTipColumns = `id, ride_id, rider_id, payment_method_id, amount, currency, created_at`
+const rideTipColumns = `id, ride_id, rider_id, payment_method_id, amount, amount_cents, currency, payment_id, created_at`
 
 func (r *TipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 	tx, err := r.db.BeginTxx(context.Background(), nil)
@@ -83,35 +83,72 @@ func (r *TipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 		return nil, false, wrapDB("load existing ride tip", qerr)
 	}
 
+	methodType, methodBrand, methodLast4 := "", "", ""
 	if tip.PaymentMethodID != nil && *tip.PaymentMethodID != "" {
-		var exists bool
-		if qerr = tx.Get(&exists, `
-			SELECT EXISTS(
-				SELECT 1 FROM rider_payment_methods
-				WHERE id = $1 AND rider_id = $2
-			)`, *tip.PaymentMethodID, tip.RiderID); qerr != nil {
+		var method struct {
+			Exists     bool   `db:"exists"`
+			MethodType string `db:"method_type"`
+			Brand      string `db:"brand"`
+			Last4      string `db:"last4"`
+		}
+		if qerr = tx.Get(&method, `
+			SELECT EXISTS(SELECT 1 FROM rider_payment_methods WHERE id = $1 AND rider_id = $2) AS exists,
+			       COALESCE((SELECT method_type FROM rider_payment_methods WHERE id = $1 AND rider_id = $2), '') AS method_type,
+			       COALESCE((SELECT brand FROM rider_payment_methods WHERE id = $1 AND rider_id = $2), '') AS brand,
+			       COALESCE((SELECT last4 FROM rider_payment_methods WHERE id = $1 AND rider_id = $2), '') AS last4`,
+			*tip.PaymentMethodID, tip.RiderID); qerr != nil {
 			return nil, false, wrapDB("check tip payment method", qerr)
 		}
-		if !exists {
+		if !method.Exists {
 			return nil, false, fmt.Errorf("check tip payment method: %w", ErrPaymentMethodNotFound)
 		}
+		methodType, methodBrand, methodLast4 = method.MethodType, method.Brand, method.Last4
 	} else {
 		tip.PaymentMethodID = nil
 	}
 
-	currency := fareCurrency.String
-	if currency == "" {
-		currency = "USD"
+	currency := model.NormalizeCurrency(fareCurrency.String)
+	amountCents, cerr := model.MajorToCents(tip.Amount)
+	if cerr != nil || amountCents <= 0 {
+		return nil, false, fmt.Errorf("create ride tip: invalid tip amount: %w", ErrConflict)
+	}
+	// Tips reuse the same payment obligation/ledger idempotency rules as ride
+	// fares but remain accounting-only until a provider explicitly charges them.
+	var paymentID string
+	perr := tx.Get(&paymentID, `
+		INSERT INTO payments
+			(ride_id, rider_id, kind, amount_cents, currency, status,
+			 payment_method_id, method_type, method_brand, method_last4)
+		VALUES ($1, $2, 'tip', $3, $4, 'pending', $5, $6, $7, $8)
+		ON CONFLICT (ride_id, kind) DO NOTHING
+		RETURNING id`,
+		tip.RideID, tip.RiderID, amountCents, currency, tip.PaymentMethodID,
+		methodType, methodBrand, methodLast4)
+	if errors.Is(perr, sql.ErrNoRows) {
+		if qerr = tx.Get(&paymentID, `
+			SELECT id FROM payments WHERE ride_id = $1 AND kind = 'tip'`, tip.RideID); qerr != nil {
+			return nil, false, wrapDB("load existing tip payment obligation", qerr)
+		}
+	} else if perr != nil {
+		return nil, false, wrapDB("create tip payment obligation", perr)
+	}
+	if _, lerr := tx.Exec(`
+		INSERT INTO payment_ledger_entries
+			(payment_id, ride_id, entry_type, amount_cents, currency, idempotency_key, actor)
+		VALUES ($1, $2, 'tip', $3, $4, $5, $6)
+		ON CONFLICT (idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
+		paymentID, tip.RideID, amountCents, currency, "tip:"+tip.RideID, tip.RiderID); lerr != nil {
+		return nil, false, wrapDB("create tip ledger entry", lerr)
 	}
 
 	created := &model.RideTip{}
 	inserted := true
 	qerr = tx.QueryRowx(`
-		INSERT INTO ride_tips (ride_id, rider_id, payment_method_id, amount, currency)
-		VALUES ($1, $2, $3, $4, $5)
+		INSERT INTO ride_tips (ride_id, rider_id, payment_method_id, amount, amount_cents, currency, payment_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		ON CONFLICT (ride_id) DO NOTHING
 		RETURNING `+rideTipColumns,
-		tip.RideID, tip.RiderID, tip.PaymentMethodID, tip.Amount, currency).
+		tip.RideID, tip.RiderID, tip.PaymentMethodID, tip.Amount, amountCents, currency, paymentID).
 		StructScan(created)
 	if errors.Is(qerr, sql.ErrNoRows) {
 		inserted = false

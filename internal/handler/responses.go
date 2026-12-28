@@ -151,7 +151,26 @@ type RideReceiptResponse struct {
 		// TipAmount is the additive, optional tip recorded on the ride. It is
 		// omitted when no tip exists (and never shown to drivers).
 		TipAmount *float64 `json:"tip_amount,omitempty"`
+		// Payment is the additive, ledger-derived integer-cent payment summary
+		// (api_plans/[payments]_payment_domain_model.md). It is omitted when
+		// no payment obligation exists and never exposed to drivers.
+		Payment *RideReceiptPayment `json:"payment,omitempty"`
 	} `json:"receipt"`
+}
+
+// RideReceiptPayment is the receipt's additive ledger-derived summary. Every
+// money value is integer cents and comes from immutable payment_ledger_entries,
+// never from floats.
+type RideReceiptPayment struct {
+	PaymentID       string `json:"payment_id"`
+	Status          string `json:"status"`
+	AmountCents     int64  `json:"amount_cents"`
+	CapturedCents   int64  `json:"captured_cents"`
+	RefundedCents   int64  `json:"refunded_cents"`
+	ChargebackCents int64  `json:"chargeback_cents"`
+	AdjustmentCents int64  `json:"adjustment_cents"`
+	NetCents        int64  `json:"net_cents"`
+	Currency        string `json:"currency"`
 }
 
 // PaymentMethodListResponse is returned by GET /api/v1/rider/payment-methods.

@@ -5,6 +5,7 @@ package repository
 import (
 	"errors"
 	"fmt"
+	"os"
 	"testing"
 	"time"
 
@@ -35,7 +36,10 @@ func setupTipSchema(t *testing.T) *sqlx.DB {
 	mustExec(t, db, `CREATE TABLE users (id UUID PRIMARY KEY)`)
 	mustExec(t, db, `CREATE TABLE rider_payment_methods (
 		id UUID PRIMARY KEY,
-		rider_id UUID NOT NULL REFERENCES users(id)
+		rider_id UUID NOT NULL REFERENCES users(id),
+		method_type TEXT NOT NULL DEFAULT 'card',
+		brand TEXT NOT NULL DEFAULT '',
+		last4 TEXT NOT NULL DEFAULT ''
 	)`)
 	mustExec(t, db, `CREATE TABLE rides (
 		id UUID PRIMARY KEY,
@@ -57,6 +61,11 @@ func setupTipSchema(t *testing.T) *sqlx.DB {
 		tipITMethod, tipITRider, tipITMethod2)
 	mustExec(t, db, `INSERT INTO rides (id, rider_id, status, fare_currency) VALUES ($1, $2, 'completed', 'USD'), ($3, $2, 'completed', 'USD')`,
 		tipITRide, tipITRider, tipITRide2)
+	ddl, err := os.ReadFile("../database/migrations/035_payment_domain_model.up.sql")
+	if err != nil {
+		t.Fatalf("read migration 035: %v", err)
+	}
+	mustExec(t, db, string(ddl))
 	return db
 }
 

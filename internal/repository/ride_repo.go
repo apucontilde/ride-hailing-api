@@ -550,10 +550,16 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 	if active {
 		return nil, ErrPaymentAttemptInProgress
 	}
+	methodType, methodBrand, methodLast4 := "", "", ""
 	if req.PaymentMethodID != nil {
-		var methodID string
-		merr := tx.GetContext(ctx, &methodID, `
-			SELECT id FROM rider_payment_methods
+		var method struct {
+			ID         string `db:"id"`
+			MethodType string `db:"method_type"`
+			Brand      string `db:"brand"`
+			Last4      string `db:"last4"`
+		}
+		merr := tx.GetContext(ctx, &method, `
+			SELECT id, method_type, brand, last4 FROM rider_payment_methods
 			WHERE id = $1 AND rider_id = $2
 			FOR KEY SHARE`, *req.PaymentMethodID, ride.RiderID)
 		if errors.Is(merr, sql.ErrNoRows) {
@@ -562,6 +568,7 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 		if merr != nil {
 			return nil, wrapDB("check payment method ownership", merr)
 		}
+		methodType, methodBrand, methodLast4 = method.MethodType, method.Brand, method.Last4
 	}
 
 	updated := &model.Ride{}
@@ -576,6 +583,24 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 		WHERE id = $2
 		RETURNING *`, req.PaymentMethodID, req.RideID); qerr != nil {
 		return nil, wrapDB("update ride payment method", qerr)
+	}
+	// Keep the logical obligation's method snapshot and pending lifecycle in
+	// sync with the ride. Historical attempts keep the snapshot of the method
+	// they actually charged.
+	if _, perr := tx.ExecContext(ctx, `
+		UPDATE payments
+		SET payment_method_id = $1,
+		    method_type = $2,
+		    method_brand = $3,
+		    method_last4 = $4,
+		    status = 'pending',
+		    paid_at = NULL,
+		    failed_at = NULL,
+		    failure_reason = '',
+		    updated_at = NOW()
+		WHERE ride_id = $5 AND kind = 'ride_fare' AND status <> 'paid'`,
+		req.PaymentMethodID, methodType, methodBrand, methodLast4, req.RideID); perr != nil {
+		return nil, wrapDB("reset payment obligation for method change", perr)
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, wrapDB("commit ride payment method update", err)

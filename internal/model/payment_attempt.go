@@ -20,14 +20,20 @@ const (
 // the attempt is created.
 type PaymentAttempt struct {
 	ID                     string     `db:"id" json:"id"`
+	PaymentID              *string    `db:"payment_id" json:"payment_id"`
 	RideID                 string     `db:"ride_id" json:"ride_id"`
 	RiderID                string     `db:"rider_id" json:"rider_id"`
 	PaymentMethodID        *string    `db:"payment_method_id" json:"payment_method_id"`
+	MethodType             string     `db:"method_type" json:"method_type"`
+	MethodBrand            string     `db:"method_brand" json:"method_brand"`
+	MethodLast4            string     `db:"method_last4" json:"method_last4"`
 	Status                 string     `db:"status" json:"status"`
 	AmountCents            int64      `db:"amount_cents" json:"amount_cents"`
 	Currency               string     `db:"currency" json:"currency"`
+	Provider               string     `db:"provider" json:"provider"`
 	ProviderIdempotencyKey string     `db:"provider_idempotency_key" json:"-"`
 	ProviderChargeID       string     `db:"provider_charge_id" json:"provider_charge_id"`
+	ProviderEventID        string     `db:"provider_event_id" json:"provider_event_id"`
 	FailureCode            string     `db:"failure_code" json:"failure_code"`
 	FailureDetail          string     `db:"failure_detail" json:"-"`
 	CreatedAt              time.Time  `db:"created_at" json:"created_at"`

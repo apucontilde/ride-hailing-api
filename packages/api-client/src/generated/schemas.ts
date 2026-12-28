@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 273065f06b5a5f8b…).
+// Source: docs/swagger.json (sha256 c59d45a5f5942a5d…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -215,6 +215,26 @@ export const HandlerNearbyDriversResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerPaymentMethodSnapshotViewSchema = z.object({
+  "brand": z.string().optional(),
+  "last4": z.string().optional(),
+  "method_type": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentAttemptPublicViewSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "failure_code": z.string().optional(),
+  "finished_at": z.string().nullable().optional(),
+  "id": z.string().optional(),
+  "method": HandlerPaymentMethodSnapshotViewSchema.nullable().optional(),
+  "started_at": z.string().optional(),
+  "status": z.string().optional(),
+}).catchall(z.unknown());
+
+
 export const ModelRideSchema = z.object({
   "accepted_at": z.string().nullable().optional(),
   "actual_distance_m": z.number().nullable().optional(),
@@ -261,6 +281,108 @@ export const HandlerPaymentAttemptResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerPaymentDisputePublicViewSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "id": z.string().optional(),
+  "kind": z.string().optional(),
+  "reason": z.string().optional(),
+  "resolved_at": z.string().nullable().optional(),
+  "status": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentLedgerPublicViewSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "entry_type": z.string().optional(),
+  "id": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentPublicViewSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "failed_at": z.string().nullable().optional(),
+  "failure_reason": z.string().optional(),
+  "id": z.string().optional(),
+  "kind": z.string().optional(),
+  "method": HandlerPaymentMethodSnapshotViewSchema.nullable().optional(),
+  "paid_at": z.string().nullable().optional(),
+  "ride_id": z.string().optional(),
+  "status": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentRefundPublicViewSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "id": z.string().optional(),
+  "reason": z.string().optional(),
+  "status": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const ModelPaymentTotalsSchema = z.object({
+  "adjustment_cents": z.number().int().optional(),
+  "amount_cents": z.number().int().optional(),
+  "captured_cents": z.number().int().optional(),
+  "chargeback_cents": z.number().int().optional(),
+  "currency": z.string().optional(),
+  "fee_cents": z.number().int().optional(),
+  "net_cents": z.number().int().optional(),
+  "payment_id": z.string().optional(),
+  "refunded_cents": z.number().int().optional(),
+  "tip_cents": z.number().int().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentDetailResponseSchema = z.object({
+  "attempts": z.array(HandlerPaymentAttemptPublicViewSchema).optional(),
+  "disputes": z.array(HandlerPaymentDisputePublicViewSchema).optional(),
+  "ledger": z.array(HandlerPaymentLedgerPublicViewSchema).optional(),
+  "payment": HandlerPaymentPublicViewSchema.optional(),
+  "refunds": z.array(HandlerPaymentRefundPublicViewSchema).optional(),
+  "totals": ModelPaymentTotalsSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentDisputeRequestSchema = z.object({
+  "amount_cents": z.number().int(),
+  "idempotency_key": z.string().optional(),
+  "kind": z.string(),
+  "provider_dispute_id": z.string().optional(),
+  "provider_event_id": z.string().optional(),
+  "reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const ModelPaymentDisputeSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "id": z.string().optional(),
+  "kind": z.string().optional(),
+  "payment_id": z.string().optional(),
+  "reason": z.string().optional(),
+  "resolved_at": z.string().nullable().optional(),
+  "status": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentDisputeResponseSchema = z.object({
+  "dispute": ModelPaymentDisputeSchema.optional(),
+}).catchall(z.unknown());
+
+
 export const ModelPaymentMethodSchema = z.object({
   "brand": z.string(),
   "created_at": z.string(),
@@ -280,6 +402,95 @@ export const HandlerPaymentMethodListResponseSchema = z.object({
 export const HandlerPaymentMethodResponseSchema = z.object({
   "message": z.string(),
   "payment_method": ModelPaymentMethodSchema,
+}).catchall(z.unknown());
+
+
+export const ModelPaymentOpsReportSchema = z.object({
+  "failed_payments": z.number().int().optional(),
+  "failed_webhooks": z.number().int().optional(),
+  "mismatched_settlements": z.number().int().optional(),
+  "open_disputes": z.number().int().optional(),
+  "pending_payments": z.number().int().optional(),
+  "received_webhooks": z.number().int().optional(),
+  "unmatched_settlements": z.number().int().optional(),
+  "unresolved_processing_attempts": z.number().int().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentOpsReportResponseSchema = z.object({
+  "report": ModelPaymentOpsReportSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentReconcileLineRequestSchema = z.object({
+  "amount_cents": z.number().int(),
+  "currency": z.string(),
+  "line_id": z.string(),
+  "provider_charge_id": z.string(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentReconcileRequestSchema = z.object({
+  "batch_id": z.string(),
+  "lines": z.array(HandlerPaymentReconcileLineRequestSchema),
+  "provider": z.string(),
+}).catchall(z.unknown());
+
+
+export const ModelPaymentReconciliationRecordSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "attempt_id": z.string().nullable().optional(),
+  "batch_id": z.string().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "detail": z.string().optional(),
+  "expected_amount_cents": z.number().int().optional(),
+  "id": z.string().optional(),
+  "line_id": z.string().optional(),
+  "outcome": z.string().optional(),
+  "payment_id": z.string().nullable().optional(),
+  "provider": z.string().optional(),
+  "provider_charge_id": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentReconcileResponseSchema = z.object({
+  "batch_id": z.string().optional(),
+  "matched": z.number().int().optional(),
+  "mismatched": z.number().int().optional(),
+  "provider": z.string().optional(),
+  "records": z.array(ModelPaymentReconciliationRecordSchema).optional(),
+  "unmatched": z.number().int().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentRefundRequestSchema = z.object({
+  "amount_cents": z.number().int(),
+  "idempotency_key": z.string().optional(),
+  "provider_refund_id": z.string().optional(),
+  "reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const ModelPaymentRefundSchema = z.object({
+  "amount_cents": z.number().int().optional(),
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "id": z.string().optional(),
+  "payment_id": z.string().optional(),
+  "reason": z.string().optional(),
+  "status": z.string().optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentRefundResponseSchema = z.object({
+  "refund": ModelPaymentRefundSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPaymentWebhookResponseSchema = z.object({
+  "status": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -333,6 +544,11 @@ export const HandlerRegisterResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerResolvePaymentDisputeRequestSchema = z.object({
+  "status": z.string(),
+}).catchall(z.unknown());
+
+
 export const ModelRideStopSchema = z.object({
   "address": z.string().optional(),
   "created_at": z.string().optional(),
@@ -356,12 +572,26 @@ export const HandlerRideListResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerRideReceiptPaymentSchema = z.object({
+  "adjustment_cents": z.number().int().optional(),
+  "amount_cents": z.number().int().optional(),
+  "captured_cents": z.number().int().optional(),
+  "chargeback_cents": z.number().int().optional(),
+  "currency": z.string().optional(),
+  "net_cents": z.number().int().optional(),
+  "payment_id": z.string().optional(),
+  "refunded_cents": z.number().int().optional(),
+  "status": z.string().optional(),
+}).catchall(z.unknown());
+
+
 export const HandlerRideReceiptResponseSchema = z.object({
   "receipt": z.object({
   "base_fare": z.number().optional(),
   "currency": z.string().optional(),
   "distance_fare": z.number().optional(),
   "grade_uplift_pct": z.number().optional(),
+  "payment": HandlerRideReceiptPaymentSchema.optional(),
   "region_id": z.string().optional(),
   "surge_multiplier": z.number().optional(),
   "time_fare": z.number().optional(),
@@ -417,9 +647,11 @@ export const HandlerSOSResponseSchema = z.object({
 
 export const ModelRideTipSchema = z.object({
   "amount": z.number(),
+  "amount_cents": z.number().int().optional(),
   "created_at": z.string(),
   "currency": z.string(),
   "id": z.string(),
+  "payment_id": z.string().nullable().optional(),
   "ride_id": z.string(),
 }).catchall(z.unknown());
 
@@ -677,11 +909,32 @@ export const handlerMessageResponseSchema = HandlerMessageResponseSchema;
 export const handlerPolylinePointSchema = HandlerPolylinePointSchema;
 export const handlerNavigationRouteResponseSchema = HandlerNavigationRouteResponseSchema;
 export const handlerNearbyDriversResponseSchema = HandlerNearbyDriversResponseSchema;
+export const handlerPaymentMethodSnapshotViewSchema = HandlerPaymentMethodSnapshotViewSchema;
+export const handlerPaymentAttemptPublicViewSchema = HandlerPaymentAttemptPublicViewSchema;
 export const modelRideSchema = ModelRideSchema;
 export const handlerPaymentAttemptResponseSchema = HandlerPaymentAttemptResponseSchema;
+export const handlerPaymentDisputePublicViewSchema = HandlerPaymentDisputePublicViewSchema;
+export const handlerPaymentLedgerPublicViewSchema = HandlerPaymentLedgerPublicViewSchema;
+export const handlerPaymentPublicViewSchema = HandlerPaymentPublicViewSchema;
+export const handlerPaymentRefundPublicViewSchema = HandlerPaymentRefundPublicViewSchema;
+export const modelPaymentTotalsSchema = ModelPaymentTotalsSchema;
+export const handlerPaymentDetailResponseSchema = HandlerPaymentDetailResponseSchema;
+export const handlerPaymentDisputeRequestSchema = HandlerPaymentDisputeRequestSchema;
+export const modelPaymentDisputeSchema = ModelPaymentDisputeSchema;
+export const handlerPaymentDisputeResponseSchema = HandlerPaymentDisputeResponseSchema;
 export const modelPaymentMethodSchema = ModelPaymentMethodSchema;
 export const handlerPaymentMethodListResponseSchema = HandlerPaymentMethodListResponseSchema;
 export const handlerPaymentMethodResponseSchema = HandlerPaymentMethodResponseSchema;
+export const modelPaymentOpsReportSchema = ModelPaymentOpsReportSchema;
+export const handlerPaymentOpsReportResponseSchema = HandlerPaymentOpsReportResponseSchema;
+export const handlerPaymentReconcileLineRequestSchema = HandlerPaymentReconcileLineRequestSchema;
+export const handlerPaymentReconcileRequestSchema = HandlerPaymentReconcileRequestSchema;
+export const modelPaymentReconciliationRecordSchema = ModelPaymentReconciliationRecordSchema;
+export const handlerPaymentReconcileResponseSchema = HandlerPaymentReconcileResponseSchema;
+export const handlerPaymentRefundRequestSchema = HandlerPaymentRefundRequestSchema;
+export const modelPaymentRefundSchema = ModelPaymentRefundSchema;
+export const handlerPaymentRefundResponseSchema = HandlerPaymentRefundResponseSchema;
+export const handlerPaymentWebhookResponseSchema = HandlerPaymentWebhookResponseSchema;
 export const handlerPlacesResponseSchema = HandlerPlacesResponseSchema;
 export const handlerPreferencesResponseSchema = HandlerPreferencesResponseSchema;
 export const handlerPromotionsResponseSchema = HandlerPromotionsResponseSchema;
@@ -690,8 +943,10 @@ export const handlerRatingItemSchema = HandlerRatingItemSchema;
 export const handlerRatingListResponseSchema = HandlerRatingListResponseSchema;
 export const handlerReadinessResponseSchema = HandlerReadinessResponseSchema;
 export const handlerRegisterResponseSchema = HandlerRegisterResponseSchema;
+export const handlerResolvePaymentDisputeRequestSchema = HandlerResolvePaymentDisputeRequestSchema;
 export const modelRideStopSchema = ModelRideStopSchema;
 export const handlerRideListResponseSchema = HandlerRideListResponseSchema;
+export const handlerRideReceiptPaymentSchema = HandlerRideReceiptPaymentSchema;
 export const handlerRideReceiptResponseSchema = HandlerRideReceiptResponseSchema;
 export const handlerRideResponseSchema = HandlerRideResponseSchema;
 export const handlerRideWithStopsResponseSchema = HandlerRideWithStopsResponseSchema;

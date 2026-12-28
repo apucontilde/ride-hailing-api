@@ -20,6 +20,7 @@ type riderServicesFixture struct {
 	*testutil.TestServer
 	payments    *testutil.MockPaymentMethodRepo
 	attempts    *testutil.MockPaymentAttemptRepo
+	domain      *testutil.MockPaymentDomainRepo
 	preferences *testutil.MockPreferencesRepo
 	tips        *testutil.MockTipRepo
 }
@@ -49,6 +50,7 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	earningsRepo := testutil.NewMockEarningsRepo()
 	payments := testutil.NewMockPaymentMethodRepo()
 	attempts := testutil.NewMockPaymentAttemptRepo(rideRepo)
+	domain := testutil.NewMockPaymentDomainRepo()
 	rideRepo.SetPaymentMethodRepository(payments)
 	rideRepo.SetActiveAttemptChecker(attempts.HasActiveAttempt)
 	payments.SetInUseChecker(func(id string) bool {
@@ -64,6 +66,7 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 		router.WithEarningsRepository(earningsRepo),
 		router.WithPaymentMethodRepository(payments),
 		router.WithPaymentAttemptRepository(attempts),
+		router.WithPaymentDomainRepository(domain),
 		router.WithPreferencesRepository(preferences),
 		router.WithTipRepository(tips),
 	}
@@ -86,6 +89,7 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 		TestServer:  srv,
 		payments:    payments,
 		attempts:    attempts,
+		domain:      domain,
 		preferences: preferences,
 		tips:        tips,
 	}

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"strings"
 	"time"
 
@@ -61,7 +60,9 @@ type PaymentService struct {
 	rideRepo      repository.RideRepository
 	attempts      repository.PaymentAttemptRepository
 	methods       repository.PaymentMethodRepository
+	domain        repository.PaymentDomainRepository
 	processor     PaymentProcessor
+	provider      PaymentProviderAdapter
 	chargeTimeout time.Duration
 }
 
@@ -82,6 +83,20 @@ func (s *PaymentService) SetPaymentMethodRepository(repo repository.PaymentMetho
 
 func (s *PaymentService) SetPaymentProcessor(p PaymentProcessor) {
 	s.processor = p
+}
+
+// SetPaymentDomainRepository wires the first-class payment domain store used
+// for obligations, ledger reads and admin operations. Nil keeps the legacy
+// attempt-only path usable for isolated unit harnesses.
+func (s *PaymentService) SetPaymentDomainRepository(repo repository.PaymentDomainRepository) {
+	s.domain = repo
+}
+
+// SetPaymentProviderAdapter wires the full provider adapter seam (authorize/
+// capture/refund/void/status/webhook verification). Production may leave it
+// nil; the legacy Charge-only PaymentProcessor seam remains supported.
+func (s *PaymentService) SetPaymentProviderAdapter(adapter PaymentProviderAdapter) {
+	s.provider = adapter
 }
 
 func (s *PaymentService) SetChargeTimeout(timeout time.Duration) {
@@ -141,8 +156,11 @@ func (s *PaymentService) RetryPayment(rideID, riderID string) (*model.Ride, erro
 	if ride.PaymentMethodID == nil || *ride.PaymentMethodID == "" {
 		return nil, fmt.Errorf("%w: payment method is required", ErrPaymentRetryNotAllowed)
 	}
-	if s.processor == nil {
+	if s.processor == nil && s.provider == nil {
 		return nil, ErrPaymentProcessorUnavailable
+	}
+	if err := s.ensureRideObligation(context.Background(), ride); err != nil {
+		return nil, err
 	}
 	if err := s.chargeAttempt(context.Background(), ride, time.Now()); err != nil {
 		return nil, err
@@ -150,13 +168,18 @@ func (s *PaymentService) RetryPayment(rideID, riderID string) (*model.Ride, erro
 	return ride, nil
 }
 
-// ProcessCompletionPayment is the completion hook: it attempts the optional
-// charge after the final fare is known. A processor decline records failed
-// without undoing completion or the driver credit; a concurrent active attempt
-// is logged and left alone rather than failing the already-committed
+// ProcessCompletionPayment is the completion hook: it records the ride's
+// payment obligation (even when no processor/method exists, so the domain
+// stays honestly pending rather than disappearing) and then attempts the
+// optional charge after the final fare is known. A processor decline records
+// failed without undoing completion or the driver credit; a concurrent active
+// attempt is logged and left alone rather than failing the already-committed
 // completion; persistence errors propagate so a failed write never answers
 // success.
 func (s *PaymentService) ProcessCompletionPayment(ctx context.Context, ride *model.Ride, now time.Time) error {
+	if err := s.ensureRideObligation(ctx, ride); err != nil {
+		return err
+	}
 	if err := s.chargeAttempt(ctx, ride, now); err != nil {
 		if errors.Is(err, repository.ErrPaymentAttemptInProgress) {
 			log.Printf("ride %s: completion payment skipped: another payment attempt is in progress", ride.ID)
@@ -167,12 +190,38 @@ func (s *PaymentService) ProcessCompletionPayment(ctx context.Context, ride *mod
 	return nil
 }
 
+func (s *PaymentService) ensureRideObligation(ctx context.Context, ride *model.Ride) error {
+	if s.domain == nil || ride == nil {
+		return nil
+	}
+	amountCents, cerr := model.MajorToCents(ride.TotalFare)
+	if cerr != nil || amountCents <= 0 {
+		return nil
+	}
+	currency := config.DefaultFareCurrency
+	if ride.FareCurrency != nil && strings.TrimSpace(*ride.FareCurrency) != "" {
+		currency = strings.TrimSpace(*ride.FareCurrency)
+	}
+	if _, err := s.domain.EnsureRideObligation(ctx, repository.EnsurePaymentRequest{
+		RideID:          ride.ID,
+		RiderID:         ride.RiderID,
+		DriverID:        ride.DriverID,
+		PaymentMethodID: ride.PaymentMethodID,
+		Kind:            model.PaymentKindRideFare,
+		AmountCents:     amountCents,
+		Currency:        currency,
+	}); err != nil {
+		return fmt.Errorf("record ride payment obligation: %w", err)
+	}
+	return nil
+}
+
 // chargeAttempt claims (or recovers) the ride's active attempt, calls the
 // provider OUTSIDE any transaction under a bounded context, then CAS-finalizes
 // both the attempt and the ride's payment outcome. A nil processor or missing
 // method is honest pending: nothing is charged and no fake paid is written.
 func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, now time.Time) error {
-	if s.processor == nil {
+	if s.processor == nil && s.provider == nil {
 		return nil
 	}
 	if ride.PaymentMethodID == nil || *ride.PaymentMethodID == "" {
@@ -181,8 +230,8 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, no
 	if s.attempts == nil {
 		return errors.New("payment attempt repository is not configured")
 	}
-	amountCents := int64(math.Round(ride.TotalFare * 100))
-	if amountCents <= 0 {
+	amountCents, cerr := model.MajorToCents(ride.TotalFare)
+	if cerr != nil || amountCents <= 0 {
 		return nil
 	}
 	currency := config.DefaultFareCurrency
@@ -214,7 +263,7 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, no
 	}
 	chargeCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	result, chargeErr := s.processor.Charge(chargeCtx, ChargeRequest{
+	req := ChargeRequest{
 		AttemptID:       attempt.ID,
 		RideID:          ride.ID,
 		RiderID:         ride.RiderID,
@@ -222,7 +271,28 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, no
 		AmountCents:     attempt.AmountCents,
 		Currency:        attempt.Currency,
 		IdempotencyKey:  attempt.ProviderIdempotencyKey,
-	})
+	}
+	var result ChargeResult
+	var chargeErr error
+	if s.processor != nil {
+		result, chargeErr = s.processor.Charge(chargeCtx, req)
+	} else {
+		providerResult, perr := s.provider.Capture(chargeCtx, PaymentProviderRequest{
+			AttemptID:       req.AttemptID,
+			RideID:          req.RideID,
+			RiderID:         req.RiderID,
+			PaymentMethodID: req.PaymentMethodID,
+			AmountCents:     req.AmountCents,
+			Currency:        req.Currency,
+			IdempotencyKey:  req.IdempotencyKey,
+		})
+		result = ChargeResult{
+			ProviderChargeID: providerResult.ProviderReference,
+			FailureCode:      providerResult.FailureCode,
+			FailureDetail:    providerResult.FailureDetail,
+		}
+		chargeErr = perr
+	}
 
 	finalize := repository.FinalizeAttemptRequest{
 		AttemptID:        attempt.ID,

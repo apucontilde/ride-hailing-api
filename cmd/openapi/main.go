@@ -184,15 +184,16 @@ func main() {
 }
 
 var publicRoutes = map[string]bool{
-	"GET /health":                       true,
-	"GET /health/ready":                 true,
-	"GET /api/v1/version":               true,
-	"POST /api/v1/auth/register":        true,
-	"POST /api/v1/auth/login":           true,
-	"POST /api/v1/auth/refresh":         true,
-	"POST /api/v1/auth/forgot-password": true,
-	"POST /api/v1/auth/reset-password":  true,
-	"POST /api/v1/auth/social":          true,
+	"GET /health":                               true,
+	"GET /health/ready":                         true,
+	"GET /api/v1/version":                       true,
+	"POST /api/v1/auth/register":                true,
+	"POST /api/v1/auth/login":                   true,
+	"POST /api/v1/auth/refresh":                 true,
+	"POST /api/v1/auth/forgot-password":         true,
+	"POST /api/v1/auth/reset-password":          true,
+	"POST /api/v1/auth/social":                  true,
+	"POST /api/v1/payments/webhooks/{provider}": true,
 }
 
 func isPublic(method, path string) bool {

@@ -122,6 +122,16 @@ func (s *RideService) SetPaymentProcessor(p PaymentProcessor) {
 	s.payments.SetPaymentProcessor(p)
 }
 
+// SetPaymentDomainRepository installs the first-class payment domain store.
+func (s *RideService) SetPaymentDomainRepository(repo repository.PaymentDomainRepository) {
+	s.payments.SetPaymentDomainRepository(repo)
+}
+
+// SetPaymentProviderAdapter installs the full provider adapter seam.
+func (s *RideService) SetPaymentProviderAdapter(adapter PaymentProviderAdapter) {
+	s.payments.SetPaymentProviderAdapter(adapter)
+}
+
 // SetPaymentChargeTimeout installs the provider-charge context deadline
 // (config PAYMENT_CHARGE_TIMEOUT).
 func (s *RideService) SetPaymentChargeTimeout(timeout time.Duration) {

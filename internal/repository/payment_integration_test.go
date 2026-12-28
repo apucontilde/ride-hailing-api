@@ -103,6 +103,7 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 	for _, file := range []string{
 		"../database/migrations/028_payment_attempts.up.sql",
 		"../database/migrations/031_public_payment_failure_codes.up.sql",
+		"../database/migrations/035_payment_domain_model.up.sql",
 	} {
 		migration, err := os.ReadFile(file)
 		if err != nil {

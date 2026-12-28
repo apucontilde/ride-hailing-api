@@ -177,6 +177,7 @@ func (m *MockPaymentAttemptRepo) SetFailNextFinalize(err error) {
 func cloneAttempt(a *model.PaymentAttempt) *model.PaymentAttempt {
 	cp := *a
 	cp.PaymentMethodID = cloneStringPtr(a.PaymentMethodID)
+	cp.PaymentID = cloneStringPtr(a.PaymentID)
 	if a.FinishedAt != nil {
 		t := *a.FinishedAt
 		cp.FinishedAt = &t
@@ -512,12 +513,14 @@ func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error
 	if ride.FareCurrency != nil && *ride.FareCurrency != "" {
 		currency = *ride.FareCurrency
 	}
+	amountCents, _ := model.MajorToCents(tip.Amount)
 	stored := &model.RideTip{
 		ID:              newID(),
 		RideID:          tip.RideID,
 		RiderID:         tip.RiderID,
 		PaymentMethodID: cloneStringPtr(paymentMethodID),
 		Amount:          tip.Amount,
+		AmountCents:     amountCents,
 		Currency:        currency,
 		CreatedAt:       time.Now(),
 	}

@@ -210,8 +210,51 @@ export const definitionPatches = {
     required: ['id', 'method_type', 'brand', 'last4', 'exp_month', 'exp_year', 'created_at'],
   }),
   'model.RideTip': (definition) => ({
-    ...definition,
+    ...patchProperties(definition, {
+      payment_id: { 'x-nullable': true },
+    }),
     required: ['id', 'ride_id', 'amount', 'currency', 'created_at'],
+  }),
+  // Payment domain DTOs (api_plans/[payments]_payment_domain_model.md):
+  // pointer timestamp/method fields serialize JSON null when absent.
+  'handler.PaymentPublicView': (definition) => patchProperties(definition, {
+    method: { 'x-nullable': true },
+    paid_at: { 'x-nullable': true },
+    failed_at: { 'x-nullable': true },
+  }),
+  'handler.PaymentAttemptPublicView': (definition) => patchProperties(definition, {
+    method: { 'x-nullable': true },
+    finished_at: { 'x-nullable': true },
+  }),
+  'handler.PaymentDisputePublicView': (definition) => patchProperties(definition, {
+    resolved_at: { 'x-nullable': true },
+  }),
+  'model.PaymentDispute': (definition) => patchProperties(definition, {
+    resolved_at: { 'x-nullable': true },
+  }),
+  'model.PaymentReconciliationRecord': (definition) => patchProperties(definition, {
+    payment_id: { 'x-nullable': true },
+    attempt_id: { 'x-nullable': true },
+  }),
+  'handler.PaymentRefundRequest': (definition) => ({
+    ...definition,
+    required: ['amount_cents'],
+  }),
+  'handler.PaymentDisputeRequest': (definition) => ({
+    ...definition,
+    required: ['kind', 'amount_cents'],
+  }),
+  'handler.ResolvePaymentDisputeRequest': (definition) => ({
+    ...definition,
+    required: ['status'],
+  }),
+  'handler.PaymentReconcileRequest': (definition) => ({
+    ...definition,
+    required: ['provider', 'batch_id', 'lines'],
+  }),
+  'handler.PaymentReconcileLineRequest': (definition) => ({
+    ...definition,
+    required: ['line_id', 'provider_charge_id', 'amount_cents', 'currency'],
   }),
 };
 

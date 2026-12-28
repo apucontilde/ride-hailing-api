@@ -213,10 +213,108 @@ definitions:
         properties:
             drivers: {}
         type: object
+    handler.PaymentAttemptPublicView:
+        properties:
+            amount_cents:
+                type: integer
+            created_at:
+                type: string
+            currency:
+                type: string
+            failure_code:
+                type: string
+            finished_at:
+                type: string
+            id:
+                type: string
+            method:
+                $ref: '#/definitions/handler.PaymentMethodSnapshotView'
+            started_at:
+                type: string
+            status:
+                type: string
+        type: object
     handler.PaymentAttemptResponse:
         properties:
             ride:
                 $ref: '#/definitions/model.Ride'
+        type: object
+    handler.PaymentDetailResponse:
+        properties:
+            attempts:
+                items:
+                    $ref: '#/definitions/handler.PaymentAttemptPublicView'
+                type: array
+            disputes:
+                items:
+                    $ref: '#/definitions/handler.PaymentDisputePublicView'
+                type: array
+            ledger:
+                items:
+                    $ref: '#/definitions/handler.PaymentLedgerPublicView'
+                type: array
+            payment:
+                $ref: '#/definitions/handler.PaymentPublicView'
+            refunds:
+                items:
+                    $ref: '#/definitions/handler.PaymentRefundPublicView'
+                type: array
+            totals:
+                $ref: '#/definitions/model.PaymentTotals'
+        type: object
+    handler.PaymentDisputePublicView:
+        properties:
+            amount_cents:
+                type: integer
+            created_at:
+                type: string
+            currency:
+                type: string
+            id:
+                type: string
+            kind:
+                type: string
+            reason:
+                type: string
+            resolved_at:
+                type: string
+            status:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    handler.PaymentDisputeRequest:
+        properties:
+            amount_cents:
+                type: integer
+            idempotency_key:
+                type: string
+            kind:
+                type: string
+            provider_dispute_id:
+                type: string
+            provider_event_id:
+                type: string
+            reason:
+                type: string
+        type: object
+    handler.PaymentDisputeResponse:
+        properties:
+            dispute:
+                $ref: '#/definitions/model.PaymentDispute'
+        type: object
+    handler.PaymentLedgerPublicView:
+        properties:
+            amount_cents:
+                type: integer
+            created_at:
+                type: string
+            currency:
+                type: string
+            entry_type:
+                type: string
+            id:
+                type: string
         type: object
     handler.PaymentMethodListResponse:
         properties:
@@ -231,6 +329,124 @@ definitions:
                 type: string
             payment_method:
                 $ref: '#/definitions/model.PaymentMethod'
+        type: object
+    handler.PaymentMethodSnapshotView:
+        properties:
+            brand:
+                type: string
+            last4:
+                type: string
+            method_type:
+                type: string
+        type: object
+    handler.PaymentOpsReportResponse:
+        properties:
+            report:
+                $ref: '#/definitions/model.PaymentOpsReport'
+        type: object
+    handler.PaymentPublicView:
+        properties:
+            amount_cents:
+                type: integer
+            created_at:
+                type: string
+            currency:
+                type: string
+            failed_at:
+                type: string
+            failure_reason:
+                type: string
+            id:
+                type: string
+            kind:
+                type: string
+            method:
+                $ref: '#/definitions/handler.PaymentMethodSnapshotView'
+            paid_at:
+                type: string
+            ride_id:
+                type: string
+            status:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    handler.PaymentReconcileLineRequest:
+        properties:
+            amount_cents:
+                type: integer
+            currency:
+                type: string
+            line_id:
+                type: string
+            provider_charge_id:
+                type: string
+        type: object
+    handler.PaymentReconcileRequest:
+        properties:
+            batch_id:
+                type: string
+            lines:
+                items:
+                    $ref: '#/definitions/handler.PaymentReconcileLineRequest'
+                type: array
+            provider:
+                type: string
+        type: object
+    handler.PaymentReconcileResponse:
+        properties:
+            batch_id:
+                type: string
+            matched:
+                type: integer
+            mismatched:
+                type: integer
+            provider:
+                type: string
+            records:
+                items:
+                    $ref: '#/definitions/model.PaymentReconciliationRecord'
+                type: array
+            unmatched:
+                type: integer
+        type: object
+    handler.PaymentRefundPublicView:
+        properties:
+            amount_cents:
+                type: integer
+            created_at:
+                type: string
+            currency:
+                type: string
+            id:
+                type: string
+            reason:
+                type: string
+            status:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    handler.PaymentRefundRequest:
+        properties:
+            amount_cents:
+                type: integer
+            idempotency_key:
+                type: string
+            provider_refund_id:
+                type: string
+            reason:
+                type: string
+        type: object
+    handler.PaymentRefundResponse:
+        properties:
+            refund:
+                $ref: '#/definitions/model.PaymentRefund'
+        type: object
+    handler.PaymentWebhookResponse:
+        properties:
+            status:
+                type: string
         type: object
     handler.PlacesResponse:
         properties:
@@ -301,6 +517,11 @@ definitions:
             user:
                 $ref: '#/definitions/handler.UserSummary'
         type: object
+    handler.ResolvePaymentDisputeRequest:
+        properties:
+            status:
+                type: string
+        type: object
     handler.RideListResponse:
         properties:
             page:
@@ -324,6 +545,27 @@ definitions:
             total_pages:
                 type: integer
         type: object
+    handler.RideReceiptPayment:
+        properties:
+            adjustment_cents:
+                type: integer
+            amount_cents:
+                type: integer
+            captured_cents:
+                type: integer
+            chargeback_cents:
+                type: integer
+            currency:
+                type: string
+            net_cents:
+                type: integer
+            payment_id:
+                type: string
+            refunded_cents:
+                type: integer
+            status:
+                type: string
+        type: object
     handler.RideReceiptResponse:
         properties:
             receipt:
@@ -340,6 +582,13 @@ definitions:
                             leg: the booked value before completion, the recomputed final value
                             after, so it reconciles with DistanceFare.
                         type: number
+                    payment:
+                        allOf:
+                            - $ref: '#/definitions/handler.RideReceiptPayment'
+                        description: |-
+                            Payment is the additive, ledger-derived integer-cent payment summary
+                            (api_plans/[payments]_payment_domain_model.md). It is omitted when
+                            no payment obligation exists and never exposed to drivers.
                     region_id:
                         description: |-
                             RegionID names the pricing region; Currency is its IANA-priced
@@ -829,6 +1078,29 @@ definitions:
             user_id:
                 type: string
         type: object
+    model.PaymentDispute:
+        properties:
+            amount_cents:
+                type: integer
+            created_at:
+                type: string
+            currency:
+                type: string
+            id:
+                type: string
+            kind:
+                type: string
+            payment_id:
+                type: string
+            reason:
+                type: string
+            resolved_at:
+                type: string
+            status:
+                type: string
+            updated_at:
+                type: string
+        type: object
     model.PaymentMethod:
         properties:
             brand:
@@ -845,6 +1117,96 @@ definitions:
                 type: string
             method_type:
                 type: string
+        type: object
+    model.PaymentOpsReport:
+        properties:
+            failed_payments:
+                type: integer
+            failed_webhooks:
+                type: integer
+            mismatched_settlements:
+                type: integer
+            open_disputes:
+                type: integer
+            pending_payments:
+                type: integer
+            received_webhooks:
+                type: integer
+            unmatched_settlements:
+                type: integer
+            unresolved_processing_attempts:
+                type: integer
+        type: object
+    model.PaymentReconciliationRecord:
+        properties:
+            amount_cents:
+                type: integer
+            attempt_id:
+                type: string
+            batch_id:
+                type: string
+            created_at:
+                type: string
+            currency:
+                type: string
+            detail:
+                type: string
+            expected_amount_cents:
+                type: integer
+            id:
+                type: string
+            line_id:
+                type: string
+            outcome:
+                type: string
+            payment_id:
+                type: string
+            provider:
+                type: string
+            provider_charge_id:
+                type: string
+        type: object
+    model.PaymentRefund:
+        properties:
+            amount_cents:
+                type: integer
+            created_at:
+                type: string
+            currency:
+                type: string
+            id:
+                type: string
+            payment_id:
+                type: string
+            reason:
+                type: string
+            status:
+                type: string
+            updated_at:
+                type: string
+        type: object
+    model.PaymentTotals:
+        properties:
+            adjustment_cents:
+                type: integer
+            amount_cents:
+                type: integer
+            captured_cents:
+                type: integer
+            chargeback_cents:
+                type: integer
+            currency:
+                type: string
+            fee_cents:
+                type: integer
+            net_cents:
+                type: integer
+            payment_id:
+                type: string
+            refunded_cents:
+                type: integer
+            tip_cents:
+                type: integer
         type: object
     model.Ride:
         properties:
@@ -986,11 +1348,19 @@ definitions:
         properties:
             amount:
                 type: number
+            amount_cents:
+                description: |-
+                    AmountCents is the integer minor-unit accounting amount written once at
+                    the tip boundary (migration 035); the legacy float Amount stays for the
+                    existing API display only.
+                type: integer
             created_at:
                 type: string
             currency:
                 type: string
             id:
+                type: string
+            payment_id:
                 type: string
             ride_id:
                 type: string
@@ -1019,6 +1389,266 @@ info:
     title: Ride-Hailing API
     version: 0.1.0
 paths:
+    /api/v1/admin/payments/{id}/disputes:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (payments:write) recorded dispute/chargeback. Inserts a compensating negative chargeback ledger entry without mutating history; repeated idempotency keys return the original dispute.
+            operationId: postAdmin-payments-ByID-disputes
+            parameters:
+                - description: Payment ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Dispute kind/amount/reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.PaymentDisputeRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: Idempotent replay
+                    schema:
+                        $ref: '#/definitions/handler.PaymentDisputeResponse'
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.PaymentDisputeResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Payment not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Dispute exceeds captured balance or conflicts
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to record dispute
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Record an idempotent dispute or chargeback
+            tags:
+                - admin-payments
+    /api/v1/admin/payments/{id}/disputes/{disputeId}:
+        patch:
+            consumes:
+                - application/json
+            description: Admin-only (payments:write) resolution. A won dispute posts a compensating positive adjustment ledger entry; lost/accepted keep the chargeback history intact. Repeating the same resolution is idempotent.
+            operationId: patchAdmin-payments-ByID-disputes-ByID
+            parameters:
+                - description: Payment ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Dispute ID (UUID)
+                  in: path
+                  name: disputeId
+                  required: true
+                  type: string
+                - description: Resolution status
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.ResolvePaymentDisputeRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentDisputeResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Dispute not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Dispute is already resolved
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to resolve dispute
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Resolve a dispute or chargeback
+            tags:
+                - admin-payments
+    /api/v1/admin/payments/{id}/refunds:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (payments:write) ledger-backed refund. Requires an Idempotency-Key header or body idempotency_key; repeated keys return the original refund without a second ledger entry. Amounts are integer cents and cannot exceed the captured ledger balance.
+            operationId: postAdmin-payments-ByID-refunds
+            parameters:
+                - description: Payment ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+                - description: Refund amount/reason
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.PaymentRefundRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: Idempotent replay
+                    schema:
+                        $ref: '#/definitions/handler.PaymentRefundResponse'
+                "201":
+                    description: Created
+                    schema:
+                        $ref: '#/definitions/handler.PaymentRefundResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Payment not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Refund exceeds captured balance or conflicts
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to record refund
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Record an idempotent partial or full payment refund
+            tags:
+                - admin-payments
+    /api/v1/admin/payments/ops-report:
+        get:
+            description: Admin/support read (payments:read or payments:write) report of failed/received webhooks, unmatched/mismatched settlements, unresolved processing attempts, failed/pending payments and open disputes.
+            operationId: getAdmin-payments-ops-report
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentOpsReportResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load payment ops report
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Payment operational metrics/alerts report
+            tags:
+                - admin-payments
+    /api/v1/admin/payments/reconciliation:
+        post:
+            consumes:
+                - application/json
+            description: Admin-only (payments:write) settlement report ingestion. Matches each line to a paid attempt/capture by provider charge id; amount/currency mismatches and unknown charges are recorded as actionable mismatched/unmatched outcomes. Duplicate (provider,batch,line) lines are idempotent.
+            operationId: postAdmin-payments-reconciliation
+            parameters:
+                - description: Settlement batch lines
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.PaymentReconcileRequest'
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentReconcileResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin payment access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to reconcile batch
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Reconcile a provider settlement batch
+            tags:
+                - admin-payments
     /api/v1/auth/forgot-password:
         post:
             consumes:
@@ -1232,7 +1862,7 @@ paths:
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "403":
-                    description: Account is not a rider
+                    description: Account is not a rider or social email is not verified
                     schema:
                         $ref: '#/definitions/handler.ErrorResponse'
                 "422":
@@ -1692,19 +2322,39 @@ paths:
         post:
             operationId: postDriver-rides-ByID-accept
             parameters:
-                - in: path
+                - description: Ride ID
+                  in: path
                   name: id
                   required: true
-                  schema:
-                    type: string
+                  type: string
+            produces:
+                - application/json
             responses:
                 "200":
                     description: OK
+                    schema:
+                        $ref: '#/definitions/handler.MessageResponse'
+                "404":
+                    description: No active offer for this ride
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Ride is no longer available
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid ride id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to accept ride
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: POST /api/v1/driver/rides/{id}/accept
+            summary: Accept a dispatched ride offer
             tags:
-                - driver
+                - rides
     /api/v1/driver/rides/{id}/cancel:
         post:
             description: |-
@@ -2278,6 +2928,96 @@ paths:
             summary: Get a route between two coordinates
             tags:
                 - navigation
+    /api/v1/payments/{id}:
+        get:
+            description: Returns one payment obligation with its public attempts, ledger entries, refunds, disputes and ledger-derived integer-cent totals. Provider references, failure details and idempotency keys are never exposed.
+            operationId: getPayments-ByID
+            parameters:
+                - description: Payment ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentDetailResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Payment not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid payment id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load payment
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Get a payment's rider-safe status, attempts and ledger totals
+            tags:
+                - payments
+    /api/v1/payments/webhooks/{provider}:
+        post:
+            consumes:
+                - application/json
+            description: Public provider callback endpoint. Requires a valid HMAC signature and fresh timestamp over the exact raw body (X-Payment-Signature, X-Payment-Timestamp); duplicate provider event ids are acknowledged without re-applying ledger entries. The response carries no tenant data.
+            operationId: postPayments-webhooks-ByID
+            parameters:
+                - description: Provider name
+                  in: path
+                  name: provider
+                  required: true
+                  type: string
+                - description: HMAC-SHA256 hex signature
+                  in: header
+                  name: X-Payment-Signature
+                  required: true
+                  type: string
+                - description: Unix timestamp used in the signature
+                  in: header
+                  name: X-Payment-Timestamp
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentWebhookResponse'
+                "400":
+                    description: Malformed webhook body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Invalid webhook signature or timestamp
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Webhook processing failed
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "503":
+                    description: Webhook verification unavailable
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            summary: Receive a signed payment provider webhook
+            tags:
+                - payments
     /api/v1/places/autocomplete:
         get:
             operationId: getPlaces-autocomplete
@@ -3014,6 +3754,47 @@ paths:
             tags:
                 - rides
     /api/v1/rides/{id}/payment:
+        get:
+            description: Rider-owned additive payment summary for a ride's fare obligation, built from the payment domain and immutable ledger. Foreign callers get hidden 404; assigned drivers get 403 (drivers see only the settled ride payment_status projection).
+            operationId: getRides-ByID-payment
+            parameters:
+                - description: Ride ID (UUID)
+                  in: path
+                  name: id
+                  required: true
+                  type: string
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.PaymentDetailResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Forbidden
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Payment not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid ride id
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load payment
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Get a ride's additive payment summary
+            tags:
+                - rides
         put:
             consumes:
                 - application/json

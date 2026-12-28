@@ -27,6 +27,10 @@ type RideHandler struct {
 	// tipRepo records accounting-only tips on completed rides
 	// (api_plans/STATUS.md [payments]); nil fails closed with a 5xx.
 	tipRepo repository.TipRepository
+	// paymentRepo supplies ledger-derived receipt payment totals
+	// (api_plans/[payments]_payment_domain_model.md); nil omits the additive
+	// payment summary for legacy harnesses.
+	paymentRepo repository.PaymentDomainRepository
 	// featureFlags resolves the shared opt-in feature flags (tips guard).
 	featureFlags features.Resolver
 	// maxStops is config RIDE_MAX_STOPS, the shared itinerary cap.
@@ -51,6 +55,11 @@ func (h *RideHandler) SetTipRepository(repo repository.TipRepository) {
 // SetFeatureFlags wires the shared opt-in feature-flag resolver (tips guard).
 func (h *RideHandler) SetFeatureFlags(flags features.Resolver) {
 	h.featureFlags = flags
+}
+
+// SetPaymentDomainRepository wires the ledger-backed payment summary source.
+func (h *RideHandler) SetPaymentDomainRepository(repo repository.PaymentDomainRepository) {
+	h.paymentRepo = repo
 }
 
 // coordinateStopsRequest is the shared coordinate + ordered-stops shape of the
@@ -1038,6 +1047,16 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 		} else if tipErr != nil && !errors.Is(tipErr, repository.ErrNotFound) {
 			log.Printf("ride %s: receipt tip lookup failed: %v", ride.ID, tipErr)
 		}
+	}
+	// Additive ledger-derived payment summary, rider/owner only (drivers get
+	// the settled status projection elsewhere, never payment/ledger detail).
+	if h.paymentRepo != nil && (!actor.HasRole(authz.RoleDriver) || actor.HasRole(authz.RoleRider)) {
+		paymentSummary, payErr := loadRideReceiptPayment(c.Request.Context(), h.paymentRepo, ride.ID)
+		if payErr != nil {
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride payment summary", payErr)
+			return
+		}
+		response.Receipt.Payment = paymentSummary
 	}
 
 	c.JSON(http.StatusOK, response)

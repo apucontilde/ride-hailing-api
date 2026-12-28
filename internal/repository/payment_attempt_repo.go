@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
@@ -23,6 +24,9 @@ type ClaimAttemptRequest struct {
 	PaymentMethodID *string
 	AmountCents     int64
 	Currency        string
+	// Provider optionally names the external provider adapter used for this
+	// attempt; persisted so webhook/reconciliation matching stays provider-aware.
+	Provider string
 	// StaleBefore allows recovery of an abandoned processing attempt: an
 	// existing processing attempt whose claim started at/before this instant
 	// is reclaimed with the SAME attempt row and idempotency key. Zero uses the
@@ -73,9 +77,10 @@ func NewPaymentAttemptRepo(db *sqlx.DB) *PaymentAttemptRepo {
 	return &PaymentAttemptRepo{db: db}
 }
 
-const paymentAttemptColumns = `id, ride_id, rider_id, payment_method_id, status,
-	amount_cents, currency, provider_idempotency_key, provider_charge_id,
-	failure_code, failure_detail, created_at, started_at, finished_at`
+const paymentAttemptColumns = `id, payment_id, ride_id, rider_id, payment_method_id,
+	method_type, method_brand, method_last4, status,
+	amount_cents, currency, provider, provider_idempotency_key, provider_charge_id,
+	provider_event_id, failure_code, failure_detail, created_at, started_at, finished_at`
 
 // defaultPaymentAttemptStaleAfter is the fallback fresh-claim lease when a
 // caller leaves ClaimAttemptRequest.StaleBefore zero: a processing attempt
@@ -133,6 +138,44 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 		// stale method would be wrong. Reject rather than start an attempt.
 		return nil, fmt.Errorf("claim payment attempt: %w", ErrPaymentAttemptConflict)
 	}
+	var methodType, methodBrand, methodLast4 string
+	if req.PaymentMethodID != nil && *req.PaymentMethodID != "" {
+		var method struct {
+			MethodType string `db:"method_type"`
+			Brand      string `db:"brand"`
+			Last4      string `db:"last4"`
+		}
+		merr := tx.GetContext(ctx, &method, `
+			SELECT method_type, brand, last4 FROM rider_payment_methods WHERE id = $1`,
+			*req.PaymentMethodID)
+		if merr != nil && !errors.Is(merr, sql.ErrNoRows) {
+			return nil, wrapDB("snapshot payment attempt method", merr)
+		}
+		if merr == nil {
+			methodType, methodBrand, methodLast4 = method.MethodType, method.Brand, method.Last4
+		}
+	}
+	// Every attempt belongs to a logical obligation. Ensure it inside the same
+	// ride-locked transaction so completion/retry/method changes cannot leave
+	// payment history detached from an obligation.
+	payment, perr := ensurePaymentTx(ctx, tx, EnsurePaymentRequest{
+		RideID:          req.RideID,
+		RiderID:         req.RiderID,
+		PaymentMethodID: req.PaymentMethodID,
+		Kind:            model.PaymentKindRideFare,
+		AmountCents:     req.AmountCents,
+		Currency:        req.Currency,
+	})
+	if perr != nil {
+		return nil, perr
+	}
+	if payment == nil {
+		return nil, fmt.Errorf("claim payment attempt: payment obligation missing for ride: %w", ErrPaymentAttemptConflict)
+	}
+	if payment.Status == model.PaymentDomainStatusPaid {
+		return nil, fmt.Errorf("claim payment attempt: %w", ErrPaymentAttemptConflict)
+	}
+	paymentID := payment.ID
 	staleBefore := req.StaleBefore
 	if staleBefore.IsZero() {
 		staleBefore = time.Now().Add(-defaultPaymentAttemptStaleAfter)
@@ -153,9 +196,10 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 			claimed := &model.PaymentAttempt{}
 			if uerr := tx.GetContext(ctx, claimed, `
 				UPDATE payment_attempts
-				SET status = 'processing', started_at = NOW()
+				SET status = 'processing', started_at = NOW(),
+				    payment_id = COALESCE(payment_id, $2)
 				WHERE id = $1 AND status = 'pending'
-				RETURNING `+paymentAttemptColumns, active.ID); uerr != nil {
+				RETURNING `+paymentAttemptColumns, active.ID, paymentID); uerr != nil {
 				return nil, wrapDB("claim pending payment attempt", uerr)
 			}
 			if cerr := tx.Commit(); cerr != nil {
@@ -169,9 +213,10 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 			claimed := &model.PaymentAttempt{}
 			if uerr := tx.GetContext(ctx, claimed, `
 				UPDATE payment_attempts
-				SET status = 'processing', started_at = NOW()
+				SET status = 'processing', started_at = NOW(),
+				    payment_id = COALESCE(payment_id, $3)
 				WHERE id = $1 AND status = 'processing' AND started_at <= $2
-				RETURNING `+paymentAttemptColumns, active.ID, staleBefore); uerr != nil {
+				RETURNING `+paymentAttemptColumns, active.ID, staleBefore, paymentID); uerr != nil {
 				if errors.Is(uerr, sql.ErrNoRows) {
 					return nil, ErrPaymentAttemptInProgress
 				}
@@ -193,10 +238,12 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 	attempt := &model.PaymentAttempt{}
 	if qerr := tx.GetContext(ctx, attempt, `
 		INSERT INTO payment_attempts
-			(ride_id, rider_id, payment_method_id, status, amount_cents, currency, provider_idempotency_key)
-		VALUES ($1, $2, $3, 'pending', $4, $5, $6)
+			(payment_id, ride_id, rider_id, payment_method_id, method_type, method_brand, method_last4,
+			 status, amount_cents, currency, provider, provider_idempotency_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9, $10, $11)
 		RETURNING `+paymentAttemptColumns,
-		req.RideID, req.RiderID, req.PaymentMethodID, req.AmountCents, req.Currency, key); qerr != nil {
+		paymentID, req.RideID, req.RiderID, req.PaymentMethodID, methodType, methodBrand, methodLast4,
+		req.AmountCents, model.NormalizeCurrency(req.Currency), strings.TrimSpace(req.Provider), key); qerr != nil {
 		return nil, wrapDB("create payment attempt", qerr)
 	}
 	claimed := &model.PaymentAttempt{}
@@ -263,6 +310,22 @@ func (r *PaymentAttemptRepo) FinalizeAttempt(ctx context.Context, req FinalizeAt
 		return nil, wrapDB("finalize payment attempt", qerr)
 	}
 
+	paymentID := ""
+	if attempt.PaymentID != nil {
+		paymentID = *attempt.PaymentID
+	}
+	if paymentID == "" {
+		var existingPaymentID string
+		perr := tx.GetContext(ctx, &existingPaymentID, `
+			SELECT id FROM payments WHERE ride_id = $1 AND kind = 'ride_fare'`, attempt.RideID)
+		switch {
+		case perr == nil:
+			paymentID = existingPaymentID
+		case !errors.Is(perr, sql.ErrNoRows):
+			return nil, wrapDB("find attempt payment obligation", perr)
+		}
+	}
+
 	switch req.Status {
 	case model.PaymentAttemptStatusPaid:
 		if _, uerr := tx.ExecContext(ctx, `
@@ -278,6 +341,34 @@ func (r *PaymentAttemptRepo) FinalizeAttempt(ctx context.Context, req FinalizeAt
 			attempt.RideID, req.FinishedAt, attempt.PaymentMethodID); uerr != nil {
 			return nil, wrapDB("update ride paid from attempt", uerr)
 		}
+		if paymentID != "" {
+			if _, uerr := tx.ExecContext(ctx, `
+				UPDATE payments
+				SET status = 'paid',
+				    paid_at = $2,
+				    failed_at = NULL,
+				    failure_reason = '',
+				    provider_payment_id = CASE WHEN btrim($3) <> '' THEN $3 ELSE provider_payment_id END,
+				    updated_at = NOW()
+				WHERE id = $1
+				  AND payment_method_id IS NOT DISTINCT FROM $4::uuid
+				  AND status <> 'paid'`,
+				paymentID, req.FinishedAt, req.ProviderChargeID, attempt.PaymentMethodID); uerr != nil {
+				return nil, wrapDB("update payment paid from attempt", uerr)
+			}
+			// The provider charged this attempt, so the capture is an
+			// accounting fact even if the ride's method moved on afterwards.
+			if _, lerr := tx.ExecContext(ctx, `
+				INSERT INTO payment_ledger_entries
+					(payment_id, ride_id, entry_type, amount_cents, currency, provider_reference,
+					 idempotency_key, actor, created_at)
+				VALUES ($1, $2, 'capture', $3, $4, $5, $6, 'system:attempt', $7)
+				ON CONFLICT (idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
+				paymentID, attempt.RideID, attempt.AmountCents, attempt.Currency,
+				req.ProviderChargeID, "capture:"+attempt.ID, req.FinishedAt); lerr != nil {
+				return nil, wrapDB("insert capture ledger entry from attempt", lerr)
+			}
+		}
 	case model.PaymentAttemptStatusFailed:
 		if _, uerr := tx.ExecContext(ctx, `
 			UPDATE rides
@@ -291,6 +382,21 @@ func (r *PaymentAttemptRepo) FinalizeAttempt(ctx context.Context, req FinalizeAt
 			  AND payment_status <> 'paid'`,
 			attempt.RideID, req.FinishedAt, req.FailureCode, attempt.PaymentMethodID); uerr != nil {
 			return nil, wrapDB("update ride failed from attempt", uerr)
+		}
+		if paymentID != "" {
+			if _, uerr := tx.ExecContext(ctx, `
+				UPDATE payments
+				SET status = 'failed',
+				    paid_at = NULL,
+				    failed_at = $2,
+				    failure_reason = $3,
+				    updated_at = NOW()
+				WHERE id = $1
+				  AND payment_method_id IS NOT DISTINCT FROM $4::uuid
+				  AND status <> 'paid'`,
+				paymentID, req.FinishedAt, req.FailureCode, attempt.PaymentMethodID); uerr != nil {
+				return nil, wrapDB("update payment failed from attempt", uerr)
+			}
 		}
 	}
 	if cerr := tx.Commit(); cerr != nil {

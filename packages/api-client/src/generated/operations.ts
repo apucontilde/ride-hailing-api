@@ -14,6 +14,7 @@ export const API_PATHS = {
   deleteRiderFavoritesById: "/api/v1/rider/favorites/:id",
   deleteRiderMe: "/api/v1/rider/me",
   deleteRiderPaymentMethodsById: "/api/v1/rider/payment-methods/:id",
+  getAdminPaymentsOpsReport: "/api/v1/admin/payments/ops-report",
   getDriverMe: "/api/v1/driver/me",
   getDriverMeDocuments: "/api/v1/driver/me/documents",
   getDriverMeEarnings: "/api/v1/driver/me/earnings",
@@ -33,6 +34,7 @@ export const API_PATHS = {
   getHealthReady: "/health/ready",
   getHeatmap: "/api/v1/heatmap",
   getNavigationRoute: "/api/v1/navigation/route",
+  getPaymentsById: "/api/v1/payments/:id",
   getPlacesAutocomplete: "/api/v1/places/autocomplete",
   getPlacesDetails: "/api/v1/places/details",
   getPlacesGeocode: "/api/v1/places/geocode",
@@ -43,11 +45,16 @@ export const API_PATHS = {
   getRiderPaymentMethods: "/api/v1/rider/payment-methods",
   getRiderRatings: "/api/v1/rider/ratings",
   getRidesById: "/api/v1/rides/:id",
+  getRidesByIdPayment: "/api/v1/rides/:id/payment",
   getRidesByIdReceipt: "/api/v1/rides/:id/receipt",
   getRidesCurrent: "/api/v1/rides/current",
   getRidesHistory: "/api/v1/rides/history",
   getVersion: "/api/v1/version",
   getWs: "/ws",
+  patchAdminPaymentsByIdDisputesById: "/api/v1/admin/payments/:id/disputes/:disputeId",
+  postAdminPaymentsByIdDisputes: "/api/v1/admin/payments/:id/disputes",
+  postAdminPaymentsByIdRefunds: "/api/v1/admin/payments/:id/refunds",
+  postAdminPaymentsReconciliation: "/api/v1/admin/payments/reconciliation",
   postAuthForgotPassword: "/api/v1/auth/forgot-password",
   postAuthLogin: "/api/v1/auth/login",
   postAuthLogout: "/api/v1/auth/logout",
@@ -68,6 +75,7 @@ export const API_PATHS = {
   postDriverRidesByIdRate: "/api/v1/driver/rides/:id/rate",
   postEstimatesPrice: "/api/v1/estimates/price",
   postFeedback: "/api/v1/feedback",
+  postPaymentsWebhooksById: "/api/v1/payments/webhooks/:provider",
   postPromotionsApply: "/api/v1/promotions/apply",
   postRiderFavorites: "/api/v1/rider/favorites",
   postRiderPaymentMethods: "/api/v1/rider/payment-methods",
@@ -146,6 +154,17 @@ export const OPERATIONS = {
     errorStatuses: [401, 403, 404, 409, 422, 500],
     auth: true,
     response: schemas.HandlerMessageResponseSchema,
+  }),
+  /** GET /api/v1/admin/payments/ops-report — spec operationId: getAdmin-payments-ops-report */
+  getAdminPaymentsOpsReport: defineOperation({
+    id: "getAdminPaymentsOpsReport",
+    specOperationId: "getAdmin-payments-ops-report",
+    method: "GET",
+    path: "/api/v1/admin/payments/ops-report",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 500],
+    auth: true,
+    response: schemas.HandlerPaymentOpsReportResponseSchema,
   }),
   /** GET /api/v1/driver/me — spec operationId: getDriver-me */
   getDriverMe: defineOperation({
@@ -356,6 +375,17 @@ export const OPERATIONS = {
     auth: true,
     response: schemas.HandlerNavigationRouteResponseSchema,
   }),
+  /** GET /api/v1/payments/{id} — spec operationId: getPayments-ByID */
+  getPaymentsById: defineOperation({
+    id: "getPaymentsById",
+    specOperationId: "getPayments-ByID",
+    method: "GET",
+    path: "/api/v1/payments/:id",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerPaymentDetailResponseSchema,
+  }),
   /** GET /api/v1/places/autocomplete — spec operationId: getPlaces-autocomplete */
   getPlacesAutocomplete: defineOperation({
     id: "getPlacesAutocomplete",
@@ -466,6 +496,17 @@ export const OPERATIONS = {
     auth: true,
     response: schemas.HandlerRideWithStopsResponseSchema,
   }),
+  /** GET /api/v1/rides/{id}/payment — spec operationId: getRides-ByID-payment */
+  getRidesByIdPayment: defineOperation({
+    id: "getRidesByIdPayment",
+    specOperationId: "getRides-ByID-payment",
+    method: "GET",
+    path: "/api/v1/rides/:id/payment",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerPaymentDetailResponseSchema,
+  }),
   /** GET /api/v1/rides/{id}/receipt — spec operationId: getRides-ByID-receipt */
   getRidesByIdReceipt: defineOperation({
     id: "getRidesByIdReceipt",
@@ -520,6 +561,54 @@ export const OPERATIONS = {
     errorStatuses: [],
     auth: true,
     response: z.unknown(),
+  }),
+  /** PATCH /api/v1/admin/payments/{id}/disputes/{disputeId} — spec operationId: patchAdmin-payments-ByID-disputes-ByID */
+  patchAdminPaymentsByIdDisputesById: defineOperation({
+    id: "patchAdminPaymentsByIdDisputesById",
+    specOperationId: "patchAdmin-payments-ByID-disputes-ByID",
+    method: "PATCH",
+    path: "/api/v1/admin/payments/:id/disputes/:disputeId",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerResolvePaymentDisputeRequestSchema,
+    response: schemas.HandlerPaymentDisputeResponseSchema,
+  }),
+  /** POST /api/v1/admin/payments/{id}/disputes — spec operationId: postAdmin-payments-ByID-disputes */
+  postAdminPaymentsByIdDisputes: defineOperation({
+    id: "postAdminPaymentsByIdDisputes",
+    specOperationId: "postAdmin-payments-ByID-disputes",
+    method: "POST",
+    path: "/api/v1/admin/payments/:id/disputes",
+    successStatuses: [200, 201],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerPaymentDisputeRequestSchema,
+    response: schemas.HandlerPaymentDisputeResponseSchema,
+  }),
+  /** POST /api/v1/admin/payments/{id}/refunds — spec operationId: postAdmin-payments-ByID-refunds */
+  postAdminPaymentsByIdRefunds: defineOperation({
+    id: "postAdminPaymentsByIdRefunds",
+    specOperationId: "postAdmin-payments-ByID-refunds",
+    method: "POST",
+    path: "/api/v1/admin/payments/:id/refunds",
+    successStatuses: [200, 201],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerPaymentRefundRequestSchema,
+    response: schemas.HandlerPaymentRefundResponseSchema,
+  }),
+  /** POST /api/v1/admin/payments/reconciliation — spec operationId: postAdmin-payments-reconciliation */
+  postAdminPaymentsReconciliation: defineOperation({
+    id: "postAdminPaymentsReconciliation",
+    specOperationId: "postAdmin-payments-reconciliation",
+    method: "POST",
+    path: "/api/v1/admin/payments/reconciliation",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 422, 500],
+    auth: true,
+    requestBodySchema: schemas.HandlerPaymentReconcileRequestSchema,
+    response: schemas.HandlerPaymentReconcileResponseSchema,
   }),
   /** POST /api/v1/auth/forgot-password — spec operationId: postAuth-forgot-password */
   postAuthForgotPassword: defineOperation({
@@ -694,9 +783,9 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/driver/rides/:id/accept",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [404, 409, 422, 500],
     auth: true,
-    response: z.unknown(),
+    response: schemas.HandlerMessageResponseSchema,
   }),
   /** POST /api/v1/driver/rides/{id}/cancel — spec operationId: postDriver-rides-ByID-cancel */
   postDriverRidesByIdCancel: defineOperation({
@@ -754,6 +843,17 @@ export const OPERATIONS = {
     auth: true,
     requestBodySchema: schemas.HandlerFeedbackRequestSchema,
     response: schemas.HandlerFeedbackResponseSchema,
+  }),
+  /** POST /api/v1/payments/webhooks/{provider} — spec operationId: postPayments-webhooks-ByID */
+  postPaymentsWebhooksById: defineOperation({
+    id: "postPaymentsWebhooksById",
+    specOperationId: "postPayments-webhooks-ByID",
+    method: "POST",
+    path: "/api/v1/payments/webhooks/:provider",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 500, 503],
+    auth: false,
+    response: schemas.HandlerPaymentWebhookResponseSchema,
   }),
   /** POST /api/v1/promotions/apply — spec operationId: postPromotions-apply */
   postPromotionsApply: defineOperation({
@@ -1047,6 +1147,11 @@ export class ApiClient {
     return this.call(OPERATIONS.deleteRiderPaymentMethodsById, { path: { "id": String(args.id) } }, init);
   }
 
+  /** GET /api/v1/admin/payments/ops-report */
+  getAdminPaymentsOpsReport(init?: RequestInit): Promise<types.HandlerPaymentOpsReportResponse> {
+    return this.call(OPERATIONS.getAdminPaymentsOpsReport, {  }, init);
+  }
+
   /** GET /api/v1/driver/me */
   getDriverMe(init?: RequestInit): Promise<types.HandlerDriverResponse> {
     return this.call(OPERATIONS.getDriverMe, {  }, init);
@@ -1172,6 +1277,13 @@ export class ApiClient {
     return this.call(OPERATIONS.getNavigationRoute, { query: { "from_lat": args.from_lat, "from_lng": args.from_lng, "to_lat": args.to_lat, "to_lng": args.to_lng } }, init);
   }
 
+  /** GET /api/v1/payments/{id} */
+  getPaymentsById(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerPaymentDetailResponse> {
+    return this.call(OPERATIONS.getPaymentsById, { path: { "id": String(args.id) } }, init);
+  }
+
   /** GET /api/v1/places/autocomplete */
   getPlacesAutocomplete(args: {
     "lat": number,
@@ -1240,6 +1352,13 @@ export class ApiClient {
     return this.call(OPERATIONS.getRidesById, { path: { "id": String(args.id) } }, init);
   }
 
+  /** GET /api/v1/rides/{id}/payment */
+  getRidesByIdPayment(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerPaymentDetailResponse> {
+    return this.call(OPERATIONS.getRidesByIdPayment, { path: { "id": String(args.id) } }, init);
+  }
+
   /** GET /api/v1/rides/{id}/receipt */
   getRidesByIdReceipt(args: {
     "id": string,
@@ -1270,6 +1389,38 @@ export class ApiClient {
   /** GET /ws */
   getWs(init?: RequestInit): Promise<unknown> {
     return this.call(OPERATIONS.getWs, {  }, init);
+  }
+
+  /** PATCH /api/v1/admin/payments/{id}/disputes/{disputeId} */
+  patchAdminPaymentsByIdDisputesById(args: {
+    "id": string,
+    "disputeId": string,
+    body: types.HandlerResolvePaymentDisputeRequest,
+  }, init?: RequestInit): Promise<types.HandlerPaymentDisputeResponse> {
+    return this.call(OPERATIONS.patchAdminPaymentsByIdDisputesById, { body: args.body, path: { "id": String(args.id), "disputeId": String(args.disputeId) } }, init);
+  }
+
+  /** POST /api/v1/admin/payments/{id}/disputes */
+  postAdminPaymentsByIdDisputes(args: {
+    "id": string,
+    body: types.HandlerPaymentDisputeRequest,
+  }, init?: RequestInit): Promise<types.HandlerPaymentDisputeResponse> {
+    return this.call(OPERATIONS.postAdminPaymentsByIdDisputes, { body: args.body, path: { "id": String(args.id) } }, init);
+  }
+
+  /** POST /api/v1/admin/payments/{id}/refunds */
+  postAdminPaymentsByIdRefunds(args: {
+    "id": string,
+    body: types.HandlerPaymentRefundRequest,
+  }, init?: RequestInit): Promise<types.HandlerPaymentRefundResponse> {
+    return this.call(OPERATIONS.postAdminPaymentsByIdRefunds, { body: args.body, path: { "id": String(args.id) } }, init);
+  }
+
+  /** POST /api/v1/admin/payments/reconciliation */
+  postAdminPaymentsReconciliation(args: {
+    body: types.HandlerPaymentReconcileRequest,
+  }, init?: RequestInit): Promise<types.HandlerPaymentReconcileResponse> {
+    return this.call(OPERATIONS.postAdminPaymentsReconciliation, { body: args.body }, init);
   }
 
   /** POST /api/v1/auth/forgot-password */
@@ -1370,7 +1521,7 @@ export class ApiClient {
   /** POST /api/v1/driver/rides/{id}/accept */
   postDriverRidesByIdAccept(args: {
     "id": string,
-  }, init?: RequestInit): Promise<unknown> {
+  }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postDriverRidesByIdAccept, { path: { "id": String(args.id) } }, init);
   }
 
@@ -1407,6 +1558,14 @@ export class ApiClient {
     body: types.HandlerFeedbackRequest,
   }, init?: RequestInit): Promise<types.HandlerFeedbackResponse> {
     return this.call(OPERATIONS.postFeedback, { body: args.body }, init);
+  }
+
+  /** POST /api/v1/payments/webhooks/{provider} */
+  postPaymentsWebhooksById(args: {
+    "provider": string,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerPaymentWebhookResponse> {
+    return this.call(OPERATIONS.postPaymentsWebhooksById, { path: { "provider": String(args.provider) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/promotions/apply */
