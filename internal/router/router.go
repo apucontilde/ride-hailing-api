@@ -419,7 +419,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rides.POST("/:id/payment/attempts", middleware.RequireRole("rider"), idempotencyMw, rideHandler.CreatePaymentAttempt)
 
 	// Payment domain read APIs + signed provider webhook endpoint
-	// (api_plans/[payments]_payment_domain_model.md).
+	// (api_plans/STATUS.md [payments]).
 	payments := r.Group("/api/v1/payments")
 	payments.Use(authMw, generalRL.Middleware())
 	payments.GET("/:id", paymentHandler.GetPayment)

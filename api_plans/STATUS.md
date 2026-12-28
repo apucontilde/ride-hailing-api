@@ -205,6 +205,25 @@
   `packages/api-client/src/client.ts:57-62`, and `RIDER_API_GUIDE.md` updated — tests
   `packages/api-client/test/contract.test.ts`, `tests/ride_payment_test.go`,
   `tests/payment_security_stage02_test.go`; `npm run api:check` green.
+- **Payment domain / ledger / webhooks / reconciliation:** migration `035` adds `payments`
+  (one integer-cent obligation per `(ride_id, kind)` with immutable amount/identity trigger and
+  method snapshot), append-only signed-cent `payment_ledger_entries` (immutability trigger;
+  compensating entries only), attempt linkage/provider metadata, tip cents/payment linkage,
+  refunds/disputes, unique provider webhook events, and reconciliation records; completion records
+  an obligation without fake `paid` (nil processor/method stays pending; declines stay failed and
+  never become paid from late success webhooks; partial refunds/chargebacks post ledger entries);
+  APIs `GET /payments/:id` and `GET /rides/:id/payment` return ledger-derived integer-cent totals
+  with owner/scoped-admin authz (drivers denied/hidden, public projection strips provider refs/
+  failure detail/keys), receipts expose additive payment totals only to owner rider, HMAC webhook
+  endpoint validates raw-body signature/timestamp/replay/idempotency, admin scoped
+  refunds/disputes/reconciliation/ops-report endpoints and provider adapter/observer seams landed
+  (external vendor adapter selection and vendor settlement formats remain open);
+  `cmd/payrecon` provides settlement matching — `internal/database/migrations/035_payment_domain_model.up.sql`,
+  `internal/model/payment.go`, `internal/repository/payment_domain_repo.go`,
+  `internal/service/{payment.go,payment_provider.go,payment_observability.go}`,
+  `internal/handler/payment_domain.go`, `cmd/payrecon/main.go`; tests
+  `tests/payment_domain_test.go`, `internal/repository/payment_domain_integration_test.go`,
+  `internal/service/payment_provider_test.go`; Swagger/generated client synced (`api:check` green).
 - Rider-service persistence: rider-scoped payment-method metadata, opaque JSONB preferences
   (`GET/PUT /rider/me/preferences`, empty object on missing row), and accounting-only one-tip-per-
   ride records (opt-in gated) — migration `025_rider_services.up.sql`,
@@ -472,14 +491,13 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[arrival]_accept_time_evaluation.md` | arrival | **Open** — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the landed cancel/accept race contract; decision-complete (D1–D6 in the plan) |
 | `[cache]_http_cache_semantics.md` | cache | **Open** — `no-store` by default via one after-response middleware, mandatory on `/auth/*` + the 429, opt-in `private, no-cache` + strong ETag on the larger per-user payloads, none on the polled realtime paths; expose via CORS. D1–D6 decided in the plan |
 | `[perf]_response_compression_and_pools.md` | perf | **Open (lowest priority — droppable)** — gzip ≥2 KiB, HTTP/2 deferred to TLS (not h2c), pool sizing measured before moving the aggregate. D1–D4 decided in the plan |
-| `[payments]_payment_domain_model.md` | payments | **Open** — payment domain/ledger: integer cents, provider webhooks/signature verification, refunds/chargebacks/disputes, reconciliation, failure policy, `/payments/:id` APIs and admin hooks |
 | `[auth]_object_authorization.md` | auth | **Open (foundation + payment/ride wiring landed)** — remaining: migrate remaining ride mutations/admin-support endpoints, explicit admin/support permissions + audit, static route adoption guard; landed policy layer and cross-user tests in STATUS [auth] |
 | `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
 | `[ops]_multi_instance_state.md` | ops | **Open** — multi-replica rate limiting, shared locks/leases, cross-instance WS presence/push dedup; Postgres-first shared state (no hidden Redis dependency) |
 | `[ops]_observability_and_audit.md` | ops | **Open** — structured logs/tracing/metrics/alerts and append-only audit logs for sensitive payment/admin/auth actions |
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
-| `01_[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
+| `[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
 | `[promotions]_rider_promotions.md` | promotions | **Open** — persisted region-aware promotions/promo codes, idempotent redemption, fare/discount breakdown, admin management hook |
 | `[fare]_tax_fees_currency.md` | fare | **Open** — versioned tax/fee rules, currency minor-unit precision/rounding, receipt reconciliation, fail-closed currency checks |
 

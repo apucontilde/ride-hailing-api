@@ -23,7 +23,7 @@ import (
 const maxPaymentWebhookBodyBytes = 1 << 20
 
 // PaymentHandler owns the first-class payment domain read APIs, provider
-// webhooks and admin/ops hooks (api_plans/[payments]_payment_domain_model.md).
+// webhooks and admin/ops hooks (api_plans/STATUS.md [payments]).
 type PaymentHandler struct {
 	domain   repository.PaymentDomainRepository
 	attempts repository.PaymentAttemptRepository

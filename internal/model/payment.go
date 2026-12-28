@@ -10,7 +10,7 @@ import (
 )
 
 // Payment obligation kinds (migration 035,
-// api_plans/[payments]_payment_domain_model.md). A ride has at most one
+// api_plans/STATUS.md [payments]). A ride has at most one
 // logical obligation per kind; cancellation fee and tip records reuse the same
 // ledger and idempotency rules as the ride fare.
 const (

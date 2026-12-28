@@ -28,7 +28,7 @@ type RideHandler struct {
 	// (api_plans/STATUS.md [payments]); nil fails closed with a 5xx.
 	tipRepo repository.TipRepository
 	// paymentRepo supplies ledger-derived receipt payment totals
-	// (api_plans/[payments]_payment_domain_model.md); nil omits the additive
+	// (api_plans/STATUS.md [payments]); nil omits the additive
 	// payment summary for legacy harnesses.
 	paymentRepo repository.PaymentDomainRepository
 	// featureFlags resolves the shared opt-in feature flags (tips guard).

@@ -1,7 +1,7 @@
 ---
 tag: rides
 status: open
-depends_on: ["[payments]_payment_domain_model.md"]
+depends_on: ["landed payment domain/ledger (api_plans/STATUS.md [payments])"]
 ---
 
 # API: Cancellation fees and explicit cancellation reasons

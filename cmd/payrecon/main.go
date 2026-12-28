@@ -1,6 +1,6 @@
 // Command payrecon reconciles a provider settlement batch JSON file (or stdin)
 // against paid payment attempts/capture ledger entries
-// (api_plans/[payments]_payment_domain_model.md).
+// (api_plans/STATUS.md [payments]).
 //
 // Input shape:
 //

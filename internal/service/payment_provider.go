@@ -38,7 +38,7 @@ type PaymentProviderResult struct {
 }
 
 // PaymentProviderAdapter is the full external-provider seam
-// (api_plans/[payments]_payment_domain_model.md): authorize, capture, refund,
+// (api_plans/STATUS.md [payments]): authorize, capture, refund,
 // void, status lookup and webhook verification. Implementations MUST honor the
 // caller's context deadline and use IdempotencyKey for retry-safe operations.
 type PaymentProviderAdapter interface {

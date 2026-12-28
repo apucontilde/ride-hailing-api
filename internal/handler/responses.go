@@ -152,7 +152,7 @@ type RideReceiptResponse struct {
 		// omitted when no tip exists (and never shown to drivers).
 		TipAmount *float64 `json:"tip_amount,omitempty"`
 		// Payment is the additive, ledger-derived integer-cent payment summary
-		// (api_plans/[payments]_payment_domain_model.md). It is omitted when
+		// (api_plans/STATUS.md [payments]). It is omitted when
 		// no payment obligation exists and never exposed to drivers.
 		Payment *RideReceiptPayment `json:"payment,omitempty"`
 	} `json:"receipt"`
