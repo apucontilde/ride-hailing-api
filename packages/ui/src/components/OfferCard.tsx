@@ -1,25 +1,44 @@
+import type { ReactNode } from 'react';
 import { Text, View, type ViewStyle } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { numericText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
 import { Button } from './Button';
+import { SectionHeader } from './SectionHeader';
+import { countdownStateFrom, type OfferCountdownState } from './OfferCountdown';
 
 export type OfferCardVariant = 'full' | 'compact';
+export type { OfferCountdownState } from './OfferCountdown';
 
 export interface OfferCardProps {
   pickup: string;
   dropoff: string;
-  /** Already formatted from API cents + currency. */
+  /** Already formatted from API major units + currency. */
   estimate: string;
-  /** "ETA unavailable" when the API sends eta_seconds = 300. */
   etaLabel?: string;
   secondsRemaining?: number;
   totalSeconds?: number;
+  countdownLabel?: string;
+  countdownState?: OfferCountdownState;
   onAccept?: () => void;
   onPass?: () => void;
+  acceptLabel?: string;
+  passLabel?: string;
+  dismissLabel?: string;
+  onDismiss?: () => void;
+  disabled?: boolean;
+  honestyContent?: ReactNode;
   variant?: OfferCardVariant;
   density?: Density;
   mode?: TokenMode;
+  title?: string;
+  eyebrow?: string;
+  testID?: string;
+  countdownTestID?: string;
+  passTestID?: string;
+  acceptTestID?: string;
+  dismissTestID?: string;
+  etaTestID?: string;
 }
 
 export function OfferCard({
@@ -29,16 +48,45 @@ export function OfferCard({
   etaLabel,
   secondsRemaining,
   totalSeconds,
+  countdownLabel,
+  countdownState,
   onAccept,
   onPass,
+  acceptLabel = 'Accept',
+  passLabel = 'Pass',
+  dismissLabel = 'Dismiss',
+  onDismiss,
+  disabled = false,
+  honestyContent,
   variant = 'full',
-  density = 'default',
+  density = 'comfortable',
   mode,
+  title = 'New Ride Offer',
+  eyebrow = 'OFFER',
+  testID,
+  countdownTestID,
+  passTestID,
+  acceptTestID,
+  dismissTestID,
+  etaTestID,
 }: OfferCardProps) {
   const t = useTheme(mode);
   const total = totalSeconds && totalSeconds > 0 ? totalSeconds : 0;
   const remaining = secondsRemaining ?? total;
-  const ratio = total > 0 ? Math.max(0, Math.min(1, remaining / total)) : 1;
+  const ratio = total > 0 ? Math.max(0, Math.min(1, remaining / total)) : 0;
+  const derivedState = countdownStateFrom(remaining, total);
+  const state = countdownState ?? derivedState;
+  const countdownText = state === '0'
+    ? 'Offer expired'
+    : countdownLabel ?? (total > 0 ? 'Waiting for countdown' : 'Awaiting API expiry');
+  const stateLabel = state === undefined ? 'Awaiting API expiry' : `${state}%`;
+  const liveLabel = state === '0'
+    ? 'Ride offer expired.'
+    : state === '50'
+      ? 'Ride offer: 50 percent of response time remaining.'
+      : state === '100'
+        ? 'Ride offer: 100 percent of response time remaining.'
+        : 'Ride offer countdown unavailable.';
   const countdownStyle = {
     width: `${ratio * 100}%`,
     transitionProperty: 'width',
@@ -48,6 +96,7 @@ export function OfferCard({
 
   return (
     <View
+      testID={testID}
       style={{
         backgroundColor: t.color.surface,
         borderColor: t.color.line,
@@ -55,31 +104,102 @@ export function OfferCard({
         borderRadius: t.radius.lg,
         padding: density === 'compact' ? t.space[3] : t.space[4],
         gap: t.space[3],
+        ...(mode === 'driver' ? { boxShadow: t.shadow.surface } : {}),
       }}
     >
-      <View style={{ gap: t.space[2] }}>
-        <Text style={{ color: t.color.fg, fontSize: t.font.base }}>{pickup}</Text>
+      <SectionHeader title={title} eyebrow={eyebrow} density={density} mode={mode} />
+
+      <View testID={countdownTestID} style={{ gap: t.space[2] }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: t.space[2] }}>
+          <Text
+            accessibilityLabel={liveLabel}
+            accessibilityLiveRegion="polite"
+            style={{
+              color: t.color.muted,
+              fontSize: t.font.micro,
+              ...numericText(t),
+            }}
+          >
+            {stateLabel}
+          </Text>
+          <Text
+            accessibilityLabel={`${liveLabel} ${countdownText}`}
+            style={{
+              color: state === '0' ? t.color.muted : t.color.fg,
+              fontSize: t.font.base * 2,
+              ...numericText(t),
+            }}
+          >
+            {countdownText}
+          </Text>
+        </View>
+        {total > 0 ? (
+          <View style={{ height: t.space[1], backgroundColor: t.color.line, borderRadius: t.radius.sm }}>
+            <View
+              style={[
+                {
+                  height: t.space[1],
+                  backgroundColor: state === '0' ? t.color.muted : t.color.action,
+                  borderRadius: t.radius.sm,
+                },
+                countdownStyle,
+              ]}
+            />
+          </View>
+        ) : null}
+      </View>
+
+      <View style={{ gap: t.space[1] }}>
+        <Text style={{ color: t.color.fg, fontSize: t.font.base, ...numericText(t) }}>{pickup}</Text>
         {variant === 'compact' ? null : (
-          <Text style={{ color: t.color.muted, fontSize: t.font.base }}>{dropoff}</Text>
+          <Text style={{ color: t.color.muted, fontSize: t.font.base, ...numericText(t) }}>{dropoff}</Text>
         )}
       </View>
+
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: t.space[3] }}>
+        <View testID={etaTestID}>
+          {etaLabel ? <Text style={{ color: t.color.muted, fontSize: t.font.base, ...numericText(t) }}>{etaLabel}</Text> : null}
+        </View>
         <Text style={{ color: t.color.fg, fontSize: t.font.base, ...numericText(t) }}>{estimate}</Text>
-        {etaLabel ? <Text style={{ color: t.color.muted, fontSize: t.font.base }}>{etaLabel}</Text> : null}
       </View>
-      {total > 0 ? (
-        <View style={{ height: t.space[1], backgroundColor: t.color.line, borderRadius: t.radius.sm }}>
-          <View style={[{ height: t.space[1], backgroundColor: t.color.action, borderRadius: t.radius.sm }, countdownStyle]} />
+
+      {honestyContent}
+
+      {state === '0' ? (
+        <Button
+          label={dismissLabel}
+          onPress={onDismiss}
+          variant="secondary"
+          density={density}
+          mode={mode}
+          testID={dismissTestID}
+        />
+      ) : (
+        <View style={{ flexDirection: 'row', gap: t.space[2] }}>
+          <View style={{ flex: 1 }}>
+            <Button
+              label={passLabel}
+              onPress={onPass}
+              variant="secondary"
+              density={density}
+              mode={mode}
+              disabled={disabled}
+              testID={passTestID}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Button
+              label={acceptLabel}
+              onPress={onAccept}
+              variant="primary"
+              density={density}
+              mode={mode}
+              disabled={disabled}
+              testID={acceptTestID}
+            />
+          </View>
         </View>
-      ) : null}
-      <View style={{ flexDirection: 'row', gap: t.space[2] }}>
-        <View style={{ flex: 1 }}>
-          <Button label="Pass" onPress={onPass} variant="secondary" density={density} mode={mode} />
-        </View>
-        <View style={{ flex: 1 }}>
-          <Button label="Accept" onPress={onAccept} variant="primary" density={density} mode={mode} />
-        </View>
-      </View>
+      )}
     </View>
   );
 }

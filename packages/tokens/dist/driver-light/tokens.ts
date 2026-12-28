@@ -55,10 +55,17 @@ export const tokens = {
   },
   "size": {
     "routeWidth": "3.5px",
+    "marker": "24px",
+    "vehicle": "32px",
     "touchMin": "56px"
   },
   "font": {
     "size": {
+      "display": "32px",
+      "title": "24px",
+      "heading": "20px",
+      "body": "16px",
+      "meta": "14px",
       "micro": "10px",
       "base": "18px"
     },

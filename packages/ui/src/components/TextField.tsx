@@ -10,6 +10,11 @@ export interface TextFieldProps {
   onChangeText?: (value: string) => void;
   placeholder?: string;
   helperText?: string;
+  secureTextEntry?: boolean;
+  keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  autoCorrect?: boolean;
+  textScale?: number;
   variant?: TextFieldVariant;
   density?: Density;
   mode?: TokenMode;
@@ -22,6 +27,11 @@ export function TextField({
   onChangeText,
   placeholder,
   helperText,
+  secureTextEntry = false,
+  keyboardType = 'default',
+  autoCapitalize = 'sentences',
+  autoCorrect = true,
+  textScale = 1,
   variant = 'default',
   density = 'default',
   mode,
@@ -32,7 +42,7 @@ export function TextField({
 
   return (
     <View style={{ gap: t.space[1] }}>
-      <Text style={{ color: t.color.fg, fontSize: t.font.base }}>{label}</Text>
+      <Text style={{ color: t.color.fg, fontSize: t.font.base * textScale }}>{label}</Text>
       <TextInput
         testID={testID}
         value={value}
@@ -40,12 +50,16 @@ export function TextField({
         placeholder={placeholder}
         placeholderTextColor={t.color.muted}
         accessibilityLabel={label}
+        secureTextEntry={secureTextEntry}
+        keyboardType={keyboardType}
+        autoCapitalize={autoCapitalize}
+        autoCorrect={autoCorrect}
         style={{
           minHeight: t.size.touchMin,
           paddingHorizontal: padding,
           paddingVertical: t.space[2],
           color: t.color.fg,
-          fontSize: t.font.base,
+          fontSize: t.font.base * textScale,
           backgroundColor: t.color.surface,
           borderColor: variant === 'error' ? t.color.fg : t.color.line,
           borderWidth: t.border.width,
@@ -53,7 +67,7 @@ export function TextField({
         }}
       />
       {helperText ? (
-        <Text style={{ color: variant === 'error' ? t.color.fg : t.color.muted, fontSize: t.font.base }}>
+        <Text style={{ color: variant === 'error' ? t.color.fg : t.color.muted, fontSize: t.font.base * textScale }}>
           {helperText}
         </Text>
       ) : null}

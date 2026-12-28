@@ -1,4 +1,4 @@
-import { Pressable, Text } from 'react-native';
+import { Pressable, Text, type AccessibilityState } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
 import { numericText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
@@ -13,7 +13,10 @@ export interface ButtonProps {
   mode?: TokenMode;
   disabled?: boolean;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
+  accessibilityState?: AccessibilityState;
   testID?: string;
+  textScale?: number;
 }
 
 export function Button({
@@ -24,7 +27,10 @@ export function Button({
   mode,
   disabled = false,
   accessibilityLabel,
+  accessibilityHint,
+  accessibilityState,
   testID,
+  textScale = 1,
 }: ButtonProps) {
   const t = useTheme(mode);
   const horizontal =
@@ -38,6 +44,8 @@ export function Button({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={accessibilityState}
       disabled={disabled}
       onPress={onPress}
       testID={testID}
@@ -53,7 +61,7 @@ export function Button({
         justifyContent: 'center',
       }}
     >
-      <Text style={{ color: ink, fontSize: t.font.base, ...numericText(t) }}>{label}</Text>
+      <Text style={{ color: ink, fontSize: t.font.base * textScale, ...numericText(t) }}>{label}</Text>
     </Pressable>
   );
 }

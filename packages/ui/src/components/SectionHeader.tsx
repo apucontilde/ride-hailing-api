@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
-import { microLabelText } from '../theme/style';
+import { headingText, microLabelText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
 
 export interface SectionHeaderProps {
@@ -11,6 +11,7 @@ export interface SectionHeaderProps {
   trailing?: ReactNode;
   density?: Density;
   mode?: TokenMode;
+  textScale?: number;
 }
 
 export function SectionHeader({
@@ -19,8 +20,11 @@ export function SectionHeader({
   trailing,
   density = 'default',
   mode,
+  textScale = 1,
 }: SectionHeaderProps) {
   const t = useTheme(mode);
+  const eyebrowStyle = microLabelText(t);
+  const headingStyle = headingText(t);
   return (
     <View
       style={{
@@ -34,9 +38,9 @@ export function SectionHeader({
         style={{ gap: density === 'comfortable' ? t.space[2] : t.space[1], flexShrink: 1 }}
       >
         {eyebrow ? (
-          <Text style={{ color: t.color.muted, ...microLabelText(t) }}>{eyebrow}</Text>
+          <Text style={{ color: t.color.muted, ...eyebrowStyle, fontSize: t.font.micro * textScale }}>{eyebrow}</Text>
         ) : null}
-        <Text style={{ color: t.color.fg, fontSize: t.font.base }}>{title}</Text>
+        <Text style={{ color: t.color.fg, ...headingStyle, fontSize: t.font.heading * textScale }}>{title}</Text>
       </View>
       {trailing}
     </View>

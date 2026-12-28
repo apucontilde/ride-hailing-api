@@ -22,6 +22,27 @@ export function numericText(theme: UiTheme): TextStyle {
   } as unknown as TextStyle;
 }
 
+/** Shared display hierarchy: typography roles, all sourced from UI tokens. */
+export function displayText(theme: UiTheme): TextStyle {
+  return { fontSize: theme.font.display, fontWeight: theme.font.strong };
+}
+
+export function titleText(theme: UiTheme): TextStyle {
+  return { fontSize: theme.font.title, fontWeight: theme.font.strong };
+}
+
+export function headingText(theme: UiTheme): TextStyle {
+  return { fontSize: theme.font.heading, fontWeight: theme.font.strong };
+}
+
+export function bodyText(theme: UiTheme): TextStyle {
+  return { fontSize: theme.font.body };
+}
+
+export function metaText(theme: UiTheme): TextStyle {
+  return { fontSize: theme.font.meta };
+}
+
 /** Signature #2: the single sparse micro-label, used by SectionHeader only. */
 export function microLabelText(theme: UiTheme): TextStyle {
   return {

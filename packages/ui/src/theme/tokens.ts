@@ -43,9 +43,17 @@ interface RawTokenSet {
   motion: { ease: string };
   border: { width: string; style: string };
   shadow: { surface: string };
-  size: { routeWidth: string; touchMin: string };
+  size: { routeWidth: string; touchMin: string; marker: string; vehicle: string };
   font: {
-    size: { micro: string; base: string };
+    size: {
+      display: string;
+      title: string;
+      heading: string;
+      body: string;
+      meta: string;
+      micro: string;
+      base: string;
+    };
     weight: { strong: number };
     tracking: { numeric: string; micro: string };
   };
@@ -123,8 +131,13 @@ export interface UiTheme {
   radius: { sm: number; md: number; lg: number };
   border: { width: number; style: string };
   shadow: { surface: string };
-  size: { touchMin: number; routeWidth: number };
+  size: { touchMin: number; routeWidth: number; marker: number; vehicle: number };
   font: {
+    display: number;
+    title: number;
+    heading: number;
+    body: number;
+    meta: number;
     base: number;
     micro: number;
     strong: number;
@@ -161,8 +174,18 @@ function build(mode: TokenMode, appearance: 'light' | 'dark'): UiTheme {
     },
     border: { width: px(raw.border.width), style: raw.border.style },
     shadow: raw.shadow,
-    size: { touchMin: px(raw.size.touchMin), routeWidth: px(raw.size.routeWidth) },
+    size: {
+      touchMin: px(raw.size.touchMin),
+      routeWidth: px(raw.size.routeWidth),
+      marker: px(raw.size.marker),
+      vehicle: px(raw.size.vehicle),
+    },
     font: {
+      display: px(raw.font.size.display),
+      title: px(raw.font.size.title),
+      heading: px(raw.font.size.heading),
+      body: px(raw.font.size.body),
+      meta: px(raw.font.size.meta),
       base: px(raw.font.size.base),
       micro: px(raw.font.size.micro),
       strong: raw.font.weight.strong,

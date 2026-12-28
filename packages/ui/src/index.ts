@@ -3,7 +3,15 @@ export type { TokenProviderProps } from './theme/TokenProvider';
 export { themeFor } from './theme/tokens';
 export type { TokenMode, UiTheme } from './theme/tokens';
 export type { Density, AppearancePreference } from './theme/types';
-export { numericText, microLabelText } from './theme/style';
+export {
+  numericText,
+  displayText,
+  titleText,
+  headingText,
+  bodyText,
+  metaText,
+  microLabelText,
+} from './theme/style';
 
 export { AppearanceControl } from './components/AppearanceControl';
 export type { AppearanceControlProps } from './components/AppearanceControl';
@@ -17,15 +25,31 @@ export { TierRow } from './components/TierRow';
 export type { TierRowProps, TierRowVariant } from './components/TierRow';
 export { StatusChip } from './components/StatusChip';
 export type { StatusChipProps, StatusChipTone } from './components/StatusChip';
+export { TripStateRail } from './components/TripStateRail';
+export type { TripStateRailProps } from './components/TripStateRail';
+export { tripStateRailCopy, tripStateRailIndex } from './components/TripStateRailModel';
+export type { TripStateRailStage } from './components/TripStateRailModel';
 export { MapOverlay } from './components/MapOverlay';
 export type { MapOverlayProps, MapOverlayTone } from './components/MapOverlay';
 export { OfferCard } from './components/OfferCard';
 export type { OfferCardProps, OfferCardVariant } from './components/OfferCard';
+export { countdownStateFrom } from './components/OfferCountdown';
+export type { OfferCountdownState } from './components/OfferCountdown';
 export { EmptyState } from './components/EmptyState';
 export type { EmptyStateProps, EmptyStateVariant } from './components/EmptyState';
 export { ErrorRow } from './components/ErrorRow';
 export type { ErrorRowProps, ErrorRowVariant } from './components/ErrorRow';
+export { Toast } from './components/Toast';
+export type { ToastProps, ToastTone } from './components/Toast';
 export { SectionHeader } from './components/SectionHeader';
 export type { SectionHeaderProps } from './components/SectionHeader';
 export { BackButton } from './components/BackButton';
 export type { BackButtonProps, BackButtonVariant } from './components/BackButton';
+export { PlaceResultRow } from './components/PlaceResultRow';
+export type { PlaceResultRowProps } from './components/PlaceResultRow';
+export { MenuButton, SidebarMenu } from './components/SidebarMenu';
+export type {
+  MenuButtonProps,
+  SidebarMenuItem,
+  SidebarMenuProps,
+} from './components/SidebarMenu';

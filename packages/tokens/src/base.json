@@ -52,10 +52,17 @@
     "surface": { "$value": "0 4px 16px rgba(28,28,26,.10)", "$type": "string" }
   },
   "size": {
-    "routeWidth": { "$value": "3.5px", "$type": "dimension" }
+    "routeWidth": { "$value": "3.5px", "$type": "dimension" },
+    "marker": { "$value": "24px", "$type": "dimension" },
+    "vehicle": { "$value": "32px", "$type": "dimension" }
   },
   "font": {
     "size": {
+      "display": { "$value": "32px", "$type": "dimension" },
+      "title": { "$value": "24px", "$type": "dimension" },
+      "heading": { "$value": "20px", "$type": "dimension" },
+      "body": { "$value": "16px", "$type": "dimension" },
+      "meta": { "$value": "14px", "$type": "dimension" },
       "micro": { "$value": "10px", "$type": "dimension" }
     },
     "weight": {

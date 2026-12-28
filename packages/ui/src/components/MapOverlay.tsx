@@ -14,6 +14,7 @@ export interface MapOverlayProps {
   floating?: boolean;
   density?: Density;
   mode?: TokenMode;
+  textScale?: number;
 }
 
 export function MapOverlay({
@@ -24,6 +25,7 @@ export function MapOverlay({
   floating = true,
   density = 'default',
   mode,
+  textScale = 1,
 }: MapOverlayProps) {
   const t = useTheme(mode);
   const floatStyle = {
@@ -50,7 +52,7 @@ export function MapOverlay({
         ...(floating ? floatStyle : {}),
       }}
     >
-      {caption ? <Text style={{ color: t.color.fg, fontSize: t.font.base }}>{caption}</Text> : null}
+      {caption ? <Text style={{ color: t.color.fg, fontSize: t.font.base * textScale }}>{caption}</Text> : null}
       {children}
     </View>
   );

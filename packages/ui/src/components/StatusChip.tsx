@@ -1,5 +1,6 @@
 import { Text, View } from 'react-native';
 import { useTheme } from '../theme/TokenProvider';
+import { numericText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
 
 export type StatusChipTone = 'neutral' | 'accent' | 'quiet';
@@ -10,6 +11,7 @@ export interface StatusChipProps {
   density?: Density;
   mode?: TokenMode;
   testID?: string;
+  textScale?: number;
 }
 
 export function StatusChip({
@@ -18,6 +20,7 @@ export function StatusChip({
   density = 'default',
   mode,
   testID,
+  textScale = 1,
 }: StatusChipProps) {
   const t = useTheme(mode);
   const background = tone === 'accent' ? t.color.action : t.color.surface;
@@ -26,6 +29,7 @@ export function StatusChip({
   return (
     <View
       testID={testID}
+      accessibilityLiveRegion="polite"
       style={{
         backgroundColor: background,
         borderColor: t.color.line,
@@ -35,7 +39,7 @@ export function StatusChip({
         paddingVertical: t.space[1],
       }}
     >
-      <Text style={{ color: ink, fontSize: t.font.base }}>{label}</Text>
+      <Text style={{ color: ink, fontSize: t.font.base * textScale, ...numericText(t) }}>{label}</Text>
     </View>
   );
 }

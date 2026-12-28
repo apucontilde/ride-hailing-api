@@ -25,8 +25,13 @@ declare module '@poc/ui' {
     radius: { sm: number; md: number; lg: number };
     border: { width: number; style: string };
     shadow: { surface: string };
-    size: { touchMin: number; routeWidth: number };
+    size: { touchMin: number; routeWidth: number; marker: number; vehicle: number };
     font: {
+      display: number;
+      title: number;
+      heading: number;
+      body: number;
+      meta: number;
       base: number;
       micro: number;
       strong: number;
@@ -41,6 +46,11 @@ declare module '@poc/ui' {
   export function useTheme(override?: TokenMode): UiTheme;
   export function themeFor(mode: TokenMode): UiTheme;
   export function numericText(theme: UiTheme): TextStyle;
+  export function displayText(theme: UiTheme): TextStyle;
+  export function titleText(theme: UiTheme): TextStyle;
+  export function headingText(theme: UiTheme): TextStyle;
+  export function bodyText(theme: UiTheme): TextStyle;
+  export function metaText(theme: UiTheme): TextStyle;
   export function microLabelText(theme: UiTheme): TextStyle;
 
   export interface AppearanceControlProps {
@@ -135,9 +145,23 @@ declare module '@poc/ui' {
     totalSeconds?: number;
     onAccept?: () => void;
     onPass?: () => void;
+    acceptLabel?: string;
+    passLabel?: string;
+    dismissLabel?: string;
+    onDismiss?: () => void;
+    disabled?: boolean;
+    countdownLabel?: string;
+    countdownState?: '100' | '50' | '0';
+    honestyContent?: ReactNode;
     variant?: OfferCardVariant;
     density?: Density;
     mode?: TokenMode;
+    testID?: string;
+    countdownTestID?: string;
+    passTestID?: string;
+    acceptTestID?: string;
+    dismissTestID?: string;
+    etaTestID?: string;
   }
   export function OfferCard(props: OfferCardProps): ReactElement;
 
@@ -165,6 +189,19 @@ declare module '@poc/ui' {
   }
   export function ErrorRow(props: ErrorRowProps): ReactElement;
 
+  export type ToastTone = 'error' | 'info';
+  export interface ToastProps {
+    message?: string;
+    tone?: ToastTone;
+    durationMs?: number;
+    onDismiss?: () => void;
+    position?: 'top' | 'bottom';
+    density?: Density;
+    mode?: TokenMode;
+    testID?: string;
+  }
+  export function Toast(props: ToastProps): ReactElement;
+
   export interface SectionHeaderProps {
     title: string;
     eyebrow?: string;
@@ -184,4 +221,13 @@ declare module '@poc/ui' {
     testID?: string;
   }
   export function BackButton(props: BackButtonProps): ReactElement;
+
+  export interface PlaceResultRowProps {
+    name: string;
+    address?: string;
+    onPress: () => void;
+    testID?: string;
+    mode?: TokenMode;
+  }
+  export function PlaceResultRow(props: PlaceResultRowProps): ReactElement;
 }

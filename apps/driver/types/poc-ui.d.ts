@@ -46,6 +46,7 @@ declare module '@poc/ui' {
   export function themeFor(mode: TokenMode): UiTheme;
   export function numericText(theme: UiTheme): TextStyle;
   export function microLabelText(theme: UiTheme): TextStyle;
+  export function bodyText(theme: UiTheme): TextStyle;
 
   export type AppearancePreference = 'system' | 'light' | 'dark';
   export interface AppearanceControlProps {
@@ -65,7 +66,10 @@ declare module '@poc/ui' {
     mode?: TokenMode;
     disabled?: boolean;
     accessibilityLabel?: string;
+    accessibilityHint?: string;
+    accessibilityState?: object;
     testID?: string;
+    textScale?: number;
   }
   export function Button(props: ButtonProps): JSX.Element;
 
@@ -76,6 +80,11 @@ declare module '@poc/ui' {
     onChangeText?: (value: string) => void;
     placeholder?: string;
     helperText?: string;
+    secureTextEntry?: boolean;
+    keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
+    autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+    autoCorrect?: boolean;
+    textScale?: number;
     variant?: TextFieldVariant;
     density?: Density;
     mode?: TokenMode;
@@ -98,6 +107,7 @@ declare module '@poc/ui' {
   export interface TierRowProps {
     label: string;
     total: string;
+    accessibilityLabel?: string;
     detail?: string;
     badge?: string;
     selected?: boolean;
@@ -107,6 +117,7 @@ declare module '@poc/ui' {
     density?: Density;
     mode?: TokenMode;
     testID?: string;
+    textScale?: number;
   }
   export function TierRow(props: TierRowProps): JSX.Element;
 
@@ -117,8 +128,19 @@ declare module '@poc/ui' {
     density?: Density;
     mode?: TokenMode;
     testID?: string;
+    textScale?: number;
   }
   export function StatusChip(props: StatusChipProps): JSX.Element;
+
+  export type TripStateRailStage = 'enroute' | 'arrived' | 'in_progress' | 'completed';
+  export interface TripStateRailProps {
+    stage: TripStateRailStage;
+    testID?: string;
+    mode?: TokenMode;
+  }
+  export function TripStateRail(props: TripStateRailProps): JSX.Element;
+  export function tripStateRailCopy(stage: TripStateRailStage): { primary: string; eyebrow: string };
+  export function tripStateRailIndex(stage: TripStateRailStage): number;
 
   export type MapOverlayTone = 'ready' | 'estimate' | 'error';
   export interface MapOverlayProps {
@@ -132,6 +154,7 @@ declare module '@poc/ui' {
   }
   export function MapOverlay(props: MapOverlayProps): JSX.Element;
 
+  export type OfferCountdownState = '100' | '50' | '0';
   export interface OfferCardProps {
     pickup: string;
     dropoff: string;
@@ -139,13 +162,30 @@ declare module '@poc/ui' {
     etaLabel?: string;
     secondsRemaining?: number;
     totalSeconds?: number;
+    countdownLabel?: string;
+    countdownState?: OfferCountdownState;
     onAccept?: () => void;
     onPass?: () => void;
+    acceptLabel?: string;
+    passLabel?: string;
+    dismissLabel?: string;
+    onDismiss?: () => void;
+    disabled?: boolean;
+    honestyContent?: ReactNode;
     variant?: 'full' | 'compact';
     density?: Density;
     mode?: TokenMode;
+    title?: string;
+    eyebrow?: string;
+    testID?: string;
+    countdownTestID?: string;
+    passTestID?: string;
+    acceptTestID?: string;
+    dismissTestID?: string;
+    etaTestID?: string;
   }
   export function OfferCard(props: OfferCardProps): JSX.Element;
+  export function countdownStateFrom(secondsRemaining: number | undefined, totalSeconds: number | undefined): OfferCountdownState | undefined;
 
   export type EmptyStateVariant = 'default' | 'compact';
   export interface EmptyStateProps {
@@ -170,6 +210,19 @@ declare module '@poc/ui' {
     testID?: string;
   }
   export function ErrorRow(props: ErrorRowProps): JSX.Element;
+
+  export type ToastTone = 'error' | 'info';
+  export interface ToastProps {
+    message?: string;
+    tone?: ToastTone;
+    durationMs?: number;
+    onDismiss?: () => void;
+    position?: 'top' | 'bottom';
+    density?: Density;
+    mode?: TokenMode;
+    testID?: string;
+  }
+  export function Toast(props: ToastProps): JSX.Element;
 
   export interface SectionHeaderProps {
     title: string;

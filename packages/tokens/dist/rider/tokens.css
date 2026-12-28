@@ -33,7 +33,14 @@
   --border-style: solid;
   --shadow-surface: 0 4px 16px rgba(28,28,26,.10);
   --size-route-width: 3.5px;
+  --size-marker: 24px;
+  --size-vehicle: 32px;
   --size-touch-min: 48px;
+  --font-size-display: 32px;
+  --font-size-title: 24px;
+  --font-size-heading: 20px;
+  --font-size-body: 16px;
+  --font-size-meta: 14px;
   --font-size-micro: 10px;
   --font-size-base: 16px;
   --font-weight-strong: 700;
