@@ -13,22 +13,28 @@ outbox event, rider `GET /api/v1/promotions` (cursor-paginated) and `POST /api/v
 (quote evaluation or ride redemption), standard error envelopes, generated contract/docs, and
 admin service/repository management hooks (no admin HTTP routes by design).
 
-## Remaining scope
+## Additional landed (ride/receipt discount coupling)
 
-- Couple an applied promotion to the actual booking/final charge through an explicit discount
-  ledger/breakdown so estimates, ride creation/completion and receipt/payment breakdowns never
-  silently drift: consume the landed redemption/outbox seam in ride/fare/payment integration,
-  preserve final-charge-only wire discipline and receipt contract, and add end-to-end tests
-  (apply → quote/ride charge → completion/receipt ledger, retries/concurrency, region/currency
-  rejection).
-- Decide and document receipt discount-breakdown exposure where the receipt/fare contract allows it
-  (coordinate with `[fare]_tax_fees_currency.md` if general breakdown lands there).
-- Admin promotion HTTP transport/scopes/audit stay in `01_[admin]_admin_ops_apis.md`; app adoption
-  stays in `rider_app_plans/[promotions]_rider_promotions.md` once the quote/ride breakdown contract
-  is available.
+- Ride redemption (`POST /promotions/apply` with `ride_id`) now atomically updates the locked ride's
+  explicit integer fare breakdown (`discount_minor`, reconciling `total_minor`/`total_fare`) with the
+  redemption ledger row, usage increment and `promotion.redeemed` outbox event; existing booked
+  tax/fee rules/lines are preserved, legacy rides derive a reconciling zero-tax/fee breakdown,
+  replay never double-applies, drift/nonzero prior discounts fail closed, completion recompute
+  preserves the booked discount snapshot (clamped only if actuals fall below it), and receipt
+  `receipt.total` stays reconciled with `breakdown.total_minor`. Quote-only `/promotions/apply`
+  remains non-mutating; `/estimates/price` remains undiscounted.
+
+## Remaining scope (partial)
+
+- Pre-booking promo application on `POST /api/v1/estimates/price` / `POST /api/v1/rides` (for
+  example a `promo_code` input and reservation/expiry contract) needs a product/DTO decision; until
+  then riders apply a code to an existing open ride or evaluate a quote via `/promotions/apply`,
+  and the app plan remains gated on that contract.
+- Admin promotion HTTP transport/scopes/audit stay in `01_[admin]_admin_ops_apis.md`; driver payout
+  absorption of platform-funded discounts remains a separate product decision.
 
 ## Acceptance criteria for remainder
 
-- Promo-discounted totals are server-authoritative integer cents, idempotent and race-safe through
-  quote/ride/completion/receipt; no client-side or silent fare mutation; contract/client/docs updated
-  through the contract pipeline.
+- Promo-discounted quote/booking totals are server-authoritative integer cents with a documented
+  pre-booking reservation/idempotency contract, no client-side or silent fare mutation, and
+  contract/client/docs updated through the contract pipeline.

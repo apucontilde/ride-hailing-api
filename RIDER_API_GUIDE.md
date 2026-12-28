@@ -859,18 +859,24 @@ redemptions left and whose rider/vehicle rules match the caller.
   without consuming a redemption.
 - With `ride_id`, the server re-loads the rider's open ride under a row lock, evaluates the
   promotion against the ride's authoritative region/currency/vehicle/fare and commits one
-  `promotion_redemptions` row plus a `promotion.redeemed` outbox event atomically. The optional
+  `promotion_redemptions` row, the ride's integer fare-breakdown discount/total update, the
+  usage increment, and a `promotion.redeemed` outbox event atomically. The optional
   `Idempotency-Key` header replays the first redemption; the same ride can never hold two
   promotions or be discounted twice. Only one redemption is allowed per ride (no stacking).
+  Completion recompute and receipts preserve the booked integer `discount_minor` snapshot
+  (clamping only if actuals fall below the discount), and `receipt.total` stays reconciled with
+  `receipt.breakdown.total_minor`. `/api/v1/estimates/price` remains undiscounted (no promo input
+  yet); use the quote evaluation above until a pre-booking promo contract is added.
 - Errors use the standard envelope: unknown code/foreign or missing ride `404 NOT_FOUND`;
   inactive/archived/expired/not-yet-effective/region/currency/vehicle/min-fare/new-rider/limit/
   exhausted/already-applied/idempotency-key conflict `409 CONFLICT`; malformed input, missing
   `fare_cents`/`region_id`, or bad cursor `422 VALIDATION_ERROR`. Payload never exposes raw SQL or
   internal failure detail.
 
-Redemptions are explicit ledger rows (`discount_cents`, `fare_cents`, `currency`, `status`); the
-final-charge-only ride fare contract is unchanged. Discount breakdown is exposed on this apply
-response and in the redemption record/outbox event, not silently folded into unrelated wire shapes.
+Redemptions are explicit ledger rows (`discount_cents`, `fare_cents`, `currency`, `status`). The
+quote evaluation response exposes the explicit integer-cent discount breakdown; ride redemption
+updates only the ride's explicit breakdown/`total_fare` snapshot and emits the breakdown in the
+redemption record/outbox event, never silently folded into unrelated wire shapes.
 
 ### Navigation query
 

@@ -1,7 +1,7 @@
 ---
 tag: admin
 status: open
-depends_on: ["landed centralized object authorization (api_plans/STATUS.md [auth])", "[ops]_observability_and_audit.md"]
+depends_on: ["landed centralized object authorization (api_plans/STATUS.md [auth])", "landed observability/audit (api_plans/STATUS.md [ops])"]
 ---
 
 # API: Admin/ops APIs for rides, payments, users, and audits

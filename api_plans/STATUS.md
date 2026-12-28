@@ -306,9 +306,16 @@
   `internal/service/promotion.go`, `internal/handler/promotion.go`, `internal/router/router.go`,
   `scripts/seed.sql`, `packages/api-client/**`, `RIDER_API_GUIDE.md`; tests
   `internal/model/promotion_test.go`, `internal/service/promotion_test.go`,
-  `internal/repository/promotion_integration_test.go`, `tests/promotions_test.go`. Remaining:
-  wire discount breakdown into estimate/ride/completion/receipt/payment through the landed
-  redemption/outbox ledger; admin HTTP exposure belongs to `01_[admin]_admin_ops_apis.md`.
+  `internal/repository/promotion_integration_test.go`, `tests/promotions_test.go`. Ride/receipt
+  coupling landed: ride redemption atomically updates the locked ride's explicit integer
+  breakdown/`total_fare` alongside redemption/usage/outbox, preserves booked tax/fee rules,
+  completion preserves the booked discount snapshot, receipt totals reconcile with
+  `breakdown.total_minor`, replay never double-applies — `internal/repository/promotion_repo.go`,
+  `internal/service/{promotion.go,fare.go,ride.go}`, `internal/handler/ride.go`; tests
+  `promotion_discount_test.go` (service/handler), `promotion_integration_test.go`,
+  `tests/promotions_test.go`; guide updated. Remaining partial: pre-booking `promo_code` on
+  estimates/ride creation needs a product/DTO/reservation contract; admin HTTP exposure belongs to
+  `01_[admin]_admin_ops_apis.md`.
 
 ### [perf]
 - **Response compression + pool budget:** gzip responses ≥2048 bytes via `gin-contrib/gzip`
@@ -337,6 +344,27 @@
   `internal/websocket/{hub_shared_test.go,hub_integration_test.go}`,
   `internal/repository/shared_state_lock_integration_test.go`,
   `internal/config/state_config_test.go`. `.env.example` documents backend/instance/fail-open.
+
+- **Observability, tracing, metrics + audit logs:** centralized redaction policy reused across
+  structured logs (`LOG_FORMAT=text|json`), error/debug middleware, span attributes/events and
+  metric labels; W3C `traceparent` HTTP middleware + service/worker/outbox spans with parent-based
+  sampling (`TRACE_SAMPLE_RATIO`) and exporter observer seam; in-process Prometheus-text metrics
+  (`/metrics` gated by `METRICS_ENABLED`/`METRICS_TOKEN`) covering HTTP, auth failures, routing/
+  fare/payment/dispatch/push outcomes, webhooks, outbox trace/lag/failures, shared state/rate
+  limits and WS presence; append-only `audit_logs` enforcement trigger + indexes and
+  `outbox_events.traceparent` (migration 045), best-effort non-silent audit hooks (`c.Error` +
+  `audit_write_failures_total`) for auth revocation, account deletion, payment method/attempt/
+  webhook/admin payment actions and audit access, plus authorized cursor-paginated
+  `GET /api/v1/admin/audit-logs` (`audit:read`, admin/support only) — `internal/observability/**`,
+  `internal/middleware/observability.go`, `internal/handler/{audit.go,audit_hooks.go}`,
+  `internal/authz/{actor.go,policy.go}`, `internal/repository/{audit_log_repo.go,outbox_events_repo.go}`,
+  `internal/service/outbox.go`, `internal/router/{router.go,observability_wiring.go}`,
+  `docs/observability-and-audit.md`; tests `internal/observability/*_test.go`,
+  `internal/middleware/observability_test.go`, `internal/handler/audit_test.go`,
+  `internal/router/observability_endpoint_test.go`, `internal/authz/audit_policy_test.go`,
+  `internal/repository/{audit_log_append_only_integration_test.go,outbox_trace_test.go,outbox_trace_integration_test.go}`,
+  `internal/service/outbox_trace_test.go`. Residual: external OTel SDK/OTLP exporter seam only;
+  async push spans root; contract/client sync for `/admin/audit-logs` pending follow-up.
 
 ### [cache]
 - **HTTP cache semantics:** one `CacheControl` middleware defaults all responses to
@@ -611,10 +639,9 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
-| `[ops]_observability_and_audit.md` | ops | **Open** — structured logs/tracing/metrics/alerts and append-only audit logs for sensitive payment/admin/auth actions |
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
 | `[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
-| `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, admin service hooks landed; remaining: consume redemption/outbox seam in estimate/ride/completion/receipt/payment discount breakdown (admin HTTP stays in admin plan) |
+| `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split
