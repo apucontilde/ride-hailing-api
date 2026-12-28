@@ -32,6 +32,46 @@ definitions:
             redemption:
                 $ref: '#/definitions/handler.PromotionRedemptionView'
         type: object
+    handler.AuditLogEntry:
+        properties:
+            action:
+                type: string
+            actor_id:
+                type: string
+            actor_role:
+                type: string
+            actor_scope:
+                type: string
+            created_at:
+                type: string
+            id:
+                type: string
+            metadata:
+                additionalProperties: {}
+                type: object
+            outcome:
+                enum:
+                    - success
+                    - denied
+                    - failure
+                    - system
+                type: string
+            request_id:
+                type: string
+            resource_id:
+                type: string
+            resource_type:
+                type: string
+        type: object
+    handler.AuditLogListResponse:
+        properties:
+            entries:
+                items:
+                    $ref: '#/definitions/handler.AuditLogEntry'
+                type: array
+            next_cursor:
+                type: string
+        type: object
     handler.DeviceResponse:
         properties:
             device:
@@ -1600,6 +1640,87 @@ info:
     title: Ride-Hailing API
     version: 0.1.0
 paths:
+    /api/v1/admin/audit-logs:
+        get:
+            description: Admin/support (explicit audit:read scope) cursor-paginated audit query, newest first. All filters are exact-match and AND-combined; from/to are RFC3339 bounds (from inclusive, to exclusive, to must be after from); cursor is the opaque keyset next_cursor from the previous page; limit defaults to 50 and is clamped to 200. The query itself is audited (audit_log.read).
+            operationId: getAdmin-audit-logs
+            parameters:
+                - description: Filter by actor id (system rows have actor_id null)
+                  in: query
+                  name: actor_id
+                  type: string
+                - description: Filter by action (exact match, e.g. payment.refund.create)
+                  in: query
+                  name: action
+                  type: string
+                - description: Filter by resource type (exact match, e.g. payment)
+                  in: query
+                  name: resource_type
+                  type: string
+                - description: Filter by resource id (exact match)
+                  in: query
+                  name: resource_id
+                  type: string
+                - description: Filter by request id (exact match)
+                  in: query
+                  name: request_id
+                  type: string
+                - description: Filter by outcome (success, denied, failure, system)
+                  enum:
+                    - success
+                    - denied
+                    - failure
+                    - system
+                  in: query
+                  name: outcome
+                  type: string
+                - description: Lower bound on created_at (inclusive, RFC3339)
+                  format: date-time
+                  in: query
+                  name: from
+                  type: string
+                - description: Upper bound on created_at (exclusive, RFC3339); must be after from
+                  format: date-time
+                  in: query
+                  name: to
+                  type: string
+                - description: Opaque keyset cursor returned as next_cursor by the previous page
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 50
+                  description: Page size (default 50, max 200; values above 200 are clamped)
+                  in: query
+                  name: limit
+                  type: integer
+            produces:
+                - application/json
+            responses:
+                "200":
+                    description: OK
+                    schema:
+                        $ref: '#/definitions/handler.AuditLogListResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Admin/support audit access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error (malformed filter, limit, timestamp or cursor)
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load audit logs
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+            security:
+                - BearerAuth: []
+            summary: Query the append-only audit log stream
+            tags:
+                - admin-audit
     /api/v1/admin/payments/{id}/disputes:
         post:
             consumes:

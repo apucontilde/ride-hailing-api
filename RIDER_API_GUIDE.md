@@ -1103,6 +1103,93 @@ Receipts expose `receipt.breakdown.minor_unit_exponent` for exact rendering:
 }
 ```
 
+## Observability and Audit
+
+Operational/admin surface (not rider-facing). Full configuration, metric
+catalogue, alert runbooks and retention notes live in
+`docs/observability-and-audit.md`.
+
+### `GET /api/v1/admin/audit-logs`
+
+Auth: `Authorization: Bearer <access_token>`; the caller must be an admin/support
+actor carrying the explicit `audit:read` scope (`authz.CanReadAuditLogs`).
+Riders and drivers — even with a stray scope — receive `403 FORBIDDEN`; missing
+or invalid credentials receive `401 UNAUTHORIZED`.
+
+Returns the append-only audit stream newest first, one cursor-paginated page at
+a time. Every query filter is optional, exact-match and AND-combined:
+
+| Query | Meaning |
+|---|---|
+| `actor_id` | Actor user id (`actor_id: null` rows are system actions) |
+| `action` | Action name, e.g. `payment.refund.create` or `audit_log.read` |
+| `resource_type` | Resource type, e.g. `payment` or `audit_log` |
+| `resource_id` | Resource id |
+| `request_id` | `X-Request-ID` of the audited request |
+| `outcome` | Closed set: `success`, `denied`, `failure`, `system` |
+| `from` / `to` | RFC3339 bounds on `created_at` (`from` inclusive, `to` exclusive; `to` must be after `from`) |
+| `cursor` | Opaque `next_cursor` returned by the previous page |
+| `limit` | Page size, default `50`, max `200` (larger values are clamped) |
+
+Response `200`:
+
+```json
+{
+  "entries": [
+    {
+      "id": "…",
+      "actor_id": "…",
+      "actor_role": "admin",
+      "actor_scope": "audit:read",
+      "action": "payment.refund.create",
+      "resource_type": "payment",
+      "resource_id": "…",
+      "request_id": "…",
+      "outcome": "success",
+      "metadata": { "amount_cents": 100 },
+      "created_at": "2026-12-28T00:00:00Z"
+    }
+  ],
+  "next_cursor": "opaque-cursor"
+}
+```
+
+- `entries` is always an array (possibly empty). `metadata` is always a sanitized
+  JSON object: secret/card-shaped keys and values are redacted to `[REDACTED]`,
+  never PAN/CVV/provider secrets.
+- `actor_id` is `null` for system actions; `outcome` is the closed set
+  `success | denied | failure | system`.
+- `next_cursor` is omitted on the last page; pass it back as `?cursor=` for the
+  next page. Keyset pagination on `(created_at, id)` is stable across inserts.
+- Errors use the standard envelope: malformed `outcome`, non-positive or
+  non-integer `limit`, non-RFC3339 `from`/`to`, `to <= from`, or a malformed
+  `cursor` → `422 VALIDATION_ERROR`; missing/invalid credentials → `401
+  UNAUTHORIZED`; non-admin/non-support or missing `audit:read` → `403 FORBIDDEN`;
+  repository failure → `500 INTERNAL` without leaking the DB cause.
+
+Audit writes are best-effort after the primary action commits: a failed audit
+insert never rolls back or rewrites a successful primary response, but it is
+never silent — the failure is logged and attached to the request error log with
+`request_id` and increments `audit_write_failures_total`. The audit query itself
+is audited (`audit_log.read` with `success`/`denied`/`failure`), recording the
+calling actor and `request_id`.
+
+### Observability env (`/metrics`, logs, traces)
+
+- `LOG_FORMAT=text` (default) keeps the local `[LEVEL] msg key=value` shape;
+  `LOG_FORMAT=json` emits one JSON object per log record (recommended in
+  production). Invalid values fall back to `text`.
+- `TRACE_SAMPLE_RATIO` (default `0.1`) bounds root-trace sampling in `[0,1]`;
+  upstream W3C `traceparent` sampled decisions are honored. `X-Request-ID` is
+  generated when absent and attached to logs, spans, audit rows and metric
+  request labels (route template only, never raw path/query).
+- `GET /metrics` (in-process Prometheus text exposition) is registered only when
+  `METRICS_ENABLED=true` (default `false`). When enabled, a non-empty
+  `METRICS_TOKEN` requires `Authorization: Bearer <token>` (constant-time
+  comparison), otherwise `401 UNAUTHORIZED` in the standard error envelope.
+- See `docs/observability-and-audit.md` for metric names/labels, tracing
+  propagation, structured-log redaction and alert thresholds/runbooks.
+
 ## WebSocket
 
 Endpoint: `GET /ws`

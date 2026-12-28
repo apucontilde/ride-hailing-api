@@ -333,6 +333,32 @@ export const definitionPatches = {
     ...definition,
     required: ['promotions'],
   }),
+  // Admin/support audit query (GET /api/v1/admin/audit-logs). Every entry
+  // field is always serialized; actor_id is a pointer and is JSON null for
+  // system rows; metadata is always a sanitized JSON object. next_cursor is
+  // omitempty and absent on the last page.
+  'handler.AuditLogEntry': (definition) => ({
+    ...patchProperties(definition, {
+      actor_id: { 'x-nullable': true },
+    }),
+    required: [
+      'id',
+      'actor_id',
+      'actor_role',
+      'actor_scope',
+      'action',
+      'resource_type',
+      'resource_id',
+      'request_id',
+      'outcome',
+      'metadata',
+      'created_at',
+    ],
+  }),
+  'handler.AuditLogListResponse': (definition) => ({
+    ...definition,
+    required: ['entries'],
+  }),
 };
 
 // Keyed by the RAW operationId in docs/swagger.json (before method-name

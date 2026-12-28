@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 5bfc6dc0319e78b6…).
+// Source: docs/swagger.json (sha256 cf37be7968d0e1e3…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -56,6 +56,27 @@ export const HandlerApplyPromotionResponseSchema = z.object({
   "promotion": HandlerPromotionViewSchema,
   "redeemed": z.boolean(),
   "redemption": HandlerPromotionRedemptionViewSchema.nullable().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerAuditLogEntrySchema = z.object({
+  "action": z.string(),
+  "actor_id": z.string().nullable(),
+  "actor_role": z.string(),
+  "actor_scope": z.string(),
+  "created_at": z.string(),
+  "id": z.string(),
+  "metadata": z.record(z.string(), z.unknown()),
+  "outcome": z.enum(["success", "denied", "failure", "system"]),
+  "request_id": z.string(),
+  "resource_id": z.string(),
+  "resource_type": z.string(),
+}).catchall(z.unknown());
+
+
+export const HandlerAuditLogListResponseSchema = z.object({
+  "entries": z.array(HandlerAuditLogEntrySchema),
+  "next_cursor": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -989,6 +1010,8 @@ export const featuresFeatureStateSchema = FeaturesFeatureStateSchema;
 export const handlerPromotionViewSchema = HandlerPromotionViewSchema;
 export const handlerPromotionRedemptionViewSchema = HandlerPromotionRedemptionViewSchema;
 export const handlerApplyPromotionResponseSchema = HandlerApplyPromotionResponseSchema;
+export const handlerAuditLogEntrySchema = HandlerAuditLogEntrySchema;
+export const handlerAuditLogListResponseSchema = HandlerAuditLogListResponseSchema;
 export const modelDeviceTokenSchema = ModelDeviceTokenSchema;
 export const handlerDeviceResponseSchema = HandlerDeviceResponseSchema;
 export const handlerDriverLocationResponseSchema = HandlerDriverLocationResponseSchema;

@@ -14,6 +14,7 @@ export const API_PATHS = {
   deleteRiderFavoritesById: "/api/v1/rider/favorites/:id",
   deleteRiderMe: "/api/v1/rider/me",
   deleteRiderPaymentMethodsById: "/api/v1/rider/payment-methods/:id",
+  getAdminAuditLogs: "/api/v1/admin/audit-logs",
   getAdminPaymentsOpsReport: "/api/v1/admin/payments/ops-report",
   getDriverMe: "/api/v1/driver/me",
   getDriverMeDocuments: "/api/v1/driver/me/documents",
@@ -154,6 +155,17 @@ export const OPERATIONS = {
     errorStatuses: [401, 403, 404, 409, 422, 500],
     auth: true,
     response: schemas.HandlerMessageResponseSchema,
+  }),
+  /** GET /api/v1/admin/audit-logs — spec operationId: getAdmin-audit-logs */
+  getAdminAuditLogs: defineOperation({
+    id: "getAdminAuditLogs",
+    specOperationId: "getAdmin-audit-logs",
+    method: "GET",
+    path: "/api/v1/admin/audit-logs",
+    successStatuses: [200],
+    errorStatuses: [401, 403, 422, 500],
+    auth: true,
+    response: schemas.HandlerAuditLogListResponseSchema,
   }),
   /** GET /api/v1/admin/payments/ops-report — spec operationId: getAdmin-payments-ops-report */
   getAdminPaymentsOpsReport: defineOperation({
@@ -1146,6 +1158,22 @@ export class ApiClient {
     "id": string,
   }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.deleteRiderPaymentMethodsById, { path: { "id": String(args.id) } }, init);
+  }
+
+  /** GET /api/v1/admin/audit-logs */
+  getAdminAuditLogs(args: {
+    "actor_id"?: string,
+    "action"?: string,
+    "resource_type"?: string,
+    "resource_id"?: string,
+    "request_id"?: string,
+    "outcome"?: string,
+    "from"?: string,
+    "to"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerAuditLogListResponse> {
+    return this.call(OPERATIONS.getAdminAuditLogs, { query: { "actor_id": args.actor_id, "action": args.action, "resource_type": args.resource_type, "resource_id": args.resource_id, "request_id": args.request_id, "outcome": args.outcome, "from": args.from, "to": args.to, "cursor": args.cursor, "limit": args.limit } }, init);
   }
 
   /** GET /api/v1/admin/payments/ops-report */

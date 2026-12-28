@@ -4,6 +4,8 @@ import { formatCents } from '../src/money.js';
 import { hasKnownEta } from '../src/ws.js';
 import {
   errorResponseSchema,
+  handlerAuditLogEntrySchema,
+  handlerAuditLogListResponseSchema,
   handlerEstimateSchema,
   handlerFavoriteListResponseSchema,
   handlerFavoriteRequestSchema,
@@ -190,6 +192,37 @@ describe('generated contract', () => {
     expect(handlerFavoriteResponseSchema.parse({ message: 'favorite saved', favorite }).favorite.id).toBe('fav-1');
     expect(handlerMessageResponseSchema.parse({ message: 'favorite deleted' }).message).toBe('favorite deleted');
     expect(handlerMessageResponseSchema.safeParse({}).success).toBe(false);
+  });
+
+  it('models admin audit-log entries, nullable actor_id, sanitized metadata and cursor envelope', () => {
+    const entry = {
+      id: 'log-1',
+      actor_id: 'admin-1',
+      actor_role: 'admin',
+      actor_scope: 'audit:read',
+      action: 'payment.refund.create',
+      resource_type: 'payment',
+      resource_id: 'pay-1',
+      request_id: 'req-1',
+      outcome: 'success',
+      metadata: { amount_cents: 100 },
+      created_at: '2026-12-28T00:00:00Z',
+    };
+    expect(handlerAuditLogEntrySchema.parse(entry).actor_id).toBe('admin-1');
+    const systemEntry = handlerAuditLogEntrySchema.parse({ ...entry, actor_id: null, outcome: 'system', metadata: {} });
+    expect(systemEntry.actor_id).toBeNull();
+    expect(systemEntry.metadata).toEqual({});
+    expect(handlerAuditLogEntrySchema.safeParse({ ...entry, outcome: 'bogus' }).success).toBe(false);
+    expect(handlerAuditLogEntrySchema.safeParse({ ...entry, metadata: null }).success).toBe(false);
+    expect(handlerAuditLogEntrySchema.safeParse({ ...entry, actor_id: undefined }).success).toBe(false);
+
+    const page = handlerAuditLogListResponseSchema.parse({ entries: [entry], next_cursor: 'next' });
+    expect(page.entries).toHaveLength(1);
+    expect(page.next_cursor).toBe('next');
+    const lastPage = handlerAuditLogListResponseSchema.parse({ entries: [systemEntry] });
+    expect(lastPage.next_cursor).toBeUndefined();
+    expect(handlerAuditLogListResponseSchema.safeParse({}).success).toBe(false);
+    expect(handlerAuditLogListResponseSchema.safeParse({ entries: null }).success).toBe(false);
   });
 
   it('only accepts positive finite sane ETAs, preserving 300 as unknown', () => {

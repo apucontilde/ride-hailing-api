@@ -23,6 +23,31 @@ type AuditLogListResponse struct {
 	NextCursor string           `json:"next_cursor,omitempty"`
 }
 
+// AuditLogEntry is the documented JSON wire shape of one audit row. It mirrors
+// model.AuditLog (the runtime serialization) so the generated contract can
+// type the sanitized metadata JSON object instead of json.RawMessage bytes.
+type AuditLogEntry struct {
+	ID           string         `json:"id"`
+	ActorID      *string        `json:"actor_id"`
+	ActorRole    string         `json:"actor_role"`
+	ActorScope   string         `json:"actor_scope"`
+	Action       string         `json:"action"`
+	ResourceType string         `json:"resource_type"`
+	ResourceID   string         `json:"resource_id"`
+	RequestID    string         `json:"request_id"`
+	Outcome      string         `json:"outcome" enums:"success,denied,failure,system"`
+	Metadata     map[string]any `json:"metadata"`
+	CreatedAt    time.Time      `json:"created_at"`
+} // @name handler.AuditLogEntry
+
+// AuditLogListResponseDoc is the documentation mirror of AuditLogListResponse
+// (same wire fields) used only to generate the Swagger definition with typed
+// entries; handlers return AuditLogListResponse.
+type AuditLogListResponseDoc struct {
+	Entries    []AuditLogEntry `json:"entries"`
+	NextCursor string          `json:"next_cursor,omitempty"`
+} // @name handler.AuditLogListResponse
+
 // AuditHandler exposes the authorized append-only audit log query API.
 // Routes: GET /api/v1/admin/audit-logs (cursor paginated, newest first).
 type AuditHandler struct {
@@ -103,14 +128,24 @@ func auditFilterFromQuery(c *gin.Context) (repository.AuditLogFilter, error) {
 // ListAuditLogs godoc
 //
 //	@Summary		Query the append-only audit log stream
-//	@Description	Admin/support (audit:read) cursor-paginated audit query, newest first. Supports actor_id, action, resource_type, resource_id, request_id, outcome, from/to (RFC3339), cursor and limit (max 200). The query itself is audited.
+//	@Description	Admin/support (explicit audit:read scope) cursor-paginated audit query, newest first. All filters are exact-match and AND-combined; from/to are RFC3339 bounds (from inclusive, to exclusive, to must be after from); cursor is the opaque keyset next_cursor from the previous page; limit defaults to 50 and is clamped to 200. The query itself is audited (audit_log.read).
 //	@Tags			admin-audit
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Success		200	{object}	AuditLogListResponse
+//	@Param			actor_id		query	string	false	"Filter by actor id (system rows have actor_id null)"
+//	@Param			action			query	string	false	"Filter by action (exact match, e.g. payment.refund.create)"
+//	@Param			resource_type	query	string	false	"Filter by resource type (exact match, e.g. payment)"
+//	@Param			resource_id		query	string	false	"Filter by resource id (exact match)"
+//	@Param			request_id		query	string	false	"Filter by request id (exact match)"
+//	@Param			outcome			query	string	false	"Filter by outcome (success, denied, failure, system)"	Enums(success, denied, failure, system)
+//	@Param			from			query	string	false	"Lower bound on created_at (inclusive, RFC3339)"		format(date-time)
+//	@Param			to				query	string	false	"Upper bound on created_at (exclusive, RFC3339); must be after from"	format(date-time)
+//	@Param			cursor			query	string	false	"Opaque keyset cursor returned as next_cursor by the previous page"
+//	@Param			limit			query	int		false	"Page size (default 50, max 200; values above 200 are clamped)"	default(50)
+//	@Success		200	{object}	AuditLogListResponseDoc
 //	@Failure		401	{object}	ErrorResponse	"Authentication required"
 //	@Failure		403	{object}	ErrorResponse	"Admin/support audit access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
+//	@Failure		422	{object}	ErrorResponse	"Validation error (malformed filter, limit, timestamp or cursor)"
 //	@Failure		500	{object}	ErrorResponse	"Failed to load audit logs"
 //	@Router			/api/v1/admin/audit-logs [get]
 func (h *AuditHandler) ListAuditLogs(c *gin.Context) {

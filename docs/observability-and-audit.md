@@ -168,11 +168,10 @@ pagination on `(created_at, id)`), `limit` (default 50, max 200).
 Malformed filters/cursor → 422 `VALIDATION_ERROR`; repository failure → 500
 without leaking the DB cause.
 
-**Contract sync needed (out of scope here):** Swagger annotations/DTOs,
-`docs/swagger.{json,yaml}`, generated `packages/api-client`, and
-`RIDER_API_GUIDE.md` must be regenerated/updated for the new
+**Contract sync:** Swagger annotations/DTOs, `docs/swagger.{json,yaml}`, the
+generated `packages/api-client`, and `RIDER_API_GUIDE.md` are synced for the
 `GET /api/v1/admin/audit-logs` query API (`AuditLogListResponse`, query params,
-401/403/422/500).
+401/403/422/500); `npm run api:check` is the gate.
 
 ### Retention / compliance
 

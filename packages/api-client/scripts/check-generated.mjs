@@ -65,6 +65,16 @@ expectContains('generated/operations.ts', '"/api/v1/navigation/route"');
 expectContains('generated/operations.ts', '"/api/v1/estimates/price"');
 expectContains('generated/operations.ts', 'response: schemas.HandlerNavigationRouteResponseSchema');
 expectContains('generated/operations.ts', 'requestBodySchema: schemas.HandlerRideRequestSchema');
+// Admin/support audit query (GET /api/v1/admin/audit-logs).
+expectContains('generated/operations.ts', '"/api/v1/admin/audit-logs"');
+expectContains('generated/operations.ts', 'errorStatuses: [401, 403, 422, 500]');
+expectContains('generated/operations.ts', 'response: schemas.HandlerAuditLogListResponseSchema');
+expectContains('generated/schemas.ts', 'export const HandlerAuditLogEntrySchema = z.object({');
+expectContains('generated/schemas.ts', 'export const HandlerAuditLogListResponseSchema = z.object({');
+expectContains('generated/schemas.ts', '"entries": z.array(HandlerAuditLogEntrySchema)');
+expectContains('generated/schemas.ts', '"actor_id": z.string().nullable()');
+expectContains('generated/schemas.ts', '"outcome": z.enum(["success", "denied", "failure", "system"])');
+expectContains('generated/schemas.ts', '"metadata": z.record(z.string(), z.unknown())');
 expectContains('client.ts', 'errorResponseSchema.safeParse(body)');
 expectContains('client.ts', 'this.status >= 500 || this.status === 429');
 expectContains('money.ts', 'cents / 100');
