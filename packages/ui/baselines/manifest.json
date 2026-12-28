@@ -1579,6 +1579,897 @@
       ]
     },
     {
+      "id": "compositions-rideraccountstates--payment-methods",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Payment Methods",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/payment-methods/rider-light.png",
+          "sha256": "a4d24e58e9e25ed44b5463271460ddc54efe4440756530e26e6701d8235b801f"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/payment-methods/rider-dark.png",
+          "sha256": "514c2470219e644a909eac7e19673fee86e005c2f6304d812871d96eceefa7d2"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/payment-methods/driver-light.png",
+          "sha256": "1cc6dacbdb8baf1dad2a0964fdbc40e75afcf2b1c2a8ab330bb982b217bc23a1"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/payment-methods/driver-dark.png",
+          "sha256": "a184ccaee6e8ee0ebe1bc2b911fbae34323be91a087561a48c0cb86e1f33d0e2"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideraccountstates--payment-methods-error",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Payment Methods Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/payment-methods-error/rider-light.png",
+          "sha256": "b2f9d635586729d31908509bab53b8d260a89081e64dbba811d47c10b1a4f966"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/payment-methods-error/rider-dark.png",
+          "sha256": "a81c0393b385ee366582f6a268cf41883cc07439d3d0226d775e076fc8a3f259"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/payment-methods-error/driver-light.png",
+          "sha256": "22b10760b48b23694ce91446e11bb9e2f8a69748882617f6941f665fbb5d3f09"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/payment-methods-error/driver-dark.png",
+          "sha256": "67c9f19704133d939c56813500987c7655fec6f0c25b9c3d64e7b867372a27a5"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideraccountstates--preferences",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Preferences",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/preferences/rider-light.png",
+          "sha256": "b44d75c45b6c6e6e789cb691636f4db004404295dc5ffb20f073a263661b8095"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/preferences/rider-dark.png",
+          "sha256": "0c8dcb532618405a098c73ed26184ae2e5222f78f09b6b2151edd4622e3cf13d"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/preferences/driver-light.png",
+          "sha256": "390bd06992682bf78e9e3c94ba445979b378a087da0d1c2f2d5d40879f9e77ad"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/preferences/driver-dark.png",
+          "sha256": "e7712637368e98f9832394658301f0c2557129e8de4f004c78e34e8c854f0dc5"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideraccountstates--preferences-error",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Preferences Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/preferences-error/rider-light.png",
+          "sha256": "f51ceccf5757e982f7f7d5b820475c2b19bfbd19dd1f9ffc83212491f4c67fa9"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/preferences-error/rider-dark.png",
+          "sha256": "a31ad13cc3bf40e07efeef9b5810c59b064a4b5d7263f5f0747eee22d6f04ea9"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/preferences-error/driver-light.png",
+          "sha256": "5a782ece939a5bbd617d41c23a4405604e149c7044682d043e8f0536746665be"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/preferences-error/driver-dark.png",
+          "sha256": "ed9f9511586c2b92999e2ced7662e5cebbedc25a84d46151e0c8c4d9bf7d5616"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideraccountstates--profile",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Profile",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/profile/rider-light.png",
+          "sha256": "ab3f764a83d21675c4fe2a3d0f9229efafa1ff753fac09b48f600e3281f59315"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/profile/rider-dark.png",
+          "sha256": "6f71ff3061b7032e79e427b32865c0889d21a6f1684f1396026eb3fab235c0bd"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/profile/driver-light.png",
+          "sha256": "713943265d76deddfa849c2a9af03cededaf80665dd7e5d94a1cc7ad5a646fc9"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/profile/driver-dark.png",
+          "sha256": "0522d39e3842a656fbafbaf6c06cc4c15281f0bf393cb1c0fcb5512a6c198862"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideraccountstates--text-scale-200",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/text-scale-200/rider-light.png",
+          "sha256": "9b67636a04d42baae3871f0a5e464cbbf6c08b8df36cf58a627f2da4c6f83fab"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/text-scale-200/rider-dark.png",
+          "sha256": "566cc7036820974ffd09f7296812acbca4e14631c165a7a048f92145ead7b0b7"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/text-scale-200/driver-light.png",
+          "sha256": "a12d4e20951631e30f920704a3250061c5ecb94bf6ed5906a70eb26afb333806"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/text-scale-200/driver-dark.png",
+          "sha256": "2dac71b7596891889bcb9839d19965aeeba5db512fc4b7fcd07856cb14dcc0f4"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideraccountstates--text-scale-200-payments",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Text Scale 200 Payments",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/text-scale-200-payments/rider-light.png",
+          "sha256": "639ddaaa3d183fdf51946d77826bbad01b9bd207f171fb114bf0aebcf85f0d0c"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/text-scale-200-payments/rider-dark.png",
+          "sha256": "50058b6bb0dcbf042dbcf5cd0108e885a8fcba505e71c2ee1a0beed6d360c801"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/text-scale-200-payments/driver-light.png",
+          "sha256": "527ecbc3998c3a20b3326cfcdbb7f55372674a2427032ad5126ce25d8cf7ac83"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/text-scale-200-payments/driver-dark.png",
+          "sha256": "bf5dbc5aff3835ccc0437c32d1591dee170ae0fa97b6166ad627f7d3fdc1333d"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideraccountstates--text-scale-200-preferences",
+      "title": "Compositions/RiderAccountStates",
+      "name": "Text Scale 200 Preferences",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideraccountstates/text-scale-200-preferences/rider-light.png",
+          "sha256": "5f4c500be4c50f2ed0d242b9068b89eaae2327b78743c379162af0a458d4e138"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideraccountstates/text-scale-200-preferences/rider-dark.png",
+          "sha256": "8250b6790a966f92b51b60856cce43c4f27c623809bfafe533f9f253f06fea44"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideraccountstates/text-scale-200-preferences/driver-light.png",
+          "sha256": "fac0ab0098e4da5f95e9718c2effef501f904285e6a289ec30ccf07dea4af73e"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideraccountstates/text-scale-200-preferences/driver-dark.png",
+          "sha256": "a27ca7e2a10483377fc98f21c470fc350b7c95b87592a8d92c7d6a8fdaaf4cd4"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideractivetripstates--accepted",
+      "title": "Compositions/RiderActiveTripStates",
+      "name": "Accepted",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideractivetripstates/accepted/rider-light.png",
+          "sha256": "4b3c171a7ee21c2d3545c903eb51b3adc82769ed4ee10bdbc6e7c5021715d766"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideractivetripstates/accepted/rider-dark.png",
+          "sha256": "c4fa40cecc95e70d1bfac3fe05d68d315a7e0b91e920113ed335d85400a458b7"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideractivetripstates/accepted/driver-light.png",
+          "sha256": "91cfa8e0c634663b054bf9f4864aac7455cc563a44fe96207adb3a0b75f02d24"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideractivetripstates/accepted/driver-dark.png",
+          "sha256": "7cf07d1309c164aa4b0519236b6552198e5b360018379244fa60ea13f9f6f08c"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideractivetripstates--arrived",
+      "title": "Compositions/RiderActiveTripStates",
+      "name": "Arrived",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideractivetripstates/arrived/rider-light.png",
+          "sha256": "20c7204b922f29d83cc2918ad01bc9466ff15e98db409d99283b54023b40be8b"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideractivetripstates/arrived/rider-dark.png",
+          "sha256": "a0494cbc6c46078d64e213d1c7f5497d42c0a8febd723c16ad15b8fb436c84ab"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideractivetripstates/arrived/driver-light.png",
+          "sha256": "8faae498f90d80801abc8e64be96faa5fff39d1a14e1bd08f53f71d6a64e4955"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideractivetripstates/arrived/driver-dark.png",
+          "sha256": "5dc307d83f30dbc3011dcd7f49e3c0dbf1aee7096a4f78af27da1965ba2f2986"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideractivetripstates--in-progress",
+      "title": "Compositions/RiderActiveTripStates",
+      "name": "In Progress",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideractivetripstates/in-progress/rider-light.png",
+          "sha256": "269332b2d23c293e6a748bc35c4c76286f10fab589eebe0a8016d2669f429585"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideractivetripstates/in-progress/rider-dark.png",
+          "sha256": "7f28cd0bc72c0f553d0e9e04fe8e56ab30b134d59b93634fb09a767c8d725223"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideractivetripstates/in-progress/driver-light.png",
+          "sha256": "0cd0d45acdcb1f88f5c4e6baccfa8e618030364a7b2a71113a7eb30ea5427a56"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideractivetripstates/in-progress/driver-dark.png",
+          "sha256": "bbe1f5cb1358679766380a0c21254f1a9d92f82f57a0acc1682b1082a69246f2"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideractivetripstates--matching",
+      "title": "Compositions/RiderActiveTripStates",
+      "name": "Matching",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideractivetripstates/matching/rider-light.png",
+          "sha256": "517b954bb2b41eb0a4ffb93ae06e91b70cd7b2e55e2cdc15d807dfb03b14b6f5"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideractivetripstates/matching/rider-dark.png",
+          "sha256": "03a011c8d5513bc5aec3a21a662a712f5f43fe9158923406a02954ba52457340"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideractivetripstates/matching/driver-light.png",
+          "sha256": "8f623945f593566cfc6197b56aef8ee1cdb5287fd4649e5edd3ddd95aad20b0d"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideractivetripstates/matching/driver-dark.png",
+          "sha256": "a251eabd91803b69cfc7ff2b31853ca8a504af1126d32951e0f4631c83ca4ae8"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideractivetripstates--payment-error",
+      "title": "Compositions/RiderActiveTripStates",
+      "name": "Payment Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideractivetripstates/payment-error/rider-light.png",
+          "sha256": "42abcb179d37e774d5711538b47cd482a30fe1530b41d64ed1b7653b0df2db70"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideractivetripstates/payment-error/rider-dark.png",
+          "sha256": "5c389219e64426dff773e198ff49d66b0e2cadb3ea9ca8380c39bdd128eaad04"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideractivetripstates/payment-error/driver-light.png",
+          "sha256": "9f014bde6e41a9c337aefa7cef9a2e5a0b83ef1fe83de56ddd1081119f35807f"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideractivetripstates/payment-error/driver-dark.png",
+          "sha256": "a21b19eb08c2b343089d13898eec00645c5d6e1fa17da914542023987f477969"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideractivetripstates--route-failed",
+      "title": "Compositions/RiderActiveTripStates",
+      "name": "Route Failed",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideractivetripstates/route-failed/rider-light.png",
+          "sha256": "e6fe52a4cc9fb01a91e8a906df8650386ad007720ed8c6cb704ed9c32cabad76"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideractivetripstates/route-failed/rider-dark.png",
+          "sha256": "ef2d3269bc3a5cfc13f207718425a4b8b951b2022e17f8ee8b03f26501d17e23"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideractivetripstates/route-failed/driver-light.png",
+          "sha256": "6722d4c54dfcca082350e9639782b740fb34789ffd5d2743ed4f5106ea76d285"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideractivetripstates/route-failed/driver-dark.png",
+          "sha256": "de063a6335b748540c047cf3de7f1e65fe5e34680ed8b421a56515130a4f3c2f"
+        }
+      ]
+    },
+    {
+      "id": "compositions-rideractivetripstates--text-scale-200",
+      "title": "Compositions/RiderActiveTripStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-rideractivetripstates/text-scale-200/rider-light.png",
+          "sha256": "7b5bf2d7b118e4efff82749328f6a78a80fae566c25833974d4a588a0e5979a3"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-rideractivetripstates/text-scale-200/rider-dark.png",
+          "sha256": "0d0c6ca0053c1e9cec37059a21a91d0d2e6ad91701e9eb5c3280871ee0953c20"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-rideractivetripstates/text-scale-200/driver-light.png",
+          "sha256": "58720a83e610b3f2c1b3a1894adfc115e14ebbd668210ec21bdc49468100652d"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-rideractivetripstates/text-scale-200/driver-dark.png",
+          "sha256": "a5aac4d9550c10bf235dcd6daa7e59218de2c5e017d4050b8c3305a9cd57343c"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderauthstates--login",
+      "title": "Compositions/RiderAuthStates",
+      "name": "Login",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderauthstates/login/rider-light.png",
+          "sha256": "d6f913dfce861822d342906c447a8894786f6d88972962b47aedaa5fc3c6d7d4"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderauthstates/login/rider-dark.png",
+          "sha256": "4001db2765bb55b96c57ceb45fad4301ec44931d72c453cf02ee7d45382ec728"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderauthstates/login/driver-light.png",
+          "sha256": "366f4b6a925f9da4a02cd21233bbf6c5ad9cc16868597b3b0e2b24374d93e1b4"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderauthstates/login/driver-dark.png",
+          "sha256": "a69a820a7719f4f8bf2d744c52f6568a94f57ebd87103cfbfd4299a6c08b505c"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderauthstates--login-error",
+      "title": "Compositions/RiderAuthStates",
+      "name": "Login Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderauthstates/login-error/rider-light.png",
+          "sha256": "0559b0fa8b610e76abb48e7d85eaac21c435b934282a65ae2b979db596df83cf"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderauthstates/login-error/rider-dark.png",
+          "sha256": "d26f8c1764e7d6201f92c8b6d451b1fcb7801c00368d0278c82fba7c827b4823"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderauthstates/login-error/driver-light.png",
+          "sha256": "db3959b2a0f0284ed60e16935f85b50790c8fb7573a5777160794a174c26dc4f"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderauthstates/login-error/driver-dark.png",
+          "sha256": "c50b7ea936137e3cf8c29d5f58e13795a197ebf63fd07d2a73966bf04b2a0c22"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderauthstates--text-scale-200",
+      "title": "Compositions/RiderAuthStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderauthstates/text-scale-200/rider-light.png",
+          "sha256": "5a0e1a36fddb38fb5fc7e7db9e5f2a8d88e03a5f2e2dc97f0ae0cf0762e84a4e"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderauthstates/text-scale-200/rider-dark.png",
+          "sha256": "25a788b95128f6cfc79489c70b779cc20cfecc4ebdabfef0dea616870d6fff4a"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderauthstates/text-scale-200/driver-light.png",
+          "sha256": "a68b38be3146b28f722cafd5e6cb56a0dd31d30c704f1c5e6633ffcd6389c480"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderauthstates/text-scale-200/driver-dark.png",
+          "sha256": "84c33fffedc45d77c7f272f1b5bd3327e91918aff42ba16eea450cd042d5546a"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderhomestates--estimated",
+      "title": "Compositions/RiderHomeStates",
+      "name": "Estimated",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderhomestates/estimated/rider-light.png",
+          "sha256": "2bee36945c29e83b289e28160eba50e5fa9e9095164a8ee2c4b4b4e7c679d822"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderhomestates/estimated/rider-dark.png",
+          "sha256": "3bdcb6c0135e1fa2559887e88b1eb093445a090e38baafd33ed33bdb19ebb3a9"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderhomestates/estimated/driver-light.png",
+          "sha256": "28fadb72a78878161792a3b56e595a3c80c808cf1179be8f2b6a973168734e25"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderhomestates/estimated/driver-dark.png",
+          "sha256": "48800ca51494ab9d6a79152f1e632dd57d1d0fb03391bb197c9462ea87b3eddb"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderhomestates--eta-unavailable",
+      "title": "Compositions/RiderHomeStates",
+      "name": "Eta Unavailable",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderhomestates/eta-unavailable/rider-light.png",
+          "sha256": "1caee74b4c8b0aa196336cd30ae8db8a151ced0035cc4666129372b0d479bf52"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderhomestates/eta-unavailable/rider-dark.png",
+          "sha256": "bcc1807f096a0550b8465c1f6bea0cfcecdb4b082b0075207053fb840cfedff6"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderhomestates/eta-unavailable/driver-light.png",
+          "sha256": "a8781f877dc4f42e6d31968adf8dd1a17d64de6d3a6133389ae95429cf5df1ff"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderhomestates/eta-unavailable/driver-dark.png",
+          "sha256": "6e2f01f55d8ac0cfbfae5c309f0edcb5317c33f8e74bb1a5d273133d39164f8a"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderhomestates--ready",
+      "title": "Compositions/RiderHomeStates",
+      "name": "Ready",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderhomestates/ready/rider-light.png",
+          "sha256": "7612b42e3915254f9e62df7a6e063b45470f7107b1f2ec3609aae556b1960658"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderhomestates/ready/rider-dark.png",
+          "sha256": "06499ec9d9925ea235407cb53d6e612e28e2e8a9f1d334b18e444a05c1c931ec"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderhomestates/ready/driver-light.png",
+          "sha256": "48c4acf9a05788ea85395599881dd0a01363f4f49d2927f189a4d88c4f3fa2c6"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderhomestates/ready/driver-dark.png",
+          "sha256": "b33b09c4d86b549695ff7ac41318efc27600ddd9928bf5e4a48992952f692234"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderhomestates--route-failed",
+      "title": "Compositions/RiderHomeStates",
+      "name": "Route Failed",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderhomestates/route-failed/rider-light.png",
+          "sha256": "b670db0f187483eb931c322b2678b6bb08af129b5c2e4e8322ccac84bbc87ec3"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderhomestates/route-failed/rider-dark.png",
+          "sha256": "cf35ade653602c25cdc278f864af408d80bbdbcd6d37e68c9181b0a3c64ba631"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderhomestates/route-failed/driver-light.png",
+          "sha256": "94b3f31acca577ac9da6a57035c6fbdd3eb30284433e03618b08c6b47fb0eead"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderhomestates/route-failed/driver-dark.png",
+          "sha256": "95353eb3259c3afe0a147c530db393ac66f3e3f5f76a6382f84b5d6e59a113e5"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderhomestates--text-scale-200",
+      "title": "Compositions/RiderHomeStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderhomestates/text-scale-200/rider-light.png",
+          "sha256": "5fae8a9afaba14d38d7fed5a3d11f3088fe8b9e29d38bf4b88f514e927619dd3"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderhomestates/text-scale-200/rider-dark.png",
+          "sha256": "9beb7439d048a89ffb997da6ea818734b95e44c25fa2cce6bd6f144b2679b161"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderhomestates/text-scale-200/driver-light.png",
+          "sha256": "28cded121e35774d7b31baf90afacceb6ee624715af566cc698428a946c599aa"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderhomestates/text-scale-200/driver-dark.png",
+          "sha256": "fee2efc782335fe033a8501d545482ca9d3426f3f6ecab69ae793d34d7bdfa9a"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderplacesearchstates--detail",
+      "title": "Compositions/RiderPlaceSearchStates",
+      "name": "Detail",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderplacesearchstates/detail/rider-light.png",
+          "sha256": "132faa7206065d518b2560e93763f36f73da9a522e44461cd28262c9fb0c711b"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderplacesearchstates/detail/rider-dark.png",
+          "sha256": "4b9eab5ea63cf14534a0276b016440575c63255ad0e6e3a7b917a474487a0255"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderplacesearchstates/detail/driver-light.png",
+          "sha256": "0c9d3d6f9b970ab0ea29e5cf4ebe0088a8126c0a2e1b09ace01b869ec3fc2296"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderplacesearchstates/detail/driver-dark.png",
+          "sha256": "e27221dd88e922c00de7d4ee33aa9748a3014a55f16d70d19c87633bfaee8f43"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderplacesearchstates--detail-empty",
+      "title": "Compositions/RiderPlaceSearchStates",
+      "name": "Detail Empty",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderplacesearchstates/detail-empty/rider-light.png",
+          "sha256": "36810353f35295553510a48c57f4406feb62c4627d1f20ac29d232c550af83fa"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderplacesearchstates/detail-empty/rider-dark.png",
+          "sha256": "4ed5d286fc86a9776a5ae812247d1422c24432de086b06685e5f547200954c13"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderplacesearchstates/detail-empty/driver-light.png",
+          "sha256": "650b1e1985f09c890142d7088390bb3a2dfef317d33687600aa874b713f956d9"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderplacesearchstates/detail-empty/driver-dark.png",
+          "sha256": "b6b1f5e6c784777f38d3afa7b70ec6bc5fba35260b7121858bf8579cfb73fdc9"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderplacesearchstates--detail-error",
+      "title": "Compositions/RiderPlaceSearchStates",
+      "name": "Detail Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderplacesearchstates/detail-error/rider-light.png",
+          "sha256": "8fbdc7d62f0e146ec6e23c9e814b851c9f21b518c71718a652c4ff7144857a01"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderplacesearchstates/detail-error/rider-dark.png",
+          "sha256": "b4b81265fddb2e38b22f2b0191a3c70807c31d7e5ed0a1e47d9d38934d6c1d0b"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderplacesearchstates/detail-error/driver-light.png",
+          "sha256": "3bbdc1516e6550310c2e0cda8c2ca889600ca218eb75cbd9c1a19de291cdc2f6"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderplacesearchstates/detail-error/driver-dark.png",
+          "sha256": "28902dc322fd908229595313eb9cea0c93940d2f6cf6b0f2ca7481f992c49080"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderplacesearchstates--results",
+      "title": "Compositions/RiderPlaceSearchStates",
+      "name": "Results",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderplacesearchstates/results/rider-light.png",
+          "sha256": "9be95c67fd8214289066ea1a9308dc0dedb8e6393d3e6050ddeeaabde1d7da7c"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderplacesearchstates/results/rider-dark.png",
+          "sha256": "9a3ef7b81718c88b2517d865e771b5d5ee7b3265c15400480ee25fb49bcae3eb"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderplacesearchstates/results/driver-light.png",
+          "sha256": "6c267c67f7cd75f20810714ede6a948847e44394532a2f1171e5cdaf8a1faf41"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderplacesearchstates/results/driver-dark.png",
+          "sha256": "b3ce5886228309631fda180349bc38548b18a17260188b21ac4f3059ed2684a2"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderplacesearchstates--text-scale-200",
+      "title": "Compositions/RiderPlaceSearchStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderplacesearchstates/text-scale-200/rider-light.png",
+          "sha256": "c7605e44f3523154c61f33f53ad6796b6db17326401668678a3bd2773ddb81b7"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderplacesearchstates/text-scale-200/rider-dark.png",
+          "sha256": "94962e80249281d0c2bb4b9ef2baaf2bd4501f59b64724b29ec5904d35f75c7a"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderplacesearchstates/text-scale-200/driver-light.png",
+          "sha256": "cace38c2149368331e35672e7bfc640138e71850f1844f8b30d8bc6be9639127"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderplacesearchstates/text-scale-200/driver-dark.png",
+          "sha256": "58b1daeaac5dfa3cd4b465802a4e3c818bd70b99a3350ccc5bacb945b5fcbf79"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderreceiptstates--rating-open",
+      "title": "Compositions/RiderReceiptStates",
+      "name": "Rating Open",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderreceiptstates/rating-open/rider-light.png",
+          "sha256": "1d83c3300f22625d33405b8217b58c96f264b71da3475135e92942245bfb01f8"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderreceiptstates/rating-open/rider-dark.png",
+          "sha256": "f7170172998bc573417f60f256b6600c4ed080f6aaf13b6dc0d6303eb74aadf5"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderreceiptstates/rating-open/driver-light.png",
+          "sha256": "b0bf77d39efc3c5e85a8235e9549bc160bb1ea0d04c9c6cabbbfb11fff998b5c"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderreceiptstates/rating-open/driver-dark.png",
+          "sha256": "cae752965706a66ebb43c1de79e3d5d248b8a6a64f6c758b500abc567fbafbf6"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderreceiptstates--receipt",
+      "title": "Compositions/RiderReceiptStates",
+      "name": "Receipt",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderreceiptstates/receipt/rider-light.png",
+          "sha256": "1d83c3300f22625d33405b8217b58c96f264b71da3475135e92942245bfb01f8"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderreceiptstates/receipt/rider-dark.png",
+          "sha256": "f7170172998bc573417f60f256b6600c4ed080f6aaf13b6dc0d6303eb74aadf5"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderreceiptstates/receipt/driver-light.png",
+          "sha256": "b0bf77d39efc3c5e85a8235e9549bc160bb1ea0d04c9c6cabbbfb11fff998b5c"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderreceiptstates/receipt/driver-dark.png",
+          "sha256": "cae752965706a66ebb43c1de79e3d5d248b8a6a64f6c758b500abc567fbafbf6"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderreceiptstates--receipt-error",
+      "title": "Compositions/RiderReceiptStates",
+      "name": "Receipt Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderreceiptstates/receipt-error/rider-light.png",
+          "sha256": "b699576646d93ed68dddbc1d5db4c39bcfa6f369e88abc388c8266944174381d"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderreceiptstates/receipt-error/rider-dark.png",
+          "sha256": "eb9ae6f244ab2b66fbfd1c2faee0a8affd1a070e35cc4762fb295dc61f178528"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderreceiptstates/receipt-error/driver-light.png",
+          "sha256": "859310fac23bb7eaacee919f60c3199cae6508db18a51d48a60902114fe23fef"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderreceiptstates/receipt-error/driver-dark.png",
+          "sha256": "f9aac0abc34c17f2be6d1b4360349a8d7a7e7dfd30614f38b4c29fe33e0cfcf1"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderreceiptstates--text-scale-200",
+      "title": "Compositions/RiderReceiptStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderreceiptstates/text-scale-200/rider-light.png",
+          "sha256": "5917dbed3c13deae1993906c2d96c7fe654933478db67984a1a6b7a303475890"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderreceiptstates/text-scale-200/rider-dark.png",
+          "sha256": "a0608137be01bda245b79a8807312d0be1a5e467e999bc460a9c9153216f9a02"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderreceiptstates/text-scale-200/driver-light.png",
+          "sha256": "88b508cb57faaecf48d2c6d275ab45c8afaa66ee3086afddb66d5038fc04642d"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderreceiptstates/text-scale-200/driver-dark.png",
+          "sha256": "2e85c698a714c96dd6ea8a295b5440ca1e53ee93df4896603956312f4a7b2486"
+        }
+      ]
+    },
+    {
+      "id": "compositions-riderreceiptstates--tip-error",
+      "title": "Compositions/RiderReceiptStates",
+      "name": "Tip Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-riderreceiptstates/tip-error/rider-light.png",
+          "sha256": "1d83c3300f22625d33405b8217b58c96f264b71da3475135e92942245bfb01f8"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-riderreceiptstates/tip-error/rider-dark.png",
+          "sha256": "f7170172998bc573417f60f256b6600c4ed080f6aaf13b6dc0d6303eb74aadf5"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-riderreceiptstates/tip-error/driver-light.png",
+          "sha256": "b0bf77d39efc3c5e85a8235e9549bc160bb1ea0d04c9c6cabbbfb11fff998b5c"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-riderreceiptstates/tip-error/driver-dark.png",
+          "sha256": "cae752965706a66ebb43c1de79e3d5d248b8a6a64f6c758b500abc567fbafbf6"
+        }
+      ]
+    },
+    {
       "id": "compositions-ridershell--portrait",
       "title": "Compositions/RiderShell",
       "name": "Portrait",
