@@ -37,13 +37,15 @@
 | --- | --- | --- |
 | Login | `driver-login` | Login screen root |
 | Login | `driver-login-email`, `driver-login-password`, `driver-login-submit` | Credentials + submit |
-| Online | `driver-online`, `driver-online-toggle`, `driver-map` | Home + online switch + map |
-| Offer | `driver-offer`, `driver-offer-countdown`, `driver-offer-accept`, `driver-offer-pass` | Offer sheet and explicit actions |
 | Login | `driver-login-map`, `driver-login-error` | Live map on the sign-in screen + transient credential-failure toast |
+| Online | `driver-online`, `driver-online-toggle`, `driver-map` | Home + online switch + map |
+| Offer | `driver-offer`, `driver-offer-countdown`, `driver-offer-accept`, `driver-offer-pass`, `driver-offer-dismiss` | Offer sheet and explicit actions; dismiss appears only at expiry |
 | Honesty | `driver-route-banner`, `driver-route-retry`, `driver-eta-unavailable` | Same honesty rules as rider |
-| Trip | `driver-trip`, `driver-trip-stage`, `driver-trip-start`, `driver-trip-complete` | Enroute/arrived/in-progress/complete |
-| Receipt | `driver-receipt`, `driver-receipt-total` | Final fare breakdown |
-| Earnings | `driver-earnings`, `driver-rate-rider`, `driver-rate-submit` | Earnings ledger + rating |
+| Trip | `driver-trip`, `driver-trip-stage`, `driver-trip-stage-enroute`, `driver-trip-stage-arrived`, `driver-trip-stage-in-progress`, `driver-trip-stage-completed` | One state rail for accepted/enroute, at-pickup, in-progress, and completed |
+| Trip | `driver-trip-location-status`, `driver-trip-near-pickup`, `driver-trip-start`, `driver-trip-complete`, `driver-trip-completed-action` | Primary location/start/complete actions and advisory near-pickup copy; arrival remains server-owned |
+| Receipt | `driver-receipt`, `driver-receipt-total` | One final-fare total + compact breakdown |
+| Earnings | `driver-earnings-today`, `driver-earnings`, `driver-earnings-month` | Today/Available/This month integer-cent ledger; Today is `Not reported` when the API has no today field |
+| Rating | `driver-rate-rider`, `driver-rate-score-1`…`driver-rate-score-5`, `driver-rate-comment`, `driver-rate-submit`, `driver-rating-submitted` | Accessible 1-5 control, optional comment, submit, success announcement |
 | Settings | `driver-settings`, `driver-appearance` | Driver settings surface + appearance control |
 | Appearance | `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark` | System/light/dark appearance choices |
 

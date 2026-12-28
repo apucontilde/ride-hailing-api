@@ -10,9 +10,11 @@ interface RouteHonestyProps {
   readonly onRetry: () => void;
   /** No endpoints yet means nothing to be honest about: render no route UI. */
   readonly visible?: boolean;
+  readonly showEta?: boolean;
+  readonly retryable?: boolean;
 }
 
-export function RouteHonesty({ route, routeError, etaSeconds, onRetry, visible = true }: RouteHonestyProps) {
+export function RouteHonesty({ route, routeError, etaSeconds, onRetry, visible = true, showEta = true, retryable = true }: RouteHonestyProps) {
   const theme = useTheme();
   if (!visible) return null;
   return (
@@ -26,13 +28,13 @@ export function RouteHonesty({ route, routeError, etaSeconds, onRetry, visible =
         <View testID="driver-route-retry">
           <ErrorRow
             message={routeError ?? 'Route unavailable.'}
-            onRetry={onRetry}
+            onRetry={retryable ? onRetry : undefined}
             retryLabel="Retry"
             density="compact"
           />
         </View>
       ) : null}
-      {etaSeconds !== undefined ? (
+      {showEta ? (
         isUnknownEta(etaSeconds) ? (
           <View testID="driver-eta-unavailable">
             <StatusChip label={etaLabel(etaSeconds)} tone="quiet" density="compact" />

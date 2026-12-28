@@ -7,11 +7,22 @@ export const ESTIMATE_ROUTE_CAPTION = 'Estimated · not fully road-routed';
 
 /** 300 is the API's unknown sentinel; it is never rendered as a number. */
 export function etaLabel(seconds: number | undefined): string {
-  return hasKnownEta(seconds) ? `${String(Math.ceil(seconds as number))}s` : UNKNOWN_ETA_LABEL;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0 || !hasKnownEta(seconds)) {
+    return UNKNOWN_ETA_LABEL;
+  }
+  return `${String(Math.ceil(seconds))}s`;
 }
 
 export function isUnknownEta(seconds: number | undefined): boolean {
-  return !hasKnownEta(seconds);
+  return typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0 || !hasKnownEta(seconds);
+}
+
+export function etaSecondsWithFallback(
+  offerSeconds: number | undefined,
+  routeSeconds: number | undefined,
+): number | undefined {
+  if (!isUnknownEta(offerSeconds)) return offerSeconds;
+  return isUnknownEta(routeSeconds) ? undefined : routeSeconds;
 }
 
 export function routeState(

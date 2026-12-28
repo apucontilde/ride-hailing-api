@@ -1,4 +1,4 @@
-import { View } from 'react-native';
+import { SafeAreaView, View } from 'react-native';
 import { AppearanceControl, Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
 import type { AppearancePreference } from '@poc/theme';
 import type { RouteRenderState } from '@poc/mapkit';
@@ -12,9 +12,11 @@ interface OnlineScreenProps {
   readonly connection: string;
   readonly route: RouteRenderState;
   readonly routeError?: string;
+  readonly routeRetryable?: boolean;
   readonly etaSeconds?: number;
   readonly pickup?: LatLng;
   readonly dropoff?: LatLng;
+  readonly offerActive?: boolean;
   readonly driver?: LatLng;
   readonly nearPickup: boolean;
   readonly onToggle: () => void;
@@ -29,11 +31,13 @@ export function OnlineScreen({
   connection,
   route,
   routeError,
+  routeRetryable,
   etaSeconds,
   pickup,
   dropoff,
   driver,
   nearPickup,
+  offerActive = false,
   onToggle,
   onRetryRoute,
   appearancePreference,
@@ -43,7 +47,7 @@ export function OnlineScreen({
   const statusLabel = online ? 'Online' : 'Offline';
 
   return (
-    <View testID="driver-online" style={{ flex: 1, backgroundColor: theme.color.bg }}>
+    <SafeAreaView testID="driver-online" style={{ flex: 1, backgroundColor: theme.color.bg }}>
       <View testID="driver-map" style={{ flex: 1, minHeight: theme.size.touchMin }}>
         <MapView route={route} pickup={pickup} dropoff={dropoff} driver={driver} />
       </View>
@@ -75,7 +79,9 @@ export function OnlineScreen({
           routeError={routeError}
           etaSeconds={etaSeconds}
           onRetry={onRetryRoute}
-          visible={pickup !== undefined && dropoff !== undefined}
+          retryable={routeRetryable}
+          showEta={etaSeconds !== undefined}
+          visible={!offerActive && pickup !== undefined && dropoff !== undefined}
         />
         {nearPickup && online ? <StatusChip label="Near pickup · advisory" tone="quiet" density="compact" /> : null}
         {online ? (
@@ -94,6 +100,6 @@ export function OnlineScreen({
           />
         )}
       </View>
-    </View>
+    </SafeAreaView>
   );
 }

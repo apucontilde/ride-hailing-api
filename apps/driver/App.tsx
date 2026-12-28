@@ -46,14 +46,19 @@ function DriverApp() {
   const [earnings, setEarnings] = useState<EarningsSnapshot | null>(null);
   const [completionError, setCompletionError] = useState<string | undefined>(undefined);
   const [appError, setAppError] = useState<string | undefined>(undefined);
+  const [offerAnnouncement, setOfferAnnouncement] = useState<string>('');
 
   const rideIdRef = useRef<string | undefined>(undefined);
   const offerIdRef = useRef<string | undefined>(undefined);
   const stageRef = useRef<DriverStage>('none');
   const restoredIdRef = useRef<string | undefined>(undefined);
 
-  const routeFrom = ride?.pickup ?? offer?.pickup ?? driver;
-  const routeTo = ride?.dropoff ?? offer?.dropoff;
+  const routeFrom = driver ?? ride?.pickup ?? offer?.pickup;
+  const routeTo = stage === 'in_progress'
+    ? ride?.dropoff ?? offer?.dropoff
+    : stage === 'enroute' || stage === 'arrived'
+      ? ride?.pickup ?? offer?.pickup
+      : ride?.dropoff ?? offer?.dropoff;
   const routeInfo = useDriverRoute(routeFrom, routeTo);
   const etaSeconds = messageEta ?? routeInfo.etaSeconds;
   const remaining = offer?.expiresAtMs === undefined
@@ -117,6 +122,7 @@ function DriverApp() {
       if (!rideId) return;
       offerIdRef.current = rideId;
       setOffer({ ...details, rideId });
+      setOfferAnnouncement('New ride offer.');
       setMessageEta(details.etaSeconds);
       setNowMs(Date.now());
       // The server's offer frame carries the ride id; details come from the API.
@@ -135,6 +141,7 @@ function DriverApp() {
               dropoffAddress: current.dropoffAddress ?? parsed.dropoffAddress,
               estimateMajor: current.estimateMajor ?? parsed.fareMajor,
               currency: current.currency ?? parsed.currency,
+              etaSeconds: current.etaSeconds ?? parsed.etaSeconds,
             };
           });
         })
@@ -217,11 +224,10 @@ function DriverApp() {
     return () => globalThis.clearInterval(handle);
   }, [offer?.expiresAtMs]);
 
-  // Expiry is the only non-explicit dismissal: it comes from the API deadline.
+  // Expiry keeps the card visible so the driver can explicitly dismiss it.
   useEffect(() => {
     if (offer?.expiresAtMs !== undefined && remaining === 0) {
-      offerIdRef.current = undefined;
-      setOffer(null);
+      setOfferAnnouncement('Ride offer expired.');
     }
   }, [offer?.expiresAtMs, remaining]);
 
@@ -291,12 +297,18 @@ function DriverApp() {
   const acceptOffer = async (): Promise<void> => {
     if (!offer) return;
     const current = offer;
+    if (current.expiresAtMs !== undefined && Date.now() >= current.expiresAtMs) {
+      setNowMs(Date.now());
+      setOfferAnnouncement('Ride offer expired.');
+      return;
+    }
     setBusy(true);
     setAppError(undefined);
     const sentOverSocket = rideSocket.acceptRide(current.rideId);
     try {
       if (!sentOverSocket) await driverApi.acceptRide(current.rideId);
       offerIdRef.current = undefined;
+      setOfferAnnouncement('Ride offer accepted.');
       setOffer(null);
       rideIdRef.current = current.rideId;
       restoredIdRef.current = current.rideId;
@@ -320,6 +332,7 @@ function DriverApp() {
         })
         .catch(() => undefined);
     } catch (cause) {
+      setOfferAnnouncement('Unable to accept ride offer.');
       setAppError(publicMessage(cause));
     } finally {
       setBusy(false);
@@ -330,6 +343,14 @@ function DriverApp() {
     if (!offer) return;
     rideSocket.declineRide(offer.rideId);
     offerIdRef.current = undefined;
+    setOfferAnnouncement('Ride offer passed.');
+    setOffer(null);
+  };
+
+  const dismissOffer = (): void => {
+    if (!offer) return;
+    offerIdRef.current = undefined;
+    setOfferAnnouncement('Expired ride offer dismissed.');
     setOffer(null);
   };
 
@@ -362,14 +383,16 @@ function DriverApp() {
     }
   };
 
-  const submitRating = async (score: number): Promise<void> => {
-    if (!ride) return;
+  const submitRating = async (score: number, comment?: string): Promise<boolean> => {
+    if (!ride) return false;
     setBusy(true);
     setAppError(undefined);
     try {
-      await driverApi.rateRider(ride.id, score);
+      await driverApi.rateRider(ride.id, score, comment);
+      return true;
     } catch (cause) {
       setAppError(publicMessage(cause));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -386,6 +409,12 @@ function DriverApp() {
       style={{ flex: 1, backgroundColor: theme.color.bg }}
     >
       <StatusBar style={appearanceState.appearance === 'dark' ? 'light' : 'dark'} />
+      <View
+        accessible
+        accessibilityLiveRegion="assertive"
+        accessibilityLabel={offerAnnouncement}
+        style={{ position: 'absolute', opacity: 0 }}
+      />
       {!booted ? (
         <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
           <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>Loading…</Text>
@@ -409,11 +438,13 @@ function DriverApp() {
               connection={connection}
               route={routeInfo.state}
               routeError={routeInfo.error}
+              routeRetryable={routeInfo.retryable}
               etaSeconds={undefined}
               pickup={ride?.pickup ?? offer?.pickup}
               dropoff={ride?.dropoff ?? offer?.dropoff}
               driver={driver}
               nearPickup={nearPickup}
+              offerActive={offer !== null}
               onToggle={() => void toggleOnline()}
               onRetryRoute={routeInfo.retry}
               appearancePreference={appearanceState.appearancePreference}
@@ -426,9 +457,12 @@ function DriverApp() {
               secondsRemaining={remaining}
               route={routeInfo.state}
               routeError={routeInfo.error}
+              routeRetryable={routeInfo.retryable}
+              routeEtaSeconds={routeInfo.etaSeconds}
               busy={busy}
               onAccept={() => void acceptOffer()}
               onPass={passOffer}
+              onDismiss={dismissOffer}
               onRetryRoute={routeInfo.retry}
             />
           ) : null}
@@ -438,11 +472,14 @@ function DriverApp() {
               ride={ride}
               route={routeInfo.state}
               routeError={routeInfo.error}
+              routeRetryable={routeInfo.retryable}
               etaSeconds={etaSeconds}
               driver={driver}
+              nearPickup={nearPickup}
               busy={busy}
               onStart={() => void startTrip()}
               onComplete={() => void completeTrip()}
+              onLocationStatus={publishOnlineFix}
               onRetryRoute={routeInfo.retry}
             />
           ) : null}
@@ -453,7 +490,7 @@ function DriverApp() {
               error={completionError ?? appError}
               busy={busy}
               onRetry={retryCompletion}
-              onSubmitRating={(score) => void submitRating(score)}
+              onSubmitRating={(score, comment) => submitRating(score, comment)}
             />
           ) : null}
           {stage !== 'completed' && appError ? (

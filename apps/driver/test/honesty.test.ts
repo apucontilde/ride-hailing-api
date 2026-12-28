@@ -5,12 +5,14 @@ import {
   ESTIMATE_ROUTE_CAPTION,
   UNKNOWN_ETA_LABEL,
   etaLabel,
+  etaSecondsWithFallback,
   formatEarningAmount,
   formatRideAmount,
   isUnknownEta,
   routeState,
 } from '../src/core/honesty';
 import { parseRideResponse } from '../src/core/model';
+import { earningsFrom, receiptFrom } from '../src/core/receipt';
 
 const tokens = {
   color: { route: '#7BC47F', action: '#7BC47F', actionInk: '#10240F', surface: '#22231F', mapBg: '#1B1C19', mapGrid: '#30322C' },
@@ -30,6 +32,27 @@ describe('money units', () => {
   it('formats ride/receipt amounts already in major units', () => {
     expect(formatRideAmount(7.11, 'USD', 'en-US')).toBe('$7.11');
   });
+
+  it('keeps missing totals operational and never exposes unit internals', () => {
+    expect(formatRideAmount(undefined, 'USD', 'en-US')).toBe('Amount unavailable');
+    expect(formatEarningAmount(undefined, 'USD', 'en-US')).toBe('Amount unavailable');
+  });
+
+  it('keeps receipt and earnings fields in separate API units', () => {
+    expect(receiptFrom({ receipt: { total: 18.4, currency: 'USD' } }).totalMajor).toBe(18.4);
+    expect(earningsFrom({
+      earnings: {
+        today_cents: 1255,
+        available_cents: 4500,
+        month_total_cents: 8100,
+        currency: 'USD',
+      },
+    })).toMatchObject({
+      todayCents: 1255,
+      availableCents: 4500,
+      monthTotalCents: 8100,
+    });
+  });
 });
 
 describe('honest states', () => {
@@ -37,7 +60,12 @@ describe('honest states', () => {
     expect(etaLabel(300)).toBe(UNKNOWN_ETA_LABEL);
     expect(isUnknownEta(300)).toBe(true);
     expect(etaLabel(undefined)).toBe(UNKNOWN_ETA_LABEL);
+    expect(etaLabel(0)).toBe(UNKNOWN_ETA_LABEL);
+    expect(etaLabel(-1)).toBe(UNKNOWN_ETA_LABEL);
     expect(etaLabel(120)).toBe('120s');
+    expect(etaSecondsWithFallback(300, 90)).toBe(90);
+    expect(etaSecondsWithFallback(300, 300)).toBeUndefined();
+    expect(etaSecondsWithFallback(120, 90)).toBe(120);
   });
 
   it('marks API estimates with dashed geometry and a caption', () => {

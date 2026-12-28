@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { HandlerNavigationRouteResponse } from '@ride-hailing/api-client';
 import { routeStateFromResponse, type RouteRenderState } from '@poc/mapkit';
 import { driverApi } from '../../api/client';
-import { publicMessage } from '../../core/errors';
+import { isRetryable, publicMessage } from '../../core/errors';
 import { optionalNumber } from '../../core/model';
 import type { LatLng } from '../../core/model';
 
@@ -12,6 +12,7 @@ export interface DriverRoute {
   /** ETA from the API, including the 300 "unknown" sentinel. */
   readonly etaSeconds: number | undefined;
   readonly retry: () => void;
+  readonly retryable: boolean;
 }
 
 function coordinatesFrom(response: HandlerNavigationRouteResponse): readonly LatLng[] | undefined {
@@ -29,9 +30,10 @@ function coordinatesFrom(response: HandlerNavigationRouteResponse): readonly Lat
  * error means no geometry at all; an estimate keeps only API-returned geometry.
  */
 export function useDriverRoute(from: LatLng | undefined, to: LatLng | undefined): DriverRoute {
-  const [state, setState] = useState<RouteRenderState>({ status: 'error' });
+  const [state, setState] = useState<RouteRenderState>({ status: 'ready', coordinates: [] });
   const [error, setError] = useState<string | undefined>(undefined);
   const [etaSeconds, setEtaSeconds] = useState<number | undefined>(undefined);
+  const [retryable, setRetryable] = useState(false);
   const [version, setVersion] = useState(0);
 
   const retry = useCallback(() => setVersion((current) => current + 1), []);
@@ -43,9 +45,10 @@ export function useDriverRoute(from: LatLng | undefined, to: LatLng | undefined)
 
   useEffect(() => {
     if (fromLat === undefined || fromLng === undefined || toLat === undefined || toLng === undefined) {
-      setState({ status: 'error' });
+      setState({ status: 'ready', coordinates: [] });
       setError(undefined);
       setEtaSeconds(undefined);
+      setRetryable(false);
       return undefined;
     }
     const start: LatLng = { lat: fromLat, lng: fromLng };
@@ -56,14 +59,17 @@ export function useDriverRoute(from: LatLng | undefined, to: LatLng | undefined)
     void driverApi.getRoute(start, end)
       .then((response) => {
         if (!alive) return;
-        setState(routeStateFromResponse(
+        const next = routeStateFromResponse(
           coordinatesFrom(response) ? { polyline: coordinatesFrom(response), is_estimate: response.is_estimate } : null,
-        ));
+        );
+        setState(next);
+        setRetryable(next.status === 'error');
       })
       .catch((cause: unknown) => {
         if (!alive) return;
         setState({ status: 'error' });
         setError(publicMessage(cause));
+        setRetryable(isRetryable(cause));
       });
 
     // ETA is a separate read: a failed ETA must not erase an otherwise ready route.
@@ -80,5 +86,5 @@ export function useDriverRoute(from: LatLng | undefined, to: LatLng | undefined)
     };
   }, [fromLat, fromLng, toLat, toLng, version]);
 
-  return { state, error, etaSeconds, retry };
+  return { state, error, etaSeconds, retry, retryable };
 }

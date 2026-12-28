@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { countdownStateFrom } from '../../../packages/ui/src/components/OfferCountdown';
 import { expiryFrom, formatCountdown, offerFromMessage, secondsRemaining } from '../src/core/offer';
 
 const NOW = Date.parse('2026-11-28T12:00:00.000Z');
@@ -25,6 +26,14 @@ describe('offer countdown', () => {
     expect(offer.estimateMajor).toBe(12.4);
     expect(offer.expiresAtMs).toBeUndefined();
     expect(offer.totalSeconds).toBeUndefined();
+  });
+
+  it('exposes explicit 100, 50, and 0 countdown states', () => {
+    expect(countdownStateFrom(30, 30)).toBe('100');
+    expect(countdownStateFrom(18, 30)).toBe('100');
+    expect(countdownStateFrom(15, 30)).toBe('50');
+    expect(countdownStateFrom(0, 30)).toBe('0');
+    expect(countdownStateFrom(undefined, undefined)).toBeUndefined();
   });
 
   it('does not invent coordinates from a partial pickup payload', () => {

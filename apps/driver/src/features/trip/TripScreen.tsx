@@ -1,30 +1,31 @@
-import { View } from 'react-native';
-import { Button, SectionHeader, Sheet, StatusChip, useTheme } from '@poc/ui';
+import { SafeAreaView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
+import {
+  Button,
+  Sheet,
+  TripStateRail,
+  bodyText,
+  useTheme,
+  type TripStateRailStage,
+} from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
 import type { DriverStage, LatLng, RideSnapshot } from '../../core/model';
 import MapView from './MapView';
 import { RouteHonesty } from './RouteHonesty';
 
 interface TripScreenProps {
-  readonly stage: Exclude<DriverStage, 'none'>;
+  readonly stage: Exclude<DriverStage, 'none' | 'completed'>;
   readonly ride: RideSnapshot | null;
   readonly route: RouteRenderState;
   readonly routeError?: string;
+  readonly routeRetryable?: boolean;
   readonly etaSeconds?: number;
   readonly driver?: LatLng;
+  readonly nearPickup: boolean;
   readonly busy: boolean;
   readonly onStart: () => void;
   readonly onComplete: () => void;
+  readonly onLocationStatus: () => void;
   readonly onRetryRoute: () => void;
-}
-
-function stageText(stage: Exclude<DriverStage, 'none'>): string {
-  switch (stage) {
-    case 'enroute': return 'ACCEPTED · EN ROUTE TO PICKUP';
-    case 'arrived': return 'DRIVER ARRIVED';
-    case 'in_progress': return 'IN PROGRESS';
-    case 'completed': return 'COMPLETED';
-  }
 }
 
 /** Glanceable trip card; arrival is never a button — the server geofence owns it. */
@@ -33,61 +34,130 @@ export function TripScreen({
   ride,
   route,
   routeError,
+  routeRetryable,
   etaSeconds,
   driver,
+  nearPickup,
   busy,
   onStart,
   onComplete,
+  onLocationStatus,
   onRetryRoute,
 }: TripScreenProps) {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const portrait = height >= width;
+  const railStage: TripStateRailStage = stage;
+  const stageTestID = `driver-trip-stage-${stage === 'in_progress' ? 'in-progress' : stage}`;
+
   return (
-    <View
+    <SafeAreaView
       testID="driver-trip"
       style={{ flex: 1, backgroundColor: theme.color.bg }}
     >
-      <View testID="driver-map" style={{ flex: 1 }}>
-        <MapView route={route} pickup={ride?.pickup} dropoff={ride?.dropoff} driver={driver} />
-      </View>
       <View
         style={{
-          gap: theme.space[3],
-          padding: theme.space[3],
+          flex: 1,
+          flexDirection: portrait ? 'column' : 'row',
           backgroundColor: theme.color.bg,
-          borderTopWidth: theme.border.width,
-          borderTopColor: theme.color.line,
         }}
       >
-        <SectionHeader
-          title={stageText(stage)}
-          eyebrow="TRIP"
-          trailing={<StatusChip label={stage === 'arrived' ? 'Server geofence' : ride?.status ?? 'active'} tone="accent" density="compact" />}
-          density="comfortable"
-        />
-        <View testID="driver-trip-stage">
-          <StatusChip label={stageText(stage)} tone="accent" density="comfortable" />
+        <View testID="driver-map" style={{ flex: 58, minHeight: theme.size.touchMin }}>
+          <MapView route={route} pickup={ride?.pickup} dropoff={ride?.dropoff} driver={driver} />
         </View>
-        <Sheet title={ride?.pickupAddress ?? 'Pickup'} eyebrow="PICKUP" density="comfortable" variant="flat">
-          <StatusChip label={ride?.dropoffAddress ?? 'Dropoff'} tone="neutral" density="compact" />
-        </Sheet>
-        <RouteHonesty
-          route={route}
-          routeError={routeError}
-          etaSeconds={etaSeconds}
-          onRetry={onRetryRoute}
-          visible={ride?.pickup !== undefined && ride?.dropoff !== undefined}
-        />
-        {stage === 'arrived' ? (
-          <View testID="driver-trip-start">
-            <Button label={busy ? 'Starting…' : 'Start trip'} onPress={onStart} disabled={busy} density="comfortable" />
+        <View
+          style={{
+            flex: 42,
+            minWidth: portrait ? undefined : theme.size.touchMin * 6,
+            backgroundColor: theme.color.surface,
+            borderTopWidth: portrait ? theme.border.width : 0,
+            borderLeftWidth: portrait ? 0 : theme.border.width,
+            borderColor: theme.color.line,
+          }}
+        >
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={{
+              gap: theme.space[2],
+              padding: theme.space[3],
+              paddingBottom: 0,
+            }}
+          >
+            <View testID="driver-trip-stage">
+              <TripStateRail stage={railStage} testID={stageTestID} mode="driver" />
+            </View>
+            {nearPickup && (stage === 'enroute' || stage === 'arrived') ? (
+              <Text
+                testID="driver-trip-near-pickup"
+                style={{ color: theme.color.muted, ...bodyText(theme) }}
+              >
+                Near pickup · advisory; arrival is confirmed by the server.
+              </Text>
+            ) : null}
+            <Sheet density="comfortable" variant="flat">
+              <View style={{ gap: theme.space[1] }}>
+                <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                  Pickup · {ride?.pickupAddress ?? 'Pickup unavailable'}
+                </Text>
+                <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                  Dropoff · {ride?.dropoffAddress ?? 'Dropoff unavailable'}
+                </Text>
+              </View>
+            </Sheet>
+            <RouteHonesty
+              route={route}
+              routeError={routeError}
+              etaSeconds={etaSeconds}
+              onRetry={onRetryRoute}
+              retryable={routeRetryable}
+              visible={ride?.pickup !== undefined && ride?.dropoff !== undefined}
+            />
+          </ScrollView>
+
+          <View
+            style={{
+              gap: theme.space[2],
+              padding: theme.space[3],
+              paddingTop: theme.space[2],
+              backgroundColor: theme.color.surface,
+              borderTopWidth: theme.border.width,
+              borderTopColor: theme.color.line,
+            }}
+          >
+            {stage === 'enroute' ? (
+              <View testID="driver-trip-location-status">
+                <Button
+                  label={busy ? 'Refreshing…' : 'Refresh location'}
+                  onPress={onLocationStatus}
+                  variant="secondary"
+                  disabled={busy}
+                  density="comfortable"
+                />
+              </View>
+            ) : null}
+            {stage === 'arrived' ? (
+              <View testID="driver-trip-start">
+                <Button
+                  label={busy ? 'Starting…' : 'Start trip'}
+                  onPress={onStart}
+                  disabled={busy}
+                  density="comfortable"
+                />
+              </View>
+            ) : null}
+            {stage === 'in_progress' ? (
+              <View testID="driver-trip-complete">
+                <Button
+                  label={busy ? 'Completing…' : 'Complete trip'}
+                  onPress={onComplete}
+                  disabled={busy}
+                  density="comfortable"
+                />
+              </View>
+            ) : null}
           </View>
-        ) : null}
-        {stage === 'in_progress' ? (
-          <View testID="driver-trip-complete">
-            <Button label={busy ? 'Completing…' : 'Complete trip'} onPress={onComplete} disabled={busy} density="comfortable" />
-          </View>
-        ) : null}
+        </View>
       </View>
-    </View>
+    </SafeAreaView>
   );
 }

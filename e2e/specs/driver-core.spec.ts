@@ -99,7 +99,7 @@ test.describe('driver core loop — Expo web', () => {
 
       // Server-owned arrival: the app pushes the moved fix; no UI button.
       await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
-      await expect(tid(page, 'driver-trip-stage')).toContainText(/arrived/i, { timeout: 45_000 });
+      await expect(tid(page, 'driver-trip-stage')).toContainText(/at pickup/i, { timeout: 45_000 });
 
       await tid(page, 'driver-trip-start').click();
       await expect(tid(page, 'driver-trip-stage')).toContainText(/in progress/i, { timeout: 45_000 });
@@ -108,6 +108,8 @@ test.describe('driver core loop — Expo web', () => {
       await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
       const { total, currency } = await fetchReceipt(request, rider);
       await expectMoney(tid(page, 'driver-receipt-total'), { majorUnits: total, currency });
+      await expect(tid(page, 'driver-receipt-total')).toHaveCount(1);
+      await expect(tid(page, 'driver-earnings-today')).toContainText(/Today|Not reported/i);
 
       await expect(tid(page, 'driver-earnings')).toBeVisible({ timeout: 45_000 });
       const earnings = await fetchEarnings(request, driver);
@@ -115,9 +117,13 @@ test.describe('driver core loop — Expo web', () => {
         cents: earnings.availableCents,
         currency: earnings.currency,
       });
+      await expect(tid(page, 'driver-earnings-month')).toContainText(/This month/i);
 
       await tid(page, 'driver-rate-rider').click();
+      await tid(page, 'driver-rate-score-5').click();
+      await tid(page, 'driver-rate-comment').fill('Smooth and professional');
       await tid(page, 'driver-rate-submit').click();
+      await expect(tid(page, 'driver-rating-submitted')).toBeVisible();
       await expect(tid(page, 'driver-earnings')).toBeVisible();
     } finally {
       await context.close();
@@ -145,6 +151,95 @@ test.describe('driver core loop — Expo web', () => {
       await expect(tid(page, 'driver-app-root')).toHaveAttribute('data-appearance', 'dark');
     } finally {
       await context.close();
+    }
+  });
+
+  test('a pass stays explicit and offer actions fit 390x844 and 412x915', async ({ browser, request }) => {
+    for (const viewport of [{ width: 390, height: 844 }, { width: 412, height: 915 }]) {
+      const rider = await createAccount(request, uniqueCredentials('rider'));
+      const driver = await createAccount(request, uniqueCredentials('driver'));
+      const context = await newDriverContext(browser);
+      try {
+        const page = await context.newPage();
+        await page.setViewportSize(viewport);
+        await goOnlineThroughUi(page, context, driver, request);
+        await requestRideViaApi(request, rider);
+
+        await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+        const accept = tid(page, 'driver-offer-accept');
+        const pass = tid(page, 'driver-offer-pass');
+        await expect(accept).toBeInViewport();
+        await expect(pass).toBeInViewport();
+
+        const acceptBox = await accept.boundingBox();
+        const passBox = await pass.boundingBox();
+        expect(acceptBox?.height ?? 0).toBeGreaterThanOrEqual(56);
+        expect(passBox?.height ?? 0).toBeGreaterThanOrEqual(56);
+
+        await pass.click();
+        await expect(tid(page, 'driver-offer')).toHaveCount(0);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
+  test('trip state rail and primary actions fit 390x844 and 412x915', async ({ browser, request }) => {
+    test.slow();
+    for (const viewport of [{ width: 390, height: 844 }, { width: 412, height: 915 }]) {
+      const rider = await createAccount(request, uniqueCredentials('rider'));
+      const driver = await createAccount(request, uniqueCredentials('driver'));
+      const context = await newDriverContext(browser);
+      try {
+        const page = await context.newPage();
+        await page.setViewportSize(viewport);
+        await goOnlineThroughUi(page, context, driver, request);
+        await requestRideViaApi(request, rider);
+
+        await tid(page, 'driver-offer-accept').click();
+        await expect(tid(page, 'driver-trip-stage-enroute')).toContainText(/en route/i, { timeout: 45_000 });
+        const locationAction = tid(page, 'driver-trip-location-status');
+        await expect(locationAction).toBeInViewport();
+        expect((await locationAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
+
+        await nudgeLocation(context, PICKUP_FIX);
+        await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
+        await expect(tid(page, 'driver-trip-stage-arrived')).toContainText(/at pickup/i, { timeout: 45_000 });
+        const startAction = tid(page, 'driver-trip-start');
+        await expect(startAction).toBeInViewport();
+        expect((await startAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
+
+        await startAction.click();
+        await expect(tid(page, 'driver-trip-stage-in-progress')).toContainText(/ride in progress/i, { timeout: 45_000 });
+        const completeAction = tid(page, 'driver-trip-complete');
+        await expect(completeAction).toBeInViewport();
+        expect((await completeAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
+
+        await completeAction.click();
+        await expect(tid(page, 'driver-trip-stage-completed')).toContainText(/trip complete/i, { timeout: 45_000 });
+        const completedAction = tid(page, 'driver-trip-completed-action');
+        await expect(completedAction).toBeInViewport();
+        expect((await completedAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
+        await expect(tid(page, 'driver-receipt-total')).toBeInViewport();
+        await tid(page, 'driver-earnings').scrollIntoViewIfNeeded();
+        await expect(tid(page, 'driver-earnings')).toBeInViewport();
+        await expect(tid(page, 'driver-earnings-today')).toBeVisible();
+        await expect(tid(page, 'driver-earnings-month')).toContainText(/This month/i);
+        await expect(tid(page, 'driver-receipt')).not.toContainText(/LEDGER|INTEGER CENTS/i);
+
+        const rateAction = tid(page, 'driver-rate-rider');
+        await expect(rateAction).toBeInViewport();
+        expect((await rateAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
+        await rateAction.click();
+        const scoreAction = tid(page, 'driver-rate-score-5');
+        await expect(scoreAction).toBeInViewport();
+        expect((await scoreAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
+        const submitAction = tid(page, 'driver-rate-submit');
+        await expect(submitAction).toBeInViewport();
+        expect((await submitAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
+      } finally {
+        await context.close();
+      }
     }
   });
 

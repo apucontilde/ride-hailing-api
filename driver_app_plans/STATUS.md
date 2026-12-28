@@ -63,6 +63,19 @@
   `pre-expo-hard-delete` exists; git history is the archive — `Makefile`, `AGENTS.md:9-35`,
   `README.md`.
 
+### [design]
+
+- **Driver ledger, receipt, and rating a11y:** receipt has one final `Total` without a duplicate
+  TierRow/chip; earnings expose Today/Available/This month in API units; rating follows completion;
+  56 px targets, semantic labels, tabular numerals, and safe-area/keyboard scrolling are covered,
+  with 390x844/412x915 and 200% text Storybook baselines — `apps/driver/src/features/payment/ReceiptScreen.tsx:19-181`,
+  `packages/ui/src/components/DriverLedgerStates.stories.tsx:17-155`,
+  `scripts/visual-baselines.mjs:248-280`,
+  `design/specs/e2e-contract.md:44-45`; adversarially confirmed 2026-12-20.
+- **Driver offer surface:** shared `OfferCard` renders explicit 100/50/0 countdown states, polite milestone announcements, 56 px Accept/Pass/Dismiss targets, and an expiry Dismiss state — `packages/ui/src/components/OfferCard.tsx:73-95,112-150,168-185`, `packages/ui/src/components/OfferCountdown.ts:1-11`, `packages/tokens/src/driver.json:13-16`; the app also rejects stale Accept calls at the API expiry deadline — `apps/driver/App.tsx:223-227,293-300`, `apps/driver/src/features/offer/OfferSheet.tsx:35-77`.
+- **Honest offer fallback:** ID-only offers retain missing-detail copy; route estimate/error and missing/non-positive ETA stay honest; 4xx route errors have no Retry, while retryable 5xx/network errors do — `apps/driver/src/core/honesty.ts:8-26`, `apps/driver/src/features/trip/RouteHonesty.tsx:17-35`, `apps/driver/src/features/trip/useDriverRoute.ts:32-71`. A Pass/E2E 390x844/412x915 action-size gate proves explicit dismissal and on-screen actions — `e2e/specs/driver-core.spec.ts:151-179`, `design/specs/e2e-contract.md:33-41`; adversarially confirmed 2026-12-16.
+- **Trip state rail:** accepted/enroute, arrived/at-pickup, in-progress, and completed share one rail with state-specific primary copy and no repeated status chip/title — `packages/ui/src/components/TripStateRail.tsx:15-66`, `apps/driver/src/features/trip/TripScreen.tsx:86-157`, `apps/driver/src/features/payment/ReceiptScreen.tsx:47-139`. Server arrival and advisory `near_pickup` remain separate — `apps/driver/src/core/stage.ts:41-53`, `apps/driver/App.tsx:149-171`; route endpoints switch pickup/driver/dropoff honestly and receipt/earnings stay at their API boundaries — `apps/driver/App.tsx:56-61`, `apps/driver/src/features/payment/ReceiptScreen.tsx:27-32`. Stable state/testID coverage includes unit copy/transition checks, six composed Storybook states, and 390x844/412x915 E2E reachability — `apps/driver/test/stage-transitions.test.ts`, `packages/ui/src/components/DriverTripStates.stories.tsx`, `e2e/specs/driver-core.spec.ts:181-217`, `design/specs/e2e-contract.md:42-43`; adversarially confirmed 2026-12-16.
+
 ### [theme]
 
 - **Driver System/Light/Dark appearance:** shared theme provider resolves and persists manual
@@ -79,6 +92,7 @@
   `packages/tokens/scripts/check-parity.mjs:14-43,94-121`,
   `scripts/visual-baselines.mjs:22-23,215-225,227-247,271-280`,
   `e2e/specs/driver-core.spec.ts:127-149`.
+
 
 ## Known bugs & issues
 
@@ -97,9 +111,6 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `rider_app_plans/02_[expo]_background_tracking.md` | expo | landed `[expo]` core loop (this `STATUS.md` and `rider_app_plans/STATUS.md`); owner-locked stage label retained after head landing | Android foreground service, `ACCESS_BACKGROUND_LOCATION` + foreground-service permissions, **runtime** `POST_NOTIFICATIONS`, first-run notice + settings deep-link, offline stop, resume re-publish, on-device screenshots/API log, adversarial review. Owned by `driver-planner`; supersedes retired Flutter bug #18. |
-| `[design]_driver_offer.md` | design | landed Expo driver core and shared theme/tokens packages | Implement the shared offer surface, 100/50/0 countdown states, explicit Accept/Pass actions, and offer accessibility. |
-| `[design]_driver_trip_states.md` | design | landed Expo driver core | Replace duplicate trip status chips with one state rail and one primary action without changing server-owned arrival. |
-| `[design]_driver_ledger_a11y.md` | design | landed Expo driver core and shared theme/tokens packages | Present receipts/earnings as ledgers and add composed 390x844/412x915, text-scaling, safe-area, and contrast gates. |
 
 ## Decisions & invariants
 
@@ -143,6 +154,10 @@ go test -count=1 ./...
 npx expo run:android --variant release
 npm run test:android
 ```
+
+Trip-state landing matrix (2026-12-16): `npm run lint`, `npm run test:unit` (71/71), `npm run design:parity`, `npm run visual:baselines` (184/184 unchanged), and the 390x844/412x915 driver trip-state Playwright gate passed; adversarial review confirmed no significant remaining issues.
+
+Offer landing matrix (2026-12-16): `npm run verify` OK (Playwright 8/8, unit 70/70, visual 156/156 unchanged), `npm run lint`, `npm run test:unit`, `npm run design:parity`, `npm run visual:baselines`; adversarial review found no significant remaining issues.
 
 Last full matrix (2026-11-28): `npm run verify` OK (5/5 Playwright, 44 baselines unchanged),
 `npm run lint`, `npm run test:unit`, `npm run design:parity`, `npm run design:check`,

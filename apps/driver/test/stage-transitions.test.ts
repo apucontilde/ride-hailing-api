@@ -1,8 +1,20 @@
 import { describe, expect, it } from 'vitest';
+import { tripStateRailCopy, tripStateRailIndex } from '../../../packages/ui/src/components/TripStateRailModel';
 import { stageAfterLocation, stageAfterRideUpdated, stageForStatus } from '../src/core/stage';
 import type { DriverStage } from '../src/core/model';
 
 describe('driver stage transitions', () => {
+  it('uses unique primary copy and rail order for every trip state', () => {
+    expect(tripStateRailCopy('enroute')).toEqual({ primary: 'En route to pickup', eyebrow: 'TRIP' });
+    expect(tripStateRailCopy('arrived')).toEqual({ primary: 'At pickup', eyebrow: 'PICKUP' });
+    expect(tripStateRailCopy('in_progress')).toEqual({ primary: 'Ride in progress', eyebrow: 'LIVE TRIP' });
+    expect(tripStateRailCopy('completed')).toEqual({ primary: 'Trip complete', eyebrow: 'RECEIPT' });
+    expect(tripStateRailIndex('enroute')).toBe(0);
+    expect(tripStateRailIndex('arrived')).toBe(1);
+    expect(tripStateRailIndex('in_progress')).toBe(2);
+    expect(tripStateRailIndex('completed')).toBe(3);
+  });
+
   it('maps only authoritative ride.updated statuses to stages', () => {
     expect(stageForStatus('accepted')).toBe('enroute');
     expect(stageForStatus('driver_arrived')).toBe('arrived');

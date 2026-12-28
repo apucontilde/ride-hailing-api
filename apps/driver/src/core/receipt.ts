@@ -12,6 +12,7 @@ export interface ReceiptSnapshot {
 
 export interface EarningsSnapshot {
   readonly currency?: string;
+  readonly todayCents?: number;
   readonly availableCents?: number;
   readonly monthTotalCents?: number;
   readonly monthTrips?: number;
@@ -53,6 +54,7 @@ export function earningsFrom(value: unknown): EarningsSnapshot {
     : {};
   return {
     currency: stringField(earnings.currency),
+    todayCents: numberField(earnings.today_cents),
     availableCents: numberField(earnings.available_cents),
     monthTotalCents: numberField(earnings.month_total_cents),
     monthTrips: numberField(earnings.month_trips),
