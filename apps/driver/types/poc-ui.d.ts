@@ -81,6 +81,7 @@ declare module '@poc/ui' {
     placeholder?: string;
     helperText?: string;
     secureTextEntry?: boolean;
+    editable?: boolean;
     keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
     autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
     autoCorrect?: boolean;

@@ -13,6 +13,7 @@ export interface TextFieldProps {
   helperText?: string;
   icon?: IconName;
   secureTextEntry?: boolean;
+  editable?: boolean;
   keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   autoCorrect?: boolean;
@@ -31,6 +32,7 @@ export function TextField({
   helperText,
   icon,
   secureTextEntry = false,
+  editable = true,
   keyboardType = 'default',
   autoCapitalize = 'sentences',
   autoCorrect = true,
@@ -69,6 +71,7 @@ export function TextField({
           placeholder={placeholder}
           placeholderTextColor={t.color.muted}
           accessibilityLabel={label}
+          editable={editable}
           secureTextEntry={secureTextEntry}
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize}

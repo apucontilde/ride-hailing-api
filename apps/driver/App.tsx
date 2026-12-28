@@ -25,10 +25,14 @@ import {
   type RidePaymentSnapshot,
 } from './src/core/receipt';
 import { LoginScreen } from './src/features/auth/LoginScreen';
-import { DriverAppMenu, DriverTopBar } from './src/features/menu/AppMenu';
+import { EarningsScreen } from './src/features/earnings/EarningsScreen';
+import { HistoryScreen } from './src/features/history/HistoryScreen';
+import { DriverAppMenu, DriverTopBar, type DriverSection } from './src/features/menu/AppMenu';
 import { OnlineScreen } from './src/features/online/OnlineScreen';
 import { OfferSheet } from './src/features/offer/OfferSheet';
 import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
+import { ProfileScreen } from './src/features/profile/ProfileScreen';
+import { FeedbackScreen } from './src/features/support/FeedbackScreen';
 import { TripScreen } from './src/features/trip/TripScreen';
 import { useDriverRoute } from './src/features/trip/useDriverRoute';
 
@@ -40,6 +44,7 @@ function DriverApp() {
   const [booted, setBooted] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [section, setSection] = useState<DriverSection>('home');
   const [bootError, setBootError] = useState<string | undefined>(undefined);
   const [online, setOnline] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -80,10 +85,17 @@ function DriverApp() {
     setStage(next);
   }, []);
 
-  // A stage change (including an incoming offer) never leaves a drawer open.
+  // A stage change (including an incoming offer) never leaves a drawer open
+  // and returns to the active stage surface without mutating any ride state.
   useEffect(() => {
     setMenuOpen(false);
+    if (stage !== 'none') setSection('home');
   }, [stage]);
+
+  const navigateSection = (next: DriverSection): void => {
+    setSection(next);
+    setMenuOpen(false);
+  };
 
   const loadCompletion = useCallback(async (rideId: string) => {
     setCompletionError(undefined);
@@ -428,6 +440,8 @@ function DriverApp() {
     rideSocket.stop();
     await session.clear();
     setAuthenticated(false);
+    setMenuOpen(false);
+    setSection('home');
     setOnline(false);
     setConnection('idle');
     applyStage('none');
@@ -479,24 +493,60 @@ function DriverApp() {
         <>
           <DriverTopBar open={menuOpen} onOpen={() => setMenuOpen(true)} />
           <View style={{ flex: 1 }}>
-            {stage === 'none' ? (
-              <OnlineScreen
-                online={online}
-                busy={busy}
-                connection={connection}
-                route={routeInfo.state}
-                routeError={routeInfo.error}
-                routeRetryable={routeInfo.retryable}
-                etaSeconds={undefined}
-                pickup={ride?.pickup ?? offer?.pickup}
-                dropoff={ride?.dropoff ?? offer?.dropoff}
-                driver={driver}
-                nearPickup={nearPickup}
-                offerActive={offer !== null}
-                onToggle={() => void toggleOnline()}
-                onRetryRoute={routeInfo.retry}
-              />
+            {section === 'home' ? (
+              <>
+                {stage === 'none' ? (
+                  <OnlineScreen
+                    online={online}
+                    busy={busy}
+                    connection={connection}
+                    route={routeInfo.state}
+                    routeError={routeInfo.error}
+                    routeRetryable={routeInfo.retryable}
+                    etaSeconds={undefined}
+                    pickup={ride?.pickup ?? offer?.pickup}
+                    dropoff={ride?.dropoff ?? offer?.dropoff}
+                    driver={driver}
+                    nearPickup={nearPickup}
+                    offerActive={offer !== null}
+                    onToggle={() => void toggleOnline()}
+                    onRetryRoute={routeInfo.retry}
+                  />
+                ) : null}
+                {stage !== 'none' && stage !== 'completed' ? (
+                  <TripScreen
+                    stage={stage}
+                    ride={ride}
+                    route={routeInfo.state}
+                    routeError={routeInfo.error}
+                    routeRetryable={routeInfo.retryable}
+                    etaSeconds={etaSeconds}
+                    driver={driver}
+                    nearPickup={nearPickup}
+                    busy={busy}
+                    onStart={() => void startTrip()}
+                    onComplete={() => void completeTrip()}
+                    onLocationStatus={publishOnlineFix}
+                    onRetryRoute={routeInfo.retry}
+                  />
+                ) : null}
+                {stage === 'completed' ? (
+                  <ReceiptScreen
+                    receipt={receipt}
+                    earnings={earnings}
+                    paymentStatus={paymentStatus}
+                    error={completionError ?? appError}
+                    busy={busy}
+                    onRetry={retryCompletion}
+                    onSubmitRating={(score, comment) => submitRating(score, comment)}
+                  />
+                ) : null}
+              </>
             ) : null}
+            {section === 'earnings' ? <EarningsScreen /> : null}
+            {section === 'history' ? <HistoryScreen /> : null}
+            {section === 'profile' ? <ProfileScreen /> : null}
+            {section === 'feedback' ? <FeedbackScreen rideId={ride?.id} /> : null}
             {offer && stage === 'none' ? (
               <OfferSheet
                 offer={offer}
@@ -512,35 +562,7 @@ function DriverApp() {
                 onRetryRoute={routeInfo.retry}
               />
             ) : null}
-            {stage !== 'none' && stage !== 'completed' ? (
-              <TripScreen
-                stage={stage}
-                ride={ride}
-                route={routeInfo.state}
-                routeError={routeInfo.error}
-                routeRetryable={routeInfo.retryable}
-                etaSeconds={etaSeconds}
-                driver={driver}
-                nearPickup={nearPickup}
-                busy={busy}
-                onStart={() => void startTrip()}
-                onComplete={() => void completeTrip()}
-                onLocationStatus={publishOnlineFix}
-                onRetryRoute={routeInfo.retry}
-              />
-            ) : null}
-            {stage === 'completed' ? (
-              <ReceiptScreen
-                receipt={receipt}
-                earnings={earnings}
-                paymentStatus={paymentStatus}
-                error={completionError ?? appError}
-                busy={busy}
-                onRetry={retryCompletion}
-                onSubmitRating={(score, comment) => submitRating(score, comment)}
-              />
-            ) : null}
-            {stage !== 'completed' && appError ? (
+            {stage !== 'completed' && section === 'home' && appError ? (
               <View
                 style={{
                   position: 'absolute',
@@ -556,8 +578,10 @@ function DriverApp() {
           <DriverAppMenu
             open={menuOpen}
             stage={stage}
+            section={section}
             appearancePreference={appearanceState.appearancePreference}
             onClose={() => setMenuOpen(false)}
+            onNavigate={navigateSection}
             onAppearanceChange={appearanceState.setAppearancePreference}
             onSignOut={() => void handleSignOut()}
           />

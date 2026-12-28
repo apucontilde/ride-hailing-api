@@ -5,7 +5,12 @@ import {
   type CallArgs,
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
-import type { HandlerEstimatesETAResponse, HandlerNavigationRouteResponse } from '@ride-hailing/api-client';
+import type {
+  HandlerEstimatesETAResponse,
+  HandlerFeedbackRequest,
+  HandlerNavigationRouteResponse,
+  HandlerUpdateDriverRequest,
+} from '@ride-hailing/api-client';
 import type { LatLng, PositionFix } from '../core/model';
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:8099';
@@ -33,6 +38,9 @@ export const driverApi = {
   getDriverMe() {
     return callApi(OPERATIONS.getDriverMe);
   },
+  updateDriverProfile(body: HandlerUpdateDriverRequest) {
+    return callApi(OPERATIONS.putDriverMe, { body });
+  },
   setOnline(status: 'online' | 'offline') {
     return callApi(OPERATIONS.putDriverMeStatus, { body: { status } });
   },
@@ -48,6 +56,9 @@ export const driverApi = {
   },
   getCurrentRide() {
     return callApi(OPERATIONS.getDriverRidesCurrent);
+  },
+  getDriverHistory() {
+    return callApi(OPERATIONS.getDriverRidesHistory);
   },
   getRideById(id: string) {
     return callApi(OPERATIONS.getDriverRidesById, { path: { id } });
@@ -66,6 +77,15 @@ export const driverApi = {
   },
   getEarnings() {
     return callApi(OPERATIONS.getDriverMeEarnings);
+  },
+  withdrawEarnings(amountCents: number, idempotencyKey: string) {
+    return callApi(OPERATIONS.postDriverEarningsWithdraw, {
+      body: { amount_cents: amountCents },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+  submitFeedback(body: HandlerFeedbackRequest) {
+    return callApi(OPERATIONS.postFeedback, { body });
   },
   rateRider(id: string, score: number, comment?: string) {
     return callApi(OPERATIONS.postDriverRidesByIdRate, {

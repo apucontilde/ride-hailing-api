@@ -17,11 +17,15 @@ export function DriverTopBar({ open, onOpen }: DriverTopBarProps) {
   );
 }
 
+export type DriverSection = 'home' | 'earnings' | 'history' | 'profile' | 'feedback';
+
 export interface DriverAppMenuProps {
   readonly open: boolean;
   readonly stage: DriverStage;
+  readonly section: DriverSection;
   readonly appearancePreference: AppearancePreference;
   readonly onClose: () => void;
+  readonly onNavigate: (section: DriverSection) => void;
   readonly onAppearanceChange: (preference: AppearancePreference) => void;
   readonly onSignOut: () => void;
 }
@@ -29,25 +33,59 @@ export interface DriverAppMenuProps {
 export function DriverAppMenu({
   open,
   stage,
+  section,
   appearancePreference,
   onClose,
+  onNavigate,
   onAppearanceChange,
   onSignOut,
 }: DriverAppMenuProps) {
   const items: readonly SidebarMenuItem[] = [
     {
       id: 'home',
-      label: 'Online & offers',
-      description: 'Map, online toggle, and offers',
+      label: stage === 'none' ? 'Online & offers' : 'Current trip',
+      description: stage === 'none' ? 'Map, online toggle, and offers' : 'Return to the active trip',
       icon: 'home',
       state: 'available',
-      active: stage === 'none',
-      onPress: onClose,
+      active: section === 'home',
+      onPress: () => onNavigate('home'),
     },
-    { id: 'earnings', label: 'Earnings', description: 'Today, available, and monthly totals', icon: 'card', state: 'planned' },
-    { id: 'history', label: 'Trip history', description: 'Past trips and fares', icon: 'clock', state: 'planned' },
-    { id: 'profile', label: 'Profile', description: 'Account details', icon: 'user', state: 'planned' },
-    { id: 'feedback', label: 'Feedback', description: 'Report a problem', icon: 'message-square', state: 'planned' },
+    {
+      id: 'earnings',
+      label: 'Earnings',
+      description: 'Today, available, and monthly totals',
+      icon: 'card',
+      state: 'available',
+      active: section === 'earnings',
+      onPress: () => onNavigate('earnings'),
+    },
+    {
+      id: 'history',
+      label: 'Trip history',
+      description: 'Past trips and fares',
+      icon: 'clock',
+      state: 'available',
+      active: section === 'history',
+      onPress: () => onNavigate('history'),
+    },
+    {
+      id: 'profile',
+      label: 'Profile',
+      description: 'Account details',
+      icon: 'user',
+      state: 'available',
+      active: section === 'profile',
+      onPress: () => onNavigate('profile'),
+    },
+    {
+      id: 'feedback',
+      label: 'Feedback',
+      description: 'Report a problem',
+      icon: 'message-square',
+      state: 'available',
+      active: section === 'feedback',
+      onPress: () => onNavigate('feedback'),
+    },
   ];
 
   return (
