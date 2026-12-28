@@ -44,7 +44,7 @@ type RideService struct {
 	// no-op (see OfferWithdrawer).
 	offerWithdrawer OfferWithdrawer
 	// cancellations is the persisted reason catalog + versioned fee-policy +
-	// atomic cancellation transaction (api_plans/[rides]_cancellation_fees_and_reasons.md).
+	// atomic cancellation transaction (api_plans/01_[cancel]_api_cancellation_fees.md).
 	// Nil keeps the pre-046 conditional transition path for db-less harnesses.
 	cancellations repository.CancellationRepository
 	// outbox is the optional transactional outbox producer/relay service

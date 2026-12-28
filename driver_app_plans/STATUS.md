@@ -65,8 +65,8 @@
   with shared ≥5 s throttle clock, first-run notice with settings deep-link, offline stop and
   resume re-publish — `apps/driver/app.json:10-29`,
   `apps/driver/src/core/backgroundLocation.native.ts:68,140,206,287,296`,
-  `apps/driver/src/core/backgroundTracking.ts:19-21,247-304`,
-  `apps/driver/src/core/locationPublish.ts:4-7,86-118`,
+  `apps/driver/src/core/backgroundTracking.ts:23-60,148-166`,
+  `packages/core/src/location.ts:13-27,128-226`,
   `apps/driver/src/features/online/OnlineScreen.tsx:80-108`,
   `apps/driver/App.tsx:99-134,348-462`, `apps/driver/test/background-tracking.test.ts`;
   verified 2026-12-28 on `Pixel_6_API_33` release APK against `cmd/e2eserver` (merged manifest
@@ -76,6 +76,14 @@
   Two on-device defects were fixed during verification: the notice title rendered the 700 weight
   token as a 700 px font size (`OnlineScreen.tsx:93-97`), and foreground + native loops double-sent
   fixes (`App.tsx:390-417,446-461`, `backgroundLocation.native.ts:68-73,238-246`).
+- **Driver location stabilization + publish debounce:** session start waits for a stable fix
+  (≤30 m accuracy + nearby pair, 4 s best-fix fallback), then the shared controller throttles to
+  ≥5 s, skips <10 m stationary updates until a 15 s heartbeat, and coalesces failed fixes into
+  batches; AppState resume no longer force-publishes and web/native fixes carry accuracy/timestamp —
+  `packages/core/src/location.ts:13-27,128-226,289-360`,
+  `apps/driver/App.tsx:390-478`, `apps/driver/src/core/location.native.ts:17-29`,
+  `apps/driver/src/core/location.web.ts:12-25`, `apps/driver/src/core/backgroundTracking.ts:23-100`;
+  unit gates green (`packages/core/test/location.test.ts`, `apps/driver/test/background-tracking.test.ts`).
 - **Flutter hard-deleted:** `rider_app/`, `driver_app/`, `shared/`, `pubspec.yaml`, `pubspec.lock`,
   `melos_ride_hailing.iml`, Flutter Makefile targets, and Flutter-era plans are gone; rollback tag
   `pre-expo-hard-delete` exists; git history is the archive — `Makefile`, `AGENTS.md:9-35`,
@@ -216,6 +224,7 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
+| `03_[cancel]_driver_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Driver cancellation sheet/reasons/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
 
 ## Decisions & invariants
 

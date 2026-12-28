@@ -87,7 +87,7 @@ type Ride struct {
 	QuotedGradeUpliftPct *float64 `db:"quoted_grade_uplift_pct" json:"-"`
 
 	// Cancellation reason + fee snapshot (migration 046,
-	// api_plans/[rides]_cancellation_fees_and_reasons.md). CancellationFeeCents
+	// api_plans/01_[cancel]_api_cancellation_fees.md). CancellationFeeCents
 	// is the authoritative integer-minor fee; the historical float
 	// CancellationFee column is kept in lockstep as a legacy mirror only.
 	CancelledBy                   string     `db:"cancelled_by" json:"cancelled_by"`

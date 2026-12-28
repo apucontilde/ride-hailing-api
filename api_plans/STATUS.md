@@ -41,14 +41,14 @@
 - Native A\* engine + uniform spatial-grid snap (grid ~77,000× faster than the linear scan: 163 ns
   vs 12.4 ms) — `internal/routing/routing.go:53` (`cells [][]int64`), `:93-210`
   (`buildGrid`/`gridNearest`); `make benchmark` (`Makefile:31`).
-- pgRouting is opt-in per region via the shared feature resolver (`FEATURE_PGROUTING_ENABLED`
-  default false + `region_features` override): `CompositeNavigationRepo` selects native or
-  pgRouting per region, probes the region datasource for the extension, caches availability, and
+- pgRouting is opt-in via the shared global feature resolver (`FEATURE_PGROUTING_ENABLED`
+  default false; global-only, no per-region overrides): `CompositeNavigationRepo` selects native
+  or pgRouting when enabled and the region datasource has the extension, caches availability, and
   falls back to native with a warning; legacy `GetShortestPath` stays native —
   `internal/repository/composite_routing_repo.go:119-214`,
   `internal/repository/pgrouting_repo.go`, `internal/features/features.go`,
-  `internal/router/router.go:132-137`; tests `internal/repository/composite_routing_repo_test.go`,
-  `internal/repository/feature_flags_integration_test.go`. The old global `ROUTING_ENGINE` env
+  `internal/router/router.go:132-137`; tests `internal/repository/composite_routing_repo_test.go`.
+  The old global `ROUTING_ENGINE` env
   special-case is removed; migration 012 still removes only the legacy demo stub when pgRouting is
   absent, and elevation remains inert for pgRouting-routed regions (warned at boot).
 - Elevation **on by default** for the native engine at the measured operating point
@@ -207,16 +207,19 @@
   `fare_tax_fee_integration_test.go`, `receipt_breakdown_test.go`.
 
 ### [features]
-- Shared default-off opt-in flags for **tips** and **pgRouting**: `FEATURE_TIPS_ENABLED=false` /
-  `FEATURE_PGROUTING_ENABLED=false` (fail-closed parse), per-region `region_features` rows
-  override the env default (`true` enables, `false` disables; absent uses default), and
-  `GET /api/v1/version` exposes the additive `features` payload (optional `region_id` /
-  `region_enabled`) — `internal/config/config.go:195-206,391-397,507-518`,
-  migration `032_region_features.up.sql`, `internal/features/features.go`,
-  `internal/handler/platform.go`/`responses.go` `VersionResponse`, `internal/router/router.go:132`;
-  tests `internal/config/config_test.go` (`TestFeatureFlagsConfigFromEnv`),
-  `internal/features/features_test.go`, `tests/feature_flags_test.go`. Tips are gated in the
-  handler (`404 NOT_FOUND` before any write when disabled) — `internal/handler/tip.go:81-91`.
+- Shared default-off **global-only** opt-in flags for **tips**, **pgRouting** and
+  **promotions** (`FEATURE_TIPS_ENABLED=false`, `FEATURE_PGROUTING_ENABLED=false`,
+  `FEATURE_PROMOTIONS_ENABLED=false`, fail-closed parse). Per-region `region_features` overrides
+  are removed for now (migration 032 table remains dormant; admin region-override routes removed;
+  to be revisited later). `GET /api/v1/version` exposes `features.<name>.enabled` only;
+  promotions gates `/api/v1/promotions*` + `/api/v1/admin/promotions*` with `404`, tips gates
+  tips (`404` before writes), pgRouting selects globally where extension available with native A*
+  permanent/default fallback; admin `GET /admin/features` lists global defaults —
+  `internal/config/config.go`, `internal/features/features.go`,
+  `internal/handler/{platform.go,responses.go,tip.go,promotion.go,admin_catalog.go,admin_features.go}`,
+  `internal/repository/composite_routing_repo.go`, `internal/router/router.go`; tests
+  `internal/config/config_test.go`, `internal/features/features_test.go`,
+  `tests/feature_flags_test.go`, `internal/repository/composite_routing_repo_test.go`.
 
 ### [payments]
 - Durable payment attempts + CAS/idempotency/timeout: `payment_attempts` (migration `028`), claim
@@ -306,7 +309,9 @@
   `internal/service/promotion.go`, `internal/handler/promotion.go`, `internal/router/router.go`,
   `scripts/seed.sql`, `packages/api-client/**`, `RIDER_API_GUIDE.md`; tests
   `internal/model/promotion_test.go`, `internal/service/promotion_test.go`,
-  `internal/repository/promotion_integration_test.go`, `tests/promotions_test.go`. Ride/receipt
+  `internal/repository/promotion_integration_test.go`, `tests/promotions_test.go`. Feature-flagged
+  default-off/global-only (`FEATURE_PROMOTIONS_ENABLED=false`): rider list/apply and admin catalog
+  routes return `404 NOT_FOUND` when off; `/version` exposes `features.promotions`. Ride/receipt
   coupling landed: ride redemption atomically updates the locked ride's explicit integer
   breakdown/`total_fare` alongside redemption/usage/outbox, preserves booked tax/fee rules,
   completion preserves the booked discount snapshot, receipt totals reconcile with
@@ -614,7 +619,9 @@
 
 ### Open issues
 
-None open.
+| # | Issue | Evidence | Severity | Owner |
+| --- | --- | --- | --- | --- |
+| 43 | Evaluate geo location API hardening after client-side stabilization/debounce: optional `accuracy`/`captured_at` stale-write guard (migration), preserving `driver_positions.status` on location writes, per-fix track points on `PUT /geo/driver/location/batch`, and rider lat/lng range validation | `internal/handler/geo.go` (`UpdateDriverLocation`, `UpdateDriverLocationBatch`, `UpdateRiderLocation`) | low | [geo] |
 
 **Decisions settled for implementation (2026-12-28):**
 - **Processing:** durable `payment_attempts` + CAS state machine, provider idempotency key, context timeout, persisted attempt result; production default stays nil processor until a provider is configured.
@@ -622,8 +629,11 @@ None open.
 - **Deletion:** block while referenced by an active ride or any `pending`/`failed` payment (including completed rides).
 - **Driver:** show read-only rider payment status on the driver receipt (`driver_app_plans/STATUS.md [payments]`).
 - **WebSocket:** HTTP response only; no payment-method/retry broadcasts.
-- **Tips:** accounting-only, immutable one-tip-per-ride policy, `10000` cap, USD fallback; **opt-in default off** via `FEATURE_TIPS_ENABLED=false` with `region_features` overrides and `GET /api/v1/version` capabilities.
-- **pgRouting:** follows the same opt-in feature-flag pattern (`FEATURE_PGROUTING_ENABLED=false` + `region_features`), native remains the default/fallback. Landed in `api_plans/STATUS.md` `[features]` / `[routing]`.
+- **Tips:** accounting-only, immutable one-tip-per-ride policy, `10000` cap, USD fallback;
+  **opt-in default off** via global-only `FEATURE_TIPS_ENABLED=false` and `GET /api/v1/version`.
+- **pgRouting:** follows the same global-only opt-in feature-flag pattern
+  (`FEATURE_PGROUTING_ENABLED=false`), native remains the default/fallback. Landed in
+  `api_plans/STATUS.md` `[features]` / `[routing]`.
 
 ### Resolved issues
 
@@ -698,7 +708,8 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Partial** — error registry, required idempotency routes, shared cursor codec, typed OpenAPI reconciliation and admin/cancellation contract sync landed; remaining: phased OpenAPI 3.1 document migration, same-key/different-payload fingerprint enforcement (`IDEMPOTENCY_KEY_REUSED`), migrate remaining list endpoints to shared cursor |
-| `[rides]_cancellation_fees_and_reasons.md` | rides | **Partial** — reason catalog, versioned fee policies, atomic idempotent cancel, pending fee obligation + ledger, receipt/history fields landed; remaining: configured-processor attempt/capture/retry for nonzero cancellation fees (admin HTTP stays admin plan) |
+| `[cancel]_cancellation_big_picture.md` | cancel | landed payment/cancellation foundation | **Open chain head** — end-to-end cancellation experience/architecture, decisions, sequencing and app/API handoff | 
+| `01_[cancel]_api_cancellation_fees.md` | cancel | `[cancel]_cancellation_big_picture.md` | **Open stage 01** — read-only cancellation options/preview endpoint, configured-processor cancellation-fee attempts/retry/late-failure, contract/docs/tests (foundation already landed in `[rides]`) |
 | `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |
 
 **Deferred follow-ups (no plan file yet):**
@@ -819,9 +830,12 @@ The index below keeps every used bug number resolvable for cross-file references
 - **Authorization:** central `internal/authz` policy; foreign objects are hidden as 404; assigned
   drivers get read-only receipts with no payment method id/failure detail/tip amount; raw provider
   text/PAN/CVV never public.
-- **Features:** `FEATURE_TIPS_ENABLED` and `FEATURE_PGROUTING_ENABLED` default false; per-region
-  `region_features` overrides win; `GET /api/v1/version` is the app capability source; pgRouting
-  needs both flag and extension, with native A* permanent default/fallback.
+- **Features:** `FEATURE_TIPS_ENABLED`, `FEATURE_PGROUTING_ENABLED`, and
+  `FEATURE_PROMOTIONS_ENABLED` default false and are **global-only** (on or off for all regions
+  together; per-region overrides removed for now and to be revisited later);
+  `GET /api/v1/version` exposes `features.<name>.enabled` as the app capability source;
+  promotions gates rider/admin routes with `404`; pgRouting needs both the global flag and
+  extension availability, with native A* permanent default/fallback.
 - **Rides/dispatch:** conditional CAS transitions (`UpdateRideStatusFrom`, 409 on lost races);
   only the offered driver accepts through the single WS+HTTP `HandleAccept` funnel; offers are
   generation-guarded, re-read before offers, and withdrawn on cancel/decline/timeout with canonical
@@ -833,7 +847,7 @@ The index below keeps every used bug number resolvable for cross-file references
   interfaces (`r, ok := repo.(...)`).
 - Route cost stays **meters** (`AggCost == distance`); pgRouting runs over meter-cost edges — never
   "fix" `road_network_edges_pgr.cost`.
-- The native A\* engine stays alive as the per-region fallback behind the `pgrouting` feature flag; never delete it.
+- The native A\* engine stays alive as the fallback behind the global `pgrouting` feature flag; never delete it.
 - Migrations are **append-only and self-healing for existing tables**: the runner executes only
   `*.up.sql` (version = numeric prefix before the first `_`); evolve legacy tables with
   `IF NOT EXISTS`/`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` before adding indexes.

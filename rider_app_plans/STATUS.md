@@ -266,6 +266,17 @@
   `apps/rider/src/services/api.ts`, `apps/rider/test/preferences.test.ts`,
   `design/specs/e2e-contract.md`.
 
+### [tracking]
+
+- **Rider location stabilization + debounce:** matching/on-trip location pings use the platform
+  location adapters (accuracy/timestamp), wait for a stable start fix (1 s retries, shared
+  accuracy/pair/timeout rule), then share the throttled ≥5 s / ≥10 m movement / 15 s heartbeat
+  publisher with the driver; inactive/sign-out resets pending state — 
+  `apps/rider/src/features/ride/useLocationPing.ts:16-84`,
+  `apps/rider/src/services/location.native.ts:18-31`, `apps/rider/src/services/location.web.ts:11-24`,
+  `packages/core/src/location.ts:13-27,128-226,289-360`; unit gates green
+  (`packages/core/test/location.test.ts`, `npm run test:unit`, `npm run build:apps`).
+
 ### [push]
 
 - **Rider push device registration:** real expo notification permission/token adapter, generated
@@ -283,7 +294,8 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen; wait for region-aware promotions API. |
+| `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen (gated by global `features.promotions.enabled`); wait for pre-booking promo API contract. |
+| `02_[cancel]_rider_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Rider cancellation options/fee-preview sheet, reason/note, conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
 
 
 ## Decisions & invariants
