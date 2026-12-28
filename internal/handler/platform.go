@@ -33,6 +33,8 @@ type PlatformHandler struct {
 	maxStops int
 	// featureFlags resolves the shared opt-in feature flags for /version.
 	featureFlags features.Resolver
+	// promotions is the region-aware rider promotions domain service.
+	promotions *service.PromotionService
 }
 
 func NewPlatformHandler(
@@ -243,30 +245,6 @@ func (h *PlatformHandler) DeviceUnregister(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusNoContent, nil)
-}
-
-// PromotionsList godoc
-//
-//	@Summary	List available promotions
-//	@Tags		promotions
-//	@Produce	json
-//	@Security	BearerAuth
-//	@Success	200	{object}	PromotionsResponse
-//	@Router		/api/v1/promotions [get]
-func (h *PlatformHandler) PromotionsList(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"promotions": []interface{}{}})
-}
-
-// ApplyPromotion godoc
-//
-//	@Summary	Apply a promotion (stub)
-//	@Tags		promotions
-//	@Produce	json
-//	@Security	BearerAuth
-//	@Success	200	{object}	MessageResponse
-//	@Router		/api/v1/promotions/apply [post]
-func (h *PlatformHandler) ApplyPromotion(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{"message": "promotion applied (stub)"})
 }
 
 // PlacesAutocomplete godoc

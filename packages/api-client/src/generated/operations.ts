@@ -426,7 +426,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/promotions",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [401, 403, 422, 500],
     auth: true,
     response: schemas.HandlerPromotionsResponseSchema,
   }),
@@ -862,9 +862,10 @@ export const OPERATIONS = {
     method: "POST",
     path: "/api/v1/promotions/apply",
     successStatuses: [200],
-    errorStatuses: [],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
     auth: true,
-    response: schemas.HandlerMessageResponseSchema,
+    requestBodySchema: schemas.HandlerApplyPromotionRequestSchema,
+    response: schemas.HandlerApplyPromotionResponseSchema,
   }),
   /** POST /api/v1/rider/favorites — spec operationId: postRider-favorites */
   postRiderFavorites: defineOperation({
@@ -1312,8 +1313,13 @@ export class ApiClient {
   }
 
   /** GET /api/v1/promotions */
-  getPromotions(init?: RequestInit): Promise<types.HandlerPromotionsResponse> {
-    return this.call(OPERATIONS.getPromotions, {  }, init);
+  getPromotions(args: {
+    "region_id"?: string,
+    "vehicle_type"?: string,
+    "cursor"?: string,
+    "limit"?: number,
+  }, init?: RequestInit): Promise<types.HandlerPromotionsResponse> {
+    return this.call(OPERATIONS.getPromotions, { query: { "region_id": args.region_id, "vehicle_type": args.vehicle_type, "cursor": args.cursor, "limit": args.limit } }, init);
   }
 
   /** GET /api/v1/rider/favorites */
@@ -1569,8 +1575,11 @@ export class ApiClient {
   }
 
   /** POST /api/v1/promotions/apply */
-  postPromotionsApply(init?: RequestInit): Promise<types.HandlerMessageResponse> {
-    return this.call(OPERATIONS.postPromotionsApply, {  }, init);
+  postPromotionsApply(args: {
+    body: types.HandlerApplyPromotionRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerApplyPromotionResponse> {
+    return this.call(OPERATIONS.postPromotionsApply, { body: args.body, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rider/favorites */

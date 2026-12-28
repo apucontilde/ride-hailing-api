@@ -721,8 +721,52 @@ GET /api/v1/geo/nearby-drivers?lat=-23.5505&lng=-46.6333&radius=5000&limit=20
 | GET | `/api/v1/places/details` | Yes | Real place lookup by UUID (`?id=…`; `404 NOT_FOUND` when unknown, `422` for missing/malformed id) |
 | POST | `/api/v1/estimates/price` | Yes | Real fare engine over the ordered itinerary `pickup → stops → dropoff` (base + distance + time + surge); additive `legs` + `is_estimate` |
 | GET | `/api/v1/estimates/eta` | Yes | Route-based ETA `{eta_seconds, distance_meters}` |
-| GET | `/api/v1/promotions` | Yes | Stub |
-| POST | `/api/v1/promotions/apply` | Yes | Stub |
+| GET | `/api/v1/promotions` | Yes, rider | Region-aware available promotions, cursor-paginated (`promotions`, `next_cursor`) |
+| POST | `/api/v1/promotions/apply` | Yes, rider | Validate/evaluate a promo code or redeem it idempotently against a ride; integer-cent `discount_cents` |
+
+### Promotions
+
+Promotions are persisted region-aware records (migration `042`). Every promotion is scoped to
+exactly one `region_id` and one ISO-4217 `currency`; there is **no cross-region or cross-currency
+fallback**. All money is **integer cents** (`discount_cents`, `min_fare_cents`,
+`max_discount_cents`, `base_fare_cents`, `final_fare_cents`); percentage discounts use
+`discount_type: "percentage_bps"` with basis points (`10000 = 100%`, half-up rounding), while
+fixed discounts use `discount_type: "fixed_cents"`.
+
+`GET /api/v1/promotions` accepts optional `region_id`, `vehicle_type`, `cursor` and `limit`
+(default 20, max 50). It lists only active, effective promotions that still have global/per-rider
+redemptions left and whose rider/vehicle rules match the caller.
+
+`POST /api/v1/promotions/apply` body:
+
+```json
+{
+  "code": "WELCOME10",
+  "region_id": "cr-sj",
+  "currency": "USD",
+  "vehicle_type": "sedan",
+  "fare_cents": 1250,
+  "ride_id": "optional open ride UUID"
+}
+```
+
+- With no `ride_id`, `fare_cents` (plus region/currency context) evaluates a quote and returns
+  `{message, redeemed:false, promotion, base_fare_cents, discount_cents, final_fare_cents, currency}`
+  without consuming a redemption.
+- With `ride_id`, the server re-loads the rider's open ride under a row lock, evaluates the
+  promotion against the ride's authoritative region/currency/vehicle/fare and commits one
+  `promotion_redemptions` row plus a `promotion.redeemed` outbox event atomically. The optional
+  `Idempotency-Key` header replays the first redemption; the same ride can never hold two
+  promotions or be discounted twice. Only one redemption is allowed per ride (no stacking).
+- Errors use the standard envelope: unknown code/foreign or missing ride `404 NOT_FOUND`;
+  inactive/archived/expired/not-yet-effective/region/currency/vehicle/min-fare/new-rider/limit/
+  exhausted/already-applied/idempotency-key conflict `409 CONFLICT`; malformed input, missing
+  `fare_cents`/`region_id`, or bad cursor `422 VALIDATION_ERROR`. Payload never exposes raw SQL or
+  internal failure detail.
+
+Redemptions are explicit ledger rows (`discount_cents`, `fare_cents`, `currency`, `status`); the
+final-charge-only ride fare contract is unchanged. Discount breakdown is exposed on this apply
+response and in the redemption record/outbox event, not silently folded into unrelated wire shapes.
 
 ### Navigation query
 
@@ -968,8 +1012,8 @@ advisory only: it **never** changes `ride.status`, which stays `accepted` until 
 ## Current Behavior Notes
 
 - `POST /api/v1/auth/social` verifies a configured provider token; with no provider configured it answers `503 INTERNAL` ("social login is not configured") and it never promotes/links a non-rider account.
-- `POST /api/v1/rides/:id/tip`, `GET/POST/DELETE /api/v1/rider/favorites*`, `GET/POST/DELETE /api/v1/rider/payment-methods*`, `GET/PUT /api/v1/rider/me/preferences`, `GET/POST /api/v1/rides/:id/payment*`, `GET /api/v1/places/*` and `GET /api/v1/rides/:id/receipt` are real persisted endpoints; they are not stubs.
-- Remaining stub endpoints: `GET /api/v1/geo/isochrone`, `GET /api/v1/promotions`, `POST /api/v1/promotions/apply`, `GET/POST /api/v1/driver/me/documents`, `GET/PUT /api/v1/driver/me/vehicle`, `GET /api/v1/heatmap`, and the placeholder driver queue/rider-info responses (`/api/v1/driver/rides/queue`, `/api/v1/driver/rides/:id/rider`).
+- `POST /api/v1/rides/:id/tip`, `GET/POST/DELETE /api/v1/rider/favorites*`, `GET/POST/DELETE /api/v1/rider/payment-methods*`, `GET/PUT /api/v1/rider/me/preferences`, `GET/POST /api/v1/rides/:id/payment*`, `GET/POST /api/v1/promotions*`, `GET /api/v1/places/*` and `GET /api/v1/rides/:id/receipt` are real persisted endpoints; they are not stubs.
+- Remaining stub endpoints: `GET /api/v1/geo/isochrone`, `GET/POST /api/v1/driver/me/documents`, `GET/PUT /api/v1/driver/me/vehicle`, `GET /api/v1/heatmap`, and the placeholder driver queue/rider-info responses (`/api/v1/driver/rides/queue`, `/api/v1/driver/rides/:id/rider`).
 - `POST /api/v1/rides` calculates fare using the current fare service, including distance, time, and surge heuristics. Payment fields are additive and `payment_status` is an accounting state (`pending`/`paid`/`failed`); with no processor configured, completed rides stay honestly `pending` and `POST /api/v1/rides/:id/payment/attempts` answers `503 PAYMENT_UNAVAILABLE` (non-retryable).
 - Tips are opt-in and default off (`FEATURE_TIPS_ENABLED=false`); check `GET /api/v1/version` `features.tips` before showing tip UI. Both `tips` and `pgrouting` support per-region overrides in `region_features`.
 - `POST /api/v1/driver/rides/:id/accept` and websocket `ride.accept` share one accept funnel: only the currently offered driver with an active parked offer may accept (no force-assign); no active offer → `404`, non-pending/already accepted → `409`, malformed ride id → `422`. Declines/expiries/cancellations close the offer with `ride.offer_closed`; failed accept emits `ride.accept_failed` with a public code.

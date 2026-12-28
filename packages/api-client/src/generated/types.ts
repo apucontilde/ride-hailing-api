@@ -5,6 +5,9 @@ import type { z } from 'zod';
 import * as schemas from './schemas.js';
 
 export type FeaturesFeatureState = z.infer<typeof schemas.FeaturesFeatureStateSchema>;
+export type HandlerPromotionView = z.infer<typeof schemas.HandlerPromotionViewSchema>;
+export type HandlerPromotionRedemptionView = z.infer<typeof schemas.HandlerPromotionRedemptionViewSchema>;
+export type HandlerApplyPromotionResponse = z.infer<typeof schemas.HandlerApplyPromotionResponseSchema>;
 export type ModelDeviceToken = z.infer<typeof schemas.ModelDeviceTokenSchema>;
 export type HandlerDeviceResponse = z.infer<typeof schemas.HandlerDeviceResponseSchema>;
 export type HandlerDriverLocationResponse = z.infer<typeof schemas.HandlerDriverLocationResponseSchema>;
@@ -80,6 +83,7 @@ export type ModelRideTip = z.infer<typeof schemas.ModelRideTipSchema>;
 export type HandlerTipResponse = z.infer<typeof schemas.HandlerTipResponseSchema>;
 export type HandlerTokenPair = z.infer<typeof schemas.HandlerTokenPairSchema>;
 export type HandlerVersionResponse = z.infer<typeof schemas.HandlerVersionResponseSchema>;
+export type HandlerApplyPromotionRequest = z.infer<typeof schemas.HandlerApplyPromotionRequestSchema>;
 export type HandlerChangeDestinationRequest = z.infer<typeof schemas.HandlerChangeDestinationRequestSchema>;
 export type HandlerDeviceRegisterRequest = z.infer<typeof schemas.HandlerDeviceRegisterRequestSchema>;
 export type HandlerStopRequest = z.infer<typeof schemas.HandlerStopRequestSchema>;

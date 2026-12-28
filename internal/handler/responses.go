@@ -323,9 +323,12 @@ type NavigationRouteResponse struct {
 	IsEstimate     bool            `json:"is_estimate"`
 }
 
-// PromotionsResponse is returned by GET /api/v1/promotions.
+// PromotionsResponse is returned by GET /api/v1/promotions. Promotions is
+// always an array (empty when there are no available promotions) and
+// next_cursor is omitted on the final page.
 type PromotionsResponse struct {
-	Promotions interface{} `json:"promotions"`
+	Promotions []PromotionView `json:"promotions"`
+	NextCursor string          `json:"next_cursor,omitempty"`
 }
 
 // SOSResponse is returned by POST /api/v1/sos.

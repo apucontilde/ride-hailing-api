@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/swagger.json (sha256 c59d45a5f5942a5d…).
+// Source: docs/swagger.json (sha256 2b0a725acae9b45e…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -10,6 +10,52 @@ export const FeaturesFeatureStateSchema = z.object({
   "region_enabled": z.boolean().optional(),
   "region_id": z.string().optional(),
   "regions": z.record(z.string(), z.boolean()).optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPromotionViewSchema = z.object({
+  "active": z.boolean().optional(),
+  "code": z.string().optional(),
+  "currency": z.string().optional(),
+  "description": z.string().optional(),
+  "discount_bps": z.number().int().optional(),
+  "discount_cents": z.number().int().optional(),
+  "discount_type": z.enum(["fixed_cents", "percentage_bps"]).optional(),
+  "effective_from": z.string().optional(),
+  "effective_to": z.string().nullable().optional(),
+  "eligible_vehicle_types": z.array(z.string()).optional(),
+  "id": z.string().optional(),
+  "max_discount_cents": z.number().int().optional(),
+  "max_redemptions": z.number().int().optional(),
+  "min_fare_cents": z.number().int().optional(),
+  "name": z.string().optional(),
+  "new_riders_only": z.boolean().optional(),
+  "per_rider_limit": z.number().int().optional(),
+  "region_id": z.string().optional(),
+  "slug": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerPromotionRedemptionViewSchema = z.object({
+  "created_at": z.string().optional(),
+  "currency": z.string().optional(),
+  "discount_cents": z.number().int().optional(),
+  "id": z.string().optional(),
+  "promotion_id": z.string().optional(),
+  "ride_id": z.string().nullable().optional(),
+  "status": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerApplyPromotionResponseSchema = z.object({
+  "base_fare_cents": z.number().int(),
+  "currency": z.string(),
+  "discount_cents": z.number().int(),
+  "final_fare_cents": z.number().int(),
+  "message": z.string(),
+  "promotion": HandlerPromotionViewSchema,
+  "redeemed": z.boolean(),
+  "redemption": HandlerPromotionRedemptionViewSchema.nullable().optional(),
 }).catchall(z.unknown());
 
 
@@ -505,7 +551,8 @@ export const HandlerPreferencesResponseSchema = z.object({
 
 
 export const HandlerPromotionsResponseSchema = z.object({
-  "promotions": z.unknown().optional(),
+  "next_cursor": z.string().optional(),
+  "promotions": z.array(HandlerPromotionViewSchema),
 }).catchall(z.unknown());
 
 
@@ -671,6 +718,16 @@ export const HandlerVersionResponseSchema = z.object({
   "commit": z.string().optional(),
   "features": z.record(z.string(), FeaturesFeatureStateSchema).optional(),
   "version": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerApplyPromotionRequestSchema = z.object({
+  "code": z.string(),
+  "currency": z.string().optional(),
+  "fare_cents": z.number().int().optional(),
+  "region_id": z.string().optional(),
+  "ride_id": z.string().optional(),
+  "vehicle_type": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -883,6 +940,9 @@ export const ClientWithdrawalResponseSchema = z.object({
 }).catchall(z.unknown());
 
 export const featuresFeatureStateSchema = FeaturesFeatureStateSchema;
+export const handlerPromotionViewSchema = HandlerPromotionViewSchema;
+export const handlerPromotionRedemptionViewSchema = HandlerPromotionRedemptionViewSchema;
+export const handlerApplyPromotionResponseSchema = HandlerApplyPromotionResponseSchema;
 export const modelDeviceTokenSchema = ModelDeviceTokenSchema;
 export const handlerDeviceResponseSchema = HandlerDeviceResponseSchema;
 export const handlerDriverLocationResponseSchema = HandlerDriverLocationResponseSchema;
@@ -958,6 +1018,7 @@ export const modelRideTipSchema = ModelRideTipSchema;
 export const handlerTipResponseSchema = HandlerTipResponseSchema;
 export const handlerTokenPairSchema = HandlerTokenPairSchema;
 export const handlerVersionResponseSchema = HandlerVersionResponseSchema;
+export const handlerApplyPromotionRequestSchema = HandlerApplyPromotionRequestSchema;
 export const handlerChangeDestinationRequestSchema = HandlerChangeDestinationRequestSchema;
 export const handlerDeviceRegisterRequestSchema = HandlerDeviceRegisterRequestSchema;
 export const handlerStopRequestSchema = HandlerStopRequestSchema;

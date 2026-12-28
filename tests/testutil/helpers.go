@@ -38,6 +38,9 @@ type TestServer struct {
 	// GET /driver/me/earnings and POST /driver/earnings/withdraw
 	// (api_plans/[payout]).
 	EarningsRepo *MockEarningsRepo
+	// PromotionsRepo is the in-memory region-aware promotions store behind
+	// GET /api/v1/promotions and POST /api/v1/promotions/apply.
+	PromotionsRepo *MockPromotionRepo
 }
 
 type TestResponse struct {
@@ -97,25 +100,28 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 	deviceRepo := NewMockDeviceTokenRepo()
 	feedbackRepo := NewMockFeedbackRepo()
 	earningsRepo := NewMockEarningsRepo()
+	promotionsRepo := NewMockPromotionRepo()
 
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
 		router.WithDeviceTokenRepository(deviceRepo),
 		router.WithFeedbackRepository(feedbackRepo),
 		router.WithFareRepository(NewMockFareRepo()),
 		router.WithEarningsRepository(earningsRepo),
+		router.WithPromotionRepository(promotionsRepo),
 	)
 
 	return &TestServer{
-		Server:       httptest.NewServer(r),
-		Config:       cfg,
-		AuthTokens:   make(map[string]string),
-		UserRepo:     userRepo,
-		RideRepo:     rideRepo,
-		GeoRepo:      geoRepo,
-		PlacesRepo:   placesRepo,
-		DeviceRepo:   deviceRepo,
-		FeedbackRepo: feedbackRepo,
-		EarningsRepo: earningsRepo,
+		Server:         httptest.NewServer(r),
+		Config:         cfg,
+		AuthTokens:     make(map[string]string),
+		UserRepo:       userRepo,
+		RideRepo:       rideRepo,
+		GeoRepo:        geoRepo,
+		PlacesRepo:     placesRepo,
+		DeviceRepo:     deviceRepo,
+		FeedbackRepo:   feedbackRepo,
+		EarningsRepo:   earningsRepo,
+		PromotionsRepo: promotionsRepo,
 	}, nil
 }
 

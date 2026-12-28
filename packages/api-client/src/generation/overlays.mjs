@@ -256,6 +256,25 @@ export const definitionPatches = {
     ...definition,
     required: ['line_id', 'provider_charge_id', 'amount_cents', 'currency'],
   }),
+  // Rider promotions: effective_to is a nullable pointer; a redemption's
+  // ride_id is nullable for legacy/quote rows and redemption is omitted on
+  // pure quote evaluations.
+  'handler.PromotionView': (definition) => patchProperties(definition, {
+    effective_to: { 'x-nullable': true },
+  }),
+  'handler.PromotionRedemptionView': (definition) => patchProperties(definition, {
+    ride_id: { 'x-nullable': true },
+  }),
+  'handler.ApplyPromotionResponse': (definition) => ({
+    ...patchProperties(definition, {
+      redemption: { 'x-nullable': true },
+    }),
+    required: ['message', 'redeemed', 'promotion', 'base_fare_cents', 'discount_cents', 'final_fare_cents', 'currency'],
+  }),
+  'handler.PromotionsResponse': (definition) => ({
+    ...definition,
+    required: ['promotions'],
+  }),
 };
 
 // Keyed by the RAW operationId in docs/swagger.json (before method-name

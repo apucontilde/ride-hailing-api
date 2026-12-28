@@ -1,13 +1,13 @@
 {
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/swagger.json",
-  "sourceSha256": "c59d45a5f5942a5d271954343894c2f0347e7dcaa3d237024efb779198cf2754",
-  "overlaysSha256": "d7e2df68b4ed0e8d117822b023cf84e650051c518b4318844c8441c8bcefe655",
+  "sourceSha256": "2b0a725acae9b45e8737d21554de43d41ac432d5376cc7c9c057ccb6dea56a60",
+  "overlaysSha256": "4ef2705443bae76bbb2e8c430ac6fdf0de7924c41c9846b9b06a985a356eff67",
   "specVersion": "2.0",
-  "definitionCount": 104,
+  "definitionCount": 108,
   "operationCount": 88,
   "overlayPatches": 2,
-  "injectedErrorDefaults": 21,
+  "injectedErrorDefaults": 19,
   "cyclicDefinitionRefs": [],
   "knownGaps": [
     {

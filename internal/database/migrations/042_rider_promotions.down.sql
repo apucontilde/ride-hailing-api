@@ -1,0 +1,21 @@
+-- 042_rider_promotions.down.sql
+--
+-- Documentation-only rollback for local development. The migration runner
+-- never executes down files; production rollbacks must preserve redemption
+-- history. To drop the new objects by hand:
+--
+-- DROP TABLE IF EXISTS promotion_redemptions;
+-- DROP INDEX IF EXISTS uq_promotions_slug;
+-- DROP INDEX IF EXISTS uq_promotions_code_upper;
+-- DROP INDEX IF EXISTS idx_promotions_region_active;
+-- ALTER TABLE promotions
+--     DROP CONSTRAINT IF EXISTS promotions_discount_type_check,
+--     DROP CONSTRAINT IF EXISTS promotions_discount_cents_check,
+--     DROP CONSTRAINT IF EXISTS promotions_discount_bps_check,
+--     DROP CONSTRAINT IF EXISTS promotions_max_discount_cents_check,
+--     DROP CONSTRAINT IF EXISTS promotions_min_fare_cents_check,
+--     DROP CONSTRAINT IF EXISTS promotions_max_redemptions_check,
+--     DROP CONSTRAINT IF EXISTS promotions_per_rider_limit_check,
+--     DROP CONSTRAINT IF EXISTS promotions_currency_nonempty_check;
+-- The evolved/legacy columns added by 042 are intentionally left in place by
+-- a manual rollback; dropping them would discard authored promotion config.

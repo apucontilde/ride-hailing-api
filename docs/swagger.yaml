@@ -13,6 +13,25 @@ definitions:
                     type: boolean
                 type: object
         type: object
+    handler.ApplyPromotionResponse:
+        properties:
+            base_fare_cents:
+                type: integer
+            currency:
+                type: string
+            discount_cents:
+                type: integer
+            final_fare_cents:
+                type: integer
+            message:
+                type: string
+            promotion:
+                $ref: '#/definitions/handler.PromotionView'
+            redeemed:
+                type: boolean
+            redemption:
+                $ref: '#/definitions/handler.PromotionRedemptionView'
+        type: object
     handler.DeviceResponse:
         properties:
             device:
@@ -465,9 +484,77 @@ definitions:
                 additionalProperties: {}
                 type: object
         type: object
+    handler.PromotionRedemptionView:
+        properties:
+            created_at:
+                type: string
+            currency:
+                type: string
+            discount_cents:
+                type: integer
+            id:
+                type: string
+            promotion_id:
+                type: string
+            ride_id:
+                type: string
+            status:
+                type: string
+        type: object
+    handler.PromotionView:
+        properties:
+            active:
+                type: boolean
+            code:
+                type: string
+            currency:
+                type: string
+            description:
+                type: string
+            discount_bps:
+                type: integer
+            discount_cents:
+                type: integer
+            discount_type:
+                enum:
+                    - fixed_cents
+                    - percentage_bps
+                type: string
+            effective_from:
+                type: string
+            effective_to:
+                type: string
+            eligible_vehicle_types:
+                items:
+                    type: string
+                type: array
+            id:
+                type: string
+            max_discount_cents:
+                type: integer
+            max_redemptions:
+                type: integer
+            min_fare_cents:
+                type: integer
+            name:
+                type: string
+            new_riders_only:
+                type: boolean
+            per_rider_limit:
+                type: integer
+            region_id:
+                type: string
+            slug:
+                type: string
+        type: object
     handler.PromotionsResponse:
         properties:
-            promotions: {}
+            next_cursor:
+                type: string
+            promotions:
+                items:
+                    $ref: '#/definitions/handler.PromotionView'
+                type: array
         type: object
     handler.QueueResponse:
         properties:
@@ -587,7 +674,7 @@ definitions:
                             - $ref: '#/definitions/handler.RideReceiptPayment'
                         description: |-
                             Payment is the additive, ledger-derived integer-cent payment summary
-                            (api_plans/[payments]_payment_domain_model.md). It is omitted when
+                            (api_plans/STATUS.md [payments]). It is omitted when
                             no payment obligation exists and never exposed to drivers.
                     region_id:
                         description: |-
@@ -685,6 +772,23 @@ definitions:
                 type: object
             version:
                 type: string
+        type: object
+    handler.applyPromotionRequest:
+        properties:
+            code:
+                type: string
+            currency:
+                type: string
+            fare_cents:
+                type: integer
+            region_id:
+                type: string
+            ride_id:
+                type: string
+            vehicle_type:
+                type: string
+        required:
+            - code
         type: object
     handler.changeDestinationRequest:
         properties:
@@ -3141,7 +3245,26 @@ paths:
                 - places
     /api/v1/promotions:
         get:
+            description: Returns active, effective promotions available to the authenticated rider for the optional region_id and vehicle_type, cursor-paginated newest first. All money fields are integer cents; percentage discounts use basis points (10000 = 100%).
             operationId: getPromotions
+            parameters:
+                - description: Region scope (exact match, no cross-region fallback)
+                  in: query
+                  name: region_id
+                  type: string
+                - description: Vehicle type filter (sedan, suv, luxury)
+                  in: query
+                  name: vehicle_type
+                  type: string
+                - description: Opaque cursor returned as next_cursor by the previous page
+                  in: query
+                  name: cursor
+                  type: string
+                - default: 20
+                  description: Page size (default 20, max 50)
+                  in: query
+                  name: limit
+                  type: integer
             produces:
                 - application/json
             responses:
@@ -3149,6 +3272,22 @@ paths:
                     description: OK
                     schema:
                         $ref: '#/definitions/handler.PromotionsResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Invalid query parameters or cursor
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to load promotions
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
             summary: List available promotions
@@ -3156,17 +3295,59 @@ paths:
                 - promotions
     /api/v1/promotions/apply:
         post:
+            consumes:
+                - application/json
+            description: Validates a promo code for the authenticated rider and returns the integer-cent discount breakdown. When ride_id names one of the rider's open rides, the promotion is redeemed atomically against that ride with a unique redemption per ride and an optional Idempotency-Key header; otherwise fare_cents + region_id + currency evaluate a quote without consuming a use. No cross-region or cross-currency fallback.
             operationId: postPromotions-apply
+            parameters:
+                - description: Idempotency key for ride redemption
+                  in: header
+                  name: Idempotency-Key
+                  type: string
+                - description: Promotion code and optional ride or quote context
+                  in: body
+                  name: body
+                  required: true
+                  schema:
+                    $ref: '#/definitions/handler.applyPromotionRequest'
             produces:
                 - application/json
             responses:
                 "200":
                     description: OK
                     schema:
-                        $ref: '#/definitions/handler.MessageResponse'
+                        $ref: '#/definitions/handler.ApplyPromotionResponse'
+                "400":
+                    description: Malformed request body
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "401":
+                    description: Authentication required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "403":
+                    description: Rider access required
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "404":
+                    description: Promotion or ride not found
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "409":
+                    description: Promotion is unavailable, exhausted, ineligible, already applied, or conflicts with the idempotency key
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "422":
+                    description: Validation error
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
+                "500":
+                    description: Failed to apply promotion
+                    schema:
+                        $ref: '#/definitions/handler.ErrorResponse'
             security:
                 - BearerAuth: []
-            summary: Apply a promotion (stub)
+            summary: Apply or evaluate a promotion
             tags:
                 - promotions
     /api/v1/rider/favorites:

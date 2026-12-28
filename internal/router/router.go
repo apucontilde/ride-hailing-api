@@ -42,6 +42,7 @@ type wiring struct {
 	preferences        repository.PreferencesRepository
 	tips               repository.TipRepository
 	favorites          repository.FavoriteRepository
+	promotions         repository.PromotionRepository
 	pushProvider       push.Provider
 	// paymentProcessor is the optional external-charge seam for ride payment
 	// completion/retry (api_plans/STATUS.md [payments]). nil is
@@ -127,6 +128,13 @@ func WithTipRepository(r repository.TipRepository) Option {
 // (api_plans/STATUS.md [favorites]).
 func WithFavoriteRepository(r repository.FavoriteRepository) Option {
 	return func(w *wiring) { w.favorites = r }
+}
+
+// WithPromotionRepository injects the rider promotions store
+// (api_plans/[promotions]_rider_promotions.md). db-less harnesses pass an
+// in-memory store; production builds the DB-backed store in SetupWithRepos.
+func WithPromotionRepository(r repository.PromotionRepository) Option {
+	return func(w *wiring) { w.promotions = r }
 }
 
 // WithPushProvider injects the delivery provider (a recording mock under test).
@@ -245,6 +253,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	if favoriteRepo == nil && db != nil {
 		favoriteRepo = repository.NewFavoriteRepo(db)
 	}
+	promotionRepo := configured.promotions
+	if promotionRepo == nil && db != nil {
+		promotionRepo = repository.NewPromotionRepo(db)
+	}
 
 	// Push is ancillary: with no credentials configured this is the
 	// log-and-continue no-op, so delivery can never fail a ride transition.
@@ -308,6 +320,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// Services
 	navService := service.NewNavigationService(navRepo)
 	fareService := service.NewFareService(geoRepo, navService, fareRepo, cfg)
+	promotionService := service.NewPromotionService(promotionRepo, fareRepo)
 	authService := service.NewAuthService(cfg, userRepo)
 	riderService := service.NewRiderService(userRepo)
 	rideService := service.NewRideService(rideRepo, userRepo, wsHub, fareService)
@@ -350,6 +363,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	platformHandler.SetRiderServicesRepositories(paymentMethodRepo, preferencesRepo)
 	platformHandler.SetFeatureFlags(featureFlags)
 	platformHandler.SetRideRepository(rideRepo)
+	platformHandler.SetPromotionService(promotionService)
 	favoritesHandler := handler.NewFavoritesHandler(favoriteRepo)
 	earningsHandler := handler.NewEarningsHandler(earningsRepo, cfg.Payout.MinWithdrawCents)
 
@@ -505,7 +519,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	promos := r.Group("/api/v1/promotions")
 	promos.Use(authMw)
 	promos.GET("", platformHandler.PromotionsList)
-	promos.POST("/apply", platformHandler.ApplyPromotion)
+	promos.POST("/apply", idempotencyMw, platformHandler.ApplyPromotion)
 
 	// Platform
 	platform := r.Group("/api/v1")

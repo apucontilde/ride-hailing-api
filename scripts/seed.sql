@@ -139,17 +139,36 @@ VALUES (
 ON CONFLICT DO NOTHING;
 
 -- Promotions -----------------------------------------------------------
-INSERT INTO promotions (id, code, description, discount_type, discount_value, max_uses, current_uses, expires_at, is_active)
+-- Region-aware integer-cent promotion schema (migration 042). The seeded
+-- WELCOME10 row is scoped to the default cr-sj/USD pricing region.
+INSERT INTO promotions (
+  id, code, slug, name, description, region_id, currency, discount_type,
+  discount_cents, discount_bps, max_discount_cents, min_fare_cents,
+  eligible_vehicle_types, new_riders_only, effective_from, effective_to,
+  is_active, max_redemptions, per_rider_limit, current_uses, expires_at
+)
 VALUES (
   '10000000-0000-0000-0000-000000000001',
   'WELCOME10',
+  'welcome10',
+  'Welcome 10',
   '10% off your first ride',
-  'percentage',
-  10.0,
-  100,
-  5,
+  'cr-sj',
+  'USD',
+  'percentage_bps',
+  0,
+  1000,
+  0,
+  0,
+  ARRAY[]::text[],
+  FALSE,
+  NOW(),
   NOW() + INTERVAL '1 year',
-  TRUE
+  TRUE,
+  100,
+  1,
+  5,
+  NOW() + INTERVAL '1 year'
 )
 ON CONFLICT DO NOTHING;
 
