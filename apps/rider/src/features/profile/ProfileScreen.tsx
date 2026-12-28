@@ -11,6 +11,7 @@ import {
 } from '@poc/ui';
 import { apiFailureMessage, riderApi } from '../../services/api';
 import PaymentMethodsSection from '../payments/PaymentMethodsSection';
+import PreferencesSection from './PreferencesSection';
 import {
   PROFILE_NOT_PROVIDED,
   mergeProfileUpdate,
@@ -209,6 +210,8 @@ export default function ProfileScreen() {
             />
           </>
         ) : null}
+
+        <PreferencesSection />
 
         <PaymentMethodsSection />
       </ScrollView>

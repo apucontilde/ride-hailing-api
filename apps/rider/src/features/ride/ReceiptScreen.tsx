@@ -12,8 +12,11 @@ import {
 import { receiptBreakdown } from './receiptBreakdown';
 import { riderStatusCopy } from './state';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
+import TipSection from '../tips/TipSection';
 
 export interface ReceiptScreenProps {
+  readonly rideId?: string;
+  readonly fareRegionId?: string | null;
   readonly receipt?: HandlerRideReceiptResponse;
   readonly receiptError: string | undefined;
   readonly ratingOpen: boolean;
@@ -27,6 +30,8 @@ export interface ReceiptScreenProps {
 }
 
 export default function ReceiptScreen({
+  rideId,
+  fareRegionId,
   receipt,
   receiptError,
   ratingOpen,
@@ -87,6 +92,13 @@ export default function ReceiptScreen({
         ) : null}
         {payment ? <RidePaymentSection {...payment} /> : null}
         {receiptError ? <ErrorRow message={receiptError} /> : null}
+        <TipSection
+          key={rideId}
+          rideId={rideId}
+          fareRegionId={fareRegionId}
+          receipt={receipt?.receipt}
+          receiptResolved={receipt?.receipt !== undefined || receiptError !== undefined}
+        />
         {ratingOpen ? (
           <RatingSheet
             title="Rate your driver"

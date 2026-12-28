@@ -19,6 +19,7 @@ import {
   type HandlerPaymentMethodRequest,
   type HandlerPaymentMethodResponse,
   type HandlerPlacesResponse,
+  type HandlerPreferencesResponse,
   type HandlerRegisterResponse,
   type HandlerRideListResponse,
   type HandlerRideReceiptResponse,
@@ -27,8 +28,11 @@ import {
   type HandlerRiderProfileResponse,
   type HandlerRiderResponse,
   type HandlerSOSResponse,
+  type HandlerTipRequest,
+  type HandlerTipResponse,
   type HandlerTokenPair,
   type HandlerUpdateRiderRequest,
+  type HandlerVersionResponse,
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
 import type { RatingRequestBody } from '@poc/ui';
@@ -213,6 +217,22 @@ export class RiderApi {
     return this.call(OPERATIONS.putRiderMe, { body: input });
   }
 
+  version(regionId?: string): Promise<HandlerVersionResponse> {
+    const trimmed = regionId?.trim();
+    return this.call(
+      OPERATIONS.getVersion,
+      trimmed !== undefined && trimmed.length > 0 ? { query: { region_id: trimmed } } : {},
+    );
+  }
+
+  preferences(): Promise<HandlerPreferencesResponse> {
+    return this.call(OPERATIONS.getRiderMePreferences);
+  }
+
+  updatePreferences(preferences: Record<string, unknown>): Promise<HandlerPreferencesResponse> {
+    return this.call(OPERATIONS.putRiderMePreferences, { body: preferences });
+  }
+
   rideHistory(page = 1, perPage = 20): Promise<HandlerRideListResponse> {
     return this.call(OPERATIONS.getRidesHistory, {
       query: { page, per_page: perPage },
@@ -395,6 +415,21 @@ export class RiderApi {
       body,
       path: { id: rideId },
     });
+  }
+
+  tip(
+    rideId: string,
+    body: HandlerTipRequest,
+    idempotencyKey?: string,
+  ): Promise<HandlerTipResponse> {
+    const args: CallArgs = {
+      body,
+      path: { id: rideId },
+    };
+    if (idempotencyKey !== undefined && idempotencyKey.length > 0) {
+      args.headers = { 'Idempotency-Key': idempotencyKey };
+    }
+    return this.call(OPERATIONS.postRidesByIdTip, args);
   }
 }
 

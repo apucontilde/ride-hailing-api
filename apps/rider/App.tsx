@@ -1147,6 +1147,8 @@ function RiderApp() {
 
             {stage === 'receipt' ? (
               <ReceiptScreen
+                rideId={ride?.id}
+                fareRegionId={ride?.fare_region_id}
                 receipt={receipt}
                 receiptError={receiptError}
                 ratingOpen={ratingOpen}
