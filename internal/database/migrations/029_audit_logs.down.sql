@@ -1,0 +1,12 @@
+-- 029_audit_logs.down.sql
+--
+-- Documentation only: the migration runner executes *.up.sql exclusively
+-- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
+-- are append-only). To drop the audit log by hand, reverse the dependency
+-- order:
+--
+-- DROP INDEX IF EXISTS idx_audit_logs_request_id;
+-- DROP INDEX IF EXISTS idx_audit_logs_created_at;
+-- DROP INDEX IF EXISTS idx_audit_logs_actor;
+-- DROP INDEX IF EXISTS idx_audit_logs_resource;
+-- DROP TABLE IF EXISTS audit_logs;
