@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"ride-hailing-api/internal/state"
 )
 
 type Config struct {
@@ -124,6 +126,34 @@ type Config struct {
 	// Auth configures email/phone verification codes and provider-backed social
 	// login (api_plans/[auth]_verification_and_social.md).
 	Auth AuthConfig
+
+	// State configures multi-instance shared coordination
+	// (api_plans/[ops]_multi_instance_state.md). STATE_BACKEND=memory (default)
+	// is the single-instance in-memory hub/rate limiter; STATE_BACKEND=postgres
+	// shares rate limits, leases, WebSocket presence and LISTEN/NOTIFY fan-out
+	// through the existing Postgres database (no Redis dependency). JWT access
+	// tokens stay stateless and revocation stays Postgres fail-closed — there
+	// is intentionally no server-side JWT session cache on any replica.
+	State StateConfig
+}
+
+// StateConfig selects the deployment's shared-state backend and instance
+// identity. The normalized Backend records explicitly whether the deployment is
+// single-instance (memory) or multi-instance (postgres).
+type StateConfig struct {
+	// Backend is STATE_BACKEND: "memory" (default, single-instance) or
+	// "postgres" (shared multi-instance). Unknown values fall back to memory
+	// with a startup warning rather than pretending to be multi-instance.
+	Backend string
+	// InstanceID is INSTANCE_ID (default hostname-pid-random). It identifies
+	// this replica in presence rows, leases and fan-out; give each replica a
+	// stable distinct value in orchestrated deployments.
+	InstanceID string
+	// RateLimitFailOpen is RATE_LIMIT_FAIL_OPEN (default false = fail closed).
+	// On a shared rate-limit store outage, false answers 503
+	// RATE_LIMIT_UNAVAILABLE (5xx outage, not a 4xx); true logs/metrics and
+	// lets the request through. Both policies are documented and observable.
+	RateLimitFailOpen bool
 }
 
 const (
@@ -461,6 +491,28 @@ func Load() *Config {
 		PaymentChargeTimeout: getDuration("PAYMENT_CHARGE_TIMEOUT", DefaultPaymentChargeTimeout),
 
 		Auth: loadAuthConfig(),
+
+		State: loadStateConfig(),
+	}
+}
+
+func loadStateConfig() StateConfig {
+	rawBackend := os.Getenv("STATE_BACKEND")
+	backend := state.NormalizeBackend(rawBackend)
+	if strings.TrimSpace(rawBackend) != "" && strings.ToLower(strings.TrimSpace(rawBackend)) != backend &&
+		strings.ToLower(strings.TrimSpace(rawBackend)) != "single" &&
+		strings.ToLower(strings.TrimSpace(rawBackend)) != "single-instance" &&
+		strings.ToLower(strings.TrimSpace(rawBackend)) != "shared" {
+		log.Printf("state: unknown STATE_BACKEND %q; using %q (single-instance)", rawBackend, backend)
+	}
+	instanceID := strings.TrimSpace(os.Getenv("INSTANCE_ID"))
+	if instanceID == "" {
+		instanceID = state.DefaultInstanceID()
+	}
+	return StateConfig{
+		Backend:           backend,
+		InstanceID:        instanceID,
+		RateLimitFailOpen: featureFlagFromEnv("RATE_LIMIT_FAIL_OPEN"),
 	}
 }
 

@@ -2,19 +2,53 @@ package middleware
 
 import (
 	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/jmoiron/sqlx"
+
+	"ride-hailing-api/internal/state"
 )
 
 // maxIdempotencyBodyBytes caps the response copy a keyed request holds in
 // memory. Past the cap nothing more is captured and nothing is stored: a
 // truncated body would replay as a corrupt success.
 const maxIdempotencyBodyBytes = 1 << 20 // 1 MiB
+
+const (
+	// defaultIdempotencyLockTTL bounds the in-flight lease for a keyed request.
+	// It is longer than the payment charge timeout so a slow legitimate handler
+	// is not racing a second replica; a crashed instance's lease expires and
+	// another replica can proceed with the same key.
+	defaultIdempotencyLockTTL = 60 * time.Second
+	idempotencyStoreOpTimeout = 2 * time.Second
+)
+
+type idempotencyOptions struct {
+	leaseStore state.LeaseStore
+	owner      string
+	lockTTL    time.Duration
+	observer   state.Observer
+}
+
+func newIdempotencyLeaseOwner(base string) string {
+	if strings.TrimSpace(base) == "" {
+		base = state.DefaultInstanceID()
+	}
+	suffix := make([]byte, 8)
+	if _, err := rand.Read(suffix); err == nil {
+		return base + ":" + hex.EncodeToString(suffix)
+	}
+	return fmt.Sprintf("%s:%d", base, time.Now().UnixNano())
+}
 
 // idempotencyStore is the persistence seam for Idempotency. It exists so the
 // middleware is unit-testable without a live database: the repo has no
@@ -90,6 +124,25 @@ func Idempotency(db *sqlx.DB) gin.HandlerFunc {
 	return idempotencyWithStore(&sqlIdempotencyStore{db: db})
 }
 
+// IdempotencyWithState wires the shared in-flight lease when a multi-instance
+// coordinator is configured (STATE_BACKEND=postgres). Concurrent replicas
+// receiving the same (user, Idempotency-Key) cannot both execute the handler:
+// one acquires the lease and the other answers 409 CONFLICT (request already in
+// progress) instead of double-processing a money/state mutation. A nil db keeps
+// the middleware inert exactly like Idempotency(nil); a lease-store outage
+// fails open (logged + observed) so the existing store remains the replay
+// authority.
+func IdempotencyWithState(db *sqlx.DB, leases state.LeaseStore, instanceID string) gin.HandlerFunc {
+	if db == nil {
+		return idempotencyWithStore(nil)
+	}
+	return idempotencyWithOptions(&sqlIdempotencyStore{db: db}, idempotencyOptions{
+		leaseStore: leases,
+		owner:      instanceID,
+		lockTTL:    defaultIdempotencyLockTTL,
+	})
+}
+
 // captureWriter tees the handler's body so the real payload can be stored for
 // replay. It wraps the real writer rather than replacing it, so the handler,
 // the logger and gin keep the same ResponseWriter they had.
@@ -146,6 +199,22 @@ func isReplayableStatus(status int) bool {
 // idempotencyWithStore is Idempotency with an injected store; the router must
 // keep calling the public Idempotency(db) constructor.
 func idempotencyWithStore(store idempotencyStore) gin.HandlerFunc {
+	return idempotencyWithOptions(store, idempotencyOptions{})
+}
+
+// idempotencyWithOptions is the testable core: existing callers pass no lease
+// store and keep the historical single-instance behavior; shared-state wiring
+// adds the cross-replica in-flight lease.
+func idempotencyWithOptions(store idempotencyStore, opts idempotencyOptions) gin.HandlerFunc {
+	observe := func(c *gin.Context, op, outcome string, err error) {
+		state.Emit(opts.observer, c.Request.Context(), state.Event{
+			Component:  "idempotency_lease",
+			Op:         op,
+			Outcome:    outcome,
+			InstanceID: opts.owner,
+			Err:        err,
+		})
+	}
 	return func(c *gin.Context) {
 		key := c.GetHeader("Idempotency-Key")
 		if key == "" || store == nil {
@@ -172,6 +241,46 @@ func idempotencyWithStore(store idempotencyStore) gin.HandlerFunc {
 				c.Abort()
 				c.Data(status, replayContentType(contentType), replayBody(body))
 				return
+			}
+		}
+
+		if opts.leaseStore != nil {
+			leaseKey := "idempotency:" + userIDStr + ":" + key
+			leaseOwner := newIdempotencyLeaseOwner(opts.owner)
+			ttl := opts.lockTTL
+			if ttl <= 0 {
+				ttl = defaultIdempotencyLockTTL
+			}
+			leaseCtx, cancel := context.WithTimeout(c.Request.Context(), idempotencyStoreOpTimeout)
+			acquired, leaseErr := opts.leaseStore.Acquire(leaseCtx, leaseKey, leaseOwner, ttl)
+			cancel()
+			switch {
+			case leaseErr != nil:
+				// Fail open: the lease is a coordination optimization; the
+				// idempotency row remains the replay authority, and a store
+				// outage must not turn an idempotent endpoint into a 5xx.
+				log.Printf("idempotency: shared lease acquire for key %q failed (%v); continuing without in-flight lock", key, leaseErr)
+				observe(c, "acquire", "store_error", leaseErr)
+				observe(c, "acquire", "fallback_local", leaseErr)
+			case !acquired:
+				log.Printf("idempotency: shared lease contention for key %q (already in progress on another request)", key)
+				observe(c, "acquire", "contention", nil)
+				c.AbortWithStatusJSON(http.StatusConflict, gin.H{
+					"error": gin.H{"code": "CONFLICT", "message": "request already in progress"},
+				})
+				return
+			default:
+				defer func() {
+					releaseCtx, releaseCancel := context.WithTimeout(context.Background(), idempotencyStoreOpTimeout)
+					released, releaseErr := opts.leaseStore.Release(releaseCtx, leaseKey, leaseOwner)
+					releaseCancel()
+					if releaseErr != nil {
+						log.Printf("idempotency: shared lease release for key %q failed: %v", key, releaseErr)
+						observe(c, "release", "store_error", releaseErr)
+					} else if !released {
+						observe(c, "release", "lease_lost", nil)
+					}
+				}()
 			}
 		}
 

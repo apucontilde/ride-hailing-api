@@ -170,15 +170,38 @@ func (r *GeoRepo) CountNearbyDrivers(lat, lng float64, radiusM float64) (int, er
 // nothing reports a position (GetDriverLocation selects no status column at
 // all).
 func (r *GeoRepo) MarkStaleDriversOffline() error {
-	res, err := r.db.Exec(`
+	// Single-writer guard across replicas (api_plans/[ops]_multi_instance_state.md):
+	// one transaction-scoped advisory lock means only one API instance runs the
+	// sweep at a time. A replica that loses the lock skips this tick; the next
+	// tick retries, and the lock releases automatically on commit/rollback/crash
+	// (no lease heartbeat needed for this short UPDATE).
+	tx, err := r.db.Beginx()
+	if err != nil {
+		return wrapDB("begin liveness sweep", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var locked bool
+	if lockErr := tx.Get(&locked, `SELECT pg_try_advisory_xact_lock(hashtextextended($1, 0))`,
+		"driver_liveness_sweep"); lockErr != nil {
+		return wrapDB("lock liveness sweep", lockErr)
+	}
+	if !locked {
+		return nil
+	}
+
+	res, execErr := tx.Exec(`
 		UPDATE driver_positions SET status = 'offline'
 		WHERE status = 'online'
 		  AND updated_at < NOW() - make_interval(secs => $1::double precision)`,
 		driverLivenessSeconds)
-	if err != nil {
-		return wrapDB("mark stale drivers offline", err)
+	if execErr != nil {
+		return wrapDB("mark stale drivers offline", execErr)
 	}
 	swept, _ := res.RowsAffected()
+	if commitErr := tx.Commit(); commitErr != nil {
+		return wrapDB("commit liveness sweep", commitErr)
+	}
 	if swept > 0 {
 		log.Printf("[dispatch] liveness sweep: %d driver(s) marked offline (no presence refresh in %s)", swept, DriverLivenessWindow)
 	}

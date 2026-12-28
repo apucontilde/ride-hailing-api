@@ -293,6 +293,9 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 			} else {
 				log.Printf("state: STATE_BACKEND=postgres requested without a database; falling back to %s", state.BackendMemory)
 			}
+		} else {
+			log.Printf("state: backend=%s instance_id=%s (single-instance; set STATE_BACKEND=postgres for 2+ replicas)",
+				state.BackendMemory, instanceID)
 		}
 	}
 
