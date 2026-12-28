@@ -1,9 +1,11 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"math"
+	"strings"
 	"time"
 
 	// Embed the IANA timezone database. Demand windows are evaluated in a
@@ -64,6 +66,13 @@ type FareEstimate struct {
 	// multiplier, so the trip's single base × multiplier plus the summed legs
 	// reproduces Total. Legs are informational, never independently quotable.
 	Legs []FareLeg
+
+	// Additive [fare]_tax_fees_currency breakdown: integer minor-unit
+	// components/tax/fees/total reconciling exactly, plus the effective-dated
+	// rules that priced this quote (snapshotted onto the ride at booking so
+	// completion recomputes against the BOOKED rules, never a later version).
+	Breakdown   model.FareBreakdown
+	TaxFeeRules []model.FareTaxFeeRule
 }
 
 // FareLeg is one informational slice of a summed itinerary estimate. The money
@@ -100,6 +109,10 @@ type FareService struct {
 	// currency is FARE_CURRENCY. The card's currency and the region's currency
 	// must both equal it when set.
 	currency string
+	// currencyErr is a documented configuration error when FARE_CURRENCY is
+	// unsupported/blank (fail-closed; pricing refuses rather than assuming 2
+	// decimals). nil for a valid supported currency.
+	currencyErr error
 	// maxMultiplier is FARE_MAX_MULTIPLIER, the upper clamp on
 	// demand × supply.
 	maxMultiplier float64
@@ -117,7 +130,24 @@ func NewFareService(geoRepo repository.GeoRepository, navSvc *NavigationService,
 		now:           time.Now,
 	}
 	if cfg != nil {
-		s.currency = cfg.FareCurrency
+		rawCurrency := strings.TrimSpace(cfg.FareCurrency)
+		switch {
+		case cfg.FareCurrencyError != nil:
+			s.currency = rawCurrency
+			s.currencyErr = newFareConfigurationError(cfg.FareCurrencyError,
+				"invalid FARE_CURRENCY configuration: %v", cfg.FareCurrencyError)
+		case rawCurrency == "":
+			s.currency = config.DefaultFareCurrency
+		default:
+			code, err := model.CanonicalCurrency(rawCurrency)
+			if err != nil {
+				s.currency = rawCurrency
+				s.currencyErr = newFareConfigurationError(err,
+					"invalid FARE_CURRENCY %q: %v", rawCurrency, err)
+			} else {
+				s.currency = code
+			}
+		}
 		s.maxMultiplier = cfg.FareMaxMultiplier
 	}
 	if s.maxMultiplier <= 0 {
@@ -179,6 +209,9 @@ func (s *FareService) CalculateItineraryEstimate(pickupLat, pickupLng float64, s
 // trip-level grade uplift, so Σ legs.DistanceFare == DistanceFare and
 // Σ legs.TimeFare == TimeFare (within floating-point epsilon).
 func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64, vehicleType string) (*FareEstimate, error) {
+	if s.currencyErr != nil {
+		return nil, s.currencyErr
+	}
 	now := s.now()
 	regionID, err := s.resolveRegionID(route.RegionID)
 	if err != nil {
@@ -189,9 +222,14 @@ func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64,
 	if err != nil {
 		return nil, newFareConfigurationError(err, "no pricing configured for region %q; run make seed-fares", regionID)
 	}
-	if s.currency != "" && fareRegion.Currency != s.currency {
+	regionCurrency, err := model.CanonicalCurrency(fareRegion.Currency)
+	if err != nil {
+		return nil, newFareConfigurationError(err,
+			"region %q has unsupported currency %q; no minor-unit precision is declared", regionID, fareRegion.Currency)
+	}
+	if s.currency != "" && regionCurrency != s.currency {
 		return nil, newFareConfigurationError(nil,
-			"region %q prices in %s but FARE_CURRENCY is %s", regionID, fareRegion.Currency, s.currency)
+			"region %q prices in %s but FARE_CURRENCY is %s", regionID, regionCurrency, s.currency)
 	}
 
 	rate, err := s.fareRepo.GetActiveFareRate(regionID, normalizeVehicleType(vehicleType), now)
@@ -199,9 +237,14 @@ func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64,
 		return nil, newFareConfigurationError(err,
 			"no active fare rate for region %q vehicle %q", regionID, normalizeVehicleType(vehicleType))
 	}
-	if rate.Currency != fareRegion.Currency {
+	rateCurrency, err := model.CanonicalCurrency(rate.Currency)
+	if err != nil {
+		return nil, newFareConfigurationError(err,
+			"rate %q has unsupported currency %q; no minor-unit precision is declared", rate.ID, rate.Currency)
+	}
+	if rateCurrency != regionCurrency {
 		return nil, newFareConfigurationError(nil,
-			"rate currency %s does not match region %q currency %s", rate.Currency, regionID, fareRegion.Currency)
+			"rate currency %s does not match region %q currency %s", rate.Currency, regionID, regionCurrency)
 	}
 
 	demand := s.demandMultiplier(fareRegion, now)
@@ -212,9 +255,10 @@ func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64,
 	dur := float64(route.DurationSecs)
 
 	// One rounding, at the end (the plan's "one explicit half-up rounding").
-	// Keeping the legs fractional in cents is what makes an empty demand table
-	// reproduce the old `(base + distance + time) * surge` total exactly: the
-	// arithmetic is identical up to the single final round.
+	// Keeping the legs fractional in minor units is what makes an empty demand
+	// table reproduce the old `(base + distance + time) * surge` total exactly:
+	// the arithmetic is identical up to the single final round. Tax/fee rules
+	// are evaluated AFTER this single tariff rounding on integer components.
 	baseCents := float64(rate.BaseFareCents)
 	// The climb uplift multiplies ONLY the distance leg (never base, time or
 	// the conditions multiplier). It is read from the very route the service
@@ -226,26 +270,77 @@ func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64,
 		rate.GradeUpliftFactor, rate.GradeUpliftCap)
 	distanceCents := (dist / 1000.0) * float64(rate.PerKmCents) * (1 + gradeUpliftPct)
 	timeCents := (dur / 60.0) * float64(rate.PerMinCents)
-	totalCents := math.Round((baseCents + distanceCents + timeCents) * conditions)
 
+	rules, err := s.fareRepo.ListActiveFareTaxFeeRules(regionID, now)
+	if err != nil {
+		return nil, fmt.Errorf("load fare tax/fee rules for region %q: %w", regionID, err)
+	}
+	breakdown, err := buildFareBreakdown(regionID, rateCurrency, rules,
+		baseCents, distanceCents, timeCents, conditions)
+	if err != nil {
+		return nil, newFareConfigurationError(err,
+			"invalid tax/fee configuration for region %q: %v", regionID, err)
+	}
+
+	scale, err := model.CurrencyMinorUnitScale(rateCurrency)
+	if err != nil {
+		return nil, newFareConfigurationError(err, "unsupported currency %q", rateCurrency)
+	}
+	totalMajor, err := model.MinorToMajor(breakdown.TotalMinor, rateCurrency)
+	if err != nil {
+		return nil, newFareConfigurationError(err, "invalid %s fare total", rateCurrency)
+	}
+	// Keep the historical single-round tariff math bit-identical for no-rule
+	// rides: totalMajor derived from the integer total equals old totalCents/100
+	// for USD and the currency-exact value for JPY/KWD.
 	return &FareEstimate{
-		BaseFare:         float64(rate.BaseFareCents) / 100,
-		DistanceRate:     float64(rate.PerKmCents) / 100,
-		TimeRate:         float64(rate.PerMinCents) / 100,
-		DistanceFare:     distanceCents / 100,
-		TimeFare:         timeCents / 100,
+		BaseFare:         float64(rate.BaseFareCents) / float64(scale),
+		DistanceRate:     float64(rate.PerKmCents) / float64(scale),
+		TimeRate:         float64(rate.PerMinCents) / float64(scale),
+		DistanceFare:     distanceCents / float64(scale),
+		TimeFare:         timeCents / float64(scale),
 		SurgeMultiplier:  conditions,
-		Total:            totalCents / 100,
+		Total:            totalMajor,
 		RegionID:         rate.RegionID,
-		Currency:         rate.Currency,
+		Currency:         rateCurrency,
 		RateID:           rate.ID,
 		DemandMultiplier: demand,
 		SupplyMultiplier: supply,
 		GradeUpliftPct:   gradeUpliftPct,
 		AscentM:          route.AscentM,
 		IsEstimate:       route.IsEstimate,
-		Legs:             fareLegs(route, rate, gradeUpliftPct),
+		Legs:             fareLegs(route, rate, gradeUpliftPct, rateCurrency),
+		Breakdown:        breakdown,
+		TaxFeeRules:      append([]model.FareTaxFeeRule(nil), rules...),
 	}, nil
+}
+
+// buildFareBreakdown converts the single-rounded tariff total into exact
+// integer component minor units (largest-remainder allocation, no double
+// rounding) and evaluates the tax/fee rules once on those integer bases. It is
+// shared by the quote path and the completion recompute so they can never drift.
+func buildFareBreakdown(regionID, currency string, rules []model.FareTaxFeeRule,
+	baseCents, distanceCents, timeCents, conditions float64) (model.FareBreakdown, error) {
+	totalMinor, err := model.RoundHalfUpFloatMinor((baseCents + distanceCents + timeCents) * conditions)
+	if err != nil {
+		return model.FareBreakdown{}, err
+	}
+	components, err := model.AllocateMinorComponents(totalMinor,
+		baseCents*conditions, distanceCents*conditions, timeCents*conditions)
+	if err != nil {
+		return model.FareBreakdown{}, err
+	}
+	return model.EvaluateFareTaxFees(model.FareTaxFeeInput{
+		RegionID:      regionID,
+		Currency:      currency,
+		SubtotalMinor: totalMinor,
+		BaseMinor:     components[0],
+		DistanceMinor: components[1],
+		TimeMinor:     components[2],
+		DiscountMinor: 0,
+		TipMinor:      0,
+		Rules:         rules,
+	})
 }
 
 // fareLegs builds the additive per-leg breakdown from a route's per-leg slices.
@@ -254,10 +349,14 @@ func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64,
 // trip-level grade uplift is applied to every leg's distance fare; per the
 // contract the legs exclude the base and the conditions multiplier and carry no
 // per-leg rounding.
-func fareLegs(route *RouteInfo, rate *model.FareRate, gradeUpliftPct float64) []FareLeg {
+func fareLegs(route *RouteInfo, rate *model.FareRate, gradeUpliftPct float64, currency string) []FareLeg {
 	routeLegs := route.Legs
 	if len(routeLegs) == 0 {
 		routeLegs = []RouteLeg{{DistanceMeters: route.DistanceMeters, DurationSecs: route.DurationSecs}}
+	}
+	scale, err := model.CurrencyMinorUnitScale(currency)
+	if err != nil {
+		scale = 100
 	}
 
 	legs := make([]FareLeg, 0, len(routeLegs))
@@ -267,8 +366,8 @@ func fareLegs(route *RouteInfo, rate *model.FareRate, gradeUpliftPct float64) []
 		legs = append(legs, FareLeg{
 			DistanceMeters: leg.DistanceMeters,
 			DurationSecs:   leg.DurationSecs,
-			DistanceFare:   distanceCents / 100,
-			TimeFare:       timeCents / 100,
+			DistanceFare:   distanceCents / float64(scale),
+			TimeFare:       timeCents / float64(scale),
 		})
 	}
 	return legs
@@ -315,9 +414,37 @@ func (s *FareService) RecomputeActualFare(ride *model.Ride) (*FareEstimate, erro
 		return nil, nil
 	}
 
+	if s.currencyErr != nil {
+		return nil, s.currencyErr
+	}
 	rate, err := s.fareRepo.GetFareRateByID(*ride.FareRateID)
 	if err != nil {
 		return nil, fmt.Errorf("load booked fare card %q: %w", *ride.FareRateID, err)
+	}
+	rateCurrency, err := model.CanonicalCurrency(rate.Currency)
+	if err != nil {
+		return nil, newFareConfigurationError(err,
+			"booked fare card %q has unsupported currency %q", rate.ID, rate.Currency)
+	}
+	if s.currency != "" && rateCurrency != s.currency {
+		return nil, newFareConfigurationError(nil,
+			"booked fare card %q prices in %s but FARE_CURRENCY is %s", rate.ID, rateCurrency, s.currency)
+	}
+
+	// Recompute against the BOOKED tax/fee rule snapshot, never the current
+	// active rules: a rule change between booking and completion cannot reprice
+	// a finished ride. A legacy ride with no stored snapshot has no rules (the
+	// pre-043 behavior, zero tax/fees).
+	var bookedRules []model.FareTaxFeeRule
+	if booked, berr := s.fareRepo.GetRideFareBreakdown(ride.ID); berr == nil && booked != nil {
+		if booked.Breakdown.Currency != "" && !strings.EqualFold(booked.Breakdown.Currency, rateCurrency) {
+			return nil, newFareConfigurationError(model.ErrFareCurrencyMismatch,
+				"booked breakdown currency %s does not match card currency %s",
+				booked.Breakdown.Currency, rateCurrency)
+		}
+		bookedRules = append([]model.FareTaxFeeRule(nil), booked.Rules...)
+	} else if berr != nil && !errors.Is(berr, repository.ErrNotFound) {
+		return nil, fmt.Errorf("load booked fare breakdown for ride %q: %w", ride.ID, berr)
 	}
 
 	// The booked conditions multiplier is reused verbatim (see doc). A stored
@@ -346,22 +473,65 @@ func (s *FareService) RecomputeActualFare(ride *model.Ride) (*FareEstimate, erro
 	baseCents := float64(rate.BaseFareCents)
 	distanceCents := (dist / 1000.0) * float64(rate.PerKmCents) * (1 + gradeUplift)
 	timeCents := (dur / 60.0) * float64(rate.PerMinCents)
-	totalCents := math.Round((baseCents + distanceCents + timeCents) * conditions)
+	breakdown, berr := buildFareBreakdown(rate.RegionID, rateCurrency, bookedRules,
+		baseCents, distanceCents, timeCents, conditions)
+	if berr != nil {
+		return nil, newFareConfigurationError(berr,
+			"invalid booked tax/fee configuration for ride %q: %v", ride.ID, berr)
+	}
+	scale, err := model.CurrencyMinorUnitScale(rateCurrency)
+	if err != nil {
+		return nil, newFareConfigurationError(err, "unsupported currency %q", rateCurrency)
+	}
+	totalMajor, err := model.MinorToMajor(breakdown.TotalMinor, rateCurrency)
+	if err != nil {
+		return nil, newFareConfigurationError(err, "invalid %s fare total", rateCurrency)
+	}
 
 	return &FareEstimate{
-		BaseFare:        baseCents / 100,
-		DistanceRate:    float64(rate.PerKmCents) / 100,
-		TimeRate:        float64(rate.PerMinCents) / 100,
-		DistanceFare:    distanceCents / 100,
-		TimeFare:        timeCents / 100,
+		BaseFare:        baseCents / float64(scale),
+		DistanceRate:    float64(rate.PerKmCents) / float64(scale),
+		TimeRate:        float64(rate.PerMinCents) / float64(scale),
+		DistanceFare:    distanceCents / float64(scale),
+		TimeFare:        timeCents / float64(scale),
 		SurgeMultiplier: conditions,
-		Total:           totalCents / 100,
+		Total:           totalMajor,
 		RegionID:        rate.RegionID,
-		Currency:        rate.Currency,
+		Currency:        rateCurrency,
 		RateID:          rate.ID,
 		GradeUpliftPct:  gradeUplift,
 		AscentM:         ascent,
+		Breakdown:       breakdown,
+		TaxFeeRules:     bookedRules,
 	}, nil
+}
+
+// SaveRideFareBreakdown snapshots an estimate's integer-minor breakdown and its
+// booked rule rows onto the ride. It is called after ride creation (booked
+// snapshot) and after completion finalization (final breakdown), so the receipt
+// and any later recompute use the booked rules, never a re-evaluated current
+// rule set.
+func (s *FareService) SaveRideFareBreakdown(rideID string, est *FareEstimate) error {
+	if s == nil || s.fareRepo == nil || est == nil || rideID == "" {
+		return nil
+	}
+	if err := model.ReconcileFareBreakdown(&est.Breakdown); err != nil {
+		return fmt.Errorf("save ride fare breakdown: %w", err)
+	}
+	return s.fareRepo.SaveRideFareBreakdown(&model.RideFareBreakdown{
+		RideID:    rideID,
+		Breakdown: est.Breakdown,
+		Rules:     append([]model.FareTaxFeeRule(nil), est.TaxFeeRules...),
+	})
+}
+
+// GetRideFareBreakdown returns a ride's persisted breakdown snapshot (booked or
+// finalized). A legacy ride with no snapshot is repository.ErrNotFound.
+func (s *FareService) GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown, error) {
+	if s == nil || s.fareRepo == nil {
+		return nil, fmt.Errorf("load ride fare breakdown: %w", repository.ErrNotFound)
+	}
+	return s.fareRepo.GetRideFareBreakdown(rideID)
 }
 
 // gradeUpliftPct computes the capped climb uplift FRACTION for one leg

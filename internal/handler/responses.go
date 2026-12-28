@@ -155,7 +155,52 @@ type RideReceiptResponse struct {
 		// (api_plans/STATUS.md [payments]). It is omitted when
 		// no payment obligation exists and never exposed to drivers.
 		Payment *RideReceiptPayment `json:"payment,omitempty"`
+		// Breakdown is the additive integer-minor-unit tax/fee/currency
+		// breakdown (api_plans/[fare]_tax_fees_currency.md). Every value is an
+		// integer in the receipt currency's minor units and reconciles exactly:
+		// base+distance+time == subtotal; subtotal+tax_added+fees-discount ==
+		// total; total+tip == grand_total. tax_minor == tax_added + tax_included
+		// (inclusive tax is already inside subtotal, never double-counted).
+		Breakdown RideReceiptBreakdown `json:"breakdown"`
 	} `json:"receipt"`
+}
+
+// RideReceiptBreakdown is the additive integer-minor-unit receipt breakdown.
+// Major-unit float fields on the receipt remain the legacy reporting contract;
+// these integer fields are the exact accounting reconciliation surface.
+type RideReceiptBreakdown struct {
+	Currency          string                  `json:"currency"`
+	MinorUnitExponent int                     `json:"minor_unit_exponent"`
+	BaseFareMinor     int64                   `json:"base_fare_minor"`
+	DistanceFareMinor int64                   `json:"distance_fare_minor"`
+	TimeFareMinor     int64                   `json:"time_fare_minor"`
+	SubtotalMinor     int64                   `json:"subtotal_minor"`
+	TaxMinor          int64                   `json:"tax_minor"`
+	TaxAddedMinor     int64                   `json:"tax_added_minor"`
+	TaxIncludedMinor  int64                   `json:"tax_included_minor"`
+	FeesMinor         int64                   `json:"fees_minor"`
+	DiscountMinor     int64                   `json:"discount_minor"`
+	TotalMinor        int64                   `json:"total_minor"`
+	TipMinor          int64                   `json:"tip_minor"`
+	GrandTotalMinor   int64                   `json:"grand_total_minor"`
+	Lines             []RideReceiptChargeLine `json:"lines"`
+}
+
+// RideReceiptChargeLine is one evaluated tax/fee line in the receipt breakdown.
+type RideReceiptChargeLine struct {
+	RuleID       string `json:"rule_id,omitempty"`
+	Code         string `json:"code"`
+	Name         string `json:"name,omitempty"`
+	Kind         string `json:"kind"`
+	Jurisdiction string `json:"jurisdiction,omitempty"`
+	Currency     string `json:"currency"`
+	RateType     string `json:"rate_type"`
+	RateBps      int    `json:"rate_bps"`
+	FixedMinor   int64  `json:"fixed_minor"`
+	TaxableBase  string `json:"taxable_base"`
+	Inclusive    bool   `json:"inclusive"`
+	RoundingMode string `json:"rounding_mode"`
+	AmountMinor  int64  `json:"amount_minor"`
 }
 
 // RideReceiptPayment is the receipt's additive ledger-derived summary. Every
@@ -202,6 +247,9 @@ type PaymentMethodResponse struct {
 // Preferences is an opaque JSON object (defaults to {} for a new rider).
 type PreferencesResponse struct {
 	Preferences map[string]any `json:"preferences"`
+	// Version is the optimistic-concurrency version (migration 044); additive
+	// and omitted when a db-less mock does not model versions.
+	Version int64 `json:"version,omitempty"`
 }
 
 // TipResponse is returned by POST /api/v1/rides/:id/tip.

@@ -93,6 +93,9 @@ type rideRequest struct {
 
 type updateRidePaymentMethodRequest struct {
 	PaymentMethodID *string `json:"payment_method_id"`
+	// ExpectedVersion optionally guards the update against a stale ride
+	// version (409 CONFLICT when it no longer matches).
+	ExpectedVersion *int64 `json:"expected_version"`
 	// Present records whether the request body actually carried the
 	// payment_method_id key. Absent and explicit null both decode the pointer
 	// as nil, but null means unlink while absent is a 422.
@@ -105,12 +108,14 @@ type updateRidePaymentMethodRequest struct {
 func (r *updateRidePaymentMethodRequest) UnmarshalJSON(data []byte) error {
 	var raw struct {
 		PaymentMethodID json.RawMessage `json:"payment_method_id"`
+		ExpectedVersion *int64          `json:"expected_version"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&raw); err != nil {
 		return err
 	}
+	r.ExpectedVersion = raw.ExpectedVersion
 	if raw.PaymentMethodID == nil {
 		return nil
 	}
@@ -156,6 +161,9 @@ type changeDestinationRequest struct {
 	// Address is optional; omitting it clears the stored address rather than
 	// keeping a stale one, because the coordinates no longer match it.
 	Address string `json:"address"`
+	// ExpectedVersion optionally guards the destination change against a stale
+	// rides.version (409 CONFLICT when it no longer matches).
+	ExpectedVersion *int64 `json:"expected_version"`
 }
 
 type updateRideStatusRequest struct {
@@ -469,6 +477,10 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 	if !bindJSON(c, &req, "") {
 		return
 	}
+	expectedVersion, ok := parseExpectedVersion(c, req.ExpectedVersion)
+	if !ok {
+		return
+	}
 	if service.CoordinateOutOfRange(*req.Lat, *req.Lng) != "" {
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "lat/lng out of range", nil)
 		return
@@ -496,7 +508,7 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 		Address: req.Address,
 	}
 
-	ride, err := h.rideService.ChangeDestination(id, actor.UserID, dest)
+	ride, err := h.rideService.ChangeDestinationWithVersion(id, actor.UserID, dest, expectedVersion)
 	if err != nil {
 		// Exactly two 4xx outcomes exist here, and both are the caller's own
 		// doing: no such ride (or not theirs — see the sentinel's doc), and a
@@ -530,6 +542,7 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 		return
 	}
 
+	setEntityVersionHeader(c, ride.Version)
 	c.JSON(http.StatusOK, gin.H{"ride": ride, "stops": stops})
 }
 
@@ -569,6 +582,10 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	if !bindStrictJSON(c, &req, maxPaymentMethodBodyBytes, "[rides]") {
 		return
 	}
+	expectedVersion, ok := parseExpectedVersion(c, req.ExpectedVersion)
+	if !ok {
+		return
+	}
 	if !req.Present {
 		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "payment_method_id is required",
 			fmt.Errorf("[rides] update payment method: missing payment_method_id"))
@@ -604,7 +621,7 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	}, nil) {
 		return
 	}
-	ride, err := h.rideService.UpdatePaymentMethod(id, actor.UserID, paymentMethodID)
+	ride, err := h.rideService.UpdatePaymentMethodWithVersion(id, actor.UserID, paymentMethodID, expectedVersion)
 	if err != nil {
 		switch {
 		case errors.Is(err, repository.ErrPaymentMethodNotFound):
@@ -620,6 +637,7 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 		}
 		return
 	}
+	setEntityVersionHeader(c, ride.Version)
 	c.JSON(http.StatusOK, RideResponse{Ride: ride})
 }
 
@@ -1163,14 +1181,39 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 	// Additive only: a recorded tip never alters the stored final charge.
 	// Drivers receive the fare breakdown but not the rider's tip amount
 	// (payment/tip metadata is projected role-specifically).
+	var visibleTip *float64
 	if h.tipRepo != nil && (!actor.HasRole(authz.RoleDriver) || actor.HasRole(authz.RoleRider)) {
 		if tip, tipErr := h.tipRepo.FindTipByRideID(ride.ID); tipErr == nil && tip != nil {
 			amount := tip.Amount
 			response.Receipt.TipAmount = &amount
+			visibleTip = &amount
 		} else if tipErr != nil && !errors.Is(tipErr, repository.ErrNotFound) {
 			log.Printf("ride %s: receipt tip lookup failed: %v", ride.ID, tipErr)
 		}
 	}
+	// Additive integer-minor-unit tax/fee/currency breakdown
+	// (api_plans/[fare]_tax_fees_currency.md). Prefer the booked/final snapshot
+	// stored on the ride; legacy rides derive the same reconciling shape once
+	// at this boundary from their legacy fields (zero tax/fees).
+	var storedBreakdown *model.RideFareBreakdown
+	if h.rideService != nil {
+		b, berr := h.rideService.GetRideFareBreakdown(ride.ID)
+		switch {
+		case berr == nil:
+			storedBreakdown = b
+		case errors.Is(berr, repository.ErrNotFound):
+			// legacy ride: no snapshot
+		default:
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride fare breakdown", berr)
+			return
+		}
+	}
+	receiptBreakdown, berr := buildRideReceiptBreakdown(ride, storedBreakdown, currency, visibleTip)
+	if berr != nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to build ride fare breakdown", berr)
+		return
+	}
+	response.Receipt.Breakdown = receiptBreakdown
 	// Additive ledger-derived payment summary, rider/owner only (drivers get
 	// the settled status projection elsewhere, never payment/ledger detail).
 	if h.paymentRepo != nil && (!actor.HasRole(authz.RoleDriver) || actor.HasRole(authz.RoleRider)) {
@@ -1183,4 +1226,134 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, response)
+}
+
+// buildRideReceiptBreakdown returns the additive integer-minor-unit receipt
+// breakdown. A stored booked/final snapshot is authoritative; a legacy ride
+// without one derives a zero-tax/fee breakdown from the legacy fields once at
+// this boundary using the currency's declared exponent. Tip is converted once
+// from the recorded major-unit tip and folded into grand_total only (never
+// into total, matching the accounting-only tip contract). Cross-currency
+// mismatches fail closed.
+func buildRideReceiptBreakdown(ride *model.Ride, stored *model.RideFareBreakdown, receiptCurrency string, visibleTip *float64) (RideReceiptBreakdown, error) {
+	if ride == nil {
+		return RideReceiptBreakdown{}, errors.New("ride is required")
+	}
+	currencyRaw := receiptCurrency
+	if strings.TrimSpace(currencyRaw) == "" && stored != nil {
+		currencyRaw = stored.Breakdown.Currency
+	}
+	if strings.TrimSpace(currencyRaw) == "" {
+		currencyRaw = "USD" // legacy pre-019 ride has no fare_currency
+	}
+	currency, err := model.CanonicalCurrency(currencyRaw)
+	if err != nil {
+		return RideReceiptBreakdown{}, err
+	}
+
+	var b model.FareBreakdown
+	if stored != nil {
+		storedCurrency, cerr := model.CanonicalCurrency(stored.Breakdown.Currency)
+		if cerr != nil {
+			return RideReceiptBreakdown{}, cerr
+		}
+		if storedCurrency != currency {
+			return RideReceiptBreakdown{}, fmt.Errorf("ride %s breakdown currency %s != receipt currency %s: %w",
+				ride.ID, storedCurrency, currency, model.ErrFareCurrencyMismatch)
+		}
+		b = stored.Breakdown
+		if b.Lines == nil {
+			b.Lines = []model.FareChargeLine{}
+		}
+	} else {
+		scale, serr := model.CurrencyMinorUnitScale(currency)
+		if serr != nil {
+			return RideReceiptBreakdown{}, serr
+		}
+		totalMinor, terr := model.MajorToMinor(ride.TotalFare, currency)
+		if terr != nil {
+			return RideReceiptBreakdown{}, terr
+		}
+		conditions := ride.SurgeMultiplier
+		if conditions <= 0 {
+			conditions = 1.0
+		}
+		components, aerr := model.AllocateMinorComponents(totalMinor,
+			ride.BaseFare*float64(scale)*conditions,
+			ride.DistanceFare*float64(scale)*conditions,
+			ride.TimeFare*float64(scale)*conditions)
+		if aerr != nil {
+			// Very old/synthetic rides with inconsistent stored doubles still
+			// produce a reconciling breakdown: treat the whole charge as base.
+			components = []int64{totalMinor, 0, 0}
+		}
+		exp, eerr := model.CurrencyMinorUnitExponent(currency)
+		if eerr != nil {
+			return RideReceiptBreakdown{}, eerr
+		}
+		b = model.FareBreakdown{
+			Currency:          currency,
+			MinorUnitExponent: exp,
+			BaseFareMinor:     components[0],
+			DistanceFareMinor: components[1],
+			TimeFareMinor:     components[2],
+			SubtotalMinor:     totalMinor,
+			TotalMinor:        totalMinor,
+			GrandTotalMinor:   totalMinor,
+			Lines:             []model.FareChargeLine{},
+		}
+	}
+
+	if visibleTip != nil {
+		tipMinor, terr := model.MajorToMinor(*visibleTip, currency)
+		if terr != nil {
+			return RideReceiptBreakdown{}, terr
+		}
+		if tipMinor < 0 {
+			return RideReceiptBreakdown{}, fmt.Errorf("negative tip amount: %w", model.ErrInvalidMoneyAmount)
+		}
+		b.TipMinor = tipMinor
+	} else {
+		b.TipMinor = 0
+	}
+	b.GrandTotalMinor = b.TotalMinor + b.TipMinor
+	if err := model.ReconcileFareBreakdown(&b); err != nil {
+		return RideReceiptBreakdown{}, err
+	}
+
+	lines := make([]RideReceiptChargeLine, 0, len(b.Lines))
+	for _, line := range b.Lines {
+		lines = append(lines, RideReceiptChargeLine{
+			RuleID:       line.RuleID,
+			Code:         line.Code,
+			Name:         line.Name,
+			Kind:         line.Kind,
+			Jurisdiction: line.Jurisdiction,
+			Currency:     line.Currency,
+			RateType:     line.RateType,
+			RateBps:      line.RateBps,
+			FixedMinor:   line.FixedMinor,
+			TaxableBase:  line.TaxableBase,
+			Inclusive:    line.Inclusive,
+			RoundingMode: line.RoundingMode,
+			AmountMinor:  line.AmountMinor,
+		})
+	}
+	return RideReceiptBreakdown{
+		Currency:          b.Currency,
+		MinorUnitExponent: b.MinorUnitExponent,
+		BaseFareMinor:     b.BaseFareMinor,
+		DistanceFareMinor: b.DistanceFareMinor,
+		TimeFareMinor:     b.TimeFareMinor,
+		SubtotalMinor:     b.SubtotalMinor,
+		TaxMinor:          b.TaxMinor,
+		TaxAddedMinor:     b.TaxAddedMinor,
+		TaxIncludedMinor:  b.TaxIncludedMinor,
+		FeesMinor:         b.FeesMinor,
+		DiscountMinor:     b.DiscountMinor,
+		TotalMinor:        b.TotalMinor,
+		TipMinor:          b.TipMinor,
+		GrandTotalMinor:   b.GrandTotalMinor,
+		Lines:             lines,
+	}, nil
 }

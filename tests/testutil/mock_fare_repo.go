@@ -23,6 +23,10 @@ type MockFareRepo struct {
 	// successor closes it.
 	ratesByID map[string]*model.FareRate // key: rate id
 	windows   map[string][]model.FareDemandWindow
+	// taxFeeRules is the DB-free equivalent of fare_tax_fee_rules; entries may
+	// carry effective windows and ListActiveFareTaxFeeRules filters them.
+	taxFeeRules map[string][]model.FareTaxFeeRule
+	breakdowns  map[string]*model.RideFareBreakdown
 
 	defaultRegionID string
 }
@@ -33,6 +37,8 @@ func NewMockFareRepo() *MockFareRepo {
 		rates:           make(map[string]*model.FareRate),
 		ratesByID:       make(map[string]*model.FareRate),
 		windows:         make(map[string][]model.FareDemandWindow),
+		taxFeeRules:     make(map[string][]model.FareTaxFeeRule),
+		breakdowns:      make(map[string]*model.RideFareBreakdown),
 		defaultRegionID: "cr-sj",
 	}
 	m.SetRegion("cr-sj", "USD", "America/Costa_Rica")
@@ -110,6 +116,14 @@ func (m *MockFareRepo) SetDefaultRegion(regionID string) {
 	m.defaultRegionID = regionID
 }
 
+// SetTaxFeeRules replaces a region's authored tax/fee rule rows (effective
+// windows are evaluated by ListActiveFareTaxFeeRules).
+func (m *MockFareRepo) SetTaxFeeRules(regionID string, rules ...model.FareTaxFeeRule) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.taxFeeRules[regionID] = append([]model.FareTaxFeeRule(nil), rules...)
+}
+
 func (m *MockFareRepo) GetFareRegion(regionID string) (*model.FareRegion, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -162,4 +176,51 @@ func (m *MockFareRepo) DefaultRegionID() (string, error) {
 		return "", fmt.Errorf("load default region: %w", repository.ErrNotFound)
 	}
 	return m.defaultRegionID, nil
+}
+
+func (m *MockFareRepo) ListActiveFareTaxFeeRules(regionID string, at time.Time) ([]model.FareTaxFeeRule, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	rows := m.taxFeeRules[regionID]
+	byCode := map[string]model.FareTaxFeeRule{}
+	for _, r := range rows {
+		if !model.FareRuleEffectiveAt(r, at) {
+			continue
+		}
+		prev, ok := byCode[r.Code]
+		if !ok || r.EffectiveFrom.After(prev.EffectiveFrom) {
+			byCode[r.Code] = r
+		}
+	}
+	out := make([]model.FareTaxFeeRule, 0, len(byCode))
+	for _, r := range byCode {
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (m *MockFareRepo) GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.breakdowns[rideID]
+	if !ok || b == nil {
+		return nil, fmt.Errorf("load ride fare breakdown: %w", repository.ErrNotFound)
+	}
+	cp := *b
+	cp.Breakdown.Lines = append([]model.FareChargeLine(nil), b.Breakdown.Lines...)
+	cp.Rules = append([]model.FareTaxFeeRule(nil), b.Rules...)
+	return &cp, nil
+}
+
+func (m *MockFareRepo) SaveRideFareBreakdown(b *model.RideFareBreakdown) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if b == nil {
+		return fmt.Errorf("save ride fare breakdown: %w", model.ErrInvalidMoneyAmount)
+	}
+	cp := *b
+	cp.Breakdown.Lines = append([]model.FareChargeLine(nil), b.Breakdown.Lines...)
+	cp.Rules = append([]model.FareTaxFeeRule(nil), b.Rules...)
+	m.breakdowns[b.RideID] = &cp
+	return nil
 }

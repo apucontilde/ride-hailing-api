@@ -27,6 +27,8 @@ type fakeFareRepo struct {
 	regions       map[string]*model.FareRegion
 	rates         map[string]*model.FareRate
 	windows       map[string][]model.FareDemandWindow
+	taxFeeRules   map[string][]model.FareTaxFeeRule
+	breakdowns    map[string]*model.RideFareBreakdown
 	defaultRegion string
 }
 
@@ -35,6 +37,8 @@ func newFakeFareRepo() *fakeFareRepo {
 		regions:       map[string]*model.FareRegion{},
 		rates:         map[string]*model.FareRate{},
 		windows:       map[string][]model.FareDemandWindow{},
+		taxFeeRules:   map[string][]model.FareTaxFeeRule{},
+		breakdowns:    map[string]*model.RideFareBreakdown{},
 		defaultRegion: "cr-sj",
 	}
 	f.addRegion("cr-sj", "USD", "America/Costa_Rica")
@@ -111,6 +115,50 @@ func (f *fakeFareRepo) DefaultRegionID() (string, error) {
 		return "", fmt.Errorf("load default region: %w", repository.ErrNotFound)
 	}
 	return f.defaultRegion, nil
+}
+
+func (f *fakeFareRepo) setTaxFeeRules(regionID string, rules ...model.FareTaxFeeRule) {
+	f.taxFeeRules[regionID] = append([]model.FareTaxFeeRule(nil), rules...)
+}
+
+func (f *fakeFareRepo) ListActiveFareTaxFeeRules(regionID string, at time.Time) ([]model.FareTaxFeeRule, error) {
+	byCode := map[string]model.FareTaxFeeRule{}
+	for _, r := range f.taxFeeRules[regionID] {
+		if !model.FareRuleEffectiveAt(r, at) {
+			continue
+		}
+		prev, ok := byCode[r.Code]
+		if !ok || r.EffectiveFrom.After(prev.EffectiveFrom) {
+			byCode[r.Code] = r
+		}
+	}
+	out := make([]model.FareTaxFeeRule, 0, len(byCode))
+	for _, r := range byCode {
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (f *fakeFareRepo) GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown, error) {
+	b, ok := f.breakdowns[rideID]
+	if !ok || b == nil {
+		return nil, fmt.Errorf("load ride fare breakdown: %w", repository.ErrNotFound)
+	}
+	cp := *b
+	cp.Breakdown.Lines = append([]model.FareChargeLine(nil), b.Breakdown.Lines...)
+	cp.Rules = append([]model.FareTaxFeeRule(nil), b.Rules...)
+	return &cp, nil
+}
+
+func (f *fakeFareRepo) SaveRideFareBreakdown(b *model.RideFareBreakdown) error {
+	if b == nil {
+		return fmt.Errorf("save ride fare breakdown: %w", model.ErrInvalidMoneyAmount)
+	}
+	cp := *b
+	cp.Breakdown.Lines = append([]model.FareChargeLine(nil), b.Breakdown.Lines...)
+	cp.Rules = append([]model.FareTaxFeeRule(nil), b.Rules...)
+	f.breakdowns[b.RideID] = &cp
+	return nil
 }
 
 // fixedRouteGeo returns a geo repo whose driver count is a constant, so the

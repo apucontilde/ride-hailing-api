@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -42,6 +43,10 @@ type RideService struct {
 	// offerWithdrawer is wired after DispatchService construction; nil is a
 	// no-op (see OfferWithdrawer).
 	offerWithdrawer OfferWithdrawer
+	// outbox is the optional transactional outbox producer/relay service
+	// (api_plans/[consistency]_conditional_transitions_and_outbox.md). Nil is
+	// the documented no-outbox harness mode.
+	outbox *OutboxService
 
 	// Earnings ledger (api_plans/[payout]_driver_earnings_and_withdraw.md).
 	// A completed ride credits the driver's ledger ONCE, net of the payout
@@ -71,6 +76,16 @@ type RideService struct {
 	nearStates       map[string]*nearState
 }
 
+// GetRideFareBreakdown returns a ride's persisted booked/final integer-minor
+// breakdown for the receipt. A missing snapshot yields repository.ErrNotFound
+// so the handler can derive the additive breakdown from legacy ride fields.
+func (s *RideService) GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown, error) {
+	if s == nil || s.fareService == nil {
+		return nil, fmt.Errorf("load ride fare breakdown: %w", repository.ErrNotFound)
+	}
+	return s.fareService.GetRideFareBreakdown(rideID)
+}
+
 func NewRideService(rideRepo repository.RideRepository, userRepo repository.UserRepository, hub *websocket.Hub, fareSvc *FareService) *RideService {
 	return &RideService{
 		rideRepo:    rideRepo,
@@ -92,6 +107,26 @@ func (s *RideService) SetPushNotifier(n PushNotifier) {
 // NewDispatchService in router.SetupWithRepos). Nil is a documented no-op.
 func (s *RideService) SetOfferWithdrawer(w OfferWithdrawer) {
 	s.offerWithdrawer = w
+}
+
+// SetOutbox installs the optional transactional outbox service used for
+// post-commit ancillary events (payment/notification/destination audit).
+// Nil keeps every existing test harness behaviour unchanged.
+func (s *RideService) SetOutbox(outbox *OutboxService) {
+	s.outbox = outbox
+	s.payments.SetOutbox(outbox)
+}
+
+// flowOutboxEventBestEffort enqueues an ancillary event without ever failing
+// the already-committed authoritative write; delivery failures are observable
+// through the relay observer/log.
+func (s *RideService) flowOutboxEventBestEffort(ctx context.Context, event *model.OutboxEvent) {
+	if s == nil || s.outbox == nil || event == nil {
+		return
+	}
+	if err := s.outbox.Enqueue(ctx, event); err != nil {
+		log.Printf("[outbox] ride %s: enqueue %s failed: %v", event.AggregateID, event.EventType, err)
+	}
 }
 
 // SetEarnings installs the driver earnings ledger and the payout commission
@@ -450,6 +485,20 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 	if err := s.rideRepo.CreateRide(ride); err != nil {
 		return nil, fmt.Errorf("failed to create ride: %w", err)
 	}
+	if s.outbox != nil {
+		event := rideUpdatedOutboxEvent(ride.ID, "", "pending", "rider", "", time.Now())
+		s.flowOutboxEventBestEffort(context.Background(), &event)
+	}
+	// Snapshot the integer-minor fare breakdown + booked tax/fee rule rows on
+	// the ride (api_plans/[fare]_tax_fees_currency.md). Ancillary like the
+	// pending event: a persistence failure is logged, never turns the already
+	// committed ride creation into a client error; the receipt falls back to
+	// the legacy fields at the boundary if no snapshot exists.
+	if s.fareService != nil {
+		if berr := s.fareService.SaveRideFareBreakdown(ride.ID, estimate); berr != nil {
+			log.Printf("ride %s: failed to snapshot booked fare breakdown: %v", ride.ID, berr)
+		}
+	}
 
 	if err := s.rideRepo.CreateEvent(&model.RideEvent{
 		RideID:     ride.ID,
@@ -523,8 +572,9 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 	}
 
 	now := time.Now()
-	updated, err := s.rideRepo.UpdateRideStatusFrom(rideID,
-		[]string{"pending", "accepted", "driver_arrived"}, "cancelled", &now)
+	fromStatus := ride.Status
+	transitioned, updated, err := executeRideTransition(context.Background(), s.rideRepo, rideID,
+		fromStatus, "cancelled", actor, "", []string{"pending", "accepted", "driver_arrived"}, &now, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -542,7 +592,7 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 
 	if eerr := s.rideRepo.CreateEvent(&model.RideEvent{
 		RideID:     rideID,
-		FromStatus: ride.Status,
+		FromStatus: fromStatus,
 		ToStatus:   "cancelled",
 		Actor:      actor,
 	}); eerr != nil {
@@ -555,6 +605,9 @@ func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, e
 	fresh, err := s.rideRepo.FindByID(rideID)
 	if err != nil {
 		return nil, err
+	}
+	if transitioned != nil {
+		fresh = transitioned
 	}
 
 	// Withdraw the parked offer AFTER the conditional write committed so the
@@ -677,25 +730,31 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 	}
 
 	now := time.Now()
-	updated, err := s.rideRepo.UpdateRideStatusFrom(rideID, []string{ride.Status}, newStatus, &now)
+	fromStatus := ride.Status
+	transitioned, updated, err := executeRideTransition(context.Background(), s.rideRepo, rideID,
+		fromStatus, newStatus, actor, "", []string{fromStatus}, &now, nil)
 	if err != nil {
 		return nil, err
 	}
 	if !updated {
 		return nil, fmt.Errorf("%w: %w: ride status changed from %s before %s",
-			ErrTransitionConflict, repository.ErrConflict, ride.Status, newStatus)
+			ErrTransitionConflict, repository.ErrConflict, fromStatus, newStatus)
 	}
 
 	if err := s.rideRepo.CreateEvent(&model.RideEvent{
 		RideID:     rideID,
-		FromStatus: ride.Status,
+		FromStatus: fromStatus,
 		ToStatus:   newStatus,
 		Actor:      actor,
 	}); err != nil {
 		log.Printf("ride %s: failed to record %s event: %v", rideID, newStatus, err)
 	}
 
-	ride.Status = newStatus
+	if transitioned != nil {
+		ride = transitioned
+	} else {
+		ride.Status = newStatus
+	}
 
 	msg := websocket.OutgoingMessage{
 		Type: "ride.updated",
@@ -764,10 +823,12 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 		finalBase, finalDistance := ride.BaseFare, ride.DistanceFare
 		finalTime, finalTotal := ride.TimeFare, ride.TotalFare
 		finalGradeUplift := bookedGradeUplift
+		var finalFareEstimate *FareEstimate
 		if s.fareService != nil {
 			if est, rerr := s.fareService.RecomputeActualFare(ride); rerr != nil {
 				log.Printf("ride %s: completed but actual fare recompute failed; charging the booked quote: %v", rideID, rerr)
 			} else if est != nil {
+				finalFareEstimate = est
 				finalBase, finalDistance = est.BaseFare, est.DistanceFare
 				finalTime, finalTotal = est.TimeFare, est.Total
 				uplift := est.GradeUpliftPct
@@ -784,6 +845,14 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 			ride.TimeFare, ride.TotalFare = finalTime, finalTotal
 			ride.GradeUpliftPct = finalGradeUplift
 			ride.QuotedGradeUpliftPct = bookedGradeUplift
+			// Finalize the integer-minor breakdown in lockstep with the final
+			// money columns; the booked rule snapshot inside the estimate keeps
+			// historical rides priced against the rules they booked.
+			if finalFareEstimate != nil && s.fareService != nil {
+				if berr := s.fareService.SaveRideFareBreakdown(rideID, finalFareEstimate); berr != nil {
+					log.Printf("ride %s: completed but final fare breakdown could not be persisted: %v", rideID, berr)
+				}
+			}
 		}
 
 		// Payment lifecycle (api_plans/STATUS.md [payments]):
@@ -893,6 +962,14 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 // routing contract is frozen, so the client re-requests
 // GET /navigation/route for the new leg.
 func (s *RideService) ChangeDestination(rideID, riderID string, dest model.RideStop) (*model.Ride, error) {
+	return s.ChangeDestinationWithVersion(rideID, riderID, dest, nil)
+}
+
+// ChangeDestinationWithVersion is ChangeDestination with an optional expected
+// rides.version (migration 044). When the caller omits it, the version the
+// service just loaded is used so a concurrent transition/destination write is
+// still caught rather than silently overwriting it.
+func (s *RideService) ChangeDestinationWithVersion(rideID, riderID string, dest model.RideStop, expectedVersion *int64) (*model.Ride, error) {
 	ride, err := s.rideRepo.FindByID(rideID)
 	if err != nil {
 		return nil, err
@@ -907,8 +984,27 @@ func (s *RideService) ChangeDestination(rideID, riderID string, dest model.RideS
 		}
 	}
 
-	if err := s.rideRepo.ReplaceDestination(rideID, dest); err != nil {
-		return nil, err
+	effectiveVersion := expectedVersion
+	if effectiveVersion == nil && ride.Version > 0 {
+		v := ride.Version
+		effectiveVersion = &v
+	}
+	if versioned, ok := s.rideRepo.(versionedDestinationRepo); ok {
+		updated, rerr := versioned.ReplaceDestinationIfVersion(context.Background(), rideID, effectiveVersion, dest)
+		if rerr != nil {
+			if errors.Is(rerr, repository.ErrConflict) {
+				return nil, fmt.Errorf("%w: %w", ErrDestinationLocked, rerr)
+			}
+			return nil, rerr
+		}
+		if updated != nil {
+			ride = updated
+		}
+	} else if rerr := s.rideRepo.ReplaceDestination(rideID, dest); rerr != nil {
+		if errors.Is(rerr, repository.ErrConflict) {
+			return nil, fmt.Errorf("%w: %w", ErrDestinationLocked, rerr)
+		}
+		return nil, rerr
 	}
 
 	ride.DropoffLat = dest.Lat
@@ -916,7 +1012,26 @@ func (s *RideService) ChangeDestination(rideID, riderID string, dest model.RideS
 	ride.DropoffAddress = dest.Address
 	// The row was just written; echo the same instant so the response does not
 	// advertise a stale updated_at and invite a pointless conditional update.
-	ride.UpdatedAt = time.Now()
+	if ride.UpdatedAt.IsZero() || ride.Version == 0 {
+		ride.UpdatedAt = time.Now()
+	}
+	if s.outbox != nil {
+		dedup := fmt.Sprintf("ride:%s:destination:%s:%d", rideID, time.Now().UTC().Format(time.RFC3339Nano), ride.Version)
+		payload := map[string]any{
+			"ride_id": rideID,
+			"status":  ride.Status,
+			"dropoff": map[string]any{"lat": dest.Lat, "lng": dest.Lng, "address": dest.Address},
+		}
+		if raw, merr := json.Marshal(payload); merr == nil {
+			s.flowOutboxEventBestEffort(context.Background(), &model.OutboxEvent{
+				AggregateType: "ride",
+				AggregateID:   rideID,
+				EventType:     "ride.destination_changed",
+				Payload:       raw,
+				DedupKey:      &dedup,
+			})
+		}
+	}
 
 	// The driver is the one who has to act on this, so both parties are told.
 	// The status is echoed unchanged: this is a data mutation, not a
@@ -962,6 +1077,12 @@ func (s *RideService) validatePaymentMethodOwnership(riderID, paymentMethodID st
 // A nil paymentMethodID unlinks the ride's payment method.
 func (s *RideService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string) (*model.Ride, error) {
 	return s.payments.UpdatePaymentMethod(rideID, riderID, paymentMethodID)
+}
+
+// UpdatePaymentMethodWithVersion is the optimistic-concurrency variant of
+// UpdatePaymentMethod (migration 044).
+func (s *RideService) UpdatePaymentMethodWithVersion(rideID, riderID string, paymentMethodID *string, expectedVersion *int64) (*model.Ride, error) {
+	return s.payments.UpdatePaymentMethodWithVersion(rideID, riderID, paymentMethodID, expectedVersion)
 }
 
 // RetryPayment delegates to the payment domain's attempt/charge path.

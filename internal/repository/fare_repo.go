@@ -38,6 +38,17 @@ type FareRepository interface {
 	// estimate, or the legacy unscoped path). It is NOT a cross-region price
 	// fallback. No default row is ErrNotFound.
 	DefaultRegionID() (string, error)
+	// ListActiveFareTaxFeeRules returns the effective version of every tax/fee
+	// rule for the region at `at` (one active row per code, newest
+	// effective_from wins). An empty set is an empty slice, never nil.
+	ListActiveFareTaxFeeRules(regionID string, at time.Time) ([]model.FareTaxFeeRule, error)
+	// GetRideFareBreakdown returns a ride's persisted booked/final integer-minor
+	// breakdown and booked rule snapshot. A legacy ride with no stored snapshot
+	// is ErrNotFound (callers fall back to the legacy fields at the boundary).
+	GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown, error)
+	// SaveRideFareBreakdown writes/updates the ride's breakdown snapshot. It is
+	// an additive rides-domain column update guarded by currency consistency.
+	SaveRideFareBreakdown(b *model.RideFareBreakdown) error
 }
 
 var _ FareRepository = (*FareRepo)(nil)
@@ -63,6 +74,7 @@ type FareRepo struct {
 	rateByIDCache *snapshotCache[*model.FareRate]
 	windowsCache  *snapshotCache[[]model.FareDemandWindow]
 	defaultCache  *snapshotCache[string]
+	rulesCache    *snapshotCache[[]model.FareTaxFeeRule]
 }
 
 func NewFareRepo(db *sqlx.DB) *FareRepo {
@@ -73,6 +85,7 @@ func NewFareRepo(db *sqlx.DB) *FareRepo {
 		rateByIDCache: newSnapshotCache[*model.FareRate]("fare_rates by id", fareRateByIDCacheMaxAge),
 		windowsCache:  newSnapshotCache[[]model.FareDemandWindow]("fare_demand_windows", demandWindowCacheMaxAge),
 		defaultCache:  newSnapshotCache[string]("routing_regions default", defaultRegionCacheMaxAge),
+		rulesCache:    newSnapshotCache[[]model.FareTaxFeeRule]("fare_tax_fee_rules", fareTaxFeeRuleCacheMaxAge),
 	}
 }
 
@@ -84,6 +97,7 @@ func (r *FareRepo) setReadCacheClock(now func() time.Time) {
 	r.rateByIDCache.setNow(now)
 	r.windowsCache.setNow(now)
 	r.defaultCache.setNow(now)
+	r.rulesCache.setNow(now)
 }
 
 func cloneFareRegion(in *model.FareRegion) *model.FareRegion {

@@ -50,6 +50,29 @@ func TestRecomputeActualFarePricesViaClosedBookedCardIntegration(t *testing.T) {
 	)`); err != nil {
 		t.Fatalf("create temp fare_rates: %v", err)
 	}
+	// TEMP shadow of migration 043's additive ride breakdown columns so this
+	// fixture is self-contained even on a database that has not run 043; the
+	// ride id below has no snapshot (legacy/no-tax path).
+	if _, err := db.Exec(`CREATE TEMP TABLE rides (
+		id                        UUID PRIMARY KEY,
+		fare_currency             TEXT,
+		fare_minor_unit_exponent  SMALLINT,
+		fare_base_minor           BIGINT,
+		fare_distance_minor       BIGINT,
+		fare_time_minor           BIGINT,
+		fare_subtotal_minor       BIGINT,
+		fare_tax_minor            BIGINT,
+		fare_tax_added_minor      BIGINT,
+		fare_tax_included_minor   BIGINT,
+		fare_fee_minor            BIGINT,
+		fare_discount_minor       BIGINT,
+		fare_total_minor          BIGINT,
+		fare_rules_snapshot       JSONB,
+		fare_breakdown_lines      JSONB,
+		fare_breakdown_updated_at TIMESTAMPTZ
+	)`); err != nil {
+		t.Fatalf("create temp rides: %v", err)
+	}
 
 	// The BOOKED card: active when the ride was booked.
 	var bookedID string
@@ -66,7 +89,7 @@ func TestRecomputeActualFarePricesViaClosedBookedCardIntegration(t *testing.T) {
 	}
 	if _, err := db.Exec(`INSERT INTO fare_rates
 		(region_id, vehicle_type, currency, base_fare_cents, per_km_cents, per_min_cents, effective_from, effective_to)
-		VALUES ('cr-sj', 'sedan', 'USD', 900, 250, 90, now(), NULL)`); err != nil {
+		VALUES ('cr-sj', 'sedan', 'USD', 900, 250, 90, now() - interval '1 second', NULL)`); err != nil {
 		t.Fatalf("insert successor card: %v", err)
 	}
 
@@ -87,7 +110,7 @@ func TestRecomputeActualFarePricesViaClosedBookedCardIntegration(t *testing.T) {
 
 	distance, duration := 10000.0, 600
 	ride := &model.Ride{
-		ID:              "ride-closed-card",
+		ID:              "11111111-1111-1111-1111-111111111111",
 		FareRateID:      &bookedID,
 		ActualDistanceM: &distance,
 		ActualDurationS: &duration,

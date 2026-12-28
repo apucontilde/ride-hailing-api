@@ -182,6 +182,12 @@ func answerEstimateQuery(query string, args []driver.NamedValue, now time.Time, 
 		return fareRateScriptColumns(), fareRateScriptRows("rate-"+vehicle, vehicle, base, now), nil
 	case strings.Contains(query, "FROM fare_demand_windows"):
 		return []string{"id", "region_id", "name", "day_mask", "start_minute", "end_minute", "multiplier", "created_at"}, nil, nil
+	case strings.Contains(query, "FROM fare_tax_fee_rules"):
+		return []string{
+			"id", "region_id", "code", "name", "kind", "jurisdiction", "currency",
+			"rate_type", "rate_bps", "fixed_minor", "max_amount_minor", "taxable_base",
+			"inclusive", "rounding_mode", "effective_from", "effective_to", "created_at",
+		}, nil, nil
 	default:
 		return nil, nil, fmt.Errorf("estimate scripted driver: unexpected query: %s", query)
 	}
@@ -247,7 +253,7 @@ func TestEstimatePathReadAmplificationCollapsesWarm(t *testing.T) {
 	if len(cold) == 0 {
 		t.Fatal("cold estimate pass issued no queries")
 	}
-	for _, marker := range []string{"FROM routing_regions", "FROM fare_regions", "FROM fare_rates", "FROM fare_demand_windows"} {
+	for _, marker := range []string{"FROM routing_regions", "FROM fare_regions", "FROM fare_rates", "FROM fare_demand_windows", "FROM fare_tax_fee_rules"} {
 		if !anyQueryContains(cold, marker) {
 			t.Errorf("cold pass never read %q; the fixture is not exercising the real path", marker)
 		}
@@ -276,7 +282,7 @@ func TestEstimatePathReadAmplificationCollapsesWarm(t *testing.T) {
 	if len(warm) >= len(cold) {
 		t.Fatalf("warm queries = %d, cold = %d; the cache did not collapse the read set", len(warm), len(cold))
 	}
-	for _, marker := range []string{"FROM routing_regions", "FROM fare_regions", "FROM fare_rates", "FROM fare_demand_windows", "road_network_vertices_pgr", "road_network_edges_pgr"} {
+	for _, marker := range []string{"FROM routing_regions", "FROM fare_regions", "FROM fare_rates", "FROM fare_demand_windows", "FROM fare_tax_fee_rules", "road_network_vertices_pgr", "road_network_edges_pgr"} {
 		if anyWarmNonLive(warm, marker) {
 			t.Errorf("warm pass still queried cached/static set %q", marker)
 		}

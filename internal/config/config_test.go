@@ -364,19 +364,18 @@ func TestElevationMinCoverageIsOneSharedIngestRuntimeGate(t *testing.T) {
 	}
 }
 
-// Fare knobs (api_plans/STATUS.md [fare]): FARE_CURRENCY is the
-// deployment-wide expected currency (default USD) and FARE_MAX_MULTIPLIER the
-// cap on the unified conditions multiplier (default 3.0). Both go through
-// getEnv/getFloat, so they fall back to their documented defaults when unset or
-// unparseable, and there is NO currency validation: an unknown code is accepted
-// verbatim. This test pins that real behaviour rather than inventing a currency
-// whitelist the code does not have.
+// Fare knobs (api_plans/STATUS.md [fare], [fare]_tax_fees_currency.md):
+// FARE_CURRENCY is the deployment-wide expected currency (default USD) and
+// FARE_MAX_MULTIPLIER the cap on the unified conditions multiplier (default
+// 3.0). Supported ISO-4217 codes are canonicalized and accepted; unsupported
+// codes fail closed with FareCurrencyError instead of assuming 2 decimals.
 func TestFareConfigFromEnv(t *testing.T) {
 	cases := []struct {
 		name           string
 		env            map[string]string
 		wantCurrency   string
 		wantMultiplier float64
+		wantErr        bool
 	}{
 		{
 			name:           "defaults",
@@ -384,10 +383,22 @@ func TestFareConfigFromEnv(t *testing.T) {
 			wantMultiplier: 3.0,
 		},
 		{
-			name:           "explicit_override",
+			name:           "explicit_override_canonicalized",
 			env:            map[string]string{"FARE_CURRENCY": "eur", "FARE_MAX_MULTIPLIER": "2.5"},
-			wantCurrency:   "eur",
+			wantCurrency:   "EUR",
 			wantMultiplier: 2.5,
+		},
+		{
+			name:           "jpy_zero_decimal_supported",
+			env:            map[string]string{"FARE_CURRENCY": "JPY"},
+			wantCurrency:   "JPY",
+			wantMultiplier: 3.0,
+		},
+		{
+			name:           "kwd_three_decimal_supported",
+			env:            map[string]string{"FARE_CURRENCY": "KWD"},
+			wantCurrency:   "KWD",
+			wantMultiplier: 3.0,
 		},
 		{
 			// A garbage multiplier must fall back to the default cap, never
@@ -399,13 +410,11 @@ func TestFareConfigFromEnv(t *testing.T) {
 			wantMultiplier: 3.0,
 		},
 		{
-			// getEnv has no whitelist, so a garbage currency is accepted
-			// verbatim — the name says so explicitly so nobody reads this as
-			// validation that does not exist.
-			name:           "garbage_currency_is_accepted_verbatim_no_validation",
+			name:           "unsupported_currency_fails_closed",
 			env:            map[string]string{"FARE_CURRENCY": "not-a-currency"},
 			wantCurrency:   "not-a-currency",
 			wantMultiplier: 3.0,
+			wantErr:        true,
 		},
 	}
 
@@ -424,6 +433,9 @@ func TestFareConfigFromEnv(t *testing.T) {
 			}
 			if cfg.FareMaxMultiplier != tc.wantMultiplier {
 				t.Errorf("FareMaxMultiplier = %v, want %v", cfg.FareMaxMultiplier, tc.wantMultiplier)
+			}
+			if (cfg.FareCurrencyError != nil) != tc.wantErr {
+				t.Errorf("FareCurrencyError = %v, wantError=%v", cfg.FareCurrencyError, tc.wantErr)
 			}
 		})
 	}

@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/state"
 )
 
@@ -88,8 +89,12 @@ type Config struct {
 	// (api_plans/STATUS.md [fare]). It defaults to USD and must
 	// equal both fare_regions.currency and the active card's currency for every
 	// priced region. A mismatch is a typed configuration error — never a silent
-	// conversion and never a fallback to another region's card.
-	FareCurrency string
+	// conversion and never a fallback to another region's card. Supported
+	// currencies carry an explicit minor-unit exponent (USD 2, JPY 0, KWD 3;
+	// model.CanonicalCurrency); unsupported codes fail closed and are exposed as
+	// FareCurrencyError so pricing refuses to start rather than assume 2 decimals.
+	FareCurrency      string
+	FareCurrencyError error
 	// FareMaxMultiplier caps the unified conditions multiplier (demand ×
 	// supply), which is also floored at 1.0 so pricing never discounts below
 	// the authored tariff. Default and rationale: DefaultFareMaxMultiplier.
@@ -418,7 +423,7 @@ const (
 )
 
 func Load() *Config {
-	return &Config{
+	cfg := &Config{
 		ServerPort: getEnv("SERVER_PORT", "8080"),
 
 		DBHost:     getEnv("DB_HOST", "0.0.0.0"),
@@ -470,7 +475,7 @@ func Load() *Config {
 			MinCoverage:   getFloat("ROUTING_ELEV_MIN_COVERAGE", DefaultElevationMinCoverage),
 		},
 
-		FareCurrency:      getEnv("FARE_CURRENCY", DefaultFareCurrency),
+		FareCurrency:      strings.TrimSpace(getEnv("FARE_CURRENCY", DefaultFareCurrency)),
 		FareMaxMultiplier: getFloat("FARE_MAX_MULTIPLIER", DefaultFareMaxMultiplier),
 		RideMaxStops:      getInt("RIDE_MAX_STOPS", DefaultRideMaxStops),
 
@@ -494,6 +499,23 @@ func Load() *Config {
 
 		State: loadStateConfig(),
 	}
+	cfg.FareCurrency, cfg.FareCurrencyError = normalizeFareCurrency(cfg.FareCurrency)
+	return cfg
+}
+
+// normalizeFareCurrency canonicalizes and validates FARE_CURRENCY fail-closed:
+// a supported ISO-4217 code is upper-cased and accepted, while an unsupported
+// code keeps the raw value for diagnostics and returns a documented configuration
+// error. FareService refuses to price when FareCurrencyError is set.
+func normalizeFareCurrency(raw string) (string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return DefaultFareCurrency, nil
+	}
+	code, err := model.CanonicalCurrency(raw)
+	if err != nil {
+		return raw, fmt.Errorf("invalid FARE_CURRENCY %q: %w", raw, err)
+	}
+	return code, nil
 }
 
 func loadStateConfig() StateConfig {
