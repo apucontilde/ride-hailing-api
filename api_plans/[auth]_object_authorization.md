@@ -26,7 +26,9 @@ receipt, payment, payment method, user, or audit record.
 - Add a small authorization package/helper with pure, tested functions such as:
   - `CanReadRide(actor, ride)` — rider owns ride, assigned driver only, or scoped admin/support.
   - `CanModifyRide(actor, ride, action)` — state transition/cancel/destination rules plus ownership.
-  - `CanReadReceipt(actor, ride)`, `CanReadPayment(actor, payment)`, `CanManagePayment(...)`.
+  - `CanReadReceipt(actor, ride)` — owner rider, assigned driver (read-only fare breakdown, as used by
+    the driver app), or explicitly scoped receipt readers; foreign actors hidden.
+  - `CanReadPayment(actor, payment)`, `CanManagePayment(...)`.
   - `CanRead/ManagePaymentMethod(actor, method)` — strictly rider-owned; driver never sees full
     method metadata.
 - Use consistent visibility semantics: object not visible to caller returns `404 NOT_FOUND` (no

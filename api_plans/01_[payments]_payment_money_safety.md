@@ -42,6 +42,9 @@ documentation only). Do not edit applied migrations `025`/`027`.
 - `rider_id UUID NOT NULL REFERENCES users(id)`
 - `payment_method_id UUID REFERENCES rider_payment_methods(id) ON DELETE SET NULL`
 - `status TEXT NOT NULL CHECK (status IN ('pending','processing','paid','failed'))`
+- `amount_cents BIGINT NOT NULL CHECK (amount_cents > 0)` and `currency TEXT NOT NULL` (integer
+  cents at the payment-domain boundary; convert the ride's major-unit fare once at the boundary;
+  do not persist new float money columns)
 - `provider_idempotency_key TEXT NOT NULL UNIQUE`
 - `provider_charge_id TEXT NOT NULL DEFAULT ''`
 - `failure_code TEXT NOT NULL DEFAULT ''`
@@ -62,7 +65,13 @@ documentation only). Do not edit applied migrations `025`/`027`.
   worktree changes.
 - **Ledger/currency follow-up:** durable payments, immutable ledger entries, integer-cents
   accounting, refunds/webhooks, and reconciliation are owned by `05_[payments]_payment_domain_model.md`;
-  stage 01 remains the attempt/CAS safety foundation.
+  stage 01 remains the attempt/CAS safety foundation and must keep payment logic in a payment-domain
+  seam outside ride transition branching, passing integer `amount_cents`/currency on attempts.
+- **Architecture context:** read `05_[payments]_payment_domain_model.md`, `[auth]_object_authorization.md`,
+  `[consistency]_conditional_transitions_and_outbox.md`, `[contract]_openapi_errors_and_idempotency.md`,
+  and `[ops]_observability_and_audit.md` before implementing; do not implement their full scope in
+  stage 01, but do not block their seams (authorization checks on handlers, conditional writes,
+  outbox-ready events, structured errors).
 
 ## Implementation
 
