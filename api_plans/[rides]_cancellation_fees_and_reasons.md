@@ -4,33 +4,28 @@ status: open
 depends_on: ["landed payment domain/ledger (api_plans/STATUS.md [payments])"]
 ---
 
-# API: Cancellation fees and explicit cancellation reasons
+# API: Cancellation fees and explicit cancellation reasons — remaining processor settlement (partial)
 
-## Goal
+**Landed (api_plans/STATUS.md `[rides]`):** migration 046 reason catalog + versioned
+region/currency fee policies (default free, no seeded fees), optional cancel body
+`reason_code`/`note` with validation, atomic lock+reason/policy snapshot+CAS cancel+pending
+`cancellation_fee` payment obligation+immutable fee ledger entry when fee > 0+outbox event,
+idempotent repeat cancel with no double assessment, ride/history cancellation fields,
+owner-rider receipt `cancellation` summary + ledger payment totals (drivers omit payment
+detail), policy-neutral admin service/repo hooks, unit/handler/DB integration tests.
 
-Make cancellation policy explicit: capture who cancelled and why, apply a documented fee policy,
-and account for any fee through the payment/ledger domain instead of ad-hoc float columns.
+## Remaining scope
 
-## Scope
+- Wire configured-processor `Authorize`/`Capture`/retry/late-failure behavior for a nonzero
+  `cancellation_fee` obligation through the existing payment domain attempts/ledger seams while
+  preserving honest `pending` when no processor/method is configured and never reporting `paid`
+  without processor success; late payment failure follows the existing fixed public failure-code
+  and explicit retry-attempt policy (no double assessment, no fee ledger duplication).
+- Admin catalog/policy HTTP exposure and its scoped audit hooks are owned by
+  `01_[admin]_admin_ops_apis.md`.
 
-- Add a canonical cancellation-reason code catalog (rider/driver/system; e.g.
-  `rider_changed_plan`, `driver_unavailable`, `driver_no_show`, `rider_no_show`, `safety`,
-  `payment`, `other`) plus optional note; persist on the ride/cancellation event and return through
-  ride/history/receipt DTOs. Reject unknown codes with 422.
-- Define the fee policy (time/distance/status/region-aware; free-cancellation window; rider vs
-  driver/system fault; whether `driver_arrived` wait time triggers a fee) and store fee amounts as
-  integer cents (or ledger entries) aligned with `[payments]_payment_domain_model.md`; do not
-  use float accounting.
-- Make cancellation mutation conditional/atomic via the shared transition pattern
-  (`[consistency]_conditional_transitions_and_outbox.md` and
-  `api_plans/STATUS.md [rides]`); cancellation idempotency must not double-assess a fee.
-- Charge/authorize any fee through the payment domain (ledger entry + attempt/status) and expose
-  fee/reason on the receipt; late payment failure follows the payment failure/retry policy.
-- Config/region policy for fee amounts and free-cancellation windows; admin/reporting visibility
-  through the admin plan if operations need it.
+## Acceptance criteria for remainder
 
-## Tests / acceptance
-
-- Table tests for every reason/actor/state combination and fee-policy boundary; concurrent cancel
-  requests charge at most once; cross-region fee config isolation; no fee ledger/audit row when the
-  policy says free; verification with `go test -count=1 ./...`, `make test-integration`, `make lint`.
+- A nonzero cancellation fee charges/attempts through the configured processor with idempotent
+  recovery and ledger reconciliation; nil processor stays pending; tests cover success/decline/
+  retry/late-failure without duplicate charge or ledger rows.

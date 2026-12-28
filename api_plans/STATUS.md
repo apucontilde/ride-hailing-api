@@ -492,6 +492,28 @@
   `internal/repository/ride_status_transition_integration_test.go`. Closes the plan's remaining
   race scope; `api_plans/STATUS.md [rides]` landed and was condensed here.
 
+- **Cancellation reasons + fee policies (partial — configured-processor capture/retry remaining):**
+  self-healing migration `046` adds versioned/effective-dated cancellation reason catalog
+  (canonical global seeds) and region/currency-consistent fee policies (fixed minor/bps, caps,
+  min-fare, free window, driver-arrived wait, charge statuses, active partial indexes/currency
+  trigger; no default fee policies seeded = free default), additive ride cancellation snapshot
+  columns, and atomic cancel transaction: validates reason/actor/status, selects effective region
+  policy, snapshots reason/fee/policy, CAS-transitions to `cancelled`, writes idempotent
+  `payments(kind='cancellation_fee', status='pending')` + immutable fee ledger entry only when
+  fee > 0, enqueues `ride.updated` outbox; repeat cancel is `200` with no second fee/ledger;
+  optional cancel body `{reason_code,note}` (empty body compatibility → `other`), validation
+  `422`/`400`; ride/history expose additive cancellation fields, receipt exposes
+  `receipt.cancellation` + owner-rider ledger payment, drivers omit payment detail; policy-neutral
+  admin hooks for reason/policy create/version/archive — migration `046_cancellation_fees_and_reasons.up.sql`,
+  `internal/model/cancellation.go`, `internal/repository/cancellation_repo.go`,
+  `internal/service/{cancellation.go,ride.go}`, `internal/handler/{cancellation.go,ride.go,responses.go}`,
+  `internal/router/router.go`; tests `internal/model/cancellation_test.go`,
+  `internal/service/cancellation_test.go`, `internal/handler/cancellation_test.go`,
+  `internal/repository/cancellation_integration_test.go`,
+  `tests/cancel_fees_reasons_test.go`. Remaining: configured-processor attempt/capture/retry for
+  `cancellation_fee` (currently honest pending obligation + fee ledger only; no fake `paid`);
+  admin catalog HTTP exposure belongs to admin plan.
+
 ### [push]
 - Push pipeline + device tokens (migration 018): device register/unregister persist
   (upsert/reassign by globally-unique token; user-scoped unregister; list-active),
@@ -640,7 +662,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
 | `01_[admin]_admin_ops_apis.md` | admin | **Open** — scoped admin/support APIs for rides, payments, users, audits, feature flags; policy + audit + pagination + idempotent high-risk actions |
-| `[rides]_cancellation_fees_and_reasons.md` | rides | **Open** — cancellation reason catalog and versioned fee policy; integer-cent fee ledger/payment linkage and receipt/history exposure |
+| `[rides]_cancellation_fees_and_reasons.md` | rides | **Partial** — reason catalog, versioned fee policies, atomic idempotent cancel, pending fee obligation + ledger, receipt/history fields landed; remaining: configured-processor attempt/capture/retry for nonzero cancellation fees (admin HTTP stays admin plan) |
 | `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |
 
 **Deferred follow-ups (no plan file yet):**
