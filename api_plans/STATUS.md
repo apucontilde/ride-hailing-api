@@ -258,6 +258,17 @@
   `packages/api-client/src/generation/overlays.mjs`, `packages/api-client/test/contract.test.ts`,
   `docs/swagger.{json,yaml}`, `RIDER_API_GUIDE.md`.
 
+### [perf]
+- **Response compression + pool budget:** gzip responses ≥2048 bytes via `gin-contrib/gzip`
+  with explicit `/ws` bypass, `Vary: Accept-Encoding` guaranteed (existing CORS `Origin`
+  preserved, error responses untouched, non-negotiating clients identity), no h2c/HTTP2
+  (deferred to TLS); main pool defaults unchanged and aggregate pool-budget helpers pin
+  `25 + N×10 <= 90` (6 datasources; 7th/unbounded rejected) — `internal/middleware/compression.go`,
+  `internal/database/{postgres.go,pool_budget.go}`, `internal/router/router.go`,
+  `cmd/server/main.go`; tests `internal/middleware/compression_test.go`,
+  `internal/database/pool_budget_test.go`, `tests/compression_test.go`; `go.mod` adds direct
+  `github.com/gin-contrib/gzip v1.2.6` (already in module graph).
+
 ### [ops]
 - **Multi-instance shared state:** optional `STATE_BACKEND=postgres` (default `memory`
   preserves single-instance behavior; no Redis dependency) shares sliding-window rate limits
@@ -526,7 +537,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[arrival]_accept_time_evaluation.md` | arrival | **Open** — evaluate arrival inside the single accept write from the last `driver_positions` fix, SQL-side freshness-gated at **60 s** (no new read method), arrive-only, CAS adopted verbatim from the landed cancel/accept race contract; decision-complete (D1–D6 in the plan) |
 | `[cache]_http_cache_semantics.md` | cache | **Open** — `no-store` by default via one after-response middleware, mandatory on `/auth/*` + the 429, opt-in `private, no-cache` + strong ETag on the larger per-user payloads, none on the polled realtime paths; expose via CORS. D1–D6 decided in the plan |
-| `[perf]_response_compression_and_pools.md` | perf | **Open (lowest priority — droppable)** — gzip ≥2 KiB, HTTP/2 deferred to TLS (not h2c), pool sizing measured before moving the aggregate. D1–D4 decided in the plan |
 | `[consistency]_conditional_transitions_and_outbox.md` | consistency | **Open** — conditional expected-state writes, optimistic concurrency, transaction/lock rules, and transactional outbox for reliable events/notifications |
 | `[contract]_openapi_errors_and_idempotency.md` | contract | **Open** — full OpenAPI 3.1 contract/error registry, generated-client gate, required `Idempotency-Key` on money/state mutations, cursor pagination |
 | `[ops]_observability_and_audit.md` | ops | **Open** — structured logs/tracing/metrics/alerts and append-only audit logs for sensitive payment/admin/auth actions |
