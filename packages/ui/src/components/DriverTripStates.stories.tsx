@@ -70,7 +70,20 @@ function DriverTripState({ stage, estimate, error, nearPickup }: DriverTripState
             </Sheet>
           )}
         </ScrollView>
-        <Button label={actionLabel} icon={actionIcon} density="comfortable" />
+        {stage === 'completed' ? (
+          <View style={{ gap: theme.space[2] }}>
+            <Button label={actionLabel} icon={actionIcon} density="comfortable" />
+            <Button
+              label="Done"
+              icon="check"
+              variant="secondary"
+              density="comfortable"
+              accessibilityHint="Closes this receipt and returns to online and offers"
+            />
+          </View>
+        ) : (
+          <Button label={actionLabel} icon={actionIcon} density="comfortable" />
+        )}
       </View>
     </View>
   );

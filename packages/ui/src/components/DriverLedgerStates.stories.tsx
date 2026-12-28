@@ -79,51 +79,52 @@ function DriverLedgerState({
         ) : null}
       </ScrollView>
 
-      {state === 'rating' ? (
-        <View
-          style={{
-            gap: theme.space[2],
-            padding: theme.space[3],
-            backgroundColor: theme.color.surface,
-            borderTopWidth: theme.border.width,
-            borderTopColor: theme.color.line,
-          }}
-        >
-          <View style={{ flexDirection: 'row', gap: theme.space[2] }}>
-            {[1, 2, 3, 4, 5].map((value) => (
-              <View key={value} style={{ flex: 1 }}>
-                <IconButton
-                  name="star"
-                  filled
-                  selected={value === 5}
-                  variant={value === 5 ? 'primary' : 'quiet'}
-                  density="compact"
-                  mode="driver"
-                  textScale={textScale}
-                  accessibilityLabel={`${String(value)} of 5 stars`}
-                />
-              </View>
-            ))}
-          </View>
-          <TextField
-            label="Optional comment"
-            value=""
-            placeholder="What should the rider know?"
-            density="comfortable"
-            mode="driver"
-            textScale={textScale}
-          />
-          <Button
-            label="Submit rating"
-            icon="check"
-            density="comfortable"
-            mode="driver"
-            textScale={textScale}
-            accessibilityHint="Submits the selected 1 to 5 star rating"
-          />
-        </View>
-      ) : (
-        <View style={{ padding: theme.space[3] }}>
+      <View
+        style={{
+          gap: theme.space[2],
+          padding: theme.space[3],
+          paddingTop: theme.space[2],
+          backgroundColor: theme.color.bg,
+          borderTopWidth: theme.border.width,
+          borderTopColor: theme.color.line,
+        }}
+      >
+        {state === 'rating' ? (
+          <>
+            <View style={{ flexDirection: 'row', gap: theme.space[2] }}>
+              {[1, 2, 3, 4, 5].map((value) => (
+                <View key={value} style={{ flex: 1 }}>
+                  <IconButton
+                    name="star"
+                    filled
+                    selected={value === 5}
+                    variant={value === 5 ? 'primary' : 'quiet'}
+                    density="compact"
+                    mode="driver"
+                    textScale={textScale}
+                    accessibilityLabel={`${String(value)} of 5 stars`}
+                  />
+                </View>
+              ))}
+            </View>
+            <TextField
+              label="Optional comment"
+              value=""
+              placeholder="What should the rider know?"
+              density="comfortable"
+              mode="driver"
+              textScale={textScale}
+            />
+            <Button
+              label="Submit rating"
+              icon="check"
+              density="comfortable"
+              mode="driver"
+              textScale={textScale}
+              accessibilityHint="Submits the selected 1 to 5 star rating"
+            />
+          </>
+        ) : (
           <Button
             label="Rate rider"
             icon="star"
@@ -131,8 +132,17 @@ function DriverLedgerState({
             mode="driver"
             textScale={textScale}
           />
-        </View>
-      )}
+        )}
+        <Button
+          label="Done"
+          icon="check"
+          variant="secondary"
+          density="comfortable"
+          mode="driver"
+          textScale={textScale}
+          accessibilityHint="Closes this receipt and returns to online and offers"
+        />
+      </View>
     </View>
   );
 

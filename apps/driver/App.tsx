@@ -15,6 +15,17 @@ import { publicMessage } from './src/core/errors';
 import { asRecord, optionalNumber, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
 import { offerFromMessage, secondsRemaining } from './src/core/offer';
 import { stageAfterLocation, stageAfterRideUpdated, stageForStatus, type RideUpdatedLike } from './src/core/stage';
+import {
+  beginRideLifecycle,
+  completedTripResetState,
+  endDriverSessionLifecycle,
+  exitRideLifecycle,
+  initialRideLifecycle,
+  isCurrentRideGeneration,
+  isExitedRide,
+  isIgnoredRideUpdated,
+  type RideLifecycle,
+} from './src/core/tripExit';
 import { currentPosition, ensurePermission as ensureLocationPermission, watchPosition } from './src/core/location';
 import {
   earningsFrom,
@@ -49,6 +60,7 @@ function DriverApp() {
   const [bootError, setBootError] = useState<string | undefined>(undefined);
   const [online, setOnline] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [ratingBusy, setRatingBusy] = useState(false);
   const [connection, setConnection] = useState<ConnectionStatus>('idle');
   const [stage, setStage] = useState<DriverStage>('none');
   const [ride, setRide] = useState<RideSnapshot | null>(null);
@@ -68,6 +80,7 @@ function DriverApp() {
   const offerIdRef = useRef<string | undefined>(undefined);
   const stageRef = useRef<DriverStage>('none');
   const restoredIdRef = useRef<string | undefined>(undefined);
+  const lifecycleRef = useRef<RideLifecycle>(initialRideLifecycle());
 
   const routeEndpoints = routeEndpointsForStage(stage, driver, ride, offer);
   const routeInfo = useDriverRoute(routeEndpoints?.from, routeEndpoints?.to);
@@ -94,29 +107,41 @@ function DriverApp() {
   };
 
   const loadCompletion = useCallback(async (rideId: string) => {
+    const generation = lifecycleRef.current.generation;
+    const isCurrent = (): boolean =>
+      isCurrentRideGeneration(lifecycleRef.current, generation) && rideIdRef.current === rideId;
     setCompletionError(undefined);
     setPaymentStatus(null);
     // Read-only payment status is additive: a slow or failed ride-detail read must
     // never delay or block fare/earnings/rating.
     void driverApi.getRideById(rideId)
-      .then((response) => setPaymentStatus(paymentStatusFromRide(response)))
-      .catch(() => setPaymentStatus(null));
+      .then((response) => {
+        if (isCurrent()) setPaymentStatus(paymentStatusFromRide(response));
+      })
+      .catch(() => {
+        if (isCurrent()) setPaymentStatus(null);
+      });
     try {
       const [receiptResponse, earningsResponse] = await Promise.all([
         driverApi.getReceipt(rideId),
         driverApi.getEarnings(),
       ]);
+      if (!isCurrent()) return;
       setReceipt(receiptFrom(receiptResponse));
       setEarnings(earningsFrom(earningsResponse));
     } catch (cause) {
+      if (!isCurrent()) return;
       setCompletionError(publicMessage(cause));
     }
   }, []);
 
   /** Reconnect restores the active ride; repeated opens of one ride do no work twice. */
   const restoreCurrentRide = useCallback(async () => {
+    const generation = lifecycleRef.current.generation;
+    const isCurrent = (): boolean => isCurrentRideGeneration(lifecycleRef.current, generation);
     try {
       const parsed = parseRideResponse(await driverApi.getCurrentRide());
+      if (!isCurrent()) return;
       if (!parsed) {
         if (restoredIdRef.current !== undefined) {
           restoredIdRef.current = undefined;
@@ -126,6 +151,7 @@ function DriverApp() {
         }
         return;
       }
+      if (isExitedRide(lifecycleRef.current, parsed.id)) return;
       if (restoredIdRef.current === parsed.id && rideIdRef.current === parsed.id) return;
       restoredIdRef.current = parsed.id;
       rideIdRef.current = parsed.id;
@@ -135,6 +161,7 @@ function DriverApp() {
       applyStage(stageForStatus(parsed.status));
       if (parsed.status === 'completed') void loadCompletion(parsed.id);
     } catch (cause) {
+      if (!isCurrent()) return;
       setAppError(publicMessage(cause));
     }
   }, [applyStage, loadCompletion]);
@@ -149,6 +176,7 @@ function DriverApp() {
       const details = offerFromMessage(message, Date.now());
       const rideId = details.rideId;
       if (!rideId) return;
+      if (isExitedRide(lifecycleRef.current, rideId)) return;
       offerIdRef.current = rideId;
       setOffer({ ...details, rideId });
       setOfferAnnouncement('New ride offer.');
@@ -180,7 +208,7 @@ function DriverApp() {
     });
 
     const offUpdated = rideSocket.on('ride.updated', (message: RideUpdatedMessage) => {
-      if (message.ride_id && rideIdRef.current && message.ride_id !== rideIdRef.current) return;
+      if (isIgnoredRideUpdated(lifecycleRef.current, rideIdRef.current, message as RideUpdatedLike)) return;
       if (message.ride_id) rideIdRef.current = message.ride_id;
       const eta = optionalNumber(asRecord(message)?.eta_seconds);
       if (eta !== undefined) setMessageEta(eta);
@@ -336,6 +364,7 @@ function DriverApp() {
     const sentOverSocket = rideSocket.acceptRide(current.rideId);
     try {
       if (!sentOverSocket) await driverApi.acceptRide(current.rideId);
+      lifecycleRef.current = beginRideLifecycle(lifecycleRef.current, current.rideId);
       offerIdRef.current = undefined;
       setOfferAnnouncement('Ride offer accepted.');
       setOffer(null);
@@ -415,6 +444,7 @@ function DriverApp() {
   const submitRating = async (score: number, comment?: string): Promise<boolean> => {
     if (!ride) return false;
     setBusy(true);
+    setRatingBusy(true);
     setAppError(undefined);
     try {
       await driverApi.rateRider(ride.id, score, comment);
@@ -424,6 +454,7 @@ function DriverApp() {
       return false;
     } finally {
       setBusy(false);
+      setRatingBusy(false);
     }
   };
 
@@ -431,7 +462,31 @@ function DriverApp() {
     if (ride) void loadCompletion(ride.id);
   };
 
+  /** Local exit only: no ride write, and online/socket/location state stays intact. */
+  const exitCompletedTrip = useCallback(() => {
+    const completedRideId = rideIdRef.current ?? ride?.id;
+    lifecycleRef.current = exitRideLifecycle(lifecycleRef.current, completedRideId);
+    const reset = completedTripResetState();
+    rideIdRef.current = undefined;
+    restoredIdRef.current = undefined;
+    applyStage(reset.stage);
+    setSection(reset.section);
+    setMenuOpen(reset.menuOpen);
+    setRide(reset.ride);
+    setReceipt(reset.receipt);
+    setEarnings(reset.earnings);
+    setPaymentStatus(reset.paymentStatus);
+    setCompletionError(reset.completionError);
+    setMessageEta(reset.messageEta);
+    setNearPickup(reset.nearPickup);
+    setAppError(reset.appError);
+    setBusy(reset.busy);
+    setRatingBusy(reset.ratingBusy);
+    setOfferAnnouncement(reset.offerAnnouncement);
+  }, [applyStage, ride]);
+
   const handleSignOut = async (): Promise<void> => {
+    lifecycleRef.current = endDriverSessionLifecycle(lifecycleRef.current);
     setMenuOpen(false);
     rideSocket.stop();
     await session.clear();
@@ -454,6 +509,7 @@ function DriverApp() {
     setMessageEta(undefined);
     setCompletionError(undefined);
     setBusy(false);
+    setRatingBusy(false);
     setAppError(undefined);
     setOfferAnnouncement('');
   };
@@ -533,8 +589,10 @@ function DriverApp() {
                     paymentStatus={paymentStatus}
                     error={completionError ?? appError}
                     busy={busy}
+                    ratingBusy={ratingBusy}
                     onRetry={retryCompletion}
                     onSubmitRating={(score, comment) => submitRating(score, comment)}
+                    onDone={exitCompletedTrip}
                   />
                 ) : null}
               </>

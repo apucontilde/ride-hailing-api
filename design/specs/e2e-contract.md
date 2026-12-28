@@ -58,7 +58,7 @@
 | Honesty | `driver-route-banner`, `driver-route-retry`, `driver-eta-unavailable` | Same honesty rules as rider |
 | Trip | `driver-trip`, `driver-trip-stage`, `driver-trip-stage-enroute`, `driver-trip-stage-arrived`, `driver-trip-stage-in-progress`, `driver-trip-stage-completed` | One state rail for accepted/enroute, at-pickup, in-progress, and completed |
 | Trip | `driver-trip-location-status`, `driver-trip-near-pickup`, `driver-trip-start`, `driver-trip-complete`, `driver-trip-completed-action` | Primary location/start/complete actions and advisory near-pickup copy; arrival remains server-owned |
-| Receipt | `driver-receipt`, `driver-receipt-total` | One final-fare total + compact breakdown |
+| Receipt | `driver-receipt`, `driver-receipt-total`, `driver-receipt-done` | One final-fare total + compact breakdown; Done locally exits the completed trip back to online/offers |
 | Payment | `driver-receipt-payment-status`, `driver-receipt-payment-failed` | Read-only rider payment status; failure copy appears only when failed (mapped public code, never raw server/provider text) |
 | Earnings | `driver-earnings-today`, `driver-earnings`, `driver-earnings-month` | Today/Available/This month integer-cent ledger; Today is `Not reported` when the API has no today field |
 | Earnings | `driver-earnings-screen`, `driver-earnings-refresh`, `driver-earnings-error` | Dedicated earnings surface, refresh control, and retryable error state |

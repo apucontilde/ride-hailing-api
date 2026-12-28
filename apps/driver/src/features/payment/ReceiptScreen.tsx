@@ -4,6 +4,7 @@ import { Button, ErrorRow, IconButton, Sheet, TextField, TierRow, TripStateRail,
 import type { EarningsSnapshot, ReceiptSnapshot, RidePaymentSnapshot } from '../../core/receipt';
 import { paymentStatusCopy } from '../../core/receipt';
 import { formatEarningAmount, formatRideAmount } from '../../core/honesty';
+import { isCompletedTripExitDisabled } from '../../core/tripExit';
 
 interface ReceiptScreenProps {
   readonly receipt: ReceiptSnapshot | null;
@@ -11,8 +12,10 @@ interface ReceiptScreenProps {
   readonly paymentStatus?: RidePaymentSnapshot | null;
   readonly error?: string;
   readonly busy: boolean;
+  readonly ratingBusy: boolean;
   readonly onRetry: () => void;
   readonly onSubmitRating: (score: number, comment?: string) => Promise<boolean>;
+  readonly onDone: () => void;
 }
 
 const SCORES = [1, 2, 3, 4, 5] as const;
@@ -24,8 +27,10 @@ export function ReceiptScreen({
   paymentStatus,
   error,
   busy,
+  ratingBusy,
   onRetry,
   onSubmitRating,
+  onDone,
 }: ReceiptScreenProps) {
   const theme = useTheme();
   const textScale = Math.max(1, PixelRatio.getFontScale());
@@ -247,6 +252,18 @@ export function ReceiptScreen({
               />
             </ScrollView>
           ) : null}
+          <Button
+            testID="driver-receipt-done"
+            label="Done"
+            icon="check"
+            onPress={onDone}
+            variant="secondary"
+            disabled={isCompletedTripExitDisabled(ratingBusy)}
+            density="comfortable"
+            textScale={textScale}
+            accessibilityLabel="Done"
+            accessibilityHint="Closes this receipt and returns to online and offers"
+          />
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
