@@ -18,9 +18,9 @@
 
 import { defineConfig, devices } from '@playwright/test';
 
-const API_PORT = 8099;
-const DRIVER_PORT = 8091;
-const RIDER_PORT = 8092;
+const API_PORT = Number(process.env.E2E_API_PORT ?? 8099);
+const DRIVER_PORT = Number(process.env.E2E_DRIVER_PORT ?? 8091);
+const RIDER_PORT = Number(process.env.E2E_RIDER_PORT ?? 8092);
 
 const API_URL = `http://127.0.0.1:${API_PORT}`;
 const DRIVER_URL = `http://127.0.0.1:${DRIVER_PORT}`;

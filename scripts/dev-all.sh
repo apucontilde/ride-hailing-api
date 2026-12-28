@@ -4,8 +4,9 @@ set -euo pipefail
 # ------------------------------------------------------------------
 # One command for the local stack (WSL/Git Bash host):
 #   1. docker compose up -d          -> PostGIS (Redis is orphaned, see AGENTS.md fact 9)
-#   2. make run                      -> Go API on :8099 (waits for /health/ready)
+#   2. make run                      -> Go API on :8099
 #   3. Expo web dev servers          -> rider :8092, driver :8091
+#   The API and both Expo servers start concurrently after PostGIS is healthy.
 #
 # Android verification is NOT part of this script: it needs the native Windows
 # emulator host and `npm run test:android` (AGENTS.md fact 1).
@@ -145,24 +146,36 @@ fi
 
 if [ "$DO_SERVER" = 1 ]; then
   step "Starting API on $API_URL"
-  start_bg api "API (make run)" "$REPO_ROOT" make run
-  wait_for_url API "$API_URL/health/ready" "${CHILD_PIDS[-1]}" "$LOG_DIR/api.log" \
-    || die "API did not become ready"
+  start_bg api "API (make run)" "$REPO_ROOT" env SERVER_PORT="$API_PORT" make run
+  API_PID="${CHILD_PIDS[-1]}"
 fi
 
 if [ "$DO_RIDER" = 1 ]; then
   step "Starting rider web on $RIDER_URL"
   start_bg rider "rider (Expo web)" "$REPO_ROOT" \
     npm --workspace @poc/rider-app run web -- --port "$RIDER_PORT"
-  wait_for_url rider "$RIDER_URL" "${CHILD_PIDS[-1]}" "$LOG_DIR/rider.log" \
-    || die "rider web did not become ready"
+  RIDER_PID="${CHILD_PIDS[-1]}"
 fi
 
 if [ "$DO_DRIVER" = 1 ]; then
   step "Starting driver web on $DRIVER_URL"
   start_bg driver "driver (Expo web)" "$REPO_ROOT" \
     npm --workspace @poc/driver-app run web -- --port "$DRIVER_PORT"
-  wait_for_url driver "$DRIVER_URL" "${CHILD_PIDS[-1]}" "$LOG_DIR/driver.log" \
+  DRIVER_PID="${CHILD_PIDS[-1]}"
+fi
+
+if [ "$DO_SERVER" = 1 ]; then
+  wait_for_url API "$API_URL/health/ready" "$API_PID" "$LOG_DIR/api.log" \
+    || die "API did not become ready"
+fi
+
+if [ "$DO_RIDER" = 1 ]; then
+  wait_for_url rider "$RIDER_URL" "$RIDER_PID" "$LOG_DIR/rider.log" \
+    || die "rider web did not become ready"
+fi
+
+if [ "$DO_DRIVER" = 1 ]; then
+  wait_for_url driver "$DRIVER_URL" "$DRIVER_PID" "$LOG_DIR/driver.log" \
     || die "driver web did not become ready"
 fi
 
