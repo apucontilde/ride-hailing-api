@@ -104,6 +104,11 @@
 
 ### [auth]
 
+- **Invalid/expired token → login:** failed refresh or persistent 401 clears the stored session and
+  the app tears down authenticated state/socket/location and returns to the login screen with a
+  session-expired notice; intentional sign-out teardown never triggers the expiry path —
+  `packages/core/src/api.ts`, `apps/rider/src/services/api.ts`, `apps/rider/App.tsx`,
+  `apps/rider/test/account.test.ts`.
 - **Account flow:** register/forgot/reset, rider-role `NOT_A_RIDER` checks, secure session store,
   cold-start restore, single-flight refresh rotation/no recursion, and sign-out server logout that
   never refreshes/rotates tokens during teardown; profile verification section posts generated
@@ -243,8 +248,11 @@
 - **Cancel ride + stale-state convergence:** explicit confirmation on matching/trip with
   server-authoritative state; `CancelRideControl` keeps selectors/retryable errors; pure lifecycle
   reducer clears all ride-local state on restore-null, converges terminal statuses once, refreshes
-  authoritative state on cancel conflict, and ignores stale async/WS responses —
-  `apps/rider/src/features/ride/state.ts:246-603`, `CancelRideControl.tsx`, `apps/rider/App.tsx`,
+  authoritative state on cancel conflict, and ignores stale async/WS responses; the confirmed
+  cancellation result replaces Home's bottom action bar (no `rider-request` while visible) and
+  Continue returns to Home with previous endpoints/stops kept but vehicle tier cleared —
+  `apps/rider/src/features/ride/state.ts:246-603`, `CancelRideControl.tsx`, `CancelRideSuccess.tsx`,
+  `apps/rider/src/features/home/HomeScreen.tsx`, `apps/rider/App.tsx`,
   `apps/rider/test/lifecycle.test.ts`. Backend `CancelRide` contract verified with `404/409/422/500`,
   idempotent cancelled repeat and conditional transition (`internal/service/ride.go`,
   `internal/handler/ride.go`, `tests/cancel_contract_test.go`).
@@ -381,7 +389,11 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
+| `[auth]_rider_login_map_chips.md` | auth | landed rider login screen + shared `@poc/ui` primitives (`STATUS.md`) | **Open** — non-interactive rotating value chips (`Upfront price estimate` / `Request in a few taps` / `Track every trip`) over the rider login map via shared `MapValueChips` + reduced-motion helper; selector/story/baseline/a11y tests, login behavior unchanged. |
+| `[auth]_login_map_immersion_big_picture.md` | auth | landed login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Open big picture (cross-app)** — login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in/register controls; rider + driver phases, open design decisions and design/test gates. |
 | `[promotions]_rider_promotions.md` | promotions | `api_plans/[promotions]_rider_promotions.md` | **Deferred (owner decision, 2026-12-29)** — pre-booking promo-code entry into estimate/ride creation is paused with the deferred API contract; landed list + open-ride apply + non-mutating quote evaluation remain in place. |
+| `01_[payments]_rider_payments_menu.md` | payments | `api_plans/[payments]_rider_default_payment_method.md` | **Open stage 01** — new authenticated sidebar “Payment methods” screen (list/add/delete + server-confirmed default, moved out of Profile), idempotent default action, request payment preselection/default marker, selector/story/a11y updates and tests. |
+| `[request]_ride_request_confirmation.md` | request | landed request composer + shared Sheet primitives | **Open** — final confirmation sheet before `POST /rides` showing API-quoted final price/breakdown, ordered route stops (or no-stops state), selected vehicle tier/payment preference, explicit submit/dismiss, stale/error/busy handling, selectors + stories + e2e/Maestro. |
 
 
 ## Decisions & invariants

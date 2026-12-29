@@ -816,6 +816,8 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[promotions]_rider_promotions.md` | promotions | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
+| `[payments]_rider_default_payment_method.md` | payments | **Open chain head** — persisted rider-owned single default (`is_default` + partial unique index), idempotent set-default endpoint, additive list response field, contract/client sync, and tests; no implicit default/promotion or ride-create fallback |
+| `[vehicles]_driver_vehicle_details.md` | vehicles | **Open chain head** — replace `/driver/me/vehicle` `StubPayment` routes with real driver-scoped read/upsert (`null` when unset), active-vehicle partial unique index + versioned CAS, strict validation, contract/client sync, and tests |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split

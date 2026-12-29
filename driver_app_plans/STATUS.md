@@ -166,6 +166,15 @@
   `apps/driver/test/{arrival-geofence.test.ts,trip-manual-arrival.test.tsx}`,
   `design/specs/e2e-contract.md`.
 
+### [auth]
+
+- **Invalid/expired token → login:** driver transport now uses the shared authenticated client
+  with single-flight refresh rotation and one retry; failed refresh or persistent 401 clears the
+  session, and the app stops socket/location/push state and returns to login; explicit sign-out
+  suspends refresh during teardown — `packages/core/src/api.ts`,
+  `apps/driver/src/api/client.ts`, `apps/driver/App.tsx`,
+  `apps/driver/test/session-expiry.test.ts`.
+
 ### [profile]
 
 - **Driver profile:** `driver-menu-item-profile` reads/updates `GET/PUT /driver/me` with editable
@@ -306,7 +315,11 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 ## Open plans
 
-No open plans.
+| File | Tag | Depends on | What remains |
+| --- | --- | --- | --- |
+| `[auth]_driver_login_map_chips.md` | auth | landed driver login screen + shared `@poc/ui` primitives (`STATUS.md`) | **Open** — non-interactive rotating value chips (`Ride offers near you` / `See today's earnings` / `Go online in one tap`) over the driver login map via the shared `MapValueChips` + reduced-motion primitive; selector/new driver auth story/baseline/a11y tests, login behavior unchanged. |
+| `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Open big picture (cross-app, driver composition phase)** — login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |
+| `01_[vehicles]_driver_vehicle_menu.md` | vehicles | `api_plans/[vehicles]_driver_vehicle_details.md` | **Open stage 01** — new authenticated sidebar “Vehicle” screen for first setup/editing of make/model/color/year/plate/type with versioned saves and stale-conflict recovery; selector/story/a11y updates and tests. |
 
 ## Decisions & invariants
 
@@ -335,11 +348,12 @@ No open plans.
 
 ## Skip list (thin-loop non-goals, not bugs)
 
-Vehicle documents/data writes, driver queue/rider stubs, HTTP decline fallback, real push
-delivery, social login, verify-email/phone, iOS verification, store signing/background-location
-declaration, and full parity with the retired Flutter screens. Driver push token registration,
+Vehicle documents upload/verification, multiple-vehicle management, driver queue/rider stubs,
+HTTP decline fallback, real push delivery, social login, verify-email/phone, iOS verification,
+store signing/background-location declaration, and full parity with the retired Flutter
+screens. Vehicle detail setup/editing is covered by the open `[vehicles]` plan above. Driver push token registration,
 optimistic concurrency, conditional GET, receipt breakdown and the cancellation-fee sheet are
-landed above; no open plans remain in this domain. Re-verify against
+landed above; remaining open work is tracked in the Open plans table above. Re-verify against
 `internal/router/router.go` before loosening any row.
 
 ## Verification
