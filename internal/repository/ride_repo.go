@@ -125,6 +125,22 @@ type RideRepo struct {
 	db *sqlx.DB
 }
 
+// StopProgressRepository is the atomic stop-progression capability
+// (migration 048, api_plans/[rides]_pending_stop_progress.md). It is an
+// optional capability so existing db-less RideRepository fakes keep compiling;
+// the production *RideRepo and the test MockRideRepo implement it.
+//
+// PassRideStop locks the ride row, requires status in_progress, and transitions
+// only the next pending intermediate stop in sequence order from pending to
+// passed (passed_at=NOW()) without touching rides.version. Repeat on an
+// already-passed stop returns (stop, false, nil); out-of-order, destination,
+// missing sequences and non-in_progress rides return ErrConflict.
+type StopProgressRepository interface {
+	PassRideStop(rideID string, sequence int) (*model.RideStop, bool, error)
+}
+
+var _ StopProgressRepository = (*RideRepo)(nil)
+
 func NewRideRepo(db *sqlx.DB) *RideRepo {
 	return &RideRepo{db: db}
 }
@@ -175,9 +191,9 @@ func (r *RideRepo) CreateRide(ride *model.Ride) error {
 		if err := tx.QueryRow(`
 			INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, address)
 			VALUES ($1, $2, $3, $4, $5, $6)
-			RETURNING id, created_at, updated_at`,
+			RETURNING id, status, passed_at, created_at, updated_at`,
 			stop.RideID, stop.Sequence, stop.Kind, stop.Lat, stop.Lng, stop.Address).
-			Scan(&stop.ID, &stop.CreatedAt, &stop.UpdatedAt); err != nil {
+			Scan(&stop.ID, &stop.Status, &stop.PassedAt, &stop.CreatedAt, &stop.UpdatedAt); err != nil {
 			return wrapDB("create ride stop", err)
 		}
 	}
@@ -199,7 +215,7 @@ func (r *RideRepo) FindStopsByRideID(rideID string) ([]model.RideStop, error) {
 	// tell "no stops" from "not loaded".
 	stops := []model.RideStop{}
 	if err := r.db.Select(&stops, `
-		SELECT id, ride_id, sequence, kind, lat, lng, address, created_at, updated_at
+		SELECT id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at
 		FROM ride_stops WHERE ride_id = $1 ORDER BY sequence`, rideID); err != nil {
 		return nil, wrapDB("load ride stops", err)
 	}
@@ -223,19 +239,21 @@ func (r *RideRepo) FindStopsByRideIDs(rideIDs []string) (map[string][]model.Ride
 		byRide[id] = []model.RideStop{}
 	}
 
-	query := `SELECT id, ride_id, sequence, kind, lat, lng, address, created_at, updated_at
+	query := `SELECT id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at
 		FROM ride_stops WHERE ride_id = ANY($1) ORDER BY ride_id, sequence`
 
 	var rows []struct {
-		ID        string    `db:"id"`
-		RideID    string    `db:"ride_id"`
-		Sequence  int       `db:"sequence"`
-		Kind      string    `db:"kind"`
-		Lat       float64   `db:"lat"`
-		Lng       float64   `db:"lng"`
-		Address   string    `db:"address"`
-		CreatedAt time.Time `db:"created_at"`
-		UpdatedAt time.Time `db:"updated_at"`
+		ID        string     `db:"id"`
+		RideID    string     `db:"ride_id"`
+		Sequence  int        `db:"sequence"`
+		Kind      string     `db:"kind"`
+		Lat       float64    `db:"lat"`
+		Lng       float64    `db:"lng"`
+		Address   string     `db:"address"`
+		Status    string     `db:"status"`
+		PassedAt  *time.Time `db:"passed_at"`
+		CreatedAt time.Time  `db:"created_at"`
+		UpdatedAt time.Time  `db:"updated_at"`
 	}
 	if err := r.db.Select(&rows, query, pq.Array(rideIDs)); err != nil {
 		return nil, wrapDB("load ride stops", err)
@@ -244,10 +262,85 @@ func (r *RideRepo) FindStopsByRideIDs(rideIDs []string) (map[string][]model.Ride
 		byRide[row.RideID] = append(byRide[row.RideID], model.RideStop{
 			ID: row.ID, RideID: row.RideID, Sequence: row.Sequence, Kind: row.Kind,
 			Lat: row.Lat, Lng: row.Lng, Address: row.Address,
+			Status: row.Status, PassedAt: row.PassedAt,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		})
 	}
 	return byRide, nil
+}
+
+// PassRideStop atomically marks the next pending intermediate stop for rideID
+// at sequence as passed. The ride row is locked FOR UPDATE so a concurrent
+// completion/cancel and a concurrent pass (manual or geofence) serialize
+// through CAS semantics: only one winner transitions, and a repeat on an
+// already-passed stop is an idempotent no-op. It never updates rides, so
+// rides.version is untouched.
+func (r *RideRepo) PassRideStop(rideID string, sequence int) (*model.RideStop, bool, error) {
+	ctx := context.Background()
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, false, wrapDB("begin stop pass transaction", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var rideStatus string
+	if lockErr := tx.GetContext(ctx, &rideStatus, `SELECT status FROM rides WHERE id=$1 FOR UPDATE`, rideID); lockErr != nil {
+		if errors.Is(lockErr, sql.ErrNoRows) {
+			return nil, false, fmt.Errorf("pass ride stop: %w: %w", ErrNotFound, sql.ErrNoRows)
+		}
+		return nil, false, wrapDB("lock ride for stop pass", lockErr)
+	}
+	if rideStatus != "in_progress" {
+		return nil, false, fmt.Errorf("pass ride stop: %w: status=%s", ErrConflict, rideStatus)
+	}
+
+	stop := &model.RideStop{}
+	err = tx.GetContext(ctx, stop, `
+		SELECT id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at
+		FROM ride_stops WHERE ride_id=$1 AND sequence=$2 FOR UPDATE`, rideID, sequence)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, fmt.Errorf("pass ride stop: %w: sequence=%d", ErrConflict, sequence)
+		}
+		return nil, false, wrapDB("load target ride stop", err)
+	}
+	if stop.Kind != model.StopKind {
+		return nil, false, fmt.Errorf("pass ride stop: %w: destination sentinel", ErrConflict)
+	}
+	if stop.Status == model.RideStopStatusPassed {
+		return stop, false, nil
+	}
+
+	var earlierPending bool
+	if checkErr := tx.GetContext(ctx, &earlierPending, `
+		SELECT EXISTS(
+			SELECT 1 FROM ride_stops
+			WHERE ride_id=$1 AND kind='stop' AND status='pending' AND sequence < $2
+		)`, rideID, sequence); checkErr != nil {
+		return nil, false, wrapDB("check earlier pending ride stops", checkErr)
+	}
+	if earlierPending {
+		return nil, false, fmt.Errorf("pass ride stop: %w: sequence=%d is out of order", ErrConflict, sequence)
+	}
+
+	updated := &model.RideStop{}
+	err = tx.GetContext(ctx, updated, `
+		UPDATE ride_stops
+		SET status='passed', passed_at=NOW(), updated_at=NOW()
+		WHERE id=$1 AND status='pending'
+		RETURNING id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at`,
+		stop.ID)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, false, fmt.Errorf("pass ride stop: %w: concurrent stop update", ErrConflict)
+		}
+		return nil, false, wrapDB("pass ride stop", err)
+	}
+
+	if err := tx.Commit(); err != nil {
+		return nil, false, wrapDB("commit stop pass transaction", err)
+	}
+	return updated, true, nil
 }
 
 // ReplaceDestination changes a ride's final destination: the rides.dropoff_*

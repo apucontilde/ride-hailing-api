@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -473,11 +474,11 @@ func (h *RideHandler) GetRideByID(c *gin.Context) {
 //	@Param			expected_version	query		string						false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
 //	@Success		200					{object}	RideWithStopsResponse
 //	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version of the ride after the update"
-//	@Failure		400					{object}	ErrorResponse	"Malformed request body"
-//	@Failure		404					{object}	ErrorResponse	"Ride not found"
-//	@Failure		409					{object}	ErrorResponse	"Ride destination can no longer be changed or the expected version is stale"
-//	@Failure		422					{object}	ErrorResponse	"Validation error"
-//	@Failure		500					{object}	ErrorResponse	"Failed to update ride destination"
+//	@Failure		400					{object}	ErrorResponse		"Malformed request body"
+//	@Failure		404					{object}	ErrorResponse		"Ride not found"
+//	@Failure		409					{object}	ErrorResponse		"Ride destination can no longer be changed or the expected version is stale"
+//	@Failure		422					{object}	ErrorResponse		"Validation error"
+//	@Failure		500					{object}	ErrorResponse		"Failed to update ride destination"
 //	@Router			/api/v1/rides/{id}/destination [put]
 func (h *RideHandler) UpdateDestination(c *gin.Context) {
 	id := c.Param("id")
@@ -565,9 +566,11 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 //	@Description	Links a rider-owned payment method to a ride that is still open
 //	@Description	(pending, accepted, driver_arrived or in_progress), or to a ride
 //	@Description	whose payment previously failed so the rider can recover. Send
-//	@Description	payment_method_id: null to unlink the method (there is no default
-//	@Description	method). The payment lifecycle resets to pending and any prior
-//	@Description	failure is cleared. Completed/paid or cancelled rides are locked.
+//	@Description	payment_method_id: null to unlink the method; unlinking does not
+//	@Description	fall back to the rider's default method (the default is only a
+//	@Description	request-UI preference). The payment lifecycle resets to pending
+//	@Description	and any prior failure is cleared. Completed/paid or cancelled
+//	@Description	rides are locked.
 //	@Tags			rides
 //	@Accept			json
 //	@Produce		json
@@ -579,13 +582,13 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 //	@Param			expected_version	query		string							false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
 //	@Success		200					{object}	RideResponse
 //	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version of the ride after the update"
-//	@Failure		400					{object}	ErrorResponse	"Malformed request body"
-//	@Failure		401					{object}	ErrorResponse	"Authentication required"
-//	@Failure		403					{object}	ErrorResponse	"Rider access required"
-//	@Failure		404					{object}	ErrorResponse	"Ride or payment method not found"
-//	@Failure		409					{object}	ErrorResponse	"Payment method can no longer be changed or the expected version is stale"
-//	@Failure		422					{object}	ErrorResponse	"Validation error"
-//	@Failure		500					{object}	ErrorResponse	"Failed to update payment method"
+//	@Failure		400					{object}	ErrorResponse		"Malformed request body"
+//	@Failure		401					{object}	ErrorResponse		"Authentication required"
+//	@Failure		403					{object}	ErrorResponse		"Rider access required"
+//	@Failure		404					{object}	ErrorResponse		"Ride or payment method not found"
+//	@Failure		409					{object}	ErrorResponse		"Payment method can no longer be changed or the expected version is stale"
+//	@Failure		422					{object}	ErrorResponse		"Validation error"
+//	@Failure		500					{object}	ErrorResponse		"Failed to update payment method"
 //	@Router			/api/v1/rides/{id}/payment [put]
 func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	id := c.Param("id")
@@ -745,7 +748,7 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 //	@Tags			rides
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			limit	query		int		false	"Page size (default 20, max 50)"		default(20)
+//	@Param			limit	query		int		false	"Page size (default 20, max 50)"	default(20)
 //	@Param			cursor	query		string	false	"Opaque cursor returned as next_cursor by the previous page"
 //	@Success		200		{object}	RideListResponse
 //	@Failure		422		{object}	ErrorResponse	"Invalid limit/cursor or legacy page/per_page parameter"
@@ -893,22 +896,22 @@ func (h *RideHandler) GetRatings(c *gin.Context) {
 
 // CancelRide godoc
 //
-//	@Summary	Cancel a ride
+//	@Summary		Cancel a ride
 //	@Description	Cancels the caller's ride (rider owner or assigned driver). The request body must include an explicit reason_code, validated against the persisted cancellation-reason catalog (missing/unknown/actor-mismatched/inactive reason -> 422 VALIDATION_ERROR) and an optional note is recorded (max 500 characters). The response ride carries the cancellation reason/fee snapshot fields (cancelled_by, cancellation_reason_code, cancellation_reason_label, cancellation_note, cancellation_fee_cents, cancellation_currency, cancellation_fee_policy_id, cancellation_fee_waiver_reason, cancellation_assessed_at). Repeat cancels of an already-cancelled ride also require reason_code and return 200 with the current ride.
-//	@Tags		rides
-//	@Accept		json
-//	@Produce	json
-//	@Security	BearerAuth
-//	@Param		id		path		string				true	"Ride ID"
-//	@Param		body	body		cancelRideRequest	true	"Cancellation reason_code and optional note"
-//	@Success	200		{object}	RideResponse
-//	@Failure	400		{object}	ErrorResponse	"Malformed request body"
-//	@Failure	404		{object}	ErrorResponse	"Ride not found"
-//	@Failure	409		{object}	ErrorResponse	"Ride can no longer be cancelled"
-//	@Failure	422		{object}	ErrorResponse	"Validation error (invalid ride id, missing/invalid cancellation reason, note too long or malformed body)"
-//	@Failure	500		{object}	ErrorResponse	"Failed to cancel ride"
-//	@Router		/api/v1/rides/{id}/cancel [post]
-//	@Router		/api/v1/driver/rides/{id}/cancel [post]
+//	@Tags			rides
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id		path		string				true	"Ride ID"
+//	@Param			body	body		cancelRideRequest	true	"Cancellation reason_code and optional note"
+//	@Success		200		{object}	RideResponse
+//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
+//	@Failure		404		{object}	ErrorResponse	"Ride not found"
+//	@Failure		409		{object}	ErrorResponse	"Ride can no longer be cancelled"
+//	@Failure		422		{object}	ErrorResponse	"Validation error (invalid ride id, missing/invalid cancellation reason, note too long or malformed body)"
+//	@Failure		500		{object}	ErrorResponse	"Failed to cancel ride"
+//	@Router			/api/v1/rides/{id}/cancel [post]
+//	@Router			/api/v1/driver/rides/{id}/cancel [post]
 func (h *RideHandler) CancelRide(c *gin.Context) {
 	id := c.Param("id")
 	if !uuidRE.MatchString(id) {
@@ -966,6 +969,88 @@ func (h *RideHandler) CancelRide(c *gin.Context) {
 		ride = driverSafeRide(ride)
 	}
 	c.JSON(http.StatusOK, gin.H{"ride": ride})
+}
+
+// PassStop godoc
+//
+//	@Summary		Pass the next pending intermediate stop
+//	@Description	Marks the next pending intermediate stop in sequence order as passed (passed_at set) for an in_progress ride. Assigned driver only; repeat on an already-passed stop is idempotent 200. Does not bump ride.version. Requires Idempotency-Key.
+//	@Tags			rides
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id				path		string	true	"Ride ID"
+//	@Param			sequence		path		int		true	"Stop sequence (1-based)"
+//	@Param			Idempotency-Key	header		string	true	"Idempotency key"
+//	@Success		200				{object}	RideStopProgressResponse
+//	@Failure		400				{object}	ErrorResponse	"Malformed request"
+//	@Failure		404				{object}	ErrorResponse	"Ride not found"
+//	@Failure		409				{object}	ErrorResponse	"Ride is not in progress or stop is not the next pending stop"
+//	@Failure		422				{object}	ErrorResponse	"Validation error"
+//	@Failure		500				{object}	ErrorResponse	"Failed to pass ride stop"
+//	@Router			/api/v1/driver/rides/{id}/stops/{sequence}/pass [post]
+func (h *RideHandler) PassStop(c *gin.Context) {
+	id := c.Param("id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[rides] pass stop: invalid ride_id value=%q", id))
+		return
+	}
+	sequence, err := strconv.Atoi(c.Param("sequence"))
+	if err != nil || sequence < 1 {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid stop sequence",
+			fmt.Errorf("[rides] pass stop: invalid sequence value=%q", c.Param("sequence")))
+		return
+	}
+
+	roleValue, _ := c.Get("role")
+	role, _ := roleValue.(string)
+	actor := actorFromContext(c)
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		auditFailure(c, h.auditor, "ride.stop.pass", "ride", id, err, map[string]any{"sequence": sequence})
+		respondRepo(c, err, "ride not found", "", "failed to pass ride stop")
+		return
+	}
+	decision := authz.CanModifyRide(actor, *current, authz.RideActionPassStop)
+	if !decision.Allowed {
+		auditDenied(c, h.auditor, "ride.stop.pass", "ride", id, map[string]any{"sequence": sequence})
+		if decision.Reason == authz.ReasonInvalidState {
+			fail(c, http.StatusConflict, "CONFLICT", "ride is not in progress",
+				fmt.Errorf("ride %s status %s does not allow passing stops", id, current.Status))
+			return
+		}
+		failAuthz(c, decision, authzErrorMessages{
+			hidden:          "ride not found",
+			forbidden:       "forbidden",
+			unauthenticated: "authentication required",
+		}, nil)
+		return
+	}
+
+	if h.rideService == nil {
+		configErr := errors.New("ride service is not configured")
+		auditFailure(c, h.auditor, "ride.stop.pass", "ride", id, configErr, map[string]any{"sequence": sequence})
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to pass ride stop", configErr)
+		return
+	}
+
+	stop, changed, err := h.rideService.PassStop(id, sequence, role, actor.UserID)
+	if err != nil {
+		auditFailure(c, h.auditor, "ride.stop.pass", "ride", id, err, map[string]any{"sequence": sequence})
+		switch {
+		case errors.Is(err, service.ErrNotRideDriver), errors.Is(err, repository.ErrNotFound):
+			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
+		case errors.Is(err, service.ErrStopProgressConflict), errors.Is(err, repository.ErrConflict):
+			fail(c, http.StatusConflict, "CONFLICT", "stop cannot be passed", err)
+		default:
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to pass ride stop", err)
+		}
+		return
+	}
+	auditSuccess(c, h.auditor, "ride.stop.pass", "ride", id, map[string]any{
+		"sequence": sequence, "stop_id": stop.ID, "changed": changed,
+	})
+	c.JSON(http.StatusOK, RideStopProgressResponse{RideID: id, Stop: *stop})
 }
 
 // AdvanceStatus godoc

@@ -190,17 +190,29 @@ const (
 	DestinationKind = "destination"
 )
 
-// RideStop is one ordered waypoint of a ride (migration 016). Sequence is
+// RideStop progress statuses (migration 048,
+// api_plans/[rides]_pending_stop_progress.md). Intermediate stops start pending
+// and transition once to passed with passed_at set; the destination sentinel
+// stays pending/passed_at nil and is excluded by kind.
+const (
+	RideStopStatusPending = "pending"
+	RideStopStatusPassed  = "passed"
+)
+
+// RideStop is one ordered waypoint of a ride (migrations 016/048). Sequence is
 // 1-based and unique per ride; Stops is the itinerary in visit order with the
-// final DestinationKind last.
+// final DestinationKind last. Status is pending|passed and PassedAt is nil
+// until passed.
 type RideStop struct {
-	ID        string    `db:"id" json:"id"`
-	RideID    string    `db:"ride_id" json:"ride_id"`
-	Sequence  int       `db:"sequence" json:"sequence"`
-	Kind      string    `db:"kind" json:"kind"`
-	Lat       float64   `db:"lat" json:"lat"`
-	Lng       float64   `db:"lng" json:"lng"`
-	Address   string    `db:"address" json:"address"`
-	CreatedAt time.Time `db:"created_at" json:"created_at"`
-	UpdatedAt time.Time `db:"updated_at" json:"updated_at"`
+	ID        string     `db:"id" json:"id"`
+	RideID    string     `db:"ride_id" json:"ride_id"`
+	Sequence  int        `db:"sequence" json:"sequence"`
+	Kind      string     `db:"kind" json:"kind"`
+	Lat       float64    `db:"lat" json:"lat"`
+	Lng       float64    `db:"lng" json:"lng"`
+	Address   string     `db:"address" json:"address"`
+	Status    string     `db:"status" json:"status" enums:"pending,passed"`
+	PassedAt  *time.Time `db:"passed_at" json:"passed_at"`
+	CreatedAt time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt time.Time  `db:"updated_at" json:"updated_at"`
 }

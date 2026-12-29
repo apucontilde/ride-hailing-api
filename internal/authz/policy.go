@@ -33,6 +33,7 @@ const (
 	RideActionAccept               RideAction = "accept"
 	RideActionDecline              RideAction = "decline"
 	RideActionAdvanceStatus        RideAction = "advance_status"
+	RideActionPassStop             RideAction = "pass_stop"
 	RideActionPreviewCancellation  RideAction = "preview_cancellation"
 )
 
@@ -359,6 +360,18 @@ func CanModifyRide(actor Actor, ride model.Ride, action RideAction) Decision {
 			return Deny(ReasonForbidden)
 		}
 		if !isAdvanceableStatus(ride.Status) {
+			return Deny(ReasonInvalidState)
+		}
+		return Allow()
+
+	case RideActionPassStop:
+		// Explicit stop-pass progression is assigned-driver-only (no admin or
+		// rider override) and only while the trip is in_progress. Foreign or
+		// unassigned callers already received ReasonHidden above.
+		if !assigned {
+			return Deny(ReasonForbidden)
+		}
+		if ride.Status != "in_progress" {
 			return Deny(ReasonInvalidState)
 		}
 		return Allow()

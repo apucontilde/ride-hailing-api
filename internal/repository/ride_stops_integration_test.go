@@ -405,3 +405,130 @@ func TestFindStopsByRideIDsIntegration(t *testing.T) {
 		}
 	})
 }
+
+// TestRideStopProgressSQLIntegration exercises migration 048's constraints and
+// the locked/CAS PassRideStop SQL against real Postgres.
+func TestRideStopProgressSQLIntegration(t *testing.T) {
+	db := connectPG(t)
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS ride_stops") })
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS rides") })
+
+	createRidesTable(t, db, ridesFull)
+	createRideStopsTable(t, db)
+
+	const (
+		rider1 = "11111111-1111-1111-1111-111111111111"
+		ride1  = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+		ride2  = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	)
+	mustExec(t, db, `INSERT INTO rides
+		(id, rider_id, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, dropoff_address) VALUES
+		($1, $2, 'in_progress', 40.7128, -74.0060, 40.7580, -73.9855, 'Destination'),
+		($3, $2, 'accepted', 40.7128, -74.0060, 40.7580, -73.9855, 'Destination')`,
+		ride1, rider1, ride2)
+	mustExec(t, db, `INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, address) VALUES
+		($1, 1, 'stop',        40.7200, -74.0000, 'First'),
+		($1, 2, 'stop',        40.7300, -73.9900, 'Second'),
+		($1, 3, 'destination', 40.7580, -73.9855, 'Destination'),
+		($2, 1, 'stop',        40.7200, -74.0000, 'First')`, ride1, ride2)
+
+	repo := NewRideRepo(db)
+	before, err := repo.FindByID(ride1)
+	if err != nil {
+		t.Fatalf("FindByID: %v", err)
+	}
+
+	t.Run("fresh rows default to pending and destination stays pending", func(t *testing.T) {
+		stops, err := repo.FindStopsByRideID(ride1)
+		if err != nil {
+			t.Fatalf("FindStopsByRideID: %v", err)
+		}
+		for _, s := range stops {
+			if s.Status != model.RideStopStatusPending || s.PassedAt != nil {
+				t.Errorf("stop %d = status %q passed_at %v, want pending/nil", s.Sequence, s.Status, s.PassedAt)
+			}
+		}
+	})
+
+	t.Run("out-of-order pass conflicts without writing", func(t *testing.T) {
+		if _, _, err := repo.PassRideStop(ride1, 2); !errors.Is(err, ErrConflict) {
+			t.Fatalf("pass sequence 2 first err = %v, want ErrConflict", err)
+		}
+	})
+
+	t.Run("only next pending intermediate passes, repeat is idempotent, version untouched", func(t *testing.T) {
+		stop, changed, err := repo.PassRideStop(ride1, 1)
+		if err != nil || !changed || stop.Status != model.RideStopStatusPassed || stop.PassedAt == nil {
+			t.Fatalf("PassRideStop(1) = %+v changed=%v err=%v", stop, changed, err)
+		}
+		again, changedAgain, err := repo.PassRideStop(ride1, 1)
+		if err != nil || changedAgain || again.Status != model.RideStopStatusPassed ||
+			again.PassedAt == nil || !again.PassedAt.Equal(*stop.PassedAt) {
+			t.Fatalf("repeat PassRideStop(1) = %+v changed=%v err=%v", again, changedAgain, err)
+		}
+		after, err := repo.FindByID(ride1)
+		if err != nil {
+			t.Fatalf("reload ride: %v", err)
+		}
+		if after.Version != before.Version {
+			t.Fatalf("rides.version bumped %d -> %d", before.Version, after.Version)
+		}
+		if _, _, err := repo.PassRideStop(ride1, 3); !errors.Is(err, ErrConflict) {
+			t.Fatalf("destination pass err = %v, want ErrConflict", err)
+		}
+		if _, _, err := repo.PassRideStop(ride1, 99); !errors.Is(err, ErrConflict) {
+			t.Fatalf("unknown sequence pass err = %v, want ErrConflict", err)
+		}
+		stop2, changed2, err := repo.PassRideStop(ride1, 2)
+		if err != nil || !changed2 || stop2.Sequence != 2 || stop2.Status != model.RideStopStatusPassed {
+			t.Fatalf("PassRideStop(2) = %+v changed=%v err=%v", stop2, changed2, err)
+		}
+		batched, err := repo.FindStopsByRideIDs([]string{ride1})
+		if err != nil {
+			t.Fatalf("FindStopsByRideIDs: %v", err)
+		}
+		if len(batched[ride1]) != 3 || batched[ride1][0].Status != model.RideStopStatusPassed ||
+			batched[ride1][0].PassedAt == nil || batched[ride1][2].Status != model.RideStopStatusPending {
+			t.Fatalf("batched stops = %+v, want passed intermediates and pending destination", batched[ride1])
+		}
+	})
+
+	t.Run("non-in_progress ride conflicts", func(t *testing.T) {
+		if _, _, err := repo.PassRideStop(ride2, 1); !errors.Is(err, ErrConflict) {
+			t.Fatalf("accepted ride pass err = %v, want ErrConflict", err)
+		}
+	})
+
+	t.Run("constraints reject inconsistent status/passed_at and passed destination", func(t *testing.T) {
+		bad := []string{
+			`INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, status) VALUES ($1, 10, 'stop', 1, 1, 'passed')`,
+			`INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, passed_at) VALUES ($1, 11, 'stop', 1, 1, NOW())`,
+			`INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, status, passed_at) VALUES ($1, 12, 'destination', 1, 1, 'passed', NOW())`,
+		}
+		for _, q := range bad {
+			if _, err := db.Exec(q, ride1); err == nil {
+				t.Errorf("constraint accepted invalid row: %s", q)
+			}
+		}
+	})
+
+	t.Run("destination change preserves intermediate statuses and destination pending", func(t *testing.T) {
+		if _, err := repo.ReplaceDestinationIfVersion(t.Context(), ride1, nil, model.RideStop{
+			Kind: model.DestinationKind, Lat: 40.8, Lng: -73.9, Address: "New",
+		}); err != nil {
+			t.Fatalf("ReplaceDestinationIfVersion: %v", err)
+		}
+		stops, err := repo.FindStopsByRideID(ride1)
+		if err != nil {
+			t.Fatalf("FindStopsByRideID: %v", err)
+		}
+		if stops[0].Status != model.RideStopStatusPassed || stops[1].Status != model.RideStopStatusPassed {
+			t.Errorf("intermediate statuses disturbed: %+v", stops)
+		}
+		last := stops[len(stops)-1]
+		if last.Kind != model.DestinationKind || last.Status != model.RideStopStatusPending || last.PassedAt != nil {
+			t.Errorf("destination = %+v, want pending/nil", last)
+		}
+	})
+}

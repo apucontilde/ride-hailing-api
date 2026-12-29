@@ -165,9 +165,13 @@ func createRideStopsTable(tb testing.TB, db *sqlx.DB) {
 		lat        DOUBLE PRECISION NOT NULL,
 		lng        DOUBLE PRECISION NOT NULL,
 		address    TEXT        NOT NULL DEFAULT '',
+		status     TEXT        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','passed')),
+		passed_at  TIMESTAMPTZ,
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-		UNIQUE (ride_id, sequence)
+		UNIQUE (ride_id, sequence),
+		CONSTRAINT ride_stops_status_passed_at_check CHECK ((status = 'passed') = (passed_at IS NOT NULL)),
+		CONSTRAINT ride_stops_destination_pending_check CHECK (kind <> 'destination' OR (status = 'pending' AND passed_at IS NULL))
 	)`)
 }
 

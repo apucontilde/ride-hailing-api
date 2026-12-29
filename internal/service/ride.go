@@ -83,6 +83,16 @@ type RideService struct {
 	arrivalClampOnce sync.Once
 	nearMu           sync.Mutex
 	nearStates       map[string]*nearState
+
+	// Stop-progress geofence assist (migration 048,
+	// api_plans/[rides]_pending_stop_progress.md). It reuses the same global
+	// arrival flag and radius/debounce tuning plus the shared fresh-fix
+	// constraint (GEOFENCE_ACCEPT_FIX_MAX_AGE_S); a stale/missing fix leaves
+	// every stop pending and the manual pass endpoint always remains available.
+	geoRepo                repository.GeoRepository
+	stopProgressFixMaxAgeS float64
+	stopMu                 sync.Mutex
+	stopProgressStates     map[string]*stopProgressState
 }
 
 // GetRideFareBreakdown returns a ride's persisted booked/final integer-minor
@@ -97,12 +107,27 @@ func (s *RideService) GetRideFareBreakdown(rideID string) (*model.RideFareBreakd
 
 func NewRideService(rideRepo repository.RideRepository, userRepo repository.UserRepository, hub *websocket.Hub, fareSvc *FareService) *RideService {
 	return &RideService{
-		rideRepo:    rideRepo,
-		userRepo:    userRepo,
-		hub:         hub,
-		fareService: fareSvc,
-		payments:    NewPaymentService(rideRepo),
+		rideRepo:               rideRepo,
+		userRepo:               userRepo,
+		hub:                    hub,
+		fareService:            fareSvc,
+		payments:               NewPaymentService(rideRepo),
+		stopProgressFixMaxAgeS: config.DefaultGeofenceAcceptFixMaxAgeS,
 	}
+}
+
+// SetGeoRepository wires the read-only location lookup used to evaluate stop
+// progress from the last stored fix when a ride enters in_progress. Nil simply
+// disables that start-of-trip assist; the live location PUT path and manual
+// pass action still work.
+func (s *RideService) SetGeoRepository(repo repository.GeoRepository) {
+	s.geoRepo = repo
+}
+
+// SetStopProgressFixMaxAgeS installs the fresh-fix age gate used by both stop
+// geofence assist paths. <= 0 disables the assist (fail-closed).
+func (s *RideService) SetStopProgressFixMaxAgeS(seconds float64) {
+	s.stopProgressFixMaxAgeS = seconds
 }
 
 // SetPushNotifier installs the backgrounded push pipeline. Separate from the
@@ -296,6 +321,11 @@ var ErrNotRideDriver = errors.New("ride is not assigned to this driver")
 // cancelled (e.g. in_progress, completed, no_driver_available). It is a state
 // conflict and maps to 409 CONFLICT in the handler.
 var ErrCannotCancel = errors.New("ride can no longer be cancelled")
+
+// ErrStopProgressConflict is the state/order conflict of stop-pass progression:
+// the ride is not in_progress, the stop is not the next pending intermediate
+// stop, or the sequence does not identify a passable stop. It maps to 409.
+var ErrStopProgressConflict = errors.New("ride stop cannot be passed in current state")
 
 // destinationChangeable lists the statuses in which the itinerary is still
 // open. It is deliberately NOT validTransitions: a destination change is a
@@ -875,6 +905,14 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 		s.notifyOffline(*ride.DriverID, pushMessageForStatus(newStatus, rideID))
 	}
 
+	// Stop-progress geofence assist: when a trip starts, evaluate the last
+	// stored fix once if it is fresh (never required — the manual pass endpoint
+	// remains authoritative). Runs after the ride.updated broadcast so clients
+	// observe the transition first; failures are logged and swallowed.
+	if newStatus == "in_progress" {
+		s.evaluateStoredStopProgress(ride)
+	}
+
 	// Write failures (driver credit, payment outcome) are reported LAST: the
 	// committed status was already broadcast and pushed above, and the request
 	// still answers 5xx so the failure is never mistaken for success
@@ -885,6 +923,79 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 	}
 
 	return ride, nil
+}
+
+// PassStop is the explicit driver authority for pending stop progression
+// (api_plans/[rides]_pending_stop_progress.md). Only the assigned driver may
+// pass the next pending intermediate stop of an in_progress ride; a repeat on an
+// already-passed stop is idempotent (changed=false) and broadcasts nothing.
+func (s *RideService) PassStop(rideID string, sequence int, actorRole, callerID string) (*model.RideStop, bool, error) {
+	if s == nil || s.rideRepo == nil {
+		return nil, false, errors.New("ride service is not configured")
+	}
+	ride, err := s.rideRepo.FindByID(rideID)
+	if err != nil {
+		return nil, false, err
+	}
+	decision := authz.CanModifyRide(serviceActor(actorRole, callerID), *ride, authz.RideActionPassStop)
+	if !decision.Allowed {
+		if decision.Reason == authz.ReasonInvalidState {
+			return nil, false, fmt.Errorf("%w: status=%s", ErrStopProgressConflict, ride.Status)
+		}
+		return nil, false, ErrNotRideDriver
+	}
+	return s.passStop(ride, sequence)
+}
+
+func (s *RideService) passStop(ride *model.Ride, sequence int) (*model.RideStop, bool, error) {
+	stopRepo, ok := s.rideRepo.(repository.StopProgressRepository)
+	if !ok {
+		return nil, false, errors.New("stop progress repository is not configured")
+	}
+	stop, changed, err := stopRepo.PassRideStop(ride.ID, sequence)
+	if err != nil {
+		if errors.Is(err, repository.ErrConflict) {
+			return nil, false, fmt.Errorf("%w: %w", ErrStopProgressConflict, err)
+		}
+		return nil, false, err
+	}
+	if changed {
+		s.broadcastStopProgress(ride, stop)
+	}
+	return stop, changed, nil
+}
+
+// broadcastStopProgress emits the dedicated ride.stop_progress frame to the
+// rider and the assigned driver. It deliberately does not touch rides.version
+// or overload ride.updated.
+func (s *RideService) broadcastStopProgress(ride *model.Ride, stop *model.RideStop) {
+	if s == nil || s.hub == nil || ride == nil || stop == nil {
+		return
+	}
+	passedAt := time.Now().UTC()
+	if stop.PassedAt != nil {
+		passedAt = stop.PassedAt.UTC()
+	}
+	data := websocket.RideStopProgressData{
+		RideID:   ride.ID,
+		StopID:   stop.ID,
+		Sequence: stop.Sequence,
+		Status:   stop.Status,
+		PassedAt: passedAt,
+	}
+	msg := websocket.RideStopProgressFrame{
+		Type:     websocket.TypeRideStopProgress,
+		RideID:   data.RideID,
+		StopID:   data.StopID,
+		Sequence: data.Sequence,
+		Status:   data.Status,
+		PassedAt: data.PassedAt,
+		Data:     data,
+	}
+	s.hub.SendToUser(ride.RiderID, msg)
+	if ride.DriverID != nil {
+		s.hub.SendToUser(*ride.DriverID, msg)
+	}
 }
 
 // ChangeDestination moves a ride's final destination and returns the mutated

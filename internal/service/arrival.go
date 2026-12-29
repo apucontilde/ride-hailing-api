@@ -1,10 +1,13 @@
 package service
 
 import (
+	"errors"
 	"log"
+	"math"
 
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
+	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/service/push"
 )
 
@@ -71,7 +74,13 @@ func (s *RideService) EvaluateArrival(ride *model.Ride, driverID string, lat, ln
 
 	// The proximity fields and the state advance exist only while accepted.
 	// Once the ride moves on, forget the nearby bookkeeping and report nothing.
+	// While in_progress the live fix drives the stop-progress geofence assist
+	// instead (same global flag/tuning; the driver.location shape stays legacy).
 	if ride.Status != "accepted" {
+		if ride.Status == "in_progress" {
+			// The fix is the live PUT just upserted, so its age is 0.
+			s.evaluateStopProgress(ride, driverID, lat, lng, 0)
+		}
 		s.forgetNearState(ride.ID)
 		return false, 0
 	}
@@ -215,4 +224,150 @@ func nearbyPushMessage(rideID string) push.Message {
 			"near_pickup": "true",
 		},
 	}
+}
+
+// stopProgressState caches the next pending stop and the last fix per ride so
+// the geofence assist can debounce sub-MinMoveM GPS jitter without re-reading
+// the itinerary on every stationary tick. The arrive gate is evaluated before
+// the debounce, just like the pickup arrival gate, so a slow creep into range
+// still passes the stop.
+type stopProgressState struct {
+	lastLat, lastLng float64
+	haveLast         bool
+	nextSeq          int
+	nextLat, nextLng float64
+	haveNext         bool
+}
+
+func (s *RideService) clearStopProgressState(rideID string) {
+	s.stopMu.Lock()
+	delete(s.stopProgressStates, rideID)
+	s.stopMu.Unlock()
+}
+
+// evaluateStoredStopProgress runs the stop-progress assist once after a ride
+// enters in_progress, using the driver's last stored fix and the SQL-side
+// AgeS fresh-fix gate (GEOFENCE_ACCEPT_FIX_MAX_AGE_S). Missing/stale/far fixes
+// leave every stop pending; no device fix is ever required.
+func (s *RideService) evaluateStoredStopProgress(ride *model.Ride) {
+	if s == nil || ride == nil || !s.arrivalEnabled || s.geoRepo == nil || s.rideRepo == nil {
+		return
+	}
+	if s.stopProgressFixMaxAgeS <= 0 {
+		return
+	}
+	if ride.DriverID == nil || *ride.DriverID == "" {
+		return
+	}
+	loc, err := s.geoRepo.GetDriverLocation(*ride.DriverID)
+	if err != nil {
+		// No stored fix (or an outage) never fails the start transition.
+		if !errors.Is(err, repository.ErrNotFound) {
+			log.Printf("ride %s: stop progress stored-fix lookup failed: %v", ride.ID, err)
+		}
+		return
+	}
+	if loc == nil || loc.AgeS < 0 || loc.AgeS > s.stopProgressFixMaxAgeS {
+		return
+	}
+	s.evaluateStopProgress(ride, *ride.DriverID, loc.Lat, loc.Lng, loc.AgeS)
+}
+
+// evaluateStopProgress auto-passes the next pending intermediate stop when the
+// driver fix is inside the arrival gate radius and fresh (fixAgeS within the
+// shared fresh-fix bound; <= 0 max-age disables the assist fail-closed). It
+// returns true only when a stop transitioned in this call. The manual pass
+// endpoint always remains the authority/fallback (no fix required).
+func (s *RideService) evaluateStopProgress(ride *model.Ride, driverID string, lat, lng, fixAgeS float64) bool {
+	if s == nil || ride == nil || !s.arrivalEnabled || s.rideRepo == nil {
+		return false
+	}
+	if ride.Status != "in_progress" || ride.DriverID == nil || *ride.DriverID != driverID {
+		return false
+	}
+	if s.stopProgressFixMaxAgeS <= 0 || fixAgeS < 0 || fixAgeS > s.stopProgressFixMaxAgeS || fixAgeS != fixAgeS {
+		return false
+	}
+	if math.IsNaN(lat) || math.IsInf(lat, 0) || math.IsNaN(lng) || math.IsInf(lng, 0) ||
+		lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+		return false
+	}
+	arrive := s.arriveRadiusM()
+	if arrive <= 0 {
+		return false
+	}
+	stopRepo, ok := s.rideRepo.(repository.StopProgressRepository)
+	if !ok {
+		return false
+	}
+
+	nextSeq, nextLat, nextLng, useCached := s.cachedStopProgress(ride.ID, lat, lng)
+	if !useCached {
+		stops, err := s.rideRepo.FindStopsByRideID(ride.ID)
+		if err != nil {
+			log.Printf("ride %s: stop progress assist could not load stops: %v", ride.ID, err)
+			return false
+		}
+		found := false
+		for _, stop := range stops {
+			if stop.Kind == model.StopKind && stop.Status != model.RideStopStatusPassed {
+				nextSeq, nextLat, nextLng = stop.Sequence, stop.Lat, stop.Lng
+				found = true
+				break
+			}
+		}
+		s.stopMu.Lock()
+		if s.stopProgressStates == nil {
+			s.stopProgressStates = make(map[string]*stopProgressState)
+		}
+		st := s.stopProgressStates[ride.ID]
+		if st == nil {
+			st = &stopProgressState{}
+			s.stopProgressStates[ride.ID] = st
+		}
+		st.lastLat, st.lastLng, st.haveLast = lat, lng, true
+		if found {
+			st.nextSeq, st.nextLat, st.nextLng, st.haveNext = nextSeq, nextLat, nextLng, true
+		} else {
+			st.haveNext = false
+		}
+		s.stopMu.Unlock()
+		if !found {
+			return false
+		}
+	}
+
+	if HaversineMeters(lat, lng, nextLat, nextLng) > arrive {
+		return false
+	}
+	stop, changed, err := stopRepo.PassRideStop(ride.ID, nextSeq)
+	if err != nil {
+		if !errors.Is(err, repository.ErrConflict) && !errors.Is(err, repository.ErrNotFound) {
+			log.Printf("ride %s: stop progress assist failed to pass stop %d: %v", ride.ID, nextSeq, err)
+		}
+		s.clearStopProgressState(ride.ID)
+		return false
+	}
+	s.clearStopProgressState(ride.ID)
+	if changed {
+		s.broadcastStopProgress(ride, stop)
+	}
+	return changed
+}
+
+// cachedStopProgress returns the cached next pending stop when the fix is
+// within the MinMoveM debounce of the previous fix. Returning useCached=false
+// reloads the itinerary and refreshes the cache.
+func (s *RideService) cachedStopProgress(rideID string, lat, lng float64) (seq int, stopLat, stopLng float64, useCached bool) {
+	s.stopMu.Lock()
+	defer s.stopMu.Unlock()
+	st := s.stopProgressStates[rideID]
+	if st == nil || !st.haveNext {
+		return 0, 0, 0, false
+	}
+	if st.haveLast && s.arrival.MinMoveM > 0 &&
+		HaversineMeters(st.lastLat, st.lastLng, lat, lng) < s.arrival.MinMoveM {
+		return st.nextSeq, st.nextLat, st.nextLng, true
+	}
+	return 0, 0, 0, false
 }

@@ -16,7 +16,34 @@ type OutgoingMessage struct {
 const (
 	TypeRideAcceptFailed = "ride.accept_failed"
 	TypeRideOfferClosed  = "ride.offer_closed"
+	TypeRideStopProgress = "ride.stop_progress"
 )
+
+// RideStopProgressData is the data payload of a ride.stop_progress frame
+// (migration 048, api_plans/[rides]_pending_stop_progress.md). Broadcast to the
+// rider and assigned driver when a stop transitions pending -> passed. It never
+// bumps rides.version; GET /rides/current remains authoritative on reconnect.
+type RideStopProgressData struct {
+	RideID   string    `json:"ride_id"`
+	StopID   string    `json:"stop_id"`
+	Sequence int       `json:"sequence"`
+	Status   string    `json:"status"`
+	PassedAt time.Time `json:"passed_at"`
+}
+
+// RideStopProgressFrame encodes the locked flat ride.stop_progress frame
+// fields AND the {type,data} envelope other hub frames use, so raw WebSocket
+// consumers can read either shape and the shared client normalizer keeps
+// working unchanged.
+type RideStopProgressFrame struct {
+	Type     string               `json:"type"`
+	RideID   string               `json:"ride_id"`
+	StopID   string               `json:"stop_id"`
+	Sequence int                  `json:"sequence"`
+	Status   string               `json:"status"`
+	PassedAt time.Time            `json:"passed_at"`
+	Data     RideStopProgressData `json:"data"`
+}
 
 // Canonical ride.accept_failed error codes and their fixed public sentences.
 const (
