@@ -76,7 +76,7 @@ func (r *RideRepo) ListRidesForAdmin(ctx context.Context, filter AdminRideFilter
 		}
 		conditions = append(conditions, fmt.Sprintf("(created_at, id) < (%s, %s::uuid)", addArg(createdAt), addArg(id)))
 	}
-	query := `SELECT * FROM rides`
+	query := `SELECT ` + rideColumns + ` FROM rides`
 	if len(conditions) > 0 {
 		query += ` WHERE ` + strings.Join(conditions, " AND ")
 	}

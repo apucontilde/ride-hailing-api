@@ -15,6 +15,29 @@ import (
 	"ride-hailing-api/internal/model"
 )
 
+// rideColumns is the explicit projection used whenever a rides row is scanned
+// into model.Ride. Do not use SELECT *: a migration that adds a rides column
+// without a matching model.Ride db tag would otherwise make every ride read
+// fail at scan time (sqlx strict mapping).
+const rideColumns = `id, rider_id, driver_id, status, pickup_lat, pickup_lng,
+	dropoff_lat, dropoff_lng, pickup_address, dropoff_address, vehicle_type,
+	idempotency_key, base_fare, distance_fare, time_fare, surge_multiplier,
+	total_fare, requested_at, accepted_at, driver_arrived_at, started_at,
+	completed_at, cancelled_at, created_at, updated_at, fare_region_id,
+	fare_rate_id, fare_currency, grade_uplift_pct, grade_ascent_m,
+	actual_duration_s, actual_distance_m, quoted_base_fare, quoted_distance_fare,
+	quoted_time_fare, quoted_surge_multiplier, quoted_total_fare,
+	quoted_grade_uplift_pct, payment_method_id, payment_status, payment_paid_at,
+	payment_failed_at, payment_failure_reason, fare_minor_unit_exponent,
+	fare_base_minor, fare_distance_minor, fare_time_minor, fare_subtotal_minor,
+	fare_tax_minor, fare_tax_added_minor, fare_tax_included_minor, fare_fee_minor,
+	fare_discount_minor, fare_total_minor, fare_rules_snapshot,
+	fare_breakdown_lines, fare_breakdown_updated_at, version, cancelled_by,
+	cancellation_reason_code, cancellation_reason_label, cancellation_note,
+	cancellation_fee_cents, cancellation_currency, cancellation_fee_policy_id,
+	cancellation_fee_policy_snapshot, cancellation_fee_waiver_reason,
+	cancellation_assessed_at`
+
 type RideRepository interface {
 	CreateRide(ride *model.Ride) error
 	FindByID(id string) (*model.Ride, error)
@@ -327,7 +350,7 @@ func (r *RideRepo) ReplaceDestinationIfVersion(ctx context.Context, rideID strin
 
 func (r *RideRepo) FindByID(id string) (*model.Ride, error) {
 	ride := &model.Ride{}
-	err := r.db.Get(ride, "SELECT * FROM rides WHERE id = $1", id)
+	err := r.db.Get(ride, "SELECT "+rideColumns+" FROM rides WHERE id = $1", id)
 	if err != nil {
 		return nil, wrapDB("load ride", err)
 	}
@@ -337,7 +360,7 @@ func (r *RideRepo) FindByID(id string) (*model.Ride, error) {
 func (r *RideRepo) FindCurrentRideByRider(riderID string) (*model.Ride, error) {
 	ride := &model.Ride{}
 	err := r.db.Get(ride, `
-		SELECT * FROM rides
+		SELECT `+rideColumns+` FROM rides
 		WHERE rider_id = $1 AND status IN ('pending', 'accepted', 'driver_arrived', 'in_progress')
 		ORDER BY created_at DESC LIMIT 1`, riderID)
 	if err != nil {
@@ -349,7 +372,7 @@ func (r *RideRepo) FindCurrentRideByRider(riderID string) (*model.Ride, error) {
 func (r *RideRepo) FindCurrentRideByDriver(driverID string) (*model.Ride, error) {
 	ride := &model.Ride{}
 	err := r.db.Get(ride, `
-		SELECT * FROM rides
+		SELECT `+rideColumns+` FROM rides
 		WHERE driver_id = $1 AND status IN ('accepted', 'driver_arrived', 'in_progress')
 		ORDER BY created_at DESC LIMIT 1`, driverID)
 	if err != nil {
@@ -382,7 +405,7 @@ func (r *RideRepo) findRidesByOwner(ownerColumn, ownerID, op string, limit int, 
 		filter = fmt.Sprintf(" AND (created_at, id) < ($%d, $%d::uuid)", len(args)-1, len(args))
 	}
 	args = append(args, limit+1)
-	query := fmt.Sprintf(`SELECT * FROM rides WHERE %s = $1%s ORDER BY created_at DESC, id DESC LIMIT $%d`,
+	query := fmt.Sprintf(`SELECT `+rideColumns+` FROM rides WHERE %s = $1%s ORDER BY created_at DESC, id DESC LIMIT $%d`,
 		ownerColumn, filter, len(args))
 
 	rides := []model.Ride{}
@@ -713,7 +736,7 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 
 	ride := &model.Ride{}
 	if qerr := tx.GetContext(ctx, ride, `
-		SELECT * FROM rides WHERE id = $1 FOR UPDATE`, req.RideID); qerr != nil {
+		SELECT `+rideColumns+` FROM rides WHERE id = $1 FOR UPDATE`, req.RideID); qerr != nil {
 		return nil, wrapDB("lock ride for payment method update", qerr)
 	}
 	if ride.RiderID != req.RiderID {

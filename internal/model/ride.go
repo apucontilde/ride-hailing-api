@@ -103,6 +103,24 @@ type Ride struct {
 	// fee base when present (migration 043). Hidden from the ride JSON.
 	FareTotalMinor *int64 `db:"fare_total_minor" json:"-"`
 
+	// Fare breakdown snapshot columns (migration 043). Hidden from the ride
+	// JSON; callers that need the breakdown read it through the explicit
+	// FareTaxFeeRepo projection. Pointers/[]byte because the columns are
+	// nullable and existing rows predate 043.
+	FareMinorUnitExponent  *int16     `db:"fare_minor_unit_exponent" json:"-"`
+	FareBaseMinor          *int64     `db:"fare_base_minor" json:"-"`
+	FareDistanceMinor      *int64     `db:"fare_distance_minor" json:"-"`
+	FareTimeMinor          *int64     `db:"fare_time_minor" json:"-"`
+	FareSubtotalMinor      *int64     `db:"fare_subtotal_minor" json:"-"`
+	FareTaxMinor           *int64     `db:"fare_tax_minor" json:"-"`
+	FareTaxAddedMinor      *int64     `db:"fare_tax_added_minor" json:"-"`
+	FareTaxIncludedMinor   *int64     `db:"fare_tax_included_minor" json:"-"`
+	FareFeeMinor           *int64     `db:"fare_fee_minor" json:"-"`
+	FareDiscountMinor      *int64     `db:"fare_discount_minor" json:"-"`
+	FareRulesSnapshot      []byte     `db:"fare_rules_snapshot" json:"-"`
+	FareBreakdownLines     []byte     `db:"fare_breakdown_lines" json:"-"`
+	FareBreakdownUpdatedAt *time.Time `db:"fare_breakdown_updated_at" json:"-"`
+
 	RequestedAt     *time.Time `db:"requested_at" json:"requested_at"`
 	AcceptedAt      *time.Time `db:"accepted_at" json:"accepted_at"`
 	DriverArrivedAt *time.Time `db:"driver_arrived_at" json:"driver_arrived_at"`

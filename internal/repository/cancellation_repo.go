@@ -379,7 +379,7 @@ func (r *CancellationRepo) CancelRideAtomic(ctx context.Context, req CancelRideR
 	defer func() { _ = tx.Rollback() }()
 
 	ride := &model.Ride{}
-	if qerr := tx.GetContext(ctx, ride, `SELECT * FROM rides WHERE id = $1 FOR UPDATE`, req.RideID); qerr != nil {
+	if qerr := tx.GetContext(ctx, ride, `SELECT `+rideColumns+` FROM rides WHERE id = $1 FOR UPDATE`, req.RideID); qerr != nil {
 		return nil, wrapDB("lock ride for cancellation", qerr)
 	}
 	if ride.Status == "cancelled" {

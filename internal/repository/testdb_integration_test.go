@@ -30,9 +30,9 @@ import (
 type ridesSchema int
 
 const (
-	// ridesFull mirrors migrations 005 + 019–023 + 027 and carries every column
-	// model.Ride maps, so a `SELECT * ... INTO model.Ride` round-trips. Used by
-	// the ride_stops and fare_snapshot suites.
+	// ridesFull mirrors migrations 005 + 019–023 + 027 + 043 + 046 and carries
+	// every column model.Ride maps (the explicit rideColumns projection), so a
+	// ride round-trips. Used by the ride_stops and fare_snapshot suites.
 	ridesFull ridesSchema = iota
 	// ridesFareQuote is the money + quoted_* subset migration 022's guarded
 	// UPDATE reads and writes. It is explicit because that test inserts a bare
@@ -88,6 +88,30 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 			quoted_surge_multiplier DOUBLE PRECISION,
 			quoted_total_fare       DOUBLE PRECISION,
 			quoted_grade_uplift_pct NUMERIC(6,4),
+			fare_minor_unit_exponent SMALLINT,
+			fare_base_minor         BIGINT,
+			fare_distance_minor     BIGINT,
+			fare_time_minor         BIGINT,
+			fare_subtotal_minor     BIGINT,
+			fare_tax_minor          BIGINT,
+			fare_tax_added_minor    BIGINT,
+			fare_tax_included_minor BIGINT,
+			fare_fee_minor          BIGINT,
+			fare_discount_minor     BIGINT,
+			fare_total_minor        BIGINT,
+			fare_rules_snapshot     JSONB,
+			fare_breakdown_lines    JSONB,
+			fare_breakdown_updated_at TIMESTAMPTZ,
+			cancelled_by            TEXT          NOT NULL DEFAULT '',
+			cancellation_reason_code TEXT         NOT NULL DEFAULT '',
+			cancellation_reason_label TEXT        NOT NULL DEFAULT '',
+			cancellation_note       TEXT          NOT NULL DEFAULT '',
+			cancellation_fee_cents  BIGINT        NOT NULL DEFAULT 0,
+			cancellation_currency   TEXT          NOT NULL DEFAULT '',
+			cancellation_fee_policy_id UUID,
+			cancellation_fee_policy_snapshot JSONB,
+			cancellation_fee_waiver_reason TEXT  NOT NULL DEFAULT '',
+			cancellation_assessed_at TIMESTAMPTZ,
 			requested_at            TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
 			accepted_at             TIMESTAMPTZ,
 			driver_arrived_at       TIMESTAMPTZ,
