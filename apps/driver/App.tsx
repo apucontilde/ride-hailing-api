@@ -236,7 +236,7 @@ function DriverApp() {
       });
   }, [publisher]);
 
-  const routeEndpoints = routeEndpointsForStage(stage, driver, ride, offer);
+  const routeEndpoints = routeEndpointsForStage(stage, driver, ride);
   const routeInfo = useDriverRoute(routeEndpoints?.from, routeEndpoints?.to);
   const etaSeconds = messageEta ?? routeInfo.etaSeconds;
   const remaining = offer?.expiresAtMs === undefined
@@ -651,31 +651,10 @@ function DriverApp() {
       offerIdRef.current = rideId;
       setOffer({ ...details, rideId });
       setOfferAnnouncement('New ride offer.');
-      setMessageEta(details.etaSeconds);
+      // The WS ride.offer snapshot is the only pre-accept source; never fetch
+      // pending ride details (hidden as 404 for the offered driver).
+      setMessageEta(undefined);
       setNowMs(Date.now());
-      // The server's offer frame carries the ride id; details come from the API.
-      void driverApi.getRideById(rideId)
-        .then((response) => {
-          if (offerIdRef.current !== rideId) return;
-          const parsed = parseRideResponse(response);
-          if (!parsed) return;
-          setOffer((current) => {
-            if (!current || current.rideId !== rideId) return current;
-            return {
-              ...current,
-              pickup: current.pickup ?? parsed.pickup,
-              dropoff: current.dropoff ?? parsed.dropoff,
-              pickupAddress: current.pickupAddress ?? parsed.pickupAddress,
-              dropoffAddress: current.dropoffAddress ?? parsed.dropoffAddress,
-              estimateMajor: current.estimateMajor ?? parsed.fareMajor,
-              currency: current.currency ?? parsed.currency,
-              etaSeconds: current.etaSeconds ?? parsed.etaSeconds,
-            };
-          });
-        })
-        .catch(() => {
-          // The id-only offer remains renderable; no invented estimate/coordinates.
-        });
     });
 
     const offUpdated = rideSocket.on('ride.updated', (message: RideUpdatedMessage) => {
@@ -1058,16 +1037,10 @@ function DriverApp() {
       setOffer(null);
       rideIdRef.current = current.rideId;
       restoredIdRef.current = current.rideId;
+      // Exact addresses/coordinates are fetched only after accept.
       const acceptedSnapshot: RideSnapshot = {
         id: current.rideId,
         status: 'accepted',
-        pickup: current.pickup,
-        dropoff: current.dropoff,
-        pickupAddress: current.pickupAddress,
-        dropoffAddress: current.dropoffAddress,
-        currency: current.currency,
-        fareMajor: current.estimateMajor,
-        etaSeconds: current.etaSeconds,
         stops: [],
       };
       rideRef.current = acceptedSnapshot;
@@ -1345,8 +1318,8 @@ function DriverApp() {
                     routeError={routeInfo.error}
                     routeRetryable={routeInfo.retryable}
                     etaSeconds={undefined}
-                    pickup={ride?.pickup ?? offer?.pickup}
-                    dropoff={ride?.dropoff ?? offer?.dropoff}
+                    pickup={ride?.pickup}
+                    dropoff={ride?.dropoff}
                     driver={driver}
                     nearPickup={nearPickup}
                     arrivalGeofenceEnabled={arrivalGeofenceEnabled}
@@ -1406,15 +1379,10 @@ function DriverApp() {
               <OfferSheet
                 offer={offer}
                 secondsRemaining={remaining}
-                route={routeInfo.state}
-                routeError={routeInfo.error}
-                routeRetryable={routeInfo.retryable}
-                routeEtaSeconds={routeInfo.etaSeconds}
                 busy={busy}
                 onAccept={() => void acceptOffer()}
                 onPass={passOffer}
                 onDismiss={dismissOffer}
-                onRetryRoute={routeInfo.retry}
               />
             ) : null}
             {stage !== 'completed' && section === 'home' && appError ? (

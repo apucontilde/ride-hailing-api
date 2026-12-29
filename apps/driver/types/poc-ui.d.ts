@@ -174,10 +174,16 @@ declare module '@poc/ui' {
 
   export type OfferCountdownState = '100' | '50' | '0';
   export interface OfferCardProps {
-    pickup: string;
-    dropoff: string;
-    estimate: string;
-    etaLabel?: string;
+    pickupArea?: string;
+    pickupDistance?: string;
+    pickupEta?: string;
+    dropoffArea?: string;
+    tripDistance?: string;
+    tripEta?: string;
+    stopsLabel?: string;
+    payoutLabel?: string;
+    payout?: string;
+    loading?: boolean;
     secondsRemaining?: number;
     totalSeconds?: number;
     countdownLabel?: string;
@@ -197,10 +203,18 @@ declare module '@poc/ui' {
     eyebrow?: string;
     testID?: string;
     countdownTestID?: string;
+    expiryTestID?: string;
+    pickupAreaTestID?: string;
+    pickupDistanceTestID?: string;
+    pickupEtaTestID?: string;
+    dropoffAreaTestID?: string;
+    tripDistanceTestID?: string;
+    tripEtaTestID?: string;
+    stopsTestID?: string;
+    payoutTestID?: string;
     passTestID?: string;
     acceptTestID?: string;
     dismissTestID?: string;
-    etaTestID?: string;
   }
   export function OfferCard(props: OfferCardProps): JSX.Element;
   export function countdownStateFrom(secondsRemaining: number | undefined, totalSeconds: number | undefined): OfferCountdownState | undefined;

@@ -9,7 +9,6 @@ const DRIVER = { lat: 9.93, lng: -84.08 };
 const PICKUP = { lat: 9.94, lng: -84.07 };
 const DROPOFF = { lat: 9.95, lng: -84.06 };
 const RIDE = { pickup: PICKUP, dropoff: DROPOFF };
-const OFFER = { pickup: PICKUP, dropoff: DROPOFF };
 
 const tokens = {
   color: {
@@ -27,43 +26,42 @@ const tokens = {
 
 describe('driver route endpoints by stage', () => {
   it('uses driver → dropoff while a trip is in progress', () => {
-    expect(routeEndpointsForStage('in_progress', DRIVER, RIDE, OFFER)).toEqual({
+    expect(routeEndpointsForStage('in_progress', DRIVER, RIDE)).toEqual({
       from: DRIVER,
       to: DROPOFF,
     });
   });
 
   it('keeps enroute and arrived on driver → pickup', () => {
-    expect(routeEndpointsForStage('enroute', DRIVER, RIDE, OFFER)).toEqual({
+    expect(routeEndpointsForStage('enroute', DRIVER, RIDE)).toEqual({
       from: DRIVER,
       to: PICKUP,
     });
-    expect(routeEndpointsForStage('arrived', DRIVER, RIDE, OFFER)).toEqual({
+    expect(routeEndpointsForStage('arrived', DRIVER, RIDE)).toEqual({
       from: DRIVER,
       to: PICKUP,
     });
   });
 
   it('never fabricates an origin from pickup/offer when the driver fix is missing or invalid', () => {
-    expect(routeEndpointsForStage('in_progress', undefined, RIDE, OFFER)).toBeUndefined();
-    expect(routeEndpointsForStage('enroute', undefined, RIDE, OFFER)).toBeUndefined();
-    expect(routeEndpointsForStage('arrived', null, RIDE, OFFER)).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', { lat: 0, lng: 0 }, RIDE, OFFER)).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', { lat: Number.NaN, lng: -84.08 }, RIDE, OFFER)).toBeUndefined();
+    expect(routeEndpointsForStage('in_progress', undefined, RIDE)).toBeUndefined();
+    expect(routeEndpointsForStage('enroute', undefined, RIDE)).toBeUndefined();
+    expect(routeEndpointsForStage('arrived', null, RIDE)).toBeUndefined();
+    expect(routeEndpointsForStage('in_progress', { lat: 0, lng: 0 }, RIDE)).toBeUndefined();
+    expect(routeEndpointsForStage('in_progress', { lat: Number.NaN, lng: -84.08 }, RIDE)).toBeUndefined();
   });
 
   it('leaves the target unset when the stage destination is missing or invalid', () => {
     expect(routeEndpointsForStage('in_progress', DRIVER, { pickup: PICKUP })).toBeUndefined();
     expect(routeEndpointsForStage('enroute', DRIVER, { dropoff: DROPOFF })).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', DRIVER, null, null)).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', DRIVER, RIDE, null)).toEqual({ from: DRIVER, to: DROPOFF });
+    expect(routeEndpointsForStage('in_progress', DRIVER, null)).toBeUndefined();
+    expect(routeEndpointsForStage('in_progress', DRIVER, RIDE)).toEqual({ from: DRIVER, to: DROPOFF });
   });
 
-  it('keeps the pre-trip offer preview on driver → dropoff when a valid fix exists', () => {
-    expect(routeEndpointsForStage('none', DRIVER, null, OFFER)).toEqual({
-      from: DRIVER,
-      to: DROPOFF,
-    });
+  it('never draws a pre-accept route preview on stage none', () => {
+    expect(routeEndpointsForStage('none', DRIVER, null)).toBeUndefined();
+    expect(routeEndpointsForStage('none', DRIVER, RIDE)).toBeUndefined();
+    expect(routeEndpointsForStage('completed', DRIVER, RIDE)).toBeUndefined();
   });
 });
 

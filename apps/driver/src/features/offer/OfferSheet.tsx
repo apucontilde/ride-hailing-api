@@ -1,43 +1,41 @@
 import { SafeAreaView, ScrollView } from 'react-native';
 import { OfferCard, useTheme } from '@poc/ui';
-import type { RouteRenderState } from '@poc/mapkit';
-import { formatCountdown } from '../../core/offer';
-import { etaLabel, etaSecondsWithFallback, formatRideAmount, isUnknownEta } from '../../core/honesty';
+import {
+  DEFAULT_PAYOUT_LABEL,
+  formatAreaLabel,
+  formatCountdown,
+  formatDistanceKm,
+  formatEtaMinutes,
+  formatOfferPayout,
+  formatStopsLabel,
+  pickupDistanceLabel,
+} from '../../core/offer';
 import type { OfferDetails } from '../../core/model';
-import { RouteHonesty } from '../trip/RouteHonesty';
 
 interface OfferSheetProps {
   readonly offer: OfferDetails;
   readonly secondsRemaining?: number;
-  readonly route: RouteRenderState;
-  readonly routeError?: string;
-  readonly routeRetryable?: boolean;
-  readonly routeEtaSeconds?: number;
   readonly busy: boolean;
+  readonly loading?: boolean;
   readonly onAccept: () => void;
   readonly onPass: () => void;
   readonly onDismiss: () => void;
-  readonly onRetryRoute: () => void;
 }
 
 export function OfferSheet({
   offer,
   secondsRemaining,
-  route,
-  routeError,
-  routeRetryable,
-  routeEtaSeconds,
   busy,
+  loading = false,
   onAccept,
   onPass,
   onDismiss,
-  onRetryRoute,
 }: OfferSheetProps) {
   const theme = useTheme();
   const total = offer.totalSeconds ?? 0;
   const remaining = secondsRemaining ?? total;
   const expired = total > 0 && remaining <= 0;
-  const etaSeconds = etaSecondsWithFallback(offer.etaSeconds, routeEtaSeconds);
+  const payout = formatOfferPayout(offer.payoutAmountMinor, offer.currency, offer.minorUnitExponent);
 
   return (
     <SafeAreaView
@@ -54,10 +52,16 @@ export function OfferSheet({
     >
       <ScrollView showsVerticalScrollIndicator={false}>
         <OfferCard
-          pickup={offer.pickupAddress ?? 'Pickup details unavailable'}
-          dropoff={offer.dropoffAddress ?? 'Dropoff details unavailable'}
-          estimate={formatRideAmount(offer.estimateMajor, offer.currency)}
-          etaLabel={etaLabel(etaSeconds)}
+          pickupArea={formatAreaLabel(offer.pickupAreaLabel)}
+          pickupDistance={pickupDistanceLabel(offer.pickupDistanceM)}
+          pickupEta={formatEtaMinutes(offer.pickupEtaSeconds)}
+          dropoffArea={formatAreaLabel(offer.dropoffAreaLabel)}
+          tripDistance={formatDistanceKm(offer.tripDistanceM)}
+          tripEta={formatEtaMinutes(offer.tripEtaSeconds)}
+          stopsLabel={formatStopsLabel(offer.stopsCount)}
+          payoutLabel={DEFAULT_PAYOUT_LABEL}
+          payout={payout}
+          loading={loading}
           secondsRemaining={secondsRemaining}
           totalSeconds={offer.totalSeconds}
           countdownLabel={total > 0 ? formatCountdown(remaining) : undefined}
@@ -71,20 +75,18 @@ export function OfferSheet({
           density="comfortable"
           mode="driver"
           countdownTestID="driver-offer-countdown"
+          expiryTestID="driver-offer-expiry"
+          pickupAreaTestID="driver-offer-pickup-area"
+          pickupDistanceTestID="driver-offer-pickup-distance"
+          pickupEtaTestID="driver-offer-pickup-eta"
+          dropoffAreaTestID="driver-offer-dropoff-area"
+          tripDistanceTestID="driver-offer-trip-distance"
+          tripEtaTestID="driver-offer-trip-eta"
+          stopsTestID="driver-offer-stops"
+          payoutTestID="driver-offer-payout"
           passTestID="driver-offer-pass"
           acceptTestID="driver-offer-accept"
           dismissTestID="driver-offer-dismiss"
-          etaTestID={isUnknownEta(etaSeconds) ? 'driver-eta-unavailable' : undefined}
-          honestyContent={
-            <RouteHonesty
-              route={route}
-              routeError={routeError}
-              onRetry={onRetryRoute}
-              showEta={false}
-              retryable={routeRetryable}
-              visible={offer.pickup !== undefined && offer.dropoff !== undefined}
-            />
-          }
         />
       </ScrollView>
     </SafeAreaView>
