@@ -100,10 +100,15 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
         }}
       >
         {spec.icon === 'car' ? (
-          <Icon name="car" size={layout.iconSize} color={spec.fill} />
+          <Icon
+            name="car"
+            width={layout.iconWidth}
+            height={layout.iconHeight}
+            color={spec.fill}
+          />
         ) : null}
         {spec.icon === 'person' ? (
-          <Icon name="person" size={layout.iconSize} color={spec.fill} />
+          <Icon name="person" size={layout.iconWidth} color={spec.fill} />
         ) : null}
         {spec.badge !== undefined ? (
           <Text style={{ color: spec.ink, fontSize: layout.fontSize }}>{spec.badge}</Text>

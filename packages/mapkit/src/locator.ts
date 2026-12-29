@@ -55,7 +55,23 @@ export interface LocatorItineraryInput {
   readonly dropoff?: LocatorPoint | null;
   readonly stops?: readonly (LocatorPoint | null | undefined)[] | null;
   readonly driver?: LocatorPoint | null;
+  readonly rider?: LocatorPoint | null;
   readonly route?: readonly (LocatorPoint | null | undefined)[] | null;
+}
+
+export interface MapCenterInput {
+  readonly rider?: LocatorPoint | null;
+  readonly driver?: LocatorPoint | null;
+  readonly pickup?: LocatorPoint | null;
+  readonly dropoff?: LocatorPoint | null;
+  readonly current?: LocatorPoint | null;
+}
+
+export interface MapFramingInput {
+  readonly pickup?: LocatorPoint | null;
+  readonly dropoff?: LocatorPoint | null;
+  readonly current?: LocatorPoint | null;
+  readonly rider?: LocatorPoint | null;
 }
 
 export interface ItineraryFramingInput {
@@ -81,6 +97,37 @@ export function firstValidLocation(
     if (isValidLocation(candidate)) return { lat: candidate.lat, lng: candidate.lng };
   }
   return undefined;
+}
+
+/**
+ * Single initial-camera priority shared by the rider web and native maps:
+ * rider person marker, driver, pickup, dropoff, then the resolved current fix.
+ * A rider-only login map therefore centers on its default-city marker instead
+ * of leaving MapLibre at its own default camera.
+ */
+export function mapCenterPoint(input: MapCenterInput): LocatorPoint | undefined {
+  return firstValidLocation(
+    input.rider,
+    input.driver,
+    input.pickup,
+    input.dropoff,
+    input.current,
+  );
+}
+
+/**
+ * Points the rider map camera frames for a state/endpoint change: pickup and
+ * dropoff win when present; otherwise the rider person marker, then a real
+ * current fix, so a marker-bearing map never moves away from its marker.
+ */
+export function mapFramingPoints(input: MapFramingInput): LocatorPoint[] {
+  const points: LocatorPoint[] = [];
+  if (isValidLocation(input.pickup)) points.push({ lat: input.pickup.lat, lng: input.pickup.lng });
+  if (isValidLocation(input.dropoff)) points.push({ lat: input.dropoff.lat, lng: input.dropoff.lng });
+  if (points.length > 0) return points;
+  const fallback = firstValidLocation(input.rider, input.current);
+  if (fallback) points.push(fallback);
+  return points;
 }
 
 export function hasLocatorItinerary(
@@ -163,7 +210,7 @@ export function locatorCopy(
   };
 }
 
-/** Ordered itinerary points: pickup, stops, dropoff, route bounds, driver. */
+/** Ordered itinerary points: pickup, stops, dropoff, route bounds, driver, rider. */
 export function locatorItineraryPoints(input: LocatorItineraryInput): LocatorPoint[] {
   const points: LocatorPoint[] = [];
   const add = (point: LocatorPoint | null | undefined): void => {
@@ -174,6 +221,7 @@ export function locatorItineraryPoints(input: LocatorItineraryInput): LocatorPoi
   add(input.dropoff);
   input.route?.forEach(add);
   add(input.driver);
+  add(input.rider);
   return points;
 }
 

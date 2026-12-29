@@ -58,7 +58,9 @@ export interface MarkerLayout {
   readonly borderWidth: number;
   readonly borderRadius: number;
   readonly fontSize: number;
-  readonly iconSize: number;
+  /** Glyph dimensions; car markers preserve the 120×84 artwork aspect. */
+  readonly iconWidth: number;
+  readonly iconHeight: number;
   readonly transformDegrees: number | null;
 }
 
@@ -180,6 +182,11 @@ export function markerLayout(spec: MarkerSpec, tokens: MarkerLayoutTokens): Mark
         ? tokens.size.marker / 2
         : tokens.size.marker;
   const iconOnly = spec.shape === 'person' || spec.shape === 'car';
+  const car = spec.shape === 'car';
+  // The car artwork is 120×84; height is the vehicle marker token and width
+  // follows the artwork aspect so the glyph is never letterboxed in a square.
+  const width = car ? carGlyphWidthForHeight(box) : box;
+  const height = box;
   const borderWidth = iconOnly
     ? 0
     : tokens.border.width * (spec.outline === 'emphasized' ? 2 : 1);
@@ -193,45 +200,64 @@ export function markerLayout(spec: MarkerSpec, tokens: MarkerLayoutTokens): Mark
   const transformDegrees =
     spec.rotatesWithHeading && spec.heading !== null ? spec.heading : null;
   return {
-    width: box,
-    height: box,
+    width,
+    height,
     borderWidth,
     borderRadius,
     fontSize: tokens.font.meta,
-    iconSize: iconOnly ? box : tokens.size.marker,
+    iconWidth: iconOnly ? width : tokens.size.marker,
+    iconHeight: iconOnly ? height : tokens.size.marker,
     transformDegrees,
   };
 }
 
 /**
  * Little side-view car glyph from the supplied artwork: 120×84 canvas with a
- * roof/window cutout, body, and wheels. The silhouette is filled with the
- * caller's token color (the app accent for vehicle markers).
+ * roof/body silhouette, wheels, and a transparent window hole. The window is
+ * cut with `fill-rule="evenodd"` on one compound path — no SVG mask ids or
+ * cross-instance references. Only the body is filled with the caller's token
+ * color (the app accent for vehicle markers).
  */
-export const CAR_GLYPH_VIEW_BOX = '0 0 120 84';
-export const CAR_GLYPH_PATH = 'M22 40 L34 14 Q36 10 41 10 H77 Q82 10 85 14 L100 40 Z';
+export const CAR_GLYPH_VIEW_WIDTH = 120;
+export const CAR_GLYPH_VIEW_HEIGHT = 84;
+export const CAR_GLYPH_VIEW_BOX = `0 0 ${CAR_GLYPH_VIEW_WIDTH} ${CAR_GLYPH_VIEW_HEIGHT}`;
+export const CAR_GLYPH_ASPECT_RATIO = CAR_GLYPH_VIEW_WIDTH / CAR_GLYPH_VIEW_HEIGHT;
+
+/** Width for a car glyph rendered at `height`, rounded to a whole pixel. */
+export function carGlyphWidthForHeight(height: number): number {
+  return Math.round(height * CAR_GLYPH_ASPECT_RATIO);
+}
+
+/** Outer roof+body silhouette, merged into one non-overlapping contour. */
+export const CAR_BODY_PATH =
+  'M13 36 H24 L34 14 Q36 10 41 10 H77 Q82 10 85 14 L96 36 H107 Q114 36 114 43 V61 Q114 68 107 68 H13 Q6 68 6 61 V43 Q6 36 13 36 Z';
 export const CAR_WINDOW_CUTOUT_PATH =
   'M60 18 H72 Q74.8 18 76.2 20.4 L84.3 34.6 Q86 37.5 82.6 37.5 H60 Q57 37.5 57 34.5 V21 Q57 18 60 18 Z';
-export const CAR_BODY_RECT = { x: 6, y: 36, width: 108, height: 32, rx: 7 } as const;
+/** Compound roof/body + window cutout path; render with `evenodd`. */
+export const CAR_GLYPH_PATH = `${CAR_BODY_PATH} ${CAR_WINDOW_CUTOUT_PATH}`;
 export const CAR_WHEELS = [
   { cx: 33, cy: 66, r: 14 },
   { cx: 87, cy: 66, r: 14 },
 ] as const;
-export const CAR_GLYPH_MASK_ID = 'poc-car-window-mask';
+export const CAR_WHEELS_PATH = CAR_WHEELS.map(
+  (wheel) =>
+    `M${wheel.cx - wheel.r} ${wheel.cy} a${wheel.r} ${wheel.r} 0 1 0 ${wheel.r * 2} 0 a${wheel.r} ${wheel.r} 0 1 0 ${-wheel.r * 2} 0 Z`,
+).join(' ');
 
-/** Inline SVG markup for the web adapter; the native icon system uses the same shapes. */
-export function carGlyphMarkup(color: string, size: number): string {
+/**
+ * Inline SVG markup for the web adapter; the native icon system consumes the
+ * same path data. `height` defaults the width to the artwork aspect ratio.
+ */
+export function carGlyphMarkup(
+  color: string,
+  height: number,
+  width: number = carGlyphWidthForHeight(height),
+): string {
   return (
-    `<svg width="${size}" height="${size}" viewBox="${CAR_GLYPH_VIEW_BOX}" fill="none" aria-hidden="true">` +
-    `<defs><mask id="${CAR_GLYPH_MASK_ID}" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="84">` +
-    '<rect width="120" height="84" fill="white"/>' +
-    `<path fill="black" d="${CAR_WINDOW_CUTOUT_PATH}"/>` +
-    '</mask></defs>' +
-    `<g fill="${color}" mask="url(#${CAR_GLYPH_MASK_ID})">` +
-    `<path d="${CAR_GLYPH_PATH}"/>` +
-    `<rect x="${CAR_BODY_RECT.x}" y="${CAR_BODY_RECT.y}" width="${CAR_BODY_RECT.width}" height="${CAR_BODY_RECT.height}" rx="${CAR_BODY_RECT.rx}"/>` +
-    CAR_WHEELS.map((wheel) => `<circle cx="${wheel.cx}" cy="${wheel.cy}" r="${wheel.r}"/>`).join('') +
-    '</g></svg>'
+    `<svg width="${width}" height="${height}" viewBox="${CAR_GLYPH_VIEW_BOX}" fill="none" aria-hidden="true">` +
+    `<path fill="${color}" fill-rule="evenodd" d="${CAR_GLYPH_PATH}"/>` +
+    `<path fill="${color}" d="${CAR_WHEELS_PATH}"/>` +
+    '</svg>'
   );
 }
 

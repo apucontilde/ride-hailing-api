@@ -21,4 +21,6 @@ export interface RiderMapProps {
   readonly testID?: string;
   /** Mounted on the driver marker view only when a real fix has arrived. */
   readonly driverMarkerTestID?: string;
+  /** Stable selector for the rider person marker (login/Home only). */
+  readonly riderMarkerTestID?: string;
 }

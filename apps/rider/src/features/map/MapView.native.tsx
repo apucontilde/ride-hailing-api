@@ -3,12 +3,12 @@ import { Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import {
   MAP_ATTRIBUTION,
-  firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
   locatorBounds,
   locatorCopy,
   locatorItineraryPoints,
+  mapCenterPoint,
   markerLayout,
   markerSpec,
   resolveLocatorPress,
@@ -38,6 +38,7 @@ export default function MapView({
   locatorTestID,
   testID,
   driverMarkerTestID,
+  riderMarkerTestID,
   rider,
 }: RiderMapProps) {
   const theme = useTheme();
@@ -68,29 +69,38 @@ export default function MapView({
   const currentPoint = hasLocation ? riderLocation.location : undefined;
   const hasItinerary = hasLocatorItinerary(pickup, dropoff);
 
-  const centerPoint: MapPoint | undefined = firstValidLocation(pickup, dropoff, driver, currentPoint);
+  const centerPoint: MapPoint | undefined = mapCenterPoint({
+    rider,
+    driver,
+    pickup,
+    dropoff,
+    current: currentPoint,
+  });
   const center: [number, number] = [
     centerPoint?.lng ?? 0,
     centerPoint?.lat ?? 0,
   ];
-  // Changing the route endpoints is a deliberate camera move; location fixes
-  // are not (the route reveal is the only map motion on a fresh fix).
+  // Changing the route endpoints or the rider person marker is a deliberate
+  // camera move; location fixes are not (the route reveal is the only map
+  // motion on a fresh fix).
   const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
-  const lastEndpointKey = useRef(endpointKey);
+  const cameraTargetKey = `${endpointKey}|${rider?.lat ?? ''},${rider?.lng ?? ''}`;
+  const lastCameraTargetKey = useRef(cameraTargetKey);
   const initialCameraSyncedRef = useRef(centerPoint !== undefined);
   useEffect(() => {
-    if (lastEndpointKey.current === endpointKey) return;
-    lastEndpointKey.current = endpointKey;
+    if (lastCameraTargetKey.current === cameraTargetKey) return;
+    lastCameraTargetKey.current = cameraTargetKey;
     setLocatorFocus('idle');
     setCameraVersion((version) => version + 1);
-  }, [endpointKey, setLocatorFocus]);
-  // The map mounts before the first fix resolves; once a real point arrives,
-  // recreate the camera at it so the map does not stay on the (0, 0) placeholder.
+  }, [cameraTargetKey, setLocatorFocus]);
+  // The map mounts before the first fix resolves; once a real point arrives
+  // (including a rider-only login marker), recreate the camera at it so the
+  // map does not stay on the (0, 0) placeholder.
   useEffect(() => {
     if (initialCameraSyncedRef.current || !centerPoint) return;
     initialCameraSyncedRef.current = true;
     setCameraVersion((version) => (version < Number.MAX_SAFE_INTEGER ? version + 1 : version));
-  }, [centerPoint?.lat, centerPoint?.lng]);
+  }, [centerPoint?.lat, centerPoint?.lng, rider?.lat, rider?.lng]);
   useEffect(() => {
     if (hasLocation || locatorFocus === 'idle') return;
     setLocatorFocus('idle');
@@ -124,12 +134,18 @@ export default function MapView({
           borderRadius: layout.borderRadius,
           ...rotation,
         }}
+        collapsable={false}
       >
         {spec.icon === 'car' ? (
-          <Icon name="car" size={layout.iconSize} color={spec.fill} />
+          <Icon
+            name="car"
+            width={layout.iconWidth}
+            height={layout.iconHeight}
+            color={spec.fill}
+          />
         ) : null}
         {spec.icon === 'person' ? (
-          <Icon name="person" size={layout.iconSize} color={spec.fill} />
+          <Icon name="person" size={layout.iconWidth} color={spec.fill} />
         ) : null}
         {spec.badge !== undefined ? (
           <Text style={{ color: spec.ink, fontSize: layout.fontSize }}>{spec.badge}</Text>
@@ -155,6 +171,7 @@ export default function MapView({
         stops,
         dropoff,
         driver,
+        rider,
         route: route.status === 'error' ? [] : route.coordinates,
       });
       const bounds = locatorBounds(points);
@@ -249,7 +266,7 @@ export default function MapView({
         ) : null}
         {rider ? (
           <Marker lngLat={[rider.lng, rider.lat]}>
-            {markerView('rider', { label: rider.label })}
+            {markerView('rider', { label: rider.label }, riderMarkerTestID)}
           </Marker>
         ) : null}
       </Map>
@@ -262,6 +279,22 @@ export default function MapView({
           testID={driverMarkerTestID}
           accessible
           accessibilityLabel={markerSpec('vehicle', tokens).label}
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            top: theme.space[1],
+            left: theme.space[1],
+            width: theme.size.touchMin,
+            height: theme.size.touchMin,
+            opacity: 0.01,
+          }}
+        />
+      ) : null}
+      {rider && riderMarkerTestID ? (
+        <View
+          testID={riderMarkerTestID}
+          accessible
+          accessibilityLabel={markerSpec('rider', tokens, { label: rider.label }).label}
           pointerEvents="none"
           style={{
             position: 'absolute',

@@ -10,7 +10,7 @@ import {
 import { useTheme } from '../theme/TokenProvider';
 import type { UiTheme } from '../theme/tokens';
 import { bodyText, metaText } from '../theme/style';
-import { Icon, type IconName } from '../icons/Icon';
+import { Icon, carIconWidthForHeight, type IconName } from '../icons/Icon';
 import { BackButton } from './BackButton';
 import { LocatorControl, type LocatorControlCopy } from './LocatorControl';
 import { MapOverlay } from './MapOverlay';
@@ -156,12 +156,53 @@ export function StoryAddressRow({
   );
 }
 
+export interface StoryVehicleMarkerProps {
+  readonly testID?: string;
+  readonly accessibilityLabel?: string;
+  readonly color?: string;
+}
+
+/**
+ * Story mirror of the icon-only accent vehicle marker: height is the vehicle
+ * token, width follows the shared 120×84 car artwork aspect.
+ */
+export function StoryVehicleMarker({
+  testID,
+  accessibilityLabel = 'Vehicle',
+  color,
+}: StoryVehicleMarkerProps) {
+  const t = useTheme();
+  const width = carIconWidthForHeight(t.size.vehicle);
+  return (
+    <View
+      testID={testID}
+      accessible
+      accessibilityRole="image"
+      accessibilityLabel={accessibilityLabel}
+      style={{
+        width,
+        height: t.size.vehicle,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <Icon
+        name="car"
+        width={width}
+        height={t.size.vehicle}
+        color={color ?? t.color.action}
+      />
+    </View>
+  );
+}
+
 export interface StoryMapCanvasProps {
   readonly testID?: string;
   readonly locatorTestID?: string;
   readonly routeState: StoryRouteState;
   readonly driver?: boolean;
   readonly rider?: boolean;
+  readonly riderTestID?: string;
   readonly etaUnavailable?: boolean;
   readonly showEstimateBanner?: boolean;
   readonly textScale?: number;
@@ -184,6 +225,7 @@ export function StoryMapCanvas({
   routeState,
   driver = false,
   rider = false,
+  riderTestID,
   etaUnavailable = false,
   showEstimateBanner = true,
   textScale = 1,
@@ -242,24 +284,12 @@ export function StoryMapCanvas({
       </View>
       {driver ? (
         <View style={{ alignItems: 'center' }}>
-          <View
-            testID="rider-driver-marker"
-            accessible
-            accessibilityRole="image"
-            accessibilityLabel="Vehicle"
-            style={{
-              width: t.size.vehicle,
-              height: t.size.vehicle,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Icon name="car" size={t.size.vehicle} color={t.color.action} />
-          </View>
+          <StoryVehicleMarker testID="rider-driver-marker" />
         </View>
       ) : null}
       {rider ? (
         <View
+          testID={riderTestID}
           accessible
           accessibilityRole="image"
           accessibilityLabel="You"

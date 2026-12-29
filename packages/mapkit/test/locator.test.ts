@@ -7,7 +7,9 @@ import {
   locatorBounds,
   locatorCopy,
   locatorItineraryPoints,
+  mapCenterPoint,
   mapFraming,
+  mapFramingPoints,
   resolveLocatorPress,
   type LocatorFocus,
 } from '../src/locator.js';
@@ -83,6 +85,45 @@ describe('shared map locator state machine', () => {
     expect(firstValidLocation(null, { lat: Number.NaN, lng: -84.08 })).toBeUndefined();
   });
 
+  it('centers a rider-only login map on the rider person marker', () => {
+    expect(mapCenterPoint({ rider: { lat: 37.7749, lng: -122.4194 } }))
+      .toEqual({ lat: 37.7749, lng: -122.4194 });
+    expect(mapCenterPoint({ rider: { lat: 0, lng: 0 } })).toBeUndefined();
+    expect(mapCenterPoint({ rider: null, current: { lat: 9.93, lng: -84.08 } }))
+      .toEqual({ lat: 9.93, lng: -84.08 });
+  });
+
+  it('keeps one shared center priority across web and native maps', () => {
+    const rider = { lat: 1, lng: 1 };
+    const driver = { lat: 2, lng: 2 };
+    const pickup = { lat: 3, lng: 3 };
+    const dropoff = { lat: 4, lng: 4 };
+    const current = { lat: 5, lng: 5 };
+    expect(mapCenterPoint({ rider, driver, pickup, dropoff, current })).toEqual(rider);
+    expect(mapCenterPoint({ rider: null, driver, pickup, dropoff, current })).toEqual(driver);
+    expect(mapCenterPoint({ rider: { lat: 0, lng: 0 }, driver: null, pickup, dropoff, current }))
+      .toEqual(pickup);
+    expect(mapCenterPoint({ driver: null, pickup: null, dropoff, current })).toEqual(dropoff);
+    expect(mapCenterPoint({ driver: null, pickup: { lat: 0, lng: 0 }, dropoff: null, current }))
+      .toEqual(current);
+    expect(mapCenterPoint({})).toBeUndefined();
+  });
+
+  it('keeps pickup/dropoff framing priority and falls back to rider marker then current fix', () => {
+    const rider = { lat: 1, lng: 1 };
+    const pickup = { lat: 3, lng: 3 };
+    const dropoff = { lat: 4, lng: 4 };
+    const current = { lat: 5, lng: 5 };
+    expect(mapFramingPoints({ pickup, dropoff, current, rider })).toEqual([pickup, dropoff]);
+    expect(mapFramingPoints({ pickup, current, rider })).toEqual([pickup]);
+    expect(mapFramingPoints({ rider })).toEqual([rider]);
+    expect(mapFramingPoints({ current })).toEqual([current]);
+    expect(mapFramingPoints({ current, rider })).toEqual([rider]);
+    expect(mapFramingPoints({ rider: { lat: 0, lng: 0 }, current })).toEqual([current]);
+    expect(mapFramingPoints({ rider: { lat: 0, lng: 0 } })).toEqual([]);
+    expect(mapFramingPoints({})).toEqual([]);
+  });
+
   it('centers a single point explicitly instead of fitting it to max zoom', () => {
     expect(mapFraming([])).toBeNull();
     expect(mapFraming([{ lat: 0, lng: 0 }])).toBeNull();
@@ -136,7 +177,7 @@ describe('shared map locator copy and itinerary bounds', () => {
     });
   });
 
-  it('orders pickup, stops, dropoff, route bounds, and driver', () => {
+  it('orders pickup, stops, dropoff, route bounds, driver, and rider', () => {
     const points = locatorItineraryPoints({
       pickup: { lat: 1, lng: 1 },
       stops: [
@@ -147,6 +188,7 @@ describe('shared map locator copy and itinerary bounds', () => {
       dropoff: { lat: 4, lng: 4 },
       route: [{ lat: 1.5, lng: 1.5 }],
       driver: { lat: 5, lng: 5 },
+      rider: { lat: 6, lng: 6 },
     });
     expect(points).toEqual([
       { lat: 1, lng: 1 },
@@ -155,8 +197,9 @@ describe('shared map locator copy and itinerary bounds', () => {
       { lat: 4, lng: 4 },
       { lat: 1.5, lng: 1.5 },
       { lat: 5, lng: 5 },
+      { lat: 6, lng: 6 },
     ]);
-    expect(locatorBounds(points)).toEqual({ west: 1, south: 1, east: 5, north: 5 });
+    expect(locatorBounds(points)).toEqual({ west: 1, south: 1, east: 6, north: 6 });
     expect(locatorBounds([{ lat: 0, lng: 0 }])).toBeNull();
     expect(locatorBounds([])).toBeNull();
   });

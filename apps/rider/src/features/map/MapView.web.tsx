@@ -4,12 +4,13 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   MAP_ATTRIBUTION,
-  firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
   locatorCopy,
   locatorItineraryPoints,
+  mapCenterPoint,
   mapFraming,
+  mapFramingPoints,
   markerSpec,
   resolveLocatorPress,
   type LocatorFocus,
@@ -45,6 +46,7 @@ export default function MapView({
   locatorTestID,
   testID,
   driverMarkerTestID,
+  riderMarkerTestID,
   rider,
 }: RiderMapProps) {
   const theme = useTheme();
@@ -81,7 +83,13 @@ export default function MapView({
   useEffect(() => {
     const host = hostRef.current;
     if (!host || mapRef.current) return;
-    const first = firstValidLocation(driver, pickup, dropoff, currentPoint);
+    const first = mapCenterPoint({
+      rider,
+      driver,
+      pickup,
+      dropoff,
+      current: currentPoint,
+    });
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
@@ -146,10 +154,12 @@ export default function MapView({
     // Route/endpoint auto-fit must not pull the camera away from an intentional
     // locator focus; the next locator press or itinerary change re-enables it.
     if (locatorFocusRef.current !== 'idle') return;
-    const points: MapPoint[] = [];
-    if (pickup) points.push(pickup);
-    if (dropoff) points.push(dropoff);
-    if (points.length === 0 && currentPoint) points.push(currentPoint);
+    const points = mapFramingPoints({
+      pickup,
+      dropoff,
+      current: currentPoint,
+      rider,
+    });
     const framing = mapFraming(points);
     if (!framing) return;
     const duration = routeLine?.props.revealDurationMs ?? 0;
@@ -181,6 +191,8 @@ export default function MapView({
     dropoff?.lng,
     currentPoint?.lat,
     currentPoint?.lng,
+    rider?.lat,
+    rider?.lng,
     coordinateKey,
   ]);
 
@@ -232,7 +244,7 @@ export default function MapView({
     if (dropoff) addMarker(dropoff, 'destination', {});
     stops?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
     if (driver) addMarker(driver, 'vehicle', { heading: driver.heading }, driverMarkerTestID);
-    if (rider) addMarker(rider, 'rider', { label: rider.label });
+    if (rider) addMarker(rider, 'rider', { label: rider.label }, riderMarkerTestID);
 
     return () => {
       markerRefs.current.forEach((marker) => marker.remove());
@@ -252,6 +264,7 @@ export default function MapView({
     rider?.label,
     stops,
     driverMarkerTestID,
+    riderMarkerTestID,
     theme,
     tokens,
   ]);
@@ -276,6 +289,7 @@ export default function MapView({
         stops,
         dropoff,
         driver,
+        rider,
         route: route.status === 'error' ? [] : route.coordinates,
       });
       const framing = mapFraming(points);

@@ -40,6 +40,8 @@ function RiderHomeState({
             <StoryMapCanvas
               testID="rider-home-map"
               routeState={failed ? 'error' : route}
+              rider
+              riderTestID="rider-home-marker"
               etaUnavailable={etaUnavailable && !failed}
               showEstimateBanner={route === 'estimate'}
               textScale={textScale}

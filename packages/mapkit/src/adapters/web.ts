@@ -133,9 +133,9 @@ export function webMarkerPresentation(
     style,
     ...(spec.badge === undefined ? {} : { textContent: spec.badge }),
     ...(spec.icon === 'car'
-      ? { html: carGlyphMarkup(spec.fill, layout.iconSize) }
+      ? { html: carGlyphMarkup(spec.fill, layout.iconHeight, layout.iconWidth) }
       : spec.icon === 'person'
-        ? { html: personGlyphMarkup(spec.fill, layout.iconSize) }
+        ? { html: personGlyphMarkup(spec.fill, layout.iconWidth) }
         : {}),
   };
 }

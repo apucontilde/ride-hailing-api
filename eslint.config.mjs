@@ -8,7 +8,7 @@
 //
 // Allowed dependency direction (see AGENTS.md "Expo + TypeScript npm workspace"):
 //   apps/*     -> ui, theme, core, api-client, mapkit (+ tokens, test-kit)
-//   ui         -> theme, tokens only (never apps, never core)
+//   ui         -> theme, tokens, mapkit (shared marker/icon glyph geometry; never apps, never core)
 //   theme      -> tokens
 //   core       -> api-client
 //   mapkit     -> tokens
@@ -55,7 +55,7 @@ export const workspaces = discoverWorkspaces();
 
 const ALLOWED = {
   apps: new Set(['ui', 'theme', 'core', 'api-client', 'mapkit', 'tokens', 'test-kit']),
-  ui: new Set(['theme', 'tokens']),
+  ui: new Set(['theme', 'tokens', 'mapkit']),
   theme: new Set(['tokens']),
   core: new Set(['api-client']),
   mapkit: new Set(['tokens']),

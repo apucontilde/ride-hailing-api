@@ -4,6 +4,7 @@ import { useTheme } from '../theme/TokenProvider';
 import { bodyText } from '../theme/style';
 import { Button } from './Button';
 import { MapOverlay } from './MapOverlay';
+import { StoryVehicleMarker } from './RiderCompositionFixtures';
 import { Sheet } from './Sheet';
 import { TripStateRail, type TripStateRailStage } from './TripStateRail';
 
@@ -38,7 +39,10 @@ function DriverTripState({ stage, estimate, error, nearPickup, manualArrival }: 
   return (
     <View style={{ flex: 1, flexDirection: portrait ? 'column' : 'row', backgroundColor: theme.color.bg }}>
       {stage === 'completed' ? null : (
-        <View style={{ flex: 58, backgroundColor: theme.color.mapBg, justifyContent: 'flex-end', padding: theme.space[2], gap: theme.space[2] }}>
+        <View style={{ flex: 58, backgroundColor: theme.color.mapBg, padding: theme.space[2], gap: theme.space[2] }}>
+          <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+            <StoryVehicleMarker />
+          </View>
           {estimate ? <MapOverlay tone="estimate" caption="Estimated · not fully road-routed" floating={false} density="compact" /> : null}
           {error ? <MapOverlay tone="error" caption="Route unavailable." floating={false} density="compact" /> : null}
         </View>

@@ -1,14 +1,18 @@
 import { tokens as riderTokens } from '@poc/tokens';
+import { tokens as riderDarkTokens } from '@poc/tokens/rider-dark';
 import { describe, expect, it } from 'vitest';
 import { markerColors } from '../src/contract.js';
 import {
-  CAR_GLYPH_MASK_ID,
+  CAR_BODY_PATH,
+  CAR_GLYPH_ASPECT_RATIO,
   CAR_GLYPH_PATH,
   CAR_GLYPH_VIEW_BOX,
   CAR_WINDOW_CUTOUT_PATH,
+  CAR_WHEELS_PATH,
   MARKER_KINDS,
   PERSON_GLYPH_PATH,
   carGlyphMarkup,
+  carGlyphWidthForHeight,
   markerLayout,
   markerSpec,
   normalizeMarkerHeading,
@@ -143,14 +147,22 @@ describe('shared marker contract', () => {
       markerSpec('vehicle', riderTokens, { heading: 30 }),
       layoutTokens,
     );
+    expect(CAR_GLYPH_ASPECT_RATIO).toBeCloseTo(120 / 84);
+    expect(carGlyphWidthForHeight(32)).toBe(46);
     expect(vehicleLayout).toMatchObject({
-      width: 32,
+      width: 46,
       height: 32,
       borderWidth: 0,
       borderRadius: 0,
-      iconSize: 32,
+      iconWidth: 46,
+      iconHeight: 32,
       transformDegrees: 30,
     });
+    // The glyph fills the marker box (no square letterboxing) and stays wider than it is tall.
+    expect(vehicleLayout.width).toBeGreaterThan(32);
+    expect(vehicleLayout.width).toBeGreaterThan(vehicleLayout.height);
+    expect(vehicleLayout.iconWidth).toBe(vehicleLayout.width);
+    expect(vehicleLayout.iconHeight).toBe(vehicleLayout.height);
     expect(
       markerLayout(markerSpec('vehicle', riderTokens), layoutTokens).transformDegrees,
     ).toBeNull();
@@ -161,20 +173,30 @@ describe('shared marker contract', () => {
       height: 32,
       borderWidth: 0,
       borderRadius: 0,
-      iconSize: 32,
+      iconWidth: 32,
+      iconHeight: 32,
       transformDegrees: null,
     });
   });
 
-  it('provides the filled little-car glyph in the accent color for web markup', () => {
-    expect(CAR_GLYPH_PATH).not.toHaveLength(0);
+  it('provides the mask-free little-car glyph in the accent color for web markup', () => {
+    expect(CAR_BODY_PATH).not.toHaveLength(0);
+    expect(CAR_GLYPH_PATH).toContain(CAR_BODY_PATH);
+    expect(CAR_GLYPH_PATH).toContain(CAR_WINDOW_CUTOUT_PATH);
     expect(CAR_WINDOW_CUTOUT_PATH).not.toHaveLength(0);
+    expect(CAR_WHEELS_PATH).not.toHaveLength(0);
     expect(CAR_GLYPH_VIEW_BOX).toBe('0 0 120 84');
     const markup = carGlyphMarkup(riderTokens.color.action, 32);
+    expect(markup).toContain(`width="46" height="32"`);
     expect(markup).toContain(`viewBox="${CAR_GLYPH_VIEW_BOX}"`);
     expect(markup).toContain(CAR_GLYPH_PATH);
     expect(markup).toContain(CAR_WINDOW_CUTOUT_PATH);
-    expect(markup).toContain(CAR_GLYPH_MASK_ID);
+    expect(markup).toContain(CAR_WHEELS_PATH);
+    expect(markup).toContain('fill-rule="evenodd"');
+    expect(markup).not.toContain('<mask');
+    expect(markup).not.toContain('mask=');
+    expect(markup).not.toContain('url(#');
+    expect(markup).not.toContain('poc-car-window-mask');
     expect(markup).toContain(`fill="${riderTokens.color.action}"`);
     expect(markup).not.toContain('#2b2d42');
     expect(markup).not.toMatch(/https?:\/\//);
@@ -188,6 +210,19 @@ describe('shared marker contract', () => {
     expect(markup).toContain(`fill="${riderTokens.color.action}"`);
     expect(markup).toContain(`stroke="${riderTokens.color.action}"`);
     expect(markup).not.toMatch(/https?:\/\//);
+  });
+
+  it('keeps the rider person marker accent readable in dark theme tokens', () => {
+    const darkSpec = markerSpec('rider', riderDarkTokens, { label: 'You' });
+    expect(darkSpec.fill).toBe(riderDarkTokens.color.action);
+    expect(darkSpec.fill).not.toBe(riderTokens.color.action);
+    const presentation = webMarkerPresentation(darkSpec, layoutTokens, 'rider-login-marker');
+    expect(presentation.ariaLabel).toBe('You');
+    expect(presentation.testID).toBe('rider-login-marker');
+    expect(presentation.style.backgroundColor).toBe('transparent');
+    expect(presentation.html).toContain(`fill="${riderDarkTokens.color.action}"`);
+    expect(presentation.html).toContain(`stroke="${riderDarkTokens.color.action}"`);
+    expect(presentation.html).toContain(PERSON_GLYPH_PATH);
   });
 
   it('builds web marker presentation with labels and conditional rotation', () => {
@@ -214,9 +249,18 @@ describe('shared marker contract', () => {
     expect(vehicle.style.backgroundColor).toBe('transparent');
     expect(vehicle.style.borderStyle).toBe('none');
     expect(vehicle.style.borderWidth).toBe('0px');
+    expect(vehicle.style.width).toBe('46px');
+    expect(vehicle.style.height).toBe('32px');
+    expect(vehicle.html).toContain('width="46" height="32"');
     expect(vehicle.html).toContain(CAR_GLYPH_PATH);
+    expect(vehicle.html).toContain(CAR_WINDOW_CUTOUT_PATH);
+    expect(vehicle.html).toContain(CAR_WHEELS_PATH);
+    expect(vehicle.html).toContain('fill-rule="evenodd"');
+    expect(vehicle.html).not.toContain('<mask');
+    expect(vehicle.html).not.toContain('url(#');
     expect(vehicle.html).toContain(`fill="${riderTokens.color.action}"`);
     expect(vehicle.html).not.toContain(riderTokens.color.actionInk);
+    expect(vehicle.html).not.toContain('#2b2d42');
 
     const unrotated = webMarkerPresentation(
       markerSpec('vehicle', riderTokens, { heading: Number.NaN }),

@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import Svg, { Circle, Defs, G, Line, Mask, Path, Polygon, Polyline, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from 'react-native-svg';
+import {
+  CAR_GLYPH_ASPECT_RATIO,
+  CAR_GLYPH_PATH,
+  CAR_GLYPH_VIEW_BOX,
+  CAR_WHEELS_PATH,
+  carGlyphWidthForHeight,
+} from '@poc/mapkit';
 import { useTheme } from '../theme/TokenProvider';
 import type { TokenMode } from '../theme/types';
 
@@ -44,17 +51,7 @@ export const ICON_NAMES = [
 
 export type IconName = (typeof ICON_NAMES)[number];
 
-interface GlyphMaskColors {
-  readonly on: string;
-  readonly off: string;
-}
-
-type Glyph = (
-  stroke: string,
-  strokeWidth: number,
-  filled: boolean,
-  maskColors: GlyphMaskColors,
-) => ReactNode;
+type Glyph = (stroke: string, strokeWidth: number, filled: boolean) => ReactNode;
 
 const glyphs: Record<IconName, Glyph> = {
   'alert-circle': (stroke, strokeWidth) => (
@@ -77,23 +74,10 @@ const glyphs: Record<IconName, Glyph> = {
       />
     </>
   ),
-  car: (stroke, _strokeWidth, _filled, maskColors) => (
+  car: (stroke) => (
     <>
-      <Defs>
-        <Mask id="poc-car-window-mask" maskUnits="userSpaceOnUse" x={0} y={0} width={120} height={84}>
-          <Rect width={120} height={84} fill={maskColors.on} />
-          <Path
-            fill={maskColors.off}
-            d="M60 18 H72 Q74.8 18 76.2 20.4 L84.3 34.6 Q86 37.5 82.6 37.5 H60 Q57 37.5 57 34.5 V21 Q57 18 60 18 Z"
-          />
-        </Mask>
-      </Defs>
-      <G fill={stroke} mask="url(#poc-car-window-mask)">
-        <Path d="M22 40 L34 14 Q36 10 41 10 H77 Q82 10 85 14 L100 40 Z" />
-        <Rect x={6} y={36} width={108} height={32} rx={7} />
-        <Circle cx={33} cy={66} r={14} />
-        <Circle cx={87} cy={66} r={14} />
-      </G>
+      <Path d={CAR_GLYPH_PATH} fill={stroke} fillRule="evenodd" />
+      <Path d={CAR_WHEELS_PATH} fill={stroke} />
     </>
   ),
   card: (stroke, strokeWidth) => (
@@ -445,10 +429,18 @@ const glyphs: Record<IconName, Glyph> = {
   ),
 };
 
+/** Width for a `car` icon rendered at `height` (shared 120×84 mapkit artwork aspect). */
+export function carIconWidthForHeight(height: number): number {
+  return carGlyphWidthForHeight(height);
+}
+
 export interface IconProps {
   readonly name: IconName;
-  /** Rendered square size; defaults to the theme marker size. */
+  /** Rendered size; defaults to the theme marker size. For `car`, `size` is the height. */
   readonly size?: number;
+  /** Explicit rendered width/height; `car` derives width from its 120×84 aspect when omitted. */
+  readonly width?: number;
+  readonly height?: number;
   readonly color?: string;
   readonly strokeWidth?: number;
   /** Fillable glyphs (star, circle-dot) render solid when true. */
@@ -460,6 +452,8 @@ export interface IconProps {
 export function Icon({
   name,
   size,
+  width,
+  height,
   color,
   strokeWidth = 2,
   filled = false,
@@ -467,20 +461,23 @@ export function Icon({
   testID,
 }: IconProps) {
   const t = useTheme(mode);
-  const dimension = size ?? t.size.marker;
+  const fallback = size ?? t.size.marker;
+  const car = name === 'car';
+  const carHeightFromWidth = car && width !== undefined && size === undefined
+    ? Math.round(width / CAR_GLYPH_ASPECT_RATIO)
+    : undefined;
+  const renderedHeight = height ?? carHeightFromWidth ?? (car ? fallback : width ?? fallback);
+  const renderedWidth = width ?? (car ? carGlyphWidthForHeight(renderedHeight) : renderedHeight);
   const stroke = color ?? t.color.fg;
-  const maskColors: GlyphMaskColors = t.appearance === 'light'
-    ? { on: t.color.surface, off: t.color.fg }
-    : { on: t.color.fg, off: t.color.surface };
   return (
     <Svg
-      width={dimension}
-      height={dimension}
-      viewBox={name === 'car' ? '0 0 120 84' : '0 0 24 24'}
+      width={renderedWidth}
+      height={renderedHeight}
+      viewBox={car ? CAR_GLYPH_VIEW_BOX : '0 0 24 24'}
       fill="none"
       testID={testID}
     >
-      {glyphs[name](stroke, strokeWidth, filled, maskColors)}
+      {glyphs[name](stroke, strokeWidth, filled)}
     </Svg>
   );
 }

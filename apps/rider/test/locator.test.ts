@@ -6,7 +6,9 @@ import {
   locatorBounds,
   locatorCopy,
   locatorItineraryPoints,
+  mapCenterPoint,
   mapFraming,
+  mapFramingPoints,
   resolveLocatorPress,
   type LocatorFocus,
 } from '@poc/mapkit';
@@ -88,6 +90,21 @@ describe('map locator state machine', () => {
       bounds: { west: -84.08, south: 9.93, east: -84.07, north: 9.94 },
     });
   });
+
+  it('centers a rider-only login map on the person marker and frames fallback points with it', () => {
+    const city = { lat: 37.7749, lng: -122.4194 };
+    expect(mapCenterPoint({ rider: city })).toEqual(city);
+    expect(mapCenterPoint({ rider: city, pickup: { lat: 1, lng: 1 } })).toEqual(city);
+    expect(mapFramingPoints({ rider: city })).toEqual([city]);
+    expect(mapFramingPoints({
+      pickup: { lat: 9.93, lng: -84.08 },
+      dropoff: { lat: 9.94, lng: -84.07 },
+      rider: city,
+    })).toEqual([
+      { lat: 9.93, lng: -84.08 },
+      { lat: 9.94, lng: -84.07 },
+    ]);
+  });
 });
 
 describe('map locator copy and itinerary bounds', () => {
@@ -112,7 +129,7 @@ describe('map locator copy and itinerary bounds', () => {
     });
   });
 
-  it('orders pickup, stops, dropoff, route bounds, and driver', () => {
+  it('orders pickup, stops, dropoff, route bounds, driver, and rider', () => {
     const points = locatorItineraryPoints({
       pickup: { lat: 1, lng: 1 },
       stops: [
@@ -122,6 +139,7 @@ describe('map locator copy and itinerary bounds', () => {
       dropoff: { lat: 4, lng: 4 },
       route: [{ lat: 1.5, lng: 1.5 }],
       driver: { lat: 5, lng: 5 },
+      rider: { lat: 6, lng: 6 },
     });
     expect(points).toEqual([
       { lat: 1, lng: 1 },
@@ -130,8 +148,9 @@ describe('map locator copy and itinerary bounds', () => {
       { lat: 4, lng: 4 },
       { lat: 1.5, lng: 1.5 },
       { lat: 5, lng: 5 },
+      { lat: 6, lng: 6 },
     ]);
-    expect(locatorBounds(points)).toEqual({ west: 1, south: 1, east: 5, north: 5 });
+    expect(locatorBounds(points)).toEqual({ west: 1, south: 1, east: 6, north: 6 });
     expect(locatorBounds([])).toBeNull();
   });
 });
