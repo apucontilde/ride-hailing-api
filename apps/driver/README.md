@@ -145,10 +145,11 @@ plugin is the source of the cleartext config. No EAS, no store signing, no iOS v
 - **Offer sheet is explicit-dismissal only** (Accept / Pass / expiry). Never dismiss on
   scrim, drag or back. The countdown comes from the API deadline; `eta_seconds === 300`
   renders `ETA unavailable`, never `300` or `05:00`.
-- **Location is foreground-only today.** Publishing stops when the app is backgrounded —
-  known bug #18 in `driver_app_plans/STATUS.md`; the Android foreground-service work is the
-  sole open plan (`rider_app_plans/02_[expo]_background_tracking.md`). An online driver with
-  no fresh fix is invisible to dispatch by design.
+- **Background location on Android is landed** (bug #18 closed): coupled background-location +
+  foreground-service task, first-run notice with settings deep-link, offline stop and resume
+  re-publish — see `driver_app_plans/STATUS.md` `[expo]`. If background permission is denied the
+  app stays foreground-only and publishing stops when backgrounded. An online driver with no
+  fresh fix is invisible to dispatch by design.
 - **Route honesty:** error ⇒ Retry with **no line**; `is_estimate` ⇒ API geometry dashed
   behind a banner; ride/estimate money comes from API major units and currency, receipts
   from integer minor units in `receipt.breakdown` (currency + `minor_unit_exponent`), and

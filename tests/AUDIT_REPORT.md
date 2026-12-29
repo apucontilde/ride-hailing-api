@@ -64,7 +64,7 @@ cited in a domain `STATUS.md` or plan were skipped and reported.
 ## 4. Retained false positives (with reason)
 
 - **Mock-oracle `454`/`5000`** (`tests/routing_test.go`, `ride_lifecycle_test.go`):
-  explicitly named as must-recheck evidence by `api_plans/[elevation]_duration_model.md`
+  explicitly named as must-recheck evidence by `api_plans/01_[elevation]_duration_model.md`
   and `USER_STORIES.md`, so kept (comments added).
 - **`zz_stage2_sweep_test.go`, `zz_asc12_bench_test.go`**: deliberately-retained
   plan evidence instruments (cited in `api_plans/STATUS.md`); the sweep has a real

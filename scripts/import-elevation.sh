@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # import-elevation.sh — backfill road_network_vertices_pgr.elevation_m /
-# .elevation_source from the SRTM "skadi" DEM (api_plans/[elevation]_dem_ingest_and_noise_control.md).
+# .elevation_source from the SRTM "skadi" DEM (api_plans/STATUS.md [routing] DEM ingest).
 #
 # RUNBOOK ORDER (load-bearing; AGENTS.md env fact 5):
 #   1. make import-osm     — but the importer NEVER writes elevation_m,

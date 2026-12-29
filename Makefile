@@ -34,11 +34,11 @@ test-integration:
 	go test -v -count=1 -tags=integration ./...
 
 # Routing engine benchmarks (native A* + spatial snap index); the baseline for
-# the pgRouting comparison gate in api_plans/03.
+# the pgRouting comparison gate in api_plans/STATUS.md [routing].
 benchmark:
 	go test -count=1 -bench=. -benchmem ./internal/routing/
 
-# DB-backed routing benchmarks (pgRouting engine, plan 03+). Requires the DB.
+# DB-backed routing benchmarks (opt-in pgRouting engine; api_plans/STATUS.md [routing]). Requires the DB.
 bench-integration:
 	go test -count=1 -tags=integration -bench=. -benchmem ./internal/...
 
@@ -67,7 +67,7 @@ FARE_CURRENCY ?= USD
 seed-fares:
 	go run ./cmd/faretool --region "$(SEED_FARES_REGION)" --timezone "$(SEED_FARES_TIMEZONE)" --currency "$(FARE_CURRENCY)"
 
-# Region-scoped import (api_plans/05): --region is the only importable unit and
+# Region-scoped import (api_plans/STATUS.md [routing]): --region is the only importable unit and
 # defaults to cr-sj, so these two targets keep their old behavior. Region/datasource
 # flags are intentionally NOT forwarded — the script is the arg-bearing entrypoint.
 import-osm:
@@ -77,7 +77,7 @@ import-osm:
 import-osm-force:
 	./scripts/import-road-network.sh --force
 
-# Elevation backfill (api_plans/[elevation]_dem_ingest_and_noise_control.md):
+# Elevation backfill (api_plans/STATUS.md [routing] DEM ingest):
 # samples the SRTM "skadi" DEM onto road_network_vertices_pgr and asserts
 # post-backfill coverage. Run AFTER make import-osm; restart the API after
 # (the native graph is cached in-process — the runbook order is
@@ -97,7 +97,7 @@ import-elevation:
 #	    --bbox -84.10,9.95,-83.95,10.05 \
 #	    --name "Ciudad Colón" --parent cr --default data/cr-lc.osm.pbf
 # Re-import just that region: same command with --force.
-# Rows for a region can also live in another Postgres (plan 06) — pass
+# Rows for a region can also live in another Postgres (api_plans/STATUS.md [routing]) — pass
 # --datasource <id> of a row that already exists in routing_datasources.
 
 download-osm:

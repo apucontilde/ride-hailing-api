@@ -373,7 +373,7 @@ export const definitionPatches = {
     },
     required: ['id', 'ride_id', 'amount_cents', 'currency', 'created_at'],
   }),
-  // Payment domain DTOs (api_plans/[payments]_payment_domain_model.md):
+  // Payment domain DTOs (api_plans/STATUS.md [payments]):
   // pointer timestamp/method fields serialize JSON null when absent.
   'HandlerPaymentPublicView': (definition) => patchProperties(definition, {
     method: { nullable: true },

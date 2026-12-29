@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ------------------------------------------------------------------
 # Idempotent, REGION-SCOPED import of OSM road network via
-# osm2pgrouting (api_plans/05).
+# osm2pgrouting (api_plans/STATUS.md [routing]).
 #
 # ONE region per run. `--region cr-sj` (the default) is the only
 # importable unit: the skip gate, the wipe and the insert all carry the
@@ -63,7 +63,7 @@ set -euo pipefail
 # Flags:
 #   --region <id>        Registry region id to import into (default: cr-sj)
 #   --datasource <id>    routing_datasources id whose Postgres holds this
-#                        region's rows (default: "" = this database, plan 06)
+#                        region's rows (default: "" = this database)
 #   --bbox <minLon,minLat,maxLon,maxLat>
 #                        Region's admin box, recorded in the registry on
 #                        registration and refreshed from ST_Extent after the
@@ -211,7 +211,7 @@ INPUT="$(cd "$(dirname "$INPUT")" && pwd)/$(basename "$INPUT")"
 
 # Database connection — fall back to env or defaults. The LOCAL database always
 # holds the region registry; the region's ROWS live in the local database too,
-# unless --datasource names another one (plan 06).
+# unless --datasource names another one.
 DB_HOST="${DB_HOST:-localhost}"
 DB_PORT="${DB_PORT:-5432}"
 DB_NAME="${DB_NAME:-ridehailing}"
@@ -267,7 +267,7 @@ if [ "$(psql_local -Atq -c "SELECT to_regclass('public.routing_regions') IS NOT 
   die "routing_regions does not exist. Apply the migrations (013_region_schema) and retry."
 fi
 
-# ---- Datasource (optional, plan 06) -------------------------------------
+# ---- Datasource (optional) ----------------------------------------------
 # A datasource's row is provisioned by ops; the password is NEVER stored in
 # routing_datasources, so it comes from ROUTING_DATASOURCE_PASSWORD or pgpass.
 if [ -n "$DATASOURCE" ]; then
@@ -338,7 +338,7 @@ ensure_osm_xml() {
 # Gate on the routing tables the API actually queries (migration 011) and on
 # the region, so importing cr-lc never trips on cr-sj's data. Decided before
 # the pre-filter so an already-imported region isn't re-filtered.
-# NOTE (api_plans/02): since the pgrouting image swap, migration 011 does NOT
+# NOTE (api_plans/STATUS.md [routing]): since the pgrouting image swap, migration 011 does NOT
 # seed NYC on fresh DBs (the seed is guarded behind extension-absent) and 012
 # purges it on reused volumes — this gate no longer trips on the demo seed, so
 # a plain `make import-osm` runs the real import on an empty 02+ database.
@@ -405,7 +405,7 @@ SQL
 # ---- Region-scoped wipe -------------------------------------------------
 # The old global TRUNCATE ... RESTART IDENTITY CASCADE is gone: a second region
 # must not erase the first. Delete order matters on the 008 tables, whose FKs
-# are (region_id, source)/(region_id, target) -> road_vertices (plan 04):
+# are (region_id, source)/(region_id, target) -> road_vertices:
 # road_edges rows MUST go before road_vertices rows of the same region.
 wipe_region_pgr() {
   echo "==> Deleting existing pgr rows for region '$REGION'..."
@@ -424,12 +424,12 @@ SQL
 }
 
 # ---- Per-region indexes -------------------------------------------------
-# plan 04 shipped ONE partial GIST scoped to cr-sj
+# The region schema shipped ONE partial GIST scoped to cr-sj
 # (rn_vertices_gist_region ... WHERE region_id = 'cr-sj'), so a second region
 # would have had no spatial index at all and the region-scoped KNN snap would
 # degrade to a sequential scan. Every region the importer registers gets the
 # same partial GIST.
-# The composite btrees are NOT regionalized: plan 04 created
+# The composite btrees are NOT regionalized: the region schema created
 # rn_edges_src_region / rn_edges_tgt_region on (region_id, source) and
 # (region_id, target) as full-table indexes, and the PKs are already
 # (region_id, id) — they serve every region, so emitting per-region copies
@@ -568,11 +568,11 @@ SQL
 }
 
 copy_data() {
-  # Order matters on the 008 tables: plan 04 made road_edges FK
+  # Order matters on the 008 tables: the region schema made road_edges FK
   # (region_id, source|target) -> road_vertices(region_id, id) and those FKs are
   # IMMEDIATE (not DEFERRABLE), so every edge row must already find its two
   # endpoints. Vertices first, edges second — the reverse order (what this
-  # script did before plan 04) dies on the first edge with 23503.
+  # script did before region scoping) dies on the first edge with 23503.
   echo "==> Copying data into road_vertices / road_edges (migration 008) for region '$REGION'..."
   psql_data -q -v region="$REGION" <<'SQL'
     INSERT INTO road_vertices (region_id, id, geom, cnt)

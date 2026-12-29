@@ -2,7 +2,7 @@ version: "3.9"
 
 services:
   postgis:
-    # PostGIS 3.5.2 + pgRouting 4.0.1 on PG16 (api_plans/02).
+    # PostGIS 3.5.2 + pgRouting 4.0.1 on PG16 (api_plans/STATUS.md [routing]).
     # NOTE: this image removes the postgis image's own 10_postgis.sh initdb
     # hook, so scripts/init-pgrouting.sh alone creates the extensions on a
     # fresh volume (it is also what pgRouting depends on).

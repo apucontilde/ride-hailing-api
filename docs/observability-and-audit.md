@@ -1,7 +1,7 @@
 # Observability, tracing, metrics, and audit logs
 
-Implements `api_plans/[ops]_observability_and_audit.md` with no external
-metrics/tracing service dependency (stdlib-only `internal/observability`).
+Implements the landed `[ops]` observability + audit capability (`api_plans/STATUS.md`)
+with no external metrics/tracing service dependency (stdlib-only `internal/observability`).
 
 ## Configuration
 
@@ -147,7 +147,8 @@ Hooked sensitive actions:
 - audit query reads/denials (`audit_log.read`).
 
 Residual: there is no HTTP admin mutation route for pricing or feature-flag
-changes in this repo yet (they belong to `01_[admin]_admin_ops_apis.md`);
+changes in this repo yet (the scoped admin/support operations APIs landed in
+`api_plans/STATUS.md` `[admin]`; pricing/feature-flag mutation routes remain out of scope);
 `service.AuditService` is the ready seam for those future handlers to record
 `fare_rate.*` / `feature_flag.*` actions transactionally (`RecordTx`) or via
 best-effort hooks.

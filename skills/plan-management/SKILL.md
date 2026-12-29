@@ -48,7 +48,7 @@ Frontmatter on every plan file:
 ```markdown
 ---
 tag: elevation
-depends_on: ["01_[elevation]_directional_cost_model.md"]
+depends_on: ["[elevation]_duration_calibration_data.md"]
 status: open
 ---
 ```
@@ -84,7 +84,7 @@ Condensed capability + evidence, grouped by tag. One line each — not plan pros
 ## Open plans
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[tracking]_ride_detail_receipt_rating.md` | tracking | landed 01 | receipt + rating UI |
+| `[push]_production_provider.md` | push | landed `[push]` delivery pipeline (`api_plans/STATUS.md`) | real FCM/APNs/web providers |
 
 ## Invariants
 - Hard rules the domain must not break (carry over from retired sub-series READMEs).
