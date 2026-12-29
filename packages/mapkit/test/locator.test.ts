@@ -3,6 +3,7 @@ import {
   firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
+  itineraryFramingPoints,
   locatorBounds,
   locatorCopy,
   locatorItineraryPoints,
@@ -10,6 +11,7 @@ import {
   resolveLocatorPress,
   type LocatorFocus,
 } from '../src/locator.js';
+import { itineraryFramingPoints as framingFromBarrel } from '../src/index.js';
 
 const WITH_TRIP = { hasLocation: true, hasItinerary: true } as const;
 const NO_TRIP = { hasLocation: true, hasItinerary: false } as const;
@@ -157,5 +159,48 @@ describe('shared map locator copy and itinerary bounds', () => {
     expect(locatorBounds(points)).toEqual({ west: 1, south: 1, east: 5, north: 5 });
     expect(locatorBounds([{ lat: 0, lng: 0 }])).toBeNull();
     expect(locatorBounds([])).toBeNull();
+  });
+
+  it('frames valid stops outside pickup/dropoff bounds and route geometry, deduping', () => {
+    expect(framingFromBarrel).toBe(itineraryFramingPoints);
+    const points = itineraryFramingPoints({
+      pickup: { lat: 9.93, lng: -84.08 },
+      stops: [
+        { lat: 9.93, lng: -84.08 },
+        { lat: 10.5, lng: -85.2 },
+        { lat: 0, lng: 0 },
+        { lat: Number.NaN, lng: -84.1 },
+        null,
+        { lat: 9.94, lng: -84.07 },
+      ],
+      dropoff: { lat: 9.94, lng: -84.07 },
+      route: [
+        { lat: 9.93, lng: -84.08 },
+        { lat: 10.6, lng: -85.3 },
+        { lat: 9.94, lng: -84.07 },
+      ],
+    });
+    expect(points).toEqual([
+      { lat: 9.93, lng: -84.08 },
+      { lat: 10.5, lng: -85.2 },
+      { lat: 9.94, lng: -84.07 },
+      { lat: 10.6, lng: -85.3 },
+    ]);
+    expect(locatorBounds(points)).toEqual({
+      west: -85.3,
+      south: 9.93,
+      east: -84.07,
+      north: 10.6,
+    });
+    expect(mapFraming(points)).toEqual({
+      kind: 'bounds',
+      bounds: { west: -85.3, south: 9.93, east: -84.07, north: 10.6 },
+    });
+    expect(itineraryFramingPoints({})).toEqual([]);
+    expect(itineraryFramingPoints({
+      pickup: { lat: 0, lng: 0 },
+      stops: [{ lat: 91, lng: 1 }],
+      route: [{ lat: Number.NaN, lng: 1 }],
+    })).toEqual([]);
   });
 });

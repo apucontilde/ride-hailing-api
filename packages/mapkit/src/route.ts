@@ -44,20 +44,35 @@ export interface RouteResponseLike {
   readonly is_estimate?: boolean | undefined;
 }
 
+function isValidRoutePoint(point: unknown): point is LatLng {
+  if (typeof point !== 'object' || point === null) return false;
+  const { lat, lng } = point as { readonly lat?: unknown; readonly lng?: unknown };
+  if (typeof lat !== 'number' || typeof lng !== 'number') return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  return Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+}
+
 /**
  * `failed` covers any non-2xx response. Error => no geometry at all: a client
  * must never synthesize a straight line on an outage or a failed leg.
+ *
+ * A response is accepted only when its polyline has at least two finite,
+ * in-range points. Any malformed point rejects the whole response instead of
+ * silently filtering into a one-point or partial line.
  */
 export function routeStateFromResponse(
   response: RouteResponseLike | null | undefined,
   options: { readonly failed?: boolean } = {},
 ): RouteRenderState {
-  if (options.failed || !response || !response.polyline || response.polyline.length === 0) {
-    return { status: 'error' };
+  if (options.failed || !response) return { status: 'error' };
+  const polyline = response.polyline;
+  if (!Array.isArray(polyline) || polyline.length < 2) return { status: 'error' };
+  for (const point of polyline) {
+    if (!isValidRoutePoint(point)) return { status: 'error' };
   }
   return response.is_estimate === true
-    ? { status: 'estimate', coordinates: response.polyline }
-    : { status: 'ready', coordinates: response.polyline };
+    ? { status: 'estimate', coordinates: polyline }
+    : { status: 'ready', coordinates: polyline };
 }
 
 /** Returns null for the error state: "no polyline" is the only honest error render. */

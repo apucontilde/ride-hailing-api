@@ -1,7 +1,17 @@
 import { tokens as riderTokens } from '@poc/tokens';
 import { describe, expect, it } from 'vitest';
-import { MAP_ATTRIBUTION, MAP_STYLE_URL, mapStyleContract, markerColors } from '../src/contract.js';
-import { polylineProps, routeStateFromResponse } from '../src/route.js';
+import {
+  MAP_ATTRIBUTION,
+  MAP_STYLE_URL,
+  mapStyleContract,
+  markerColors,
+  type LatLng,
+} from '../src/contract.js';
+import {
+  polylineProps,
+  routeStateFromResponse,
+  type RouteResponseLike,
+} from '../src/route.js';
 import { webRouteLine } from '../src/adapters/web.js';
 import { nativePolylineProps } from '../src/adapters/react-native.js';
 
@@ -42,5 +52,45 @@ describe('shared map contract', () => {
     expect(estimate?.dashArray?.length).toBe(2);
     expect(webRouteLine(routeStateFromResponse({ polyline: geometry }), riderTokens)?.layer.type)
       .toBe('line');
+  });
+
+  it('rejects malformed, short, non-finite, and out-of-range route responses', () => {
+    const valid = geometry[0]!;
+    const cases: Array<RouteResponseLike | null | undefined> = [
+      undefined,
+      null,
+      {},
+      { polyline: null as unknown as LatLng[] },
+      { polyline: 'not-an-array' as unknown as LatLng[] },
+      { polyline: [] },
+      { polyline: [valid] },
+      { polyline: [valid, { lat: Number.NaN, lng: -84.1 }] },
+      { polyline: [valid, { lat: 9.94, lng: Number.POSITIVE_INFINITY }] },
+      { polyline: [valid, { lat: 91, lng: -84.1 }] },
+      { polyline: [valid, { lat: -91, lng: -84.1 }] },
+      { polyline: [valid, { lat: 9.94, lng: 181 }] },
+      { polyline: [valid, { lat: 9.94, lng: -181 }] },
+      { polyline: [valid, null as unknown as LatLng] },
+      { polyline: [valid, {} as LatLng] },
+      { polyline: [valid, { lat: '9.94', lng: -84.1 } as unknown as LatLng] },
+    ];
+    for (const response of cases) {
+      expect(routeStateFromResponse(response)).toEqual({ status: 'error' });
+    }
+  });
+
+  it('keeps estimate semantics for strictly valid geometry and never synthesizes a line', () => {
+    const estimate = routeStateFromResponse({ polyline: geometry, is_estimate: true });
+    expect(estimate).toEqual({ status: 'estimate', coordinates: geometry });
+    expect(polylineProps(estimate, riderTokens)?.dashed).toBe(true);
+
+    const ready = routeStateFromResponse({ polyline: geometry, is_estimate: false });
+    expect(ready).toEqual({ status: 'ready', coordinates: geometry });
+
+    expect(
+      routeStateFromResponse({ polyline: geometry, is_estimate: true }, { failed: true }),
+    ).toEqual({ status: 'error' });
+    expect(routeStateFromResponse({ polyline: geometry, is_estimate: true }, { failed: false }))
+      .toEqual({ status: 'estimate', coordinates: geometry });
   });
 });

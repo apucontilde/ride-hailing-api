@@ -6,6 +6,8 @@
  * no-op when there is no current-location fix. No role identity, API writes,
  * or fabricated coordinates belong in this module.
  */
+import type { LatLng } from './contract.js';
+
 export type LocatorFocus = 'idle' | 'current' | 'itinerary';
 
 export type LocatorAction = 'center-current' | 'fit-itinerary' | 'unavailable';
@@ -51,9 +53,16 @@ export interface LocatorBounds {
 export interface LocatorItineraryInput {
   readonly pickup?: LocatorPoint | null;
   readonly dropoff?: LocatorPoint | null;
-  readonly stops?: readonly LocatorPoint[] | null;
+  readonly stops?: readonly (LocatorPoint | null | undefined)[] | null;
   readonly driver?: LocatorPoint | null;
-  readonly route?: readonly LocatorPoint[] | null;
+  readonly route?: readonly (LocatorPoint | null | undefined)[] | null;
+}
+
+export interface ItineraryFramingInput {
+  readonly pickup?: LocatorPoint | null;
+  readonly stops?: readonly (LocatorPoint | null | undefined)[] | null;
+  readonly dropoff?: LocatorPoint | null;
+  readonly route?: readonly (LocatorPoint | null | undefined)[] | null;
 }
 
 /** A fix must be finite, in range, and never the placeholder (0, 0). */
@@ -165,6 +174,28 @@ export function locatorItineraryPoints(input: LocatorItineraryInput): LocatorPoi
   add(input.dropoff);
   input.route?.forEach(add);
   add(input.driver);
+  return points;
+}
+
+/**
+ * Unique valid framing points for an itinerary: pickup, intermediate stops,
+ * dropoff, and route geometry when present. Duplicate coordinates are collapsed
+ * so callers can feed this straight into `locatorBounds`/`mapFraming`.
+ */
+export function itineraryFramingPoints(input: ItineraryFramingInput): LatLng[] {
+  const seen = new Set<string>();
+  const points: LatLng[] = [];
+  for (const point of locatorItineraryPoints({
+    pickup: input.pickup,
+    stops: input.stops,
+    dropoff: input.dropoff,
+    route: input.route,
+  })) {
+    const key = `${point.lat}:${point.lng}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    points.push({ lat: point.lat, lng: point.lng });
+  }
   return points;
 }
 
