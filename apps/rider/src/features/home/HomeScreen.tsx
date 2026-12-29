@@ -609,6 +609,7 @@ export default function HomeScreen({
                       testID={`rider-request-payment-option-${method.id}`}
                       label={paymentMethodLabel(method)}
                       detail={paymentMethodDetail(method)}
+                      badge={method.isDefault ? 'Default' : undefined}
                       selected={effectivePaymentMethodId === method.id}
                       onPress={() => onSelectPaymentMethod(method.id)}
                     />

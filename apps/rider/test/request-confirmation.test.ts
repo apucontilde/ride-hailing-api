@@ -76,6 +76,7 @@ const paymentMethods: readonly RiderPaymentMethodView[] = [
     expMonth: 12,
     expYear: 2030,
     createdAt: '2026-12-28T00:00:00Z',
+    isDefault: false,
   },
 ];
 

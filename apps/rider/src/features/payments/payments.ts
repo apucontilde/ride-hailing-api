@@ -19,6 +19,7 @@ export interface RiderPaymentMethodView {
   readonly expMonth: number | null;
   readonly expYear: number | null;
   readonly createdAt: string;
+  readonly isDefault: boolean;
 }
 
 export interface PaymentMethodDraft {
@@ -54,6 +55,8 @@ export function paymentMethodFromApi(value: unknown): RiderPaymentMethodView | u
     expMonth: optionalInteger(record.exp_month),
     expYear: optionalInteger(record.exp_year),
     createdAt: cleanString(record.created_at),
+    // Default is explicit server state: only a strict boolean true counts.
+    isDefault: record.is_default === true,
   };
 }
 
@@ -136,6 +139,69 @@ export function resolveSelectedPaymentMethodId(
 ): string | undefined {
   if (typeof selectedId !== 'string' || selectedId.length === 0) return undefined;
   return methods.some((method) => method.id === selectedId) ? selectedId : undefined;
+}
+
+/** The request picker's explicit choice; only `auto` follows the default. */
+export type RequestPaymentSelection =
+  | { readonly kind: 'auto' }
+  | { readonly kind: 'none' }
+  | { readonly kind: 'method'; readonly id: string };
+
+export const AUTO_REQUEST_PAYMENT_SELECTION: RequestPaymentSelection = { kind: 'auto' };
+
+/** The single server-confirmed default, or undefined when the API reports none. */
+export function defaultPaymentMethodId(
+  methods: readonly RiderPaymentMethodView[],
+): string | undefined {
+  for (const method of methods) {
+    if (method.isDefault === true && method.id.length > 0) return method.id;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve what the request screen should send/select:
+ * - auto: default when present, else no method;
+ * - none: stay none even when a default exists;
+ * - method(id): keep it while it exists, else fall back to auto (default/none).
+ */
+export function resolveRequestPaymentPaymentMethod(
+  methods: readonly RiderPaymentMethodView[],
+  selection: RequestPaymentSelection = AUTO_REQUEST_PAYMENT_SELECTION,
+): string | undefined {
+  if (selection.kind === 'none') return undefined;
+  if (selection.kind === 'method') {
+    const id = selection.id.length > 0
+      && methods.some((method) => method.id === selection.id)
+      ? selection.id
+      : undefined;
+    if (id !== undefined) return id;
+  }
+  return defaultPaymentMethodId(methods);
+}
+
+/**
+ * Apply only the server-returned method after a default change: the returned
+ * method becomes the single marker source and every other row's marker clears.
+ * Never call this with a target id alone — wait for the API response.
+ */
+export function applyDefaultPaymentMethod(
+  methods: readonly RiderPaymentMethodView[],
+  returned: RiderPaymentMethodView,
+): RiderPaymentMethodView[] {
+  const makesDefault = returned.isDefault === true;
+  return methods.map((method) => {
+    if (method.id === returned.id) return returned;
+    if (makesDefault && method.isDefault) return { ...method, isDefault: false };
+    return method;
+  });
+}
+
+/** A 404/409 on the default action means the loaded list is stale. */
+export function paymentMethodErrorReloadsList(failure: unknown): boolean {
+  if (typeof failure !== 'object' || failure === null) return false;
+  const status = (failure as { status?: unknown }).status;
+  return status === 404 || status === 409;
 }
 
 export type RidePaymentStatusValue = 'pending' | 'paid' | 'failed';

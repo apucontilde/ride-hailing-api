@@ -21,7 +21,7 @@ export interface PaymentMethodsResource {
  */
 export function usePaymentMethods(active: boolean): PaymentMethodsResource {
   const [methods, setMethods] = useState<readonly RiderPaymentMethodView[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(active);
   const [error, setError] = useState<string | undefined>(undefined);
   const [version, setVersion] = useState(0);
   const requestIdRef = useRef(0);

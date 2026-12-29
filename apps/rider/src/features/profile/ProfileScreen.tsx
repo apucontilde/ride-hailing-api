@@ -13,7 +13,6 @@ import {
 import { apiFailureMessage, riderApi } from '../../services/api';
 import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
-import PaymentMethodsSection from '../payments/PaymentMethodsSection';
 import PreferencesSection from './PreferencesSection';
 import VerificationSection from './VerificationSection';
 import {
@@ -322,8 +321,6 @@ export default function ProfileScreen() {
         ) : null}
 
         <PreferencesSection />
-
-        <PaymentMethodsSection />
       </ScrollView>
     </ScreenFrame>
   );

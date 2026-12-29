@@ -6,11 +6,14 @@ import {
   type RiderLifecycleState,
 } from '../src/features/ride/state';
 import {
+  applyDefaultPaymentMethod,
   canChangeRidePayment,
   canRetryRidePayment,
+  defaultPaymentMethodId,
   isRidePaymentConflict,
   mergeRidePaymentFields,
   paymentMethodDetail,
+  paymentMethodErrorReloadsList,
   paymentMethodFromApi,
   paymentMethodLabel,
   paymentMethodRequestBody,
@@ -19,11 +22,14 @@ import {
   paymentRetryErrorState,
   paymentStatusFromRide,
   publicPaymentFailureCode,
+  resolveRequestPaymentPaymentMethod,
   resolveSelectedPaymentMethodId,
   ridePaymentCopy,
   ridePaymentExpectedVersion,
   ridePaymentVersion,
+  type RiderPaymentMethodView,
 } from '../src/features/payments/payments';
+import { runSetDefaultPaymentMethod } from '../src/features/payments/defaultPaymentFlow';
 import { RiderApi } from '../src/services/api';
 
 describe('payment method metadata safety', () => {
@@ -49,10 +55,30 @@ describe('payment method metadata safety', () => {
       expMonth: 12,
       expYear: 2030,
       createdAt: '2026-12-28T00:00:00Z',
+      isDefault: false,
     });
     expect(JSON.stringify(method)).not.toContain('4111111111111111');
     expect(JSON.stringify(method)).not.toContain('123');
     expect(JSON.stringify(method)).not.toContain('tok_secret');
+  });
+
+  it('reads is_default strictly from API booleans only', () => {
+    expect(paymentMethodFromApi({ id: 'pm-true', is_default: true })?.isDefault).toBe(true);
+    expect(paymentMethodFromApi({ id: 'pm-false', is_default: false })?.isDefault).toBe(false);
+    expect(paymentMethodFromApi({ id: 'pm-missing' })?.isDefault).toBe(false);
+    expect(paymentMethodFromApi({ id: 'pm-string', is_default: 'true' } as never)?.isDefault).toBe(false);
+    expect(paymentMethodFromApi({ id: 'pm-one', is_default: 1 } as never)?.isDefault).toBe(false);
+    const list = paymentMethodsFromResponse({
+      payment_methods: [
+        { id: 'pm-1', method_type: 'card', is_default: true, provider_token: 'secret' },
+        { id: 'pm-2', method_type: 'card', is_default: 'yes' },
+      ],
+    });
+    expect(list.map((method) => [method.id, method.isDefault])).toEqual([
+      ['pm-1', true],
+      ['pm-2', false],
+    ]);
+    expect(JSON.stringify(list)).not.toContain('secret');
   });
 
   it('drops malformed rows and non-array responses without inventing methods', () => {
@@ -123,6 +149,155 @@ describe('payment method metadata safety', () => {
     expect(resolveSelectedPaymentMethodId(methods, 'pm-deleted')).toBeUndefined();
     expect(resolveSelectedPaymentMethodId(methods, undefined)).toBeUndefined();
     expect(resolveSelectedPaymentMethodId(methods, '')).toBeUndefined();
+  });
+});
+
+function methodView(
+  id: string,
+  isDefault: boolean,
+  extra: Partial<RiderPaymentMethodView> = {},
+): RiderPaymentMethodView {
+  return {
+    id,
+    methodType: 'card',
+    brand: 'visa',
+    last4: '4242',
+    expMonth: 12,
+    expYear: 2030,
+    createdAt: '2026-12-28T00:00:00Z',
+    isDefault,
+    ...extra,
+  };
+}
+
+describe('payment default selection and request preselect', () => {
+  it('identifies the single server-confirmed default or none', () => {
+    const none = [methodView('pm-1', false), methodView('pm-2', false)];
+    expect(defaultPaymentMethodId(none)).toBeUndefined();
+    expect(defaultPaymentMethodId([])).toBeUndefined();
+    const methods = [methodView('pm-1', false), methodView('pm-2', true)];
+    expect(defaultPaymentMethodId(methods)).toBe('pm-2');
+  });
+
+  it('resolves auto/none/method selections without fabricating a default', () => {
+    const noDefault = [methodView('pm-1', false)];
+    const withDefault = [methodView('pm-1', false), methodView('pm-2', true)];
+
+    expect(resolveRequestPaymentPaymentMethod(noDefault, { kind: 'auto' })).toBeUndefined();
+    expect(resolveRequestPaymentPaymentMethod(withDefault, { kind: 'auto' })).toBe('pm-2');
+    expect(resolveRequestPaymentPaymentMethod(withDefault)).toBe('pm-2');
+
+    // Explicit none stays none even when a default exists.
+    expect(resolveRequestPaymentPaymentMethod(withDefault, { kind: 'none' })).toBeUndefined();
+
+    // Explicit method is kept while it exists, including the non-default one.
+    expect(resolveRequestPaymentPaymentMethod(withDefault, { kind: 'method', id: 'pm-1' }))
+      .toBe('pm-1');
+    // Deleted explicit method falls back to auto (default or none).
+    expect(resolveRequestPaymentPaymentMethod(withDefault, { kind: 'method', id: 'pm-gone' }))
+      .toBe('pm-2');
+    expect(resolveRequestPaymentPaymentMethod(noDefault, { kind: 'method', id: 'pm-gone' }))
+      .toBeUndefined();
+    expect(resolveRequestPaymentPaymentMethod(withDefault, { kind: 'method', id: '' }))
+      .toBe('pm-2');
+  });
+
+  it('reflects default changes for auto selection while preserving explicit choices', () => {
+    const initial = [methodView('pm-1', true), methodView('pm-2', false)];
+    const changed = applyDefaultPaymentMethod(initial, methodView('pm-2', true));
+    expect(changed.map((method) => [method.id, method.isDefault])).toEqual([
+      ['pm-1', false],
+      ['pm-2', true],
+    ]);
+    expect(resolveRequestPaymentPaymentMethod(changed, { kind: 'auto' })).toBe('pm-2');
+    expect(resolveRequestPaymentPaymentMethod(changed, { kind: 'none' })).toBeUndefined();
+    expect(resolveRequestPaymentPaymentMethod(changed, { kind: 'method', id: 'pm-1' })).toBe('pm-1');
+
+    // A server reply with is_default false never invents a marker or clears others.
+    const unchanged = applyDefaultPaymentMethod(initial, methodView('pm-2', false));
+    expect(unchanged.map((method) => [method.id, method.isDefault])).toEqual([
+      ['pm-1', true],
+      ['pm-2', false],
+    ]);
+  });
+
+  it('classifies only 404/409 default failures as stale-list reloads', () => {
+    expect(paymentMethodErrorReloadsList({ status: 404, message: 'not found' })).toBe(true);
+    expect(paymentMethodErrorReloadsList({ status: 409, message: 'conflict' })).toBe(true);
+    expect(paymentMethodErrorReloadsList({ status: 500, message: 'boom' })).toBe(false);
+    expect(paymentMethodErrorReloadsList({ status: 422, message: 'bad' })).toBe(false);
+    expect(paymentMethodErrorReloadsList(null)).toBe(false);
+  });
+
+  it('runs the default action only from the server reply and reloads on 404/409', async () => {
+    const updated = await runSetDefaultPaymentMethod('pm-2', {
+      setDefault: async () => ({
+        message: 'ok',
+        payment_method: {
+          id: 'pm-2',
+          method_type: 'card',
+          brand: 'visa',
+          last4: '4242',
+          exp_month: 12,
+          exp_year: 2030,
+          created_at: 't',
+          is_default: true,
+        },
+      }),
+      failureFrom: () => ({ message: 'unexpected' }),
+      isCurrent: () => true,
+    });
+    expect(updated).toEqual({
+      kind: 'updated',
+      method: methodView('pm-2', true, {
+        createdAt: 't',
+        last4: '4242',
+      }),
+    });
+
+    const malformed = await runSetDefaultPaymentMethod('pm-2', {
+      setDefault: async () => ({ message: 'ok', payment_method: { id: 'pm-other' } } as never),
+      failureFrom: () => ({ message: 'unexpected' }),
+      isCurrent: () => true,
+    });
+    expect(malformed).toEqual({ kind: 'reload' });
+
+    const missing = await runSetDefaultPaymentMethod('pm-2', {
+      setDefault: async () => {
+        throw { status: 404, code: 'NOT_FOUND', message: 'Payment method not found.' };
+      },
+      failureFrom: (error) => error as { status: number; message: string },
+      isCurrent: () => true,
+    });
+    expect(missing).toEqual({ kind: 'reload', message: 'Payment method not found.' });
+
+    const conflict = await runSetDefaultPaymentMethod('pm-2', {
+      setDefault: async () => {
+        throw { status: 409, code: 'CONFLICT', message: 'Payment methods changed.' };
+      },
+      failureFrom: (error) => error as { status: number; message: string },
+      isCurrent: () => true,
+    });
+    expect(conflict).toEqual({ kind: 'reload', message: 'Payment methods changed.' });
+
+    const failed = await runSetDefaultPaymentMethod('pm-2', {
+      setDefault: async () => {
+        throw { status: 500, code: 'INTERNAL', message: 'Payment default failed.' };
+      },
+      failureFrom: (error) => error as { status: number; message: string },
+      isCurrent: () => true,
+    });
+    expect(failed).toEqual({ kind: 'failed', message: 'Payment default failed.' });
+
+    const stale = await runSetDefaultPaymentMethod('pm-2', {
+      setDefault: async () => ({
+        message: 'ok',
+        payment_method: { id: 'pm-2', is_default: true },
+      }),
+      failureFrom: () => ({ message: 'unexpected' }),
+      isCurrent: () => false,
+    });
+    expect(stale).toEqual({ kind: 'stale' });
   });
 });
 
@@ -311,6 +486,8 @@ describe('rider payment API facade and idempotency', () => {
     await api.retryRidePayment('ride-1', 'retry-key');
     await api.requestRide({ pickup, dropoff, paymentMethodId: 'pm-1' }, 'request-key');
     await api.requestRide({ pickup, dropoff }, 'request-key-2');
+    await api.setDefaultPaymentMethod('pm-1');
+    await api.setDefaultPaymentMethod('pm-2', 'default-key');
 
     expect(api.calls.map((call) => call.id)).toEqual([
       'getRiderPaymentMethods',
@@ -322,6 +499,8 @@ describe('rider payment API facade and idempotency', () => {
       'postRidesByIdPaymentAttempts',
       'postRides',
       'postRides',
+      'putRiderPaymentMethodsByIdDefault',
+      'putRiderPaymentMethodsByIdDefault',
     ]);
     expect(api.calls[0]?.args).toEqual({});
     expect(api.calls[1]?.args).toEqual({
@@ -361,6 +540,17 @@ describe('rider payment API facade and idempotency', () => {
     expect(api.calls[8]?.args.headers).toEqual({ 'Idempotency-Key': 'request-key-2' });
     // Attempts never invent expected_version.
     expect(api.calls[6]?.args.body).toBeUndefined();
+    // Default action is a no-body PUT with an always-present Idempotency-Key.
+    expect(api.calls[9]?.args).toEqual({
+      path: { id: 'pm-1' },
+      headers: { 'Idempotency-Key': expect.any(String) },
+    });
+    expect(api.calls[10]?.args).toEqual({
+      path: { id: 'pm-2' },
+      headers: { 'Idempotency-Key': 'default-key' },
+    });
+    expect('body' in (api.calls[9]?.args ?? {})).toBe(false);
+    expect('body' in (api.calls[10]?.args ?? {})).toBe(false);
   });
 });
 
@@ -626,7 +816,14 @@ describe('rider lifecycle payment recovery state', () => {
     });
     expect(synced.ride?.version).toBe(5);
     expect(synced.ride?.dropoff_address).toBe('Authoritative');
-    expect(synced.rideStops).toEqual([{ lat: 1, lng: 2, label: 'Stop' }]);
+    expect(synced.rideStops).toEqual([{
+      id: 's1',
+      sequence: 1,
+      kind: 'stop',
+      lat: 1,
+      lng: 2,
+      address: 'Stop',
+    }]);
     // A destination conflict refresh keeps the explicit selection for retry.
     expect(synced.pendingDestination).toEqual({ id: 'p1', name: 'Plaza', lat: 1, lng: 2 });
 

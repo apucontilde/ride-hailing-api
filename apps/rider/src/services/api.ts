@@ -665,6 +665,16 @@ export class RiderApi {
     });
   }
 
+  setDefaultPaymentMethod(
+    id: string,
+    idempotencyKey: string = newIdempotencyKey(),
+  ): Promise<HandlerPaymentMethodResponse> {
+    return this.call(OPERATIONS.putRiderPaymentMethodsByIdDefault, {
+      path: { id },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  }
+
   updateRidePaymentMethod(
     rideId: string,
     paymentMethodId: string | null,

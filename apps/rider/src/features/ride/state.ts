@@ -3,6 +3,7 @@ import {
   type HandlerRideReceiptResponse,
   type ModelRide,
   type ModelRideStop,
+  type RideStopProgressMessage,
   type RideUpdatedMessage,
 } from '@ride-hailing/api-client';
 import { parseEntityVersion } from '../consistency/version';
@@ -13,6 +14,12 @@ import {
   type RidePaymentPatch,
 } from '../payments/payments';
 import type { PlaceResult } from './places';
+import {
+  applyStopProgressToStops,
+  mergeRiderStops,
+  parseStopProgressMessage,
+  type RiderRideStop,
+} from './stops';
 
 export type RiderStage =
   | 'login'
@@ -23,13 +30,18 @@ export type RiderStage =
   | 'receipt'
   | 'profile'
   | 'history'
+  | 'payments'
   | 'safety'
   | 'feedback';
 
-export type RiderMenuSection = 'profile' | 'history' | 'safety' | 'feedback';
+export type RiderMenuSection = 'profile' | 'history' | 'payments' | 'safety' | 'feedback';
 
 export function isRiderMenuSection(stage: RiderStage): stage is RiderMenuSection {
-  return stage === 'profile' || stage === 'history' || stage === 'safety' || stage === 'feedback';
+  return stage === 'profile'
+    || stage === 'history'
+    || stage === 'payments'
+    || stage === 'safety'
+    || stage === 'feedback';
 }
 
 export type RideStatus =
@@ -91,11 +103,15 @@ export function latestRiderDestination(
 export function riderRouteRetryReset(): {
   readonly routeState: { readonly status: 'error' };
   readonly etaSeconds: undefined;
+  readonly totalDistanceM: undefined;
+  readonly totalDurationS: undefined;
   readonly rideEta: undefined;
 } {
   return {
     routeState: { status: 'error' },
     etaSeconds: undefined,
+    totalDistanceM: undefined,
+    totalDurationS: undefined,
     rideEta: undefined,
   };
 }
@@ -107,7 +123,7 @@ export function canCancelRide(status: string | undefined): boolean {
 
 export interface RiderCancelReset {
   readonly ride: null;
-  readonly rideStops: readonly MapPoint[];
+  readonly rideStops: readonly RiderRideStop[];
   readonly rideStatus: undefined;
   readonly rideEta: undefined;
   readonly driver: undefined;
@@ -302,7 +318,7 @@ export interface RiderLifecycleState {
   readonly stage: RiderStage;
   readonly menuSection: RiderMenuSection | null;
   readonly ride: ModelRide | null;
-  readonly rideStops: readonly MapPoint[];
+  readonly rideStops: readonly RiderRideStop[];
   readonly rideStatus: string | undefined;
   readonly rideEta: number | undefined;
   readonly driver: MapPoint | undefined;
@@ -377,6 +393,7 @@ export type RiderLifecycleAction =
       readonly stops: readonly ModelRideStop[] | undefined;
     }
   | { readonly type: 'rideUpdated'; readonly message: RideUpdatedMessage }
+  | { readonly type: 'stopProgress'; readonly message: RideStopProgressMessage }
   | { readonly type: 'driverLocation'; readonly point: MapPoint }
   | { readonly type: 'setRouteError'; readonly message: string | undefined }
   | { readonly type: 'setRideEta'; readonly eta: number | undefined }
@@ -503,7 +520,7 @@ function reduceRideSynced(
   if (state.ride === null || state.ride.id !== incoming.id) return state;
   const incomingStatus = incoming.status ?? state.rideStatus ?? state.ride.status;
   const stopsPatch = action.stops !== undefined
-    ? { rideStops: pointsFromStops(action.stops) }
+    ? { rideStops: mergeRiderStops(state.rideStops, action.stops) }
     : {};
   const existingStatus = state.rideStatus ?? state.ride.status;
   if (
@@ -675,12 +692,13 @@ function reduceRideRestored(
     };
   }
   const cleared = clearRideLocalFields(state);
+  const restoredStops = action.stops !== undefined
+    ? mergeRiderStops(sameRide ? state.rideStops : [], action.stops)
+    : sameRide ? state.rideStops : [];
   return {
     ...cleared,
     ride: action.ride,
-    rideStops: action.stops !== undefined
-      ? pointsFromStops(action.stops)
-      : sameRide ? state.rideStops : [],
+    rideStops: restoredStops,
     rideStatus: incomingStatus,
     stage: nextStage,
     menuSection: activeMenuSection(state.menuSection, nextStage),
@@ -735,12 +753,13 @@ function reduceRideCreated(
     };
   }
   const cleared = clearRideLocalFields(state);
+  const createdStops = action.stops !== undefined
+    ? mergeRiderStops(sameRide ? state.rideStops : [], action.stops)
+    : sameRide ? state.rideStops : [];
   return {
     ...cleared,
     ride: action.ride,
-    rideStops: action.stops !== undefined
-      ? pointsFromStops(action.stops)
-      : sameRide ? state.rideStops : [],
+    rideStops: createdStops,
     rideStatus: status,
     stage: nextStage,
     menuSection: null,
@@ -970,6 +989,20 @@ export function riderLifecycleReducer(
       return reduceRideCreated(state, action);
     case 'rideUpdated':
       return reduceRideUpdated(state, action.message);
+    case 'stopProgress': {
+      const currentRide = state.ride;
+      if (!currentRide) return state;
+      if (state.stage === 'login' || state.stage === 'receipt') return state;
+      if (state.terminalRideId === currentRide.id) return state;
+      const currentStatus = state.rideStatus ?? currentRide.status;
+      if (isTerminalRideStatus(currentStatus)) return state;
+      const update = parseStopProgressMessage(action.message);
+      if (!update) return state;
+      if (update.rideId !== undefined && update.rideId !== currentRide.id) return state;
+      const nextStops = applyStopProgressToStops(state.rideStops, update);
+      if (nextStops === state.rideStops) return state;
+      return { ...state, rideStops: nextStops };
+    }
     case 'rideSynced':
       return reduceRideSynced(state, action);
     case 'driverLocation':

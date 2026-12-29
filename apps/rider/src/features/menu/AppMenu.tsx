@@ -84,6 +84,7 @@ export function RiderAppMenu({
     },
     sectionItem('history', 'Ride history', 'Past trips and receipts', 'clock'),
     sectionItem('profile', 'Profile', 'Account details', 'user'),
+    sectionItem('payments', 'Payment methods', 'Saved methods and default', 'card'),
     sectionItem('safety', 'Safety & SOS', 'Emergency alert from your trip', 'shield'),
     sectionItem('feedback', 'Feedback', 'Report a problem', 'message-square'),
   ];

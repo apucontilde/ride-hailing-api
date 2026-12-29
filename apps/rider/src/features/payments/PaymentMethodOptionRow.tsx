@@ -5,6 +5,8 @@ import { useTextScale } from '../a11y/textScale';
 export interface PaymentMethodOptionRowProps {
   readonly label: string;
   readonly detail?: string | undefined;
+  /** Small visible marker (e.g. Default) supplied only from server state. */
+  readonly badge?: string | undefined;
   readonly selected?: boolean;
   readonly disabled?: boolean;
   readonly onPress: () => void;
@@ -15,6 +17,7 @@ export interface PaymentMethodOptionRowProps {
 export function PaymentMethodOptionRow({
   label,
   detail,
+  badge,
   selected = false,
   disabled = false,
   onPress,
@@ -28,7 +31,7 @@ export function PaymentMethodOptionRow({
     <Pressable
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={badge ? `${label}, ${badge}` : label}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       onPress={onPress}
@@ -47,9 +50,30 @@ export function PaymentMethodOptionRow({
       }}
     >
       <View style={{ flex: 1, gap: theme.space[1] }}>
-        <Text style={{ color: ink, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
-          {label}
-        </Text>
+        <View
+          style={{
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: theme.space[2],
+          }}
+        >
+          <Text style={{ color: ink, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+            {label}
+          </Text>
+          {badge ? (
+            <Text
+              style={{
+                color: disabled ? theme.color.muted : theme.color.action,
+                ...metaText(theme),
+                fontSize: theme.font.meta * textScale,
+                fontWeight: theme.font.strong,
+              }}
+            >
+              {badge}
+            </Text>
+          ) : null}
+        </View>
         {detail ? (
           <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
             {detail}
