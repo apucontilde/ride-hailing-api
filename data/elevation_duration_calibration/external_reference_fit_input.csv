@@ -1,0 +1,17 @@
+site,grade_decimal,obs_n,mean_kmh,sd_kmh,variance_kmh2,mean_mps,site_grade0_mean_kmh,site_grade0_mean_mps,speed_ratio_to_grade0,sd_ratio_to_grade0,include_primary_fit,exclusion,source_table,source_data
+I-5,-0.04,61,111.20,3.87,14.98,30.888889,97.73,27.147222,1.137829,0.039599,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,-0.03,61,107.37,4.67,21.76,29.825000,97.73,27.147222,1.098639,0.047785,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,-0.02,61,102.04,5.64,31.77,28.344444,97.73,27.147222,1.044101,0.057710,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,-0.01,61,99.66,3.09,9.55,27.683333,97.73,27.147222,1.019748,0.031618,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,0.00,61,97.73,3.48,12.11,27.147222,97.73,27.147222,1.000000,0.035608,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,0.01,61,96.13,4.20,17.65,26.702778,97.73,27.147222,0.983628,0.042976,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,0.02,61,94.02,4.48,20.07,26.116667,97.73,27.147222,0.962038,0.045841,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,0.03,61,92.41,3.54,12.55,25.669444,97.73,27.147222,0.945564,0.036222,true,,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-5,0.04,61,82.05,12.84,164.82,22.791667,97.73,27.147222,0.839558,0.131382,false,outlier_dominated_I5_plus0.04_min_4.99_kmh,https://doi.org/10.1371/journal.pone.0184142.t001,https://doi.org/10.1371/journal.pone.0184142.s001
+I-90,-0.03,61,105.34,6.08,36.95,29.261111,96.96,26.933333,1.086427,0.062706,true,,https://doi.org/10.1371/journal.pone.0184142.t002,https://doi.org/10.1371/journal.pone.0184142.s001
+I-90,-0.02,61,102.38,5.43,29.43,28.438889,96.96,26.933333,1.055899,0.056002,true,,https://doi.org/10.1371/journal.pone.0184142.t002,https://doi.org/10.1371/journal.pone.0184142.s001
+I-90,-0.01,61,99.50,7.62,58.14,27.638889,96.96,26.933333,1.026196,0.078589,true,,https://doi.org/10.1371/journal.pone.0184142.t002,https://doi.org/10.1371/journal.pone.0184142.s001
+I-90,0.00,61,96.96,5.70,32.48,26.933333,96.96,26.933333,1.000000,0.058787,true,,https://doi.org/10.1371/journal.pone.0184142.t002,https://doi.org/10.1371/journal.pone.0184142.s001
+I-90,0.01,61,95.05,2.97,8.82,26.402778,96.96,26.933333,0.980301,0.030631,true,,https://doi.org/10.1371/journal.pone.0184142.t002,https://doi.org/10.1371/journal.pone.0184142.s001
+I-90,0.02,61,93.24,6.44,41.50,25.900000,96.96,26.933333,0.961634,0.066419,true,,https://doi.org/10.1371/journal.pone.0184142.t002,https://doi.org/10.1371/journal.pone.0184142.s001
+I-90,0.03,61,88.27,9.07,82.27,24.519444,96.96,26.933333,0.910375,0.093544,true,,https://doi.org/10.1371/journal.pone.0184142.t002,https://doi.org/10.1371/journal.pone.0184142.s001

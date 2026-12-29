@@ -19,7 +19,9 @@ func NewMockNavigationRepo() *MockNavigationRepo {
 		pathFunc: func(fLat, fLng, tLat, tLng float64) ([]repository.RouteResult, error) {
 			return []repository.RouteResult{
 				{NodeID: 1, AggCost: 0, Lat: fLat, Lng: fLng},
-				{NodeID: 2, AggCost: 5000, Lat: tLat, Lng: tLng},
+				// 5000 m at the flat v0=11 m/s = 454.54 -> 454 s, emitted
+				// explicitly on the last row like the native engine does.
+				{NodeID: 2, AggCost: 5000, DurationS: 454, Lat: tLat, Lng: tLng},
 			}, nil
 		},
 	}
@@ -50,7 +52,7 @@ func (m *MockNavigationRepo) RouteInRegion(_, _ string, fLat, fLng, tLat, tLng f
 // NewFailingNavigationRepo returns a region-aware repo whose RouteInRegion
 // always fails. It makes the route-outage branch of the navigation/estimates
 // handlers reachable without a live road network, so the "an outage must never
-// answer 4xx" contract is enforceable by a test (api_plans/[errors]_route_outage_contract_test.md).
+// answer 4xx" contract is enforceable by a test (api_plans/STATUS.md [errors]).
 // Mirrors NewStrictMockGeoRepo for the geo side.
 func NewFailingNavigationRepo(err error) *MockNavigationRepo {
 	return &MockNavigationRepo{

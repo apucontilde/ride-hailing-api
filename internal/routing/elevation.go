@@ -36,26 +36,36 @@ type CostWeights struct {
 
 // Path is a weighted-search result. Meters is the true road length (what the
 // API must report); Cost is the elevation-weighted search cost (what the
-// search minimized); AscentM/DescentM are pre-deadband real metres; Expanded is
-// the number of nodes the A* search popped off the open set (the hot-path cost
-// of the weighted heuristic, measured by the elevation calibration stage).
+// search minimized); DurationS is the grade-aware travel time accumulated along
+// the same edge walk (flat meters/11 when elevation is off); AscentM/DescentM
+// are pre-deadband real metres; Expanded is the number of nodes the A* search
+// popped off the open set (the hot-path cost of the weighted heuristic,
+// measured by the elevation calibration stage).
 type Path struct {
-	Nodes    []int64
-	Meters   float64
-	Cost     float64
-	AscentM  float64
-	DescentM float64
-	Expanded int
+	Nodes     []int64
+	Meters    float64
+	Cost      float64
+	DurationS float64
+	AscentM   float64
+	DescentM  float64
+	Expanded  int
+}
+
+// edgeGrade is the signed grade of an edge under the given weights: deadbanded
+// dz divided by meters, clamped to +/-MaxGrade. weightedEdgeCost and the
+// duration model both use this exact definition, and zero weights clamp every
+// grade to 0 (flat). meters > 0 always (NewGraph drops Cost <= 0).
+func edgeGrade(meters, dz float64, w CostWeights) float64 {
+	dz = deadband(dz, w.DeadbandM)
+	g := dz / meters
+	return clamp(g, -w.MaxGrade, w.MaxGrade)
 }
 
 // weightedEdgeCost returns the directional cost of traversing one edge u→v of
 // length `meters` with a signed elevation delta `dz` (= z(v) - z(u)) meters
-// under the given weights. meters > 0 always (NewGraph drops Cost <= 0), so
-// dz/meters cannot divide by zero.
+// under the given weights.
 func weightedEdgeCost(meters, dz float64, w CostWeights) float64 {
-	dz = deadband(dz, w.DeadbandM)
-	g := dz / meters
-	g = clamp(g, -w.MaxGrade, w.MaxGrade)
+	g := edgeGrade(meters, dz, w)
 	if g > 0 {
 		return meters * (1 + w.AscentW*g) // == meters + w.AscentW*dz
 	}

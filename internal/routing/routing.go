@@ -387,6 +387,7 @@ func (g *Graph) routeBetween(start, goal Node, w CostWeights) (*Path, error) {
 	cameFrom := make(map[int64]int64)
 	gScore := map[int64]float64{start.ID: 0}
 	metersScore := map[int64]float64{start.ID: 0}
+	durationScore := map[int64]float64{start.ID: 0}
 	closed := make(map[int64]bool)
 
 	// scale is the heuristic lower-bound factor D. Once validated, D > 0, so
@@ -405,7 +406,7 @@ func (g *Graph) routeBetween(start, goal Node, w CostWeights) (*Path, error) {
 
 		if cur.node == goal.ID {
 			p, err := g.reconstructWeighted(cameFrom, start.ID, goal.ID,
-				gScore[goal.ID], metersScore[goal.ID])
+				gScore[goal.ID], metersScore[goal.ID], durationScore[goal.ID])
 			if err != nil {
 				return nil, err
 			}
@@ -419,12 +420,15 @@ func (g *Graph) routeBetween(start, goal Node, w CostWeights) (*Path, error) {
 				continue
 			}
 			to := g.nodes[e.to]
-			c := weightedEdgeCost(e.cost, to.EleM-from.EleM, w)
+			dz := to.EleM - from.EleM
+			c := weightedEdgeCost(e.cost, dz, w)
 			tent := gScore[cur.node] + c
 			if prev, ok := gScore[e.to]; !ok || tent < prev {
 				cameFrom[e.to] = cur.node
 				gScore[e.to] = tent
 				metersScore[e.to] = metersScore[cur.node] + e.cost
+				durationScore[e.to] = durationScore[cur.node] +
+					edgeDurationSeconds(e.cost, edgeGrade(e.cost, dz, w), defaultGradeDurationModel)
 				heur := scale * HaversineMeters(to.Lat, to.Lng, goalNode.Lat, goalNode.Lng)
 				heap.Push(open, &item{node: e.to, g: tent, f: tent + heur})
 			}
@@ -436,10 +440,11 @@ func (g *Graph) routeBetween(start, goal Node, w CostWeights) (*Path, error) {
 
 // reconstructWeighted reverses the cameFrom trail into an ordered node slice
 // and builds the Path telemetry: Meters is the authoritative metersScore (the
-// sum over the same relaxation sequence that produced the cost), and
+// sum over the same relaxation sequence that produced the cost), DurationS is
+// the grade-aware time accumulated along the same relaxed edges, and
 // AscentM/DescentM are raw (pre-deadband, pre-clamp) elevation deltas of the
 // actual followed path — telemetry, not the optimized quantity.
-func (g *Graph) reconstructWeighted(cameFrom map[int64]int64, start, goal int64, cost, meters float64) (*Path, error) {
+func (g *Graph) reconstructWeighted(cameFrom map[int64]int64, start, goal int64, cost, meters, duration float64) (*Path, error) {
 	path := []int64{goal}
 	for node := goal; node != start; {
 		prev, ok := cameFrom[node]
@@ -453,7 +458,7 @@ func (g *Graph) reconstructWeighted(cameFrom map[int64]int64, start, goal int64,
 		path[i], path[j] = path[j], path[i]
 	}
 
-	p := &Path{Nodes: path, Meters: meters, Cost: cost}
+	p := &Path{Nodes: path, Meters: meters, Cost: cost, DurationS: duration}
 	for i := 1; i < len(path); i++ {
 		dz := g.nodes[path[i]].EleM - g.nodes[path[i-1]].EleM
 		if dz > 0 {

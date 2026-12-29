@@ -2,10 +2,12 @@
 
 This directory is the documented measurement artifact for
 `api_plans/[elevation]_duration_calibration_data.md` — the unnumbered chain head
-blocking `01_[elevation]_duration_model.md`. It contains the derivation tool
-(`cmd/calibtool`), the reproducible artifact, its schema, and the exact fit
-procedure `01_` must follow. It **does not choose or fit `v0 / kUp / kDown /
-vFloor`**.
+blocking the local four-constant remainder of `01_[elevation]_duration_model.md`.
+It contains the derivation tool (`cmd/calibtool`), the reproducible local
+artifact, its schema, and the exact fit procedure `01_` must follow. The local
+artifact **does not choose or fit `v0 / kUp / kDown / vFloor`**; the separate
+external-reference shape-only fallback fit (`kUp`/`kDown`, fixed local `v0`,
+uncalibrated `vFloor`) is recorded in `external_reference_fit_result.md`.
 
 ## Current dataset status (local DB snapshot, 2026-12-28)
 
@@ -29,9 +31,14 @@ skipped as `empty_graph`).
 fresh SQL query: the local DB has 2 fixes on one completed ride, but that ride
 has `actual_distance_m IS NULL`, and no completed ride has both actuals.
 Therefore this artifact is **not sufficient to fit** and `01_` **must not
-choose constants** from it. No external speed-by-grade reference has been
-reconciled here either. Regenerate on a database with completed rides carrying
-both actuals and usable traces; the acceptance bar below decides sufficiency.
+choose constants** from it. A separate owner-approved **external speed-by-grade
+reference has been reconciled** (see `external_reference_plos_one_2017.md` and
+`external_reference_plos_one_2017.csv` / `external_reference_fit_input.csv`,
+source Chen et al. 2017, PLoS ONE, DOI `10.1371/journal.pone.0184142`). It is a
+freeway-context source for a **shape-only** fallback fit (`kUp`, `kDown`), not
+local measurements; the local acceptance bar below still governs the local
+dataset. Regenerate on a database with completed rides carrying both actuals
+and usable traces; the acceptance bar below decides local sufficiency.
 
 The manifest's `source.import_date` is `unknown` (`import_date_known=false`)
 because the DB does not store a road-network/elevation import timestamp. Pass
@@ -256,7 +263,8 @@ bootstrap intervals.
    to recompute bin cells for the cluster bootstrap, but no holdout row may
    influence fitting or tuning. `holdout` rows are used only for residual
    reporting.
-2. **Model** (from `01_`, constants provisional there and fitted here):
+2. **Model** (from `01_`; the local four-constant values — including local
+   `v0`/`vFloor` — are fitted here from `bins.csv`):
    `v(g) = v0 / (1 + kUp·g)` for `g > 0`;
    `v(g) = v0 · (1 − kDown·|g|)` for `g < 0`;
    `v(g) = max(v(g), vFloor)`. Constraints: `v0 > 0`, `kUp >= 0`,
@@ -301,12 +309,28 @@ bootstrap intervals.
      fixes). The fit must record this direction and must not present fitted
      absolute speed as unbiased ground truth; no upward correction is invented
      here.
-7. **Fallback when the bar is not met.** If acceptance is blocked, `01_` stays
-   blocked. The only alternative is an external published speed-by-grade
-   reference with provenance that has been reconciled to the same signed-grade
-   definition (`dz/distance`), road class (urban/arterial/motorway), and speed
-   unit (m/s), and recorded here with citation. No such reference is reconciled
-   in this artifact today.
+7. **Fallback when the bar is not met.** The local dataset is still blocked
+   (`acceptance.met=false`), so `01_` may use the reconciled external reference
+   **only** through `external_reference_plos_one_2017.md` and its fit inputs
+   `external_reference_fit_input.csv` / `external_reference_plos_one_2017.csv`.
+   That reference (Chen et al. 2017, PLoS ONE, DOI `10.1371/journal.pone.0184142`)
+   has the same signed decimal grade convention (`dz/distance`; − downhill,
+   + uphill), publishes km/h speeds converted to m/s, and records explicit
+   road-class/geography/grade-domain/observation-unit limitations. Its fit
+   procedure is **shape-only**: fit `kUp`/`kDown` on per-site normalized speed
+   ratios `v(g)/v(0)` (grade-0 means I-5 97.73 km/h, I-90 96.96 km/h), exclude
+   the outlier-dominated I-5 `+0.04` bin in the primary fit (sensitivity only),
+   fix `v0` from the project’s local flat baseline (`avgSpeedMps = 11 m/s`), and
+   declare `vFloor` **not identifiable** from the ±3–4% freeway domain (carry it
+   as an explicit uncalibrated constraint, not a literature fit). The fit is
+   valid only for `|g| <= 0.04`; beyond that the parametric form is extrapolated.
+   If `01_` requires all four constants (including `vFloor` and a locally valid
+   `v0`) to be empirically identified, the local acceptance bar remains
+   required and `01_` stays blocked for those constants. Never present the
+   literature values as local measurements. The executed fit output (constants,
+   residuals, leave-one-interstate-out, outlier sensitivity and limitations) is
+   recorded in `external_reference_fit_result.md` and pinned by
+   `internal/routing/duration_test.go` (`TestExternalReferenceFitProvenance`).
 
 ## Implementation notes / shared seam
 

@@ -220,7 +220,14 @@ are **mandatory and validated** (missing/non-numeric → 422). Success (200):
 ```
 
 Polyline endpoints are pinned to the pickup/dropoff coords. Distance = A* edge costs (edge `cost` =
-road length in meters); duration = distance / 11 m/s. No route → 500.
+road length in meters). On the native elevation-aware path, duration is grade-aware from the
+externally fitted shape-only model (`internal/routing/duration.go`: fixed `v0=11 m/s`,
+`kUp=2.328526650445`, `kDown=0` boundary — the documented `1−kDown·|g|` downhill branch cannot
+represent the source's >1 downhill ratios, so downhill is currently flat at `v0` pending owner
+reconciliation — uncalibrated `vFloor=2.5 m/s`, valid `|g|<=0.04`; beyond is parametric
+extrapolation up to `MaxGrade=0.15`). When elevation is off/missing, on a straight-line estimate,
+or served by pgRouting, it falls back to `distance / 11 m/s`. Distance stays true meters. No route
+→ 500.
 
 ⚠️ The Expo rider never draws its own fallback line: `apps/rider/src/features/map/route.ts`
 (`routeStateFromApi`) maps a failed request to `{status:'error'}` and **no** line; `is_estimate` keeps the

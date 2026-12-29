@@ -32,6 +32,13 @@ type RouteResult struct {
 	AscentM        float64
 	DescentM       float64
 	ElevationAware bool
+	// DurationS is the additive grade-aware travel time in seconds
+	// (api_plans/01_[elevation]_duration_model.md). Like AggCost and the
+	// elevation totals it is only meaningful on the LAST row. The native engine
+	// sets it from routing.Path.DurationS (flat meters/11 when elevation is
+	// off); pgRouting leaves it 0, and the service falls back to
+	// distance/avgSpeedMps when a repo (including legacy doubles) supplies 0.
+	DurationS float64
 }
 
 // NavigationRepository is the region-scoped routing contract. Every route
@@ -762,6 +769,10 @@ func shapeRouteResults(g *routing.Graph, p *routing.Path, weights routing.CostWe
 	if len(results) > 0 {
 		last := &results[len(results)-1]
 		last.AggCost = p.Meters
+		// Grade-aware duration is additive on the last row like AggCost; it is
+		// accumulated along the same edge walk as Meters (flat when elevations
+		// are absent/off because CostWeights{} clamps every grade to 0).
+		last.DurationS = p.DurationS
 		// Elevation totals are additive, last-row fields (like AggCost). They
 		// are the RAW ascent/descent the path actually climbed, not the
 		// weighted cost, so a client can show a "flat route" badge; the

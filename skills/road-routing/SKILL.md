@@ -16,7 +16,10 @@ description: Use when working on API routing or the road network — the /api/v1
   implements the same region-scoped contract.
 - **Service**: `internal/service/navigation.go` — `GetRoute` prepends the exact pickup point
   and appends the exact dropoff point to the polyline (deduped by `appendPoint`), so the drawn
-  line connects to the map pins; distance = last `AggCost`, duration = distance / 11 m/s.
+  line connects to the map pins; distance = last `AggCost`. Duration = last `DurationS` when
+  the native repo supplies the grade-aware value (`internal/routing/duration.go`; shape-only
+  external fit, uphill slows, downhill currently flat at `kDown=0` boundary), else flat
+  `distance / 11 m/s` (elevation off/missing, estimate, pgRouting, legacy doubles).
 - **Handler**: `internal/handler/platform.go` `NavigationRoute` — validates `from_lat/from_lng/
   to_lat/to_lng` via `parseCoordinates` (422 on missing/invalid), returns `{polyline,
   total_distance_m, total_duration_s}`.
@@ -41,12 +44,12 @@ description: Use when working on API routing or the road network — the /api/v1
   `scripts/import-road-network.sh` inserts it before `road_vertices` (FK violation) inside a
   heredoc with no `ON_ERROR_STOP`. Migration 009 ("elevation costs") is **dead code** — its
   `sample_elevation()` returns `0` and its `UPDATE`s ran at migration time against empty
-  tables. Any real elevation work belongs on the 011 vertex table; see
-  `api_plans/STATUS.md` `[elevation]` (plans only, not implemented).
-- Planned, not yet implemented: the elevation series adds `elevation_m` + `elevation_source` to
-  `road_network_vertices_pgr` via migration **015**. If those columns exist, someone imported
-  them and the API must have been restarted afterwards — the native graph caches vertex data
-  in-process.
+  tables. Any real elevation work belongs on the 011 vertex table; the elevation cost model,
+  DEM ingest and default-on flip are landed in `api_plans/STATUS.md` `[elevation]`.
+- Elevation columns: migration **014** adds `elevation_m` + `elevation_source` to
+  `road_network_vertices_pgr`; `make import-elevation` fills them from SRTM tiles and then
+  restarts the API. The native graph caches vertex elevation in-process, so restart after any
+  re-import/backfill, and a re-import without `make import-elevation` degrades to flat routing.
 
 ## Importing / refreshing the road network
 

@@ -38,8 +38,8 @@ func TestNavigationRouteReturnsEdgeSequence(t *testing.T) {
 
 // TestGeoETA asserts against the navigation MOCK's fixture, not a road
 // network: MockNavigationRepo returns a two-node path with an aggregated edge
-// cost of 5000 m, and the handler derives duration = distance / 11 m/s = 454 s.
-// Those constants live in tests/testutil/mock_navigation_repo.go:16.
+// cost of 5000 m and an explicit DurationS = 454 s (5000 m / 11 m/s truncated).
+// Those constants live in tests/testutil/mock_navigation_repo.go:16-24.
 func TestGeoETA(t *testing.T) {
 	ts.PostJSON("/api/v1/auth/register", map[string]string{
 		"email":    "rider.eta@test.com",
@@ -69,9 +69,9 @@ func TestGeoETA(t *testing.T) {
 }
 
 // TestEstimates' 5000 m / 454 s expectations come from the same
-// MockNavigationRepo fixture (tests/testutil/mock_navigation_repo.go:16). They
-// pin that the fare/estimate layer consumes the routed distance, not that real
-// road data is present.
+// MockNavigationRepo fixture (tests/testutil/mock_navigation_repo.go:16-24).
+// They pin that the fare/estimate layer consumes the routed distance and
+// explicit DurationS, not that real road data is present.
 func TestEstimates(t *testing.T) {
 	ts.PostJSON("/api/v1/auth/register", map[string]string{
 		"email":    "rider.est@test.com",
@@ -88,7 +88,7 @@ func TestEstimates(t *testing.T) {
 	testutil.ParseJSON(t, loginResp.Body, &loginResult)
 
 	// Price quotes for all vehicle types, computed from the fare engine. The
-	// endpoint is POST with a JSON body (api_plans/[fare]_waypoint_fare.md §4).
+	// endpoint is POST with a JSON body (api_plans/STATUS.md [fare] §4).
 	priceBody := map[string]interface{}{
 		"pickup_lat": 40.7128, "pickup_lng": -74.0060,
 		"dropoff_lat": 40.7580, "dropoff_lng": -73.9855,

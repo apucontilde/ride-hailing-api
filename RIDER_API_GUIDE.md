@@ -1213,7 +1213,16 @@ The three elevation fields are **additive and always present** (the apps ignore 
 **fail-flat contract**: when `elevation_aware` is `false` (elevation off, or the region's
 coverage is missing/below the gate), `total_ascent_m` and `total_descent_m` are `0` **and must
 not be trusted** as "the route is flat" — the route was simply computed without elevation.
-`total_distance_m` and `total_duration_s` are unaffected by this feature.
+`total_distance_m` is always true road metres and is never affected by elevation. When
+`elevation_aware` is `true`, `total_duration_s` is grade-aware on the native engine (uphill
+edges slow from the fixed 11 m/s flat baseline using the externally reconciled shape-only fit;
+the shipped downhill branch is flat at the same baseline — `kDown=0` boundary, the source's
+downhill speed-up is not represented pending model reconciliation; fit validity is ±4% grade and
+steeper edges are parametric extrapolation); when elevation is off, the region has no elevation
+coverage, the route is a straight-line estimate, or the pgRouting opt-in engine answers the
+route, `total_duration_s` falls back to the flat `total_distance_m / 11`. Both apps display the
+returned duration and the fare time component prices it (the quote changes with grade-aware
+duration; a booked fare snapshot is unchanged).
 
 `is_estimate` is `true` when the pickup/dropoff fall outside every imported routing region
 (the positive `ROUTING_SNAP_RADIUS_M` coverage gate; default 50000 m — there is no always-snap
@@ -1610,7 +1619,7 @@ Auth: Bearer token required before upgrade.
 | `pong` | Reply to `ping` |
 
 **`ride.offer` snapshot payload** (`{ "type": "ride.offer", "data": { ... } }`,
-api_plans/[offer]_driver_offer_snapshot.md):
+landed `[offer]` in `api_plans/STATUS.md`):
 
 The snapshot enriches the legacy `ride_id`-only offer additively. It is the only pre-accept
 source for the driver offer card: there is no offer-scoped REST endpoint, and a pending offered

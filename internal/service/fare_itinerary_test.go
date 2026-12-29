@@ -11,6 +11,7 @@ import (
 // legSpec is one consecutive-waypoint leg a test mock should return.
 type legSpec struct {
 	distance       int
+	duration       int
 	ascent         float64
 	descent        float64
 	elevationAware bool
@@ -30,7 +31,8 @@ func legNav(specs ...legSpec) *NavigationService {
 			i++
 			return []repository.RouteResult{
 				{NodeID: 1, AggCost: 0},
-				{NodeID: 2, AggCost: float64(spec.distance), AscentM: spec.ascent, DescentM: spec.descent, ElevationAware: spec.elevationAware},
+				{NodeID: 2, AggCost: float64(spec.distance), DurationS: float64(spec.duration),
+					AscentM: spec.ascent, DescentM: spec.descent, ElevationAware: spec.elevationAware},
 			}, nil
 		},
 	})

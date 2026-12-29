@@ -16,9 +16,12 @@ import (
 	"ride-hailing-api/internal/routing"
 )
 
-// avgSpeedMps is the routing engine's cost/speed constant (~40 km/h): every
-// duration in this package is distance / avgSpeedMps.
-const avgSpeedMps = 11
+// avgSpeedMps is the flat reference speed (~40 km/h). Native elevation-aware
+// routes supply their grade-aware DurationS; this constant remains the flat
+// model v0, the documented fallback when a repository supplies no duration
+// (0, e.g. pgRouting or simple doubles), and the speed for straight-line
+// estimates.
+const avgSpeedMps = routing.DurationModelV0Mps
 
 type RouteInfo struct {
 	DistanceMeters int
@@ -46,7 +49,7 @@ type RouteInfo struct {
 	DescentM       float64
 	ElevationAware bool
 	// Legs is the per-leg breakdown of a multi-waypoint itinerary, in visit
-	// order (api_plans/[fare]_waypoint_fare.md §3.2). It is additive and is
+	// order (api_plans/STATUS.md [fare] §3.2). It is additive and is
 	// populated only by GetItineraryRoute for a multi-leg request; GetRoute
 	// leaves it nil, and the fare layer then synthesizes a single leg from the
 	// aggregate. Its length is len(waypoints)-1, or 0 on the two-point path.
@@ -55,7 +58,7 @@ type RouteInfo struct {
 
 // RouteLeg is one consecutive-waypoint slice of an itinerary route: the summed
 // geometry is the aggregate, the per-leg distances/durations are the additive
-// breakdown the fare layer exposes (api_plans/[fare]_waypoint_fare.md §3.2).
+// breakdown the fare layer exposes (api_plans/STATUS.md [fare] §3.2).
 type RouteLeg struct {
 	DistanceMeters int
 	DurationSecs   int
@@ -262,7 +265,7 @@ func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLn
 
 // GetItineraryRoute composes an ordered waypoint itinerary
 // [pickup, stop1, …, stopN, dropoff] (len >= 2) from consecutive two-point
-// GetRoute calls (api_plans/[fare]_waypoint_fare.md §3.2). Routing exposes no
+// GetRoute calls (api_plans/STATUS.md [fare] §3.2). Routing exposes no
 // via-point API, so the itinerary route is a sum of its legs.
 //
 // The region rule is chosen once for the WHOLE itinerary, never per leg:
@@ -600,10 +603,17 @@ func routeInfo(fromLat, fromLng, toLat, toLng float64, nodes []repository.RouteR
 
 	totalDistance := int(nodes[len(nodes)-1].AggCost)
 	last := nodes[len(nodes)-1]
+	// Use the grade-aware duration the native engine accumulated when present.
+	// A repository that supplies 0 (pgRouting, test doubles) keeps the
+	// documented flat fallback distance / avgSpeedMps.
+	duration := totalDistance / avgSpeedMps
+	if last.DurationS > 0 {
+		duration = int(last.DurationS)
+	}
 
 	return &RouteInfo{
 		DistanceMeters: totalDistance,
-		DurationSecs:   totalDistance / avgSpeedMps,
+		DurationSecs:   duration,
 		Polyline:       polyline,
 		AscentM:        last.AscentM,
 		DescentM:       last.DescentM,
