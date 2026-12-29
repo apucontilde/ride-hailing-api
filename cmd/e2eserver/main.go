@@ -76,6 +76,7 @@ func main() {
 		router.WithFareRepository(testutil.NewMockFareRepo()),
 		router.WithEarningsRepository(testutil.NewMockEarningsRepo()),
 		router.WithCancellationRepository(testutil.NewMockCancellationRepo(rideRepo)),
+		router.WithDriverVehicleRepository(testutil.NewMockDriverVehicleRepo()),
 	)
 
 	srv := &http.Server{
