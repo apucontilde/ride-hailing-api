@@ -54,6 +54,7 @@ func TestContractRequiredIdempotencyKeyEnforcedOnMoneyStateMutations(t *testing.
 		{"tip", http.MethodPost, "/api/v1/rides/" + rideID + "/tip", `{"amount_cents":500}`},
 		{"payment method create", http.MethodPost, "/api/v1/rider/payment-methods", `{"method_type":"card","brand":"visa","last4":"4242","exp_month":12,"exp_year":2030}`},
 		{"payment method delete", http.MethodDelete, "/api/v1/rider/payment-methods/11111111-1111-1111-1111-111111111111", ``},
+		{"payment method default", http.MethodPut, "/api/v1/rider/payment-methods/11111111-1111-1111-1111-111111111111/default", ``},
 	} {
 		t.Run(tc.name+" missing key", func(t *testing.T) {
 			status, raw := rawContractRequest(t, srv, tc.method, tc.path, token, tc.body, nil)
