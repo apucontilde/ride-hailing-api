@@ -113,16 +113,24 @@ ORDER BY region_id`
 // is the geodesic ::geography one. Param order is lng first inside
 // ST_MakePoint(lng, lat), matching the column's lon/lat layout.
 const snapRegionSQL = `
-SELECT id,
-       lat,
-       lng,
+SELECT v.id,
+       v.lat,
+       v.lng,
        ST_Distance(
-         the_geom::geography,
+         v.the_geom::geography,
          ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography
        ) AS distance_m
-FROM road_network_vertices_pgr
-WHERE region_id = $3
-ORDER BY the_geom <-> ST_SetSRID(ST_MakePoint($2, $1), 4326)
+FROM road_network_vertices_pgr v
+WHERE v.region_id = $3
+  AND EXISTS (
+    SELECT 1
+    FROM road_network_edges_pgr e
+    WHERE e.region_id = $3
+      AND e.source <> e.target
+      AND e.cost > 0
+      AND (e.source = v.id OR e.target = v.id)
+  )
+ORDER BY v.the_geom <-> ST_SetSRID(ST_MakePoint($2, $1), 4326)
 LIMIT 1`
 
 // loadRegisteredRegions is the shared registry reader for every repo.
@@ -463,9 +471,54 @@ func (r *NativeNavigationRepo) loadRegionGraph(regionID, datasource string) (*ro
 		return nil, routing.CostWeights{}, datasourceErr(datasource, err)
 	}
 
+	nodes, known = pruneUnroutableNodes(nodes, known, edges)
+	if len(nodes) == 0 {
+		return nil, routing.CostWeights{}, fmt.Errorf("road network for region %q has no routable edges: run scripts/import-road-network.sh --region %s", regionID, regionID)
+	}
+
 	weights := r.resolveElevation(nodes, edges, known)
 
 	return routing.NewGraph(nodes, edges), weights, nil
+}
+
+// pruneUnroutableNodes drops vertices that have no usable incident edge after
+// the same filtering routing.NewGraph applies (drop self-loops, non-positive
+// cost, and unknown endpoints). Some OSM imports contain self-loop-only
+// vertices sitting on an address; if left in the graph's spatial index, a pin
+// near that address snaps to the isolated vertex and A* returns ErrNoRoute
+// instead of snapping to the nearest real road vertex.
+func pruneUnroutableNodes(
+	nodes []routing.Node,
+	known map[int64]bool,
+	edges []routing.Edge,
+) ([]routing.Node, map[int64]bool) {
+	present := make(map[int64]bool, len(nodes))
+	for _, n := range nodes {
+		present[n.ID] = true
+	}
+	incident := make(map[int64]bool, len(nodes))
+	for _, e := range edges {
+		if e.Source == e.Target || e.Cost <= 0 {
+			continue
+		}
+		if !present[e.Source] || !present[e.Target] {
+			continue
+		}
+		incident[e.Source] = true
+		incident[e.Target] = true
+	}
+	out := make([]routing.Node, 0, len(nodes))
+	outKnown := make(map[int64]bool, len(known))
+	for _, n := range nodes {
+		if !incident[n.ID] {
+			continue
+		}
+		out = append(out, n)
+		if known[n.ID] {
+			outKnown[n.ID] = true
+		}
+	}
+	return out, outKnown
 }
 
 // touchRegionLocked marks regionID as most recently used. Caller holds r.mu.
