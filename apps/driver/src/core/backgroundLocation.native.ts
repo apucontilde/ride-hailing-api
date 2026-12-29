@@ -87,17 +87,25 @@ function fixFromTaskLocation(value: unknown): PositionFix | undefined {
   const lat = coords?.latitude;
   const lng = coords?.longitude;
   if (typeof lat !== 'number' || typeof lng !== 'number') return undefined;
+  const accuracy = typeof coords?.accuracy === 'number' && Number.isFinite(coords.accuracy)
+    ? coords.accuracy
+    : undefined;
   const heading = typeof coords?.heading === 'number' && Number.isFinite(coords.heading)
     ? coords.heading
     : undefined;
   const speed = typeof coords?.speed === 'number' && Number.isFinite(coords.speed)
     ? coords.speed
     : undefined;
+  const timestamp = typeof record?.timestamp === 'number' && Number.isFinite(record.timestamp)
+    ? record.timestamp
+    : undefined;
   return {
     lat,
     lng,
+    ...(accuracy === undefined ? {} : { accuracy }),
     ...(heading === undefined ? {} : { heading }),
     ...(speed === undefined ? {} : { speed }),
+    ...(timestamp === undefined ? {} : { timestamp }),
   };
 }
 

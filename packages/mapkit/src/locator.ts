@@ -64,6 +64,16 @@ export function isValidLocation(point: LocatorPoint | null | undefined): point i
   return !(point.lat === 0 && point.lng === 0);
 }
 
+/** First real coordinate in priority order; placeholder/invalid candidates are skipped. */
+export function firstValidLocation(
+  ...candidates: ReadonlyArray<LocatorPoint | null | undefined>
+): LocatorPoint | undefined {
+  for (const candidate of candidates) {
+    if (isValidLocation(candidate)) return { lat: candidate.lat, lng: candidate.lng };
+  }
+  return undefined;
+}
+
 export function hasLocatorItinerary(
   pickup: LocatorPoint | null | undefined,
   dropoff: LocatorPoint | null | undefined,
@@ -173,4 +183,21 @@ export function locatorBounds(points: readonly LocatorPoint[]): LocatorBounds | 
     north = Math.max(north, point.lat);
   }
   return { west, south, east, north };
+}
+
+/**
+ * Camera framing for a point set. A collapsed (single-point) box is centered
+ * explicitly because fitBounds would zoom to the map's maximum zoom level.
+ */
+export type MapFraming =
+  | { readonly kind: 'center'; readonly center: LocatorPoint }
+  | { readonly kind: 'bounds'; readonly bounds: LocatorBounds };
+
+export function mapFraming(points: readonly LocatorPoint[]): MapFraming | null {
+  const bounds = locatorBounds(points);
+  if (!bounds) return null;
+  if (bounds.west === bounds.east && bounds.south === bounds.north) {
+    return { kind: 'center', center: { lat: bounds.south, lng: bounds.west } };
+  }
+  return { kind: 'bounds', bounds };
 }

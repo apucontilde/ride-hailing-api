@@ -6,7 +6,15 @@ import type {
   RideOfferMessage,
   RideUpdatedMessage,
 } from '@ride-hailing/api-client';
-import { getDefaultStorage, sessionAccountKey, type ConnectionStatus } from '@poc/core';
+import {
+  getDefaultStorage,
+  isPublishableFix,
+  LocationPublishController,
+  LocationStabilizer,
+  LOCATION_STABILIZE_TIMEOUT_MS,
+  sessionAccountKey,
+  type ConnectionStatus,
+} from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, useTheme } from '@poc/ui';
 import { conditionalCache, driverApi, session } from './src/api/client';
@@ -55,7 +63,6 @@ import {
 } from './src/core/backgroundTracking';
 import * as backgroundLocation from './src/core/backgroundLocation';
 import { currentPosition, ensurePermission as ensureLocationPermission, watchPosition } from './src/core/location';
-import { LocationPublishController } from './src/core/locationPublish';
 import {
   earningsFrom,
   paymentStatusFromRide,
@@ -79,7 +86,8 @@ import { routeEndpointsForStage } from './src/features/trip/routeTargets';
 import { submitRideStatusTransition, type DriverRideStatus } from './src/features/trip/rideStatusFlow';
 import { useDriverRoute } from './src/features/trip/useDriverRoute';
 
-const LOCATION_POLL_MS = 2_500;
+// Local GPS sample/heartbeat cadence; network publishes are throttled by the shared controller.
+const LOCATION_POLL_MS = 5_000;
 
 function activeAccountKey(): string | null {
   return session.accountKey?.() ?? sessionAccountKey(session.accessToken());
@@ -181,7 +189,11 @@ function DriverApp() {
       .then(async (fix) => {
         if (!fix) return false;
         setDriver(fix);
-        const published = await publisher().publish(fix, { force: true, online: true });
+        if (backgroundActiveRef.current) {
+          publisher().record(fix);
+          return false;
+        }
+        const published = await publisher().publish(fix, { online: true });
         if (published) await backgroundLocation.noteForegroundPublish().catch(() => undefined);
         return published;
       })
@@ -533,39 +545,71 @@ function DriverApp() {
     let cancelled = false;
     let stopWatch: (() => void) | undefined;
     let poll: ReturnType<typeof globalThis.setInterval> | undefined;
-    const publish = (fix: PositionFix | undefined): void => {
-      if (!fix) return;
-      setDriver(fix);
+    let stabilizeTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
+    const stabilizer = new LocationStabilizer();
+
+    const clearStabilizeTimer = (): void => {
+      if (stabilizeTimer !== undefined) {
+        globalThis.clearTimeout(stabilizeTimer);
+        stabilizeTimer = undefined;
+      }
+    };
+
+    const publishLive = (fix: PositionFix): void => {
       if (backgroundActiveRef.current) {
         // The Android foreground service task is the single network publisher
         // while armed; keep the local map/last-fix state in sync.
         publisher().record(fix);
         return;
       }
-      void publisher().publish(fix, { online: true });
+      void publisher().publish(fix, { online: true }).then(async (published) => {
+        if (published) await backgroundLocation.noteForegroundPublish().catch(() => undefined);
+      });
     };
+
+    const handleFix = (fix: PositionFix | undefined): void => {
+      if (!fix) return;
+      setDriver(fix);
+      if (stabilizer.isStable()) {
+        publishLive(fix);
+        return;
+      }
+      const stable = stabilizer.add(fix, Date.now());
+      if (stable) {
+        clearStabilizeTimer();
+        publishLive(stable);
+        return;
+      }
+      if (stabilizeTimer !== undefined || !isPublishableFix(fix)) return;
+      stabilizeTimer = globalThis.setTimeout(() => {
+        stabilizeTimer = undefined;
+        if (cancelled) return;
+        const settled = stabilizer.flush(Date.now());
+        if (settled) publishLive(settled);
+      }, LOCATION_STABILIZE_TIMEOUT_MS);
+    };
+
     void (async () => {
       const granted = await ensureLocationPermission();
       if (cancelled) return;
-      // Publish the going-online fix through the foreground controller first;
-      // arming the native service resets its shared throttle clock so the two
-      // loops cannot both emit inside the 5 s contract window.
-      if (granted) publish(await currentPosition());
+      if (granted) handleFix(await currentPosition());
       if (cancelled) return;
       void syncBackgroundTracking(granted);
       if (!granted) return;
-      stopWatch = await watchPosition(publish);
+      stopWatch = await watchPosition(handleFix);
       if (cancelled) {
         stopWatch?.();
         stopWatch = undefined;
         return;
       }
       poll = globalThis.setInterval(() => {
-        void currentPosition().then(publish).catch(() => undefined);
+        void currentPosition().then(handleFix).catch(() => undefined);
       }, LOCATION_POLL_MS);
     })();
     return () => {
       cancelled = true;
+      clearStabilizeTimer();
+      stabilizer.reset();
       if (stopWatch) stopWatch();
       if (poll !== undefined) globalThis.clearInterval(poll);
     };
@@ -583,8 +627,8 @@ function DriverApp() {
     return undefined;
   }, [authenticated, online]);
 
-  // Resuming the app re-publishes the last known position immediately and
-  // re-checks permissions granted from the settings deep-link without prompting.
+  // Resuming the app restores the last known position locally and re-checks
+  // permissions granted from the settings deep-link without forcing a duplicate publish.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') return;
@@ -595,18 +639,12 @@ function DriverApp() {
       void (async () => {
         const persisted = await backgroundLocation.getLastFix().catch(() => undefined);
         const lastFix = persisted ?? publisher().lastFix();
-        if (lastFix) {
-          setDriver(lastFix);
-          const published = await publisher().publish(lastFix, { force: true, online: true });
-          if (published) await backgroundLocation.noteForegroundPublish().catch(() => undefined);
-        } else {
-          publishOnlineFix();
-        }
+        if (lastFix) setDriver(lastFix);
         await syncBackgroundTracking(false);
       })();
     });
     return () => subscription.remove();
-  }, [getPushController, publishOnlineFix, publisher, syncBackgroundTracking]);
+  }, [getPushController, publisher, syncBackgroundTracking]);
 
   const handleBackgroundNoticeAction = (): void => {
     if (!actionableBackgroundNotice) return;

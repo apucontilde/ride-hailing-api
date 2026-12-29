@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
+  firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
   locatorBounds,
   locatorCopy,
   locatorItineraryPoints,
+  mapFraming,
   resolveLocatorPress,
   type LocatorFocus,
 } from '@poc/mapkit';
@@ -69,6 +71,22 @@ describe('map locator state machine', () => {
     expect(isValidLocation(undefined)).toBe(false);
     expect(hasLocatorItinerary({ lat: 9.93, lng: -84.08 }, undefined)).toBe(false);
     expect(hasLocatorItinerary({ lat: 9.93, lng: -84.08 }, { lat: 9.94, lng: -84.07 })).toBe(true);
+  });
+
+  it('picks the first real coordinate and centers collapsed framing explicitly', () => {
+    expect(firstValidLocation(undefined, { lat: 0, lng: 0 }, { lat: 9.93, lng: -84.08 }))
+      .toEqual({ lat: 9.93, lng: -84.08 });
+    expect(mapFraming([{ lat: 9.93, lng: -84.08 }])).toEqual({
+      kind: 'center',
+      center: { lat: 9.93, lng: -84.08 },
+    });
+    expect(mapFraming([
+      { lat: 9.93, lng: -84.08 },
+      { lat: 9.94, lng: -84.07 },
+    ])).toEqual({
+      kind: 'bounds',
+      bounds: { west: -84.08, south: 9.93, east: -84.07, north: 9.94 },
+    });
   });
 });
 

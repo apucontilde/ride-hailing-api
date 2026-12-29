@@ -22,6 +22,7 @@ import {
   type BackgroundTrackingPermissions,
 } from '../src/core/backgroundTracking';
 import {
+  LOCATION_HEARTBEAT_MS,
   LOCATION_PUBLISH_MIN_INTERVAL_MS,
   MAX_PENDING_LOCATION_FIXES,
   LocationPublishController,
@@ -31,7 +32,7 @@ import {
   isPublishableFix,
   recordFix,
   requestPublish,
-} from '../src/core/locationPublish';
+} from '@poc/core';
 
 const ANDROID_GRANTED: BackgroundTrackingPermissions = {
   platform: 'android',
@@ -214,8 +215,12 @@ describe('location publish contract', () => {
       reason: 'throttled',
     });
     expect(requestPublish(state, 1_000 + LOCATION_PUBLISH_MIN_INTERVAL_MS)).toMatchObject({
-      kind: 'send',
+      kind: 'skip',
+      reason: 'stationary',
     });
+    expect(requestPublish(recordFix(state, NEXT_FIX), 1_000 + LOCATION_PUBLISH_MIN_INTERVAL_MS))
+      .toMatchObject({ kind: 'send' });
+    expect(requestPublish(state, 1_000 + LOCATION_HEARTBEAT_MS)).toMatchObject({ kind: 'send' });
     expect(requestPublish(state, 1_001, { force: true })).toMatchObject({ kind: 'send' });
 
     const inFlight = requestPublish(state, 10_000, { force: true });

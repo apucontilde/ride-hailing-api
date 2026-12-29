@@ -4,10 +4,12 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   MAP_ATTRIBUTION,
+  firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
   locatorCopy,
   locatorItineraryPoints,
+  mapFraming,
   markerSpec,
   resolveLocatorPress,
   type LocatorFocus,
@@ -30,6 +32,7 @@ import { routeLineFeature } from './routeGeoJson';
 import { useRiderLocation } from './useRiderLocation';
 import type { MapPoint, RiderMapProps } from './types';
 
+const DEFAULT_ZOOM = 13;
 const LOCATOR_ZOOM = 15;
 
 export default function MapView({
@@ -77,14 +80,14 @@ export default function MapView({
   useEffect(() => {
     const host = hostRef.current;
     if (!host || mapRef.current) return;
-    const first = driver ?? pickup ?? dropoff;
+    const first = firstValidLocation(driver, pickup, dropoff, currentPoint);
     let map: maplibregl.Map;
     try {
       map = new maplibregl.Map({
         container: host,
         style: styleUrl,
-        center: [first?.lng ?? 0, first?.lat ?? 0],
-        zoom: 13,
+        ...(first ? { center: [first.lng, first.lat] as [number, number] } : {}),
+        zoom: DEFAULT_ZOOM,
         attributionControl: false,
       });
     } catch {
@@ -145,18 +148,40 @@ export default function MapView({
     const points: MapPoint[] = [];
     if (pickup) points.push(pickup);
     if (dropoff) points.push(dropoff);
-    if (points.length === 0) return;
-    const first = points[0];
-    if (!first) return;
-    const bounds = points.reduce(
-      (current, point) => current.extend([point.lng, point.lat]),
-      new maplibregl.LngLatBounds([first.lng, first.lat], [first.lng, first.lat]),
+    if (points.length === 0 && currentPoint) points.push(currentPoint);
+    const framing = mapFraming(points);
+    if (!framing) return;
+    const duration = routeLine?.props.revealDurationMs ?? 0;
+    if (framing.kind === 'center') {
+      map.flyTo({
+        center: [framing.center.lng, framing.center.lat],
+        zoom: LOCATOR_ZOOM,
+        duration,
+        essential: true,
+      });
+      return;
+    }
+    map.fitBounds(
+      new maplibregl.LngLatBounds(
+        [framing.bounds.west, framing.bounds.south],
+        [framing.bounds.east, framing.bounds.north],
+      ),
+      {
+        padding: theme.space[4],
+        duration,
+        maxZoom: LOCATOR_ZOOM,
+      },
     );
-    map.fitBounds(bounds, {
-      padding: theme.space[4],
-      duration: routeLine?.props.revealDurationMs ?? 0,
-    });
-  }, [ready, pickup?.lat, pickup?.lng, dropoff?.lat, dropoff?.lng, coordinateKey]);
+  }, [
+    ready,
+    pickup?.lat,
+    pickup?.lng,
+    dropoff?.lat,
+    dropoff?.lng,
+    currentPoint?.lat,
+    currentPoint?.lng,
+    coordinateKey,
+  ]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -248,17 +273,28 @@ export default function MapView({
         driver,
         route: route.status === 'error' ? [] : route.coordinates,
       });
-      const first = points[0];
-      if (!first) return;
-      const bounds = points.reduce(
-        (current, itineraryPoint) => current.extend([itineraryPoint.lng, itineraryPoint.lat]),
-        new maplibregl.LngLatBounds([first.lng, first.lat], [first.lng, first.lat]),
+      const framing = mapFraming(points);
+      if (!framing) return;
+      if (framing.kind === 'center') {
+        map.flyTo({
+          center: [framing.center.lng, framing.center.lat],
+          zoom: LOCATOR_ZOOM,
+          duration: 600,
+          essential: true,
+        });
+        return;
+      }
+      map.fitBounds(
+        new maplibregl.LngLatBounds(
+          [framing.bounds.west, framing.bounds.south],
+          [framing.bounds.east, framing.bounds.north],
+        ),
+        {
+          padding: theme.space[4],
+          duration: 600,
+          maxZoom: LOCATOR_ZOOM,
+        },
       );
-      map.fitBounds(bounds, {
-        padding: theme.space[4],
-        duration: 600,
-        maxZoom: LOCATOR_ZOOM,
-      });
     }
   };
 

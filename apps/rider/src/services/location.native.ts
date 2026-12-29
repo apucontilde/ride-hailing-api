@@ -3,15 +3,30 @@ import type { PositionFix } from './locationTypes';
 import type { LocationBackend } from './locationTypes';
 
 interface NativePosition {
-  coords: { latitude: number; longitude: number; heading: number | null; speed: number | null };
+  coords: {
+    latitude: number;
+    longitude: number;
+    accuracy?: number | null;
+    heading: number | null;
+    speed: number | null;
+  };
+  timestamp?: number;
 }
 
 function toFix(position: NativePosition): PositionFix {
+  const accuracy = typeof position.coords.accuracy === 'number' && Number.isFinite(position.coords.accuracy)
+    ? position.coords.accuracy
+    : undefined;
+  const timestamp = typeof position.timestamp === 'number' && Number.isFinite(position.timestamp)
+    ? position.timestamp
+    : undefined;
   return {
     lat: position.coords.latitude,
     lng: position.coords.longitude,
+    ...(accuracy === undefined ? {} : { accuracy }),
     ...(position.coords.heading === null ? {} : { heading: position.coords.heading }),
     ...(position.coords.speed === null ? {} : { speed: position.coords.speed }),
+    ...(timestamp === undefined ? {} : { timestamp }),
   };
 }
 

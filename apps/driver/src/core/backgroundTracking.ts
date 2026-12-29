@@ -1,4 +1,3 @@
-import type { PositionFix } from './model';
 import {
   MAX_PENDING_LOCATION_FIXES,
   completePublishFailure,
@@ -11,7 +10,8 @@ import {
   type LocationPublishState,
   type PublishRequest,
   type PublishRequestOptions,
-} from './locationPublish';
+} from '@poc/core';
+import type { PositionFix } from './model';
 
 export const BACKGROUND_LOCATION_TASK = 'ride-hailing-driver-background-location';
 export const BACKGROUND_STATE_KEY = 'poc.driver.background.v1';
@@ -24,6 +24,8 @@ export interface BackgroundTrackingState {
   readonly armed: boolean;
   readonly lastFix?: PositionFix;
   readonly lastAttemptAtMs?: number;
+  readonly lastPublishedAtMs?: number;
+  readonly lastPublishedFix?: PositionFix;
   readonly pending: readonly PositionFix[];
 }
 
@@ -38,8 +40,10 @@ function parseFix(value: unknown): PositionFix | undefined {
   const fix: PositionFix = {
     lat: record.lat,
     lng: record.lng,
+    ...(typeof record.accuracy === 'number' ? { accuracy: record.accuracy } : {}),
     ...(typeof record.heading === 'number' ? { heading: record.heading } : {}),
     ...(typeof record.speed === 'number' ? { speed: record.speed } : {}),
+    ...(typeof record.timestamp === 'number' ? { timestamp: record.timestamp } : {}),
   };
   return isPublishableFix(fix) ? normalizeFix(fix) : undefined;
 }
@@ -58,6 +62,10 @@ export function parseBackgroundState(raw: string | null | undefined): Background
     const lastAttemptAtMs = typeof record.lastAttemptAtMs === 'number' && Number.isFinite(record.lastAttemptAtMs)
       ? record.lastAttemptAtMs
       : undefined;
+    const lastPublishedAtMs = typeof record.lastPublishedAtMs === 'number' && Number.isFinite(record.lastPublishedAtMs)
+      ? record.lastPublishedAtMs
+      : undefined;
+    const lastPublishedFix = parseFix(record.lastPublishedFix);
     const pending = Array.isArray(record.pending)
       ? record.pending.map(parseFix).filter((fix): fix is PositionFix => fix !== undefined).slice(-MAX_PENDING_LOCATION_FIXES)
       : [];
@@ -66,6 +74,8 @@ export function parseBackgroundState(raw: string | null | undefined): Background
       pending,
       ...(lastFix === undefined ? {} : { lastFix }),
       ...(lastAttemptAtMs === undefined ? {} : { lastAttemptAtMs }),
+      ...(lastPublishedAtMs === undefined ? {} : { lastPublishedAtMs }),
+      ...(lastPublishedFix === undefined ? {} : { lastPublishedFix }),
     };
   } catch {
     return initialBackgroundState();
@@ -77,6 +87,8 @@ export function serializeBackgroundState(state: BackgroundTrackingState): string
     armed: state.armed,
     ...(state.lastFix === undefined ? {} : { lastFix: state.lastFix }),
     ...(state.lastAttemptAtMs === undefined ? {} : { lastAttemptAtMs: state.lastAttemptAtMs }),
+    ...(state.lastPublishedAtMs === undefined ? {} : { lastPublishedAtMs: state.lastPublishedAtMs }),
+    ...(state.lastPublishedFix === undefined ? {} : { lastPublishedFix: state.lastPublishedFix }),
     pending: state.pending,
   };
   return JSON.stringify(payload);
@@ -92,6 +104,8 @@ export function armBackgroundState(
     pending: state.pending,
     ...(normalized === undefined ? {} : { lastFix: normalized }),
     ...(state.lastAttemptAtMs === undefined ? {} : { lastAttemptAtMs: state.lastAttemptAtMs }),
+    ...(state.lastPublishedAtMs === undefined ? {} : { lastPublishedAtMs: state.lastPublishedAtMs }),
+    ...(state.lastPublishedFix === undefined ? {} : { lastPublishedFix: state.lastPublishedFix }),
   };
 }
 
@@ -106,6 +120,8 @@ export function backgroundStateToPublishState(state: BackgroundTrackingState): L
     pending: state.pending,
     ...(state.lastFix === undefined ? {} : { lastFix: state.lastFix }),
     ...(state.lastAttemptAtMs === undefined ? {} : { lastAttemptAtMs: state.lastAttemptAtMs }),
+    ...(state.lastPublishedAtMs === undefined ? {} : { lastPublishedAtMs: state.lastPublishedAtMs }),
+    ...(state.lastPublishedFix === undefined ? {} : { lastPublishedFix: state.lastPublishedFix }),
   };
 }
 
@@ -118,6 +134,8 @@ export function publishStateToBackgroundState(
     pending: state.pending,
     ...(state.lastFix === undefined ? {} : { lastFix: state.lastFix }),
     ...(state.lastAttemptAtMs === undefined ? {} : { lastAttemptAtMs: state.lastAttemptAtMs }),
+    ...(state.lastPublishedAtMs === undefined ? {} : { lastPublishedAtMs: state.lastPublishedAtMs }),
+    ...(state.lastPublishedFix === undefined ? {} : { lastPublishedFix: state.lastPublishedFix }),
   };
 }
 

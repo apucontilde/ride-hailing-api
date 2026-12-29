@@ -3,6 +3,7 @@ import { Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import {
   MAP_ATTRIBUTION,
+  firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
   locatorBounds,
@@ -66,7 +67,7 @@ export default function MapView({
   const currentPoint = hasLocation ? riderLocation.location : undefined;
   const hasItinerary = hasLocatorItinerary(pickup, dropoff);
 
-  const centerPoint: MapPoint | undefined = pickup ?? dropoff ?? driver ?? currentPoint;
+  const centerPoint: MapPoint | undefined = firstValidLocation(pickup, dropoff, driver, currentPoint);
   const center: [number, number] = [
     centerPoint?.lng ?? 0,
     centerPoint?.lat ?? 0,
@@ -75,12 +76,20 @@ export default function MapView({
   // are not (the route reveal is the only map motion on a fresh fix).
   const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
   const lastEndpointKey = useRef(endpointKey);
+  const initialCameraSyncedRef = useRef(centerPoint !== undefined);
   useEffect(() => {
     if (lastEndpointKey.current === endpointKey) return;
     lastEndpointKey.current = endpointKey;
     setLocatorFocus('idle');
     setCameraVersion((version) => version + 1);
   }, [endpointKey, setLocatorFocus]);
+  // The map mounts before the first fix resolves; once a real point arrives,
+  // recreate the camera at it so the map does not stay on the (0, 0) placeholder.
+  useEffect(() => {
+    if (initialCameraSyncedRef.current || !centerPoint) return;
+    initialCameraSyncedRef.current = true;
+    setCameraVersion((version) => (version < Number.MAX_SAFE_INTEGER ? version + 1 : version));
+  }, [centerPoint?.lat, centerPoint?.lng]);
   useEffect(() => {
     if (hasLocation || locatorFocus === 'idle') return;
     setLocatorFocus('idle');

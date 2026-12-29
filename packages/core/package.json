@@ -12,6 +12,7 @@
     "./session": "./src/session.ts",
     "./api": "./src/api.ts",
     "./ws": "./src/ws.ts",
+    "./location": "./src/location.ts",
     "./retry": "./src/retry.ts"
   },
   "scripts": {

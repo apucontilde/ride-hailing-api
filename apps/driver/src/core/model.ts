@@ -6,8 +6,10 @@ export interface LatLng {
 }
 
 export interface PositionFix extends LatLng {
+  readonly accuracy?: number;
   readonly heading?: number;
   readonly speed?: number;
+  readonly timestamp?: number;
 }
 
 /** The five driver-facing stages. Arrival is server-owned, never a local guess. */

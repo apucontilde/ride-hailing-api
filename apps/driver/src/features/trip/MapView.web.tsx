@@ -4,11 +4,12 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   MAP_ATTRIBUTION,
+  firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
-  locatorBounds,
   locatorCopy,
   locatorItineraryPoints,
+  mapFraming,
   markerSpec,
   resolveLocatorPress,
   type LocatorFocus,
@@ -41,6 +42,8 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRefs = useRef<maplibregl.Marker[]>([]);
   const [ready, setReady] = useState(false);
+  const initialCameraSyncedRef = useRef(false);
+  const userInteractedRef = useRef(false);
   const [locatorFocus, setLocatorFocusState] = useState<LocatorFocus>('idle');
   const locatorFocusRef = useRef<LocatorFocus>('idle');
   const setLocatorFocus = useCallback((next: LocatorFocus): void => {
@@ -50,6 +53,7 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
   const hasLocation = isValidLocation(driver);
   const currentPoint = hasLocation ? driver : undefined;
   const hasItinerary = hasLocatorItinerary(pickup, dropoff);
+  const initialPoint = firstValidLocation(driver, pickup, dropoff);
   const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
   const lastEndpointKeyRef = useRef(endpointKey);
 
@@ -60,7 +64,8 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
   useEffect(() => {
     const host = hostRef.current;
     if (!host || mapRef.current) return undefined;
-    const first = driver ?? pickup ?? dropoff;
+    const first = firstValidLocation(driver, pickup, dropoff);
+    initialCameraSyncedRef.current = first !== undefined;
     const map = new maplibregl.Map({
       container: host as unknown as HTMLElement,
       style: options.style,
@@ -84,6 +89,19 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
     };
   }, [options.style, options.backgroundColor, options.attributionControl, options.attributionCompact]);
 
+  // The map mounts before the first fix/endpoint is available; center it once
+  // when that real point arrives instead of leaving it on the (0, 0) placeholder.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || initialCameraSyncedRef.current || !initialPoint) return;
+    if (locatorFocusRef.current !== 'idle' || userInteractedRef.current) {
+      initialCameraSyncedRef.current = true;
+      return;
+    }
+    initialCameraSyncedRef.current = true;
+    map.jumpTo({ center: [initialPoint.lng, initialPoint.lat], zoom: DEFAULT_ZOOM });
+  }, [initialPoint?.lat, initialPoint?.lng]);
+
   useEffect(() => {
     if (lastEndpointKeyRef.current === endpointKey) return;
     lastEndpointKeyRef.current = endpointKey;
@@ -100,6 +118,7 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
     if (!map || !ready) return;
     const onUserGesture = (event: maplibregl.MapLibreEvent): void => {
       if (!event.originalEvent) return;
+      userInteractedRef.current = true;
       setLocatorFocus('idle');
     };
     map.on('dragstart', onUserGesture);
@@ -214,12 +233,21 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
         driver,
         route: route.status === 'error' ? [] : route.coordinates,
       });
-      const bounds = locatorBounds(points);
-      if (!bounds) return;
+      const framing = mapFraming(points);
+      if (!framing) return;
+      if (framing.kind === 'center') {
+        map.flyTo({
+          center: [framing.center.lng, framing.center.lat],
+          zoom: LOCATOR_ZOOM,
+          duration: 600,
+          essential: true,
+        });
+        return;
+      }
       map.fitBounds(
         new maplibregl.LngLatBounds(
-          [bounds.west, bounds.south],
-          [bounds.east, bounds.north],
+          [framing.bounds.west, framing.bounds.south],
+          [framing.bounds.east, framing.bounds.north],
         ),
         { padding: theme.space[4], duration: 600, maxZoom: LOCATOR_ZOOM },
       );
