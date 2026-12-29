@@ -54,9 +54,10 @@ per-screen literals.
 ## Persistent sidebar menu
 
 Both apps mount the shared `TopBar` layout row on every authenticated stage (home, search,
-active rides, offers, and receipts — never on login). Screen-level Back sits in the leading
-slot (`rider-place-back` on search); the always-visible `*-menu-open` trigger sits in the
-trailing slot, so it never covers a back control. The drawer opens over the current screen
+active rides, offers, and receipts — never on login). The bar carries the app identity: eyebrow
+`RIDE HAILING` with role title `Rider` or `Driver`, so the two apps stay distinguishable. Screen-level
+Back sits in the leading slot (`rider-place-back` on search); the always-visible `*-menu-open`
+trigger sits in the trailing slot, so it never covers a back control. The drawer opens over the current screen
 with an explicit Close action and an appearance/sign-out footer. Items that are not
 implemented yet render as disabled `Planned` rows; each has an open plan in the owning app's
 plan domain.

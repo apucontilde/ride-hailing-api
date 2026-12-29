@@ -1937,22 +1937,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/payment-methods/rider-light.png",
-          "sha256": "a4d24e58e9e25ed44b5463271460ddc54efe4440756530e26e6701d8235b801f"
+          "sha256": "15917919b9a5201f1b00b9b5e3e0cbe21774c670cae4ad70829165a5d32b4816"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/payment-methods/rider-dark.png",
-          "sha256": "514c2470219e644a909eac7e19673fee86e005c2f6304d812871d96eceefa7d2"
+          "sha256": "e52b0835f719a312e56a8d822fbd32a998c1c7c60d8df0f7fe6494b51fdf5687"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/payment-methods/driver-light.png",
-          "sha256": "1cc6dacbdb8baf1dad2a0964fdbc40e75afcf2b1c2a8ab330bb982b217bc23a1"
+          "sha256": "b70e6547b8c32e57181c3d28fd15830f7565b3528a0b69a28217fcc192c6ff61"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/payment-methods/driver-dark.png",
-          "sha256": "a184ccaee6e8ee0ebe1bc2b911fbae34323be91a087561a48c0cb86e1f33d0e2"
+          "sha256": "7d8a81d6c3573942591ccb55e1ab3f918d19a0b223d6a488658aa3c18059bdb8"
         }
       ]
     },
@@ -1964,22 +1964,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/payment-methods-error/rider-light.png",
-          "sha256": "b2f9d635586729d31908509bab53b8d260a89081e64dbba811d47c10b1a4f966"
+          "sha256": "ded89b01e1aee241fcc7452aeda1d7b8916c11be1ea04ff2f601322430ece9cf"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/payment-methods-error/rider-dark.png",
-          "sha256": "a81c0393b385ee366582f6a268cf41883cc07439d3d0226d775e076fc8a3f259"
+          "sha256": "753b7e8c2ad54f965869b203933cc71178072fc0a7d61c99303eedda8aba8fdb"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/payment-methods-error/driver-light.png",
-          "sha256": "22b10760b48b23694ce91446e11bb9e2f8a69748882617f6941f665fbb5d3f09"
+          "sha256": "396aab470a3a41419ab3a42adf2224c41d2ff69eda015517f959f33a3912f0ed"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/payment-methods-error/driver-dark.png",
-          "sha256": "67c9f19704133d939c56813500987c7655fec6f0c25b9c3d64e7b867372a27a5"
+          "sha256": "5aaf1e1e59b76163671a4803f624abf6d9c2464b359208474951ce006d0c20c1"
         }
       ]
     },
@@ -1991,22 +1991,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/preferences/rider-light.png",
-          "sha256": "b44d75c45b6c6e6e789cb691636f4db004404295dc5ffb20f073a263661b8095"
+          "sha256": "b2ac7080f01c241d78c2eaa19c2f6ae21a0ea01b00dd653054ed6aad796a5f4b"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/preferences/rider-dark.png",
-          "sha256": "0c8dcb532618405a098c73ed26184ae2e5222f78f09b6b2151edd4622e3cf13d"
+          "sha256": "5635ce8b71998d970702c76842256e4448aff1e2f85768936f9055668a0dddcf"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/preferences/driver-light.png",
-          "sha256": "390bd06992682bf78e9e3c94ba445979b378a087da0d1c2f2d5d40879f9e77ad"
+          "sha256": "8931224a94bebed29fe3913677e409bae96e9ad4ceb225bce8239faf9fbb3e2b"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/preferences/driver-dark.png",
-          "sha256": "e7712637368e98f9832394658301f0c2557129e8de4f004c78e34e8c854f0dc5"
+          "sha256": "a286a21dd5105853df32eb515fcf6a34cf6f9fc403faf9be461bd4e9a8e3e78b"
         }
       ]
     },
@@ -2018,22 +2018,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/preferences-error/rider-light.png",
-          "sha256": "f51ceccf5757e982f7f7d5b820475c2b19bfbd19dd1f9ffc83212491f4c67fa9"
+          "sha256": "8c47cd72b2c1fdee1b5cc98c0790dcdbbd45e0bf1cc5a6ebc123d10829bd7819"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/preferences-error/rider-dark.png",
-          "sha256": "a31ad13cc3bf40e07efeef9b5810c59b064a4b5d7263f5f0747eee22d6f04ea9"
+          "sha256": "31a353a1eee4f49f45eb766db70e52de805b8ce6cb02f91745b32fc72d1bf8bc"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/preferences-error/driver-light.png",
-          "sha256": "5a782ece939a5bbd617d41c23a4405604e149c7044682d043e8f0536746665be"
+          "sha256": "a82b078a74c764970bf8a0f48f1ce67cb20cfe34fd128aed81df54425c37b060"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/preferences-error/driver-dark.png",
-          "sha256": "ed9f9511586c2b92999e2ced7662e5cebbedc25a84d46151e0c8c4d9bf7d5616"
+          "sha256": "457c5c26bef7b34dc09a9fc7ce0d2313a9f5e24ec43e79b3818dd04d7115f768"
         }
       ]
     },
@@ -2045,22 +2045,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/profile/rider-light.png",
-          "sha256": "ab3f764a83d21675c4fe2a3d0f9229efafa1ff753fac09b48f600e3281f59315"
+          "sha256": "992156105e65f54e359ccd5f030a110ab1a9171af7a68accb35bfceb1f934360"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/profile/rider-dark.png",
-          "sha256": "6f71ff3061b7032e79e427b32865c0889d21a6f1684f1396026eb3fab235c0bd"
+          "sha256": "278f6380296f554e61d241b1232176459658c13bdc30e1c6e807a97d8aaed6d2"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/profile/driver-light.png",
-          "sha256": "713943265d76deddfa849c2a9af03cededaf80665dd7e5d94a1cc7ad5a646fc9"
+          "sha256": "c89a5074d26bbbb76c6bcebd11f24444ecdc2ad6f5e972cff7d0b09d94d44f33"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/profile/driver-dark.png",
-          "sha256": "0522d39e3842a656fbafbaf6c06cc4c15281f0bf393cb1c0fcb5512a6c198862"
+          "sha256": "4007977860829852e50d60a9dd9fbde7391c17176cce74b72a37e86bab8eebb6"
         }
       ]
     },
@@ -2072,22 +2072,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/text-scale-200/rider-light.png",
-          "sha256": "9b67636a04d42baae3871f0a5e464cbbf6c08b8df36cf58a627f2da4c6f83fab"
+          "sha256": "091070dc90b8a7e2864289ddc3375f1ea500b1169ddea8a5bc1143db1045c987"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/text-scale-200/rider-dark.png",
-          "sha256": "566cc7036820974ffd09f7296812acbca4e14631c165a7a048f92145ead7b0b7"
+          "sha256": "8759e9701ab77876c65c920172ed21ba36b31ad3bc935e70602b4ca0133c88ff"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/text-scale-200/driver-light.png",
-          "sha256": "a12d4e20951631e30f920704a3250061c5ecb94bf6ed5906a70eb26afb333806"
+          "sha256": "7db2ec5b34b52dcd2c709b43ea44287c0f7e434b64d111e0e8f466ad02dbb50c"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/text-scale-200/driver-dark.png",
-          "sha256": "2dac71b7596891889bcb9839d19965aeeba5db512fc4b7fcd07856cb14dcc0f4"
+          "sha256": "02e4ca9ad9b250d96838ec1b2f51e0d62df5391bca9f33db05a9447ab4ca857b"
         }
       ]
     },
@@ -2099,22 +2099,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/text-scale-200-payments/rider-light.png",
-          "sha256": "639ddaaa3d183fdf51946d77826bbad01b9bd207f171fb114bf0aebcf85f0d0c"
+          "sha256": "473f99eb64ecd690323fa1732dfca4f27dcd6d0ac12bf6ef200732d0ec6176dd"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/text-scale-200-payments/rider-dark.png",
-          "sha256": "50058b6bb0dcbf042dbcf5cd0108e885a8fcba505e71c2ee1a0beed6d360c801"
+          "sha256": "637d530ba55cd3444d0322e9dd6b62a3c2e570dc7975700d1f1588acca792ed8"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/text-scale-200-payments/driver-light.png",
-          "sha256": "527ecbc3998c3a20b3326cfcdbb7f55372674a2427032ad5126ce25d8cf7ac83"
+          "sha256": "9c6b771b7db05b230b9257c48856118bb7f30eafe0b3e4a405744faf7074ef20"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/text-scale-200-payments/driver-dark.png",
-          "sha256": "bf5dbc5aff3835ccc0437c32d1591dee170ae0fa97b6166ad627f7d3fdc1333d"
+          "sha256": "128c5d8de1f630b2dcaead9fa587e69c7efeb64d5eaf70e000580562fa913195"
         }
       ]
     },
@@ -2126,22 +2126,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideraccountstates/text-scale-200-preferences/rider-light.png",
-          "sha256": "5f4c500be4c50f2ed0d242b9068b89eaae2327b78743c379162af0a458d4e138"
+          "sha256": "088dc9049de5534b5a0fc232c3993e9ce1d259ceca0148d3dc2e7d627da71a92"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideraccountstates/text-scale-200-preferences/rider-dark.png",
-          "sha256": "8250b6790a966f92b51b60856cce43c4f27c623809bfafe533f9f253f06fea44"
+          "sha256": "a2ee269149a26f449afaaabdf558e02bb6eb8bd95226766ad6373e4046050960"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideraccountstates/text-scale-200-preferences/driver-light.png",
-          "sha256": "fac0ab0098e4da5f95e9718c2effef501f904285e6a289ec30ccf07dea4af73e"
+          "sha256": "7ccfa6fedf4ea4c84563427677fafbabadd773ed3daf59b972684f4ae2f6db3d"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideraccountstates/text-scale-200-preferences/driver-dark.png",
-          "sha256": "a27ca7e2a10483377fc98f21c470fc350b7c95b87592a8d92c7d6a8fdaaf4cd4"
+          "sha256": "8a3ed9b52a13426a139e015e029ea929a14eb68f2fb652e191b00202cf2cf994"
         }
       ]
     },
@@ -2153,22 +2153,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideractivetripstates/accepted/rider-light.png",
-          "sha256": "4b3c171a7ee21c2d3545c903eb51b3adc82769ed4ee10bdbc6e7c5021715d766"
+          "sha256": "3f20859be82e9f950659f9544127140535321cd823b2010d59c8c8ac152e04e6"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideractivetripstates/accepted/rider-dark.png",
-          "sha256": "c4fa40cecc95e70d1bfac3fe05d68d315a7e0b91e920113ed335d85400a458b7"
+          "sha256": "aaf8d4862381f45b5779a7b8199e4312d14dec70cadb4ba9ce0e3aca80ce3ecf"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideractivetripstates/accepted/driver-light.png",
-          "sha256": "91cfa8e0c634663b054bf9f4864aac7455cc563a44fe96207adb3a0b75f02d24"
+          "sha256": "48a69223736e2fd53e395af2cb79b87242e6f3d81afe31d7def199392101bbb6"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideractivetripstates/accepted/driver-dark.png",
-          "sha256": "7cf07d1309c164aa4b0519236b6552198e5b360018379244fa60ea13f9f6f08c"
+          "sha256": "c1503c96415a5a1cead6da792cc25d020a135a6ca6a26069fc6b204aeb02db93"
         }
       ]
     },
@@ -2180,22 +2180,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideractivetripstates/arrived/rider-light.png",
-          "sha256": "20c7204b922f29d83cc2918ad01bc9466ff15e98db409d99283b54023b40be8b"
+          "sha256": "73b432d5b5f67a9c39ccea187ad3c79ece91007be35d5f8d4c703fe119ec10cb"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideractivetripstates/arrived/rider-dark.png",
-          "sha256": "a0494cbc6c46078d64e213d1c7f5497d42c0a8febd723c16ad15b8fb436c84ab"
+          "sha256": "569f415fbfab8ade8036644b2a87723dfffcb680e01ee66c8fb754e527f41479"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideractivetripstates/arrived/driver-light.png",
-          "sha256": "8faae498f90d80801abc8e64be96faa5fff39d1a14e1bd08f53f71d6a64e4955"
+          "sha256": "8cd24d69bde6d8a2b7467c67a5e4e4339490fdbe21ba7b9cd6fe9c4b3c4456c3"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideractivetripstates/arrived/driver-dark.png",
-          "sha256": "5dc307d83f30dbc3011dcd7f49e3c0dbf1aee7096a4f78af27da1965ba2f2986"
+          "sha256": "534aff1c77e5bc49c3ab17e25e9a9bcf3bc87c33cb70d7f461d2c1f78325d63c"
         }
       ]
     },
@@ -2207,22 +2207,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideractivetripstates/in-progress/rider-light.png",
-          "sha256": "269332b2d23c293e6a748bc35c4c76286f10fab589eebe0a8016d2669f429585"
+          "sha256": "df449e1463b7fba47bb7694788d15cad2da4549e14a5d32ced16c3ddb6e80b56"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideractivetripstates/in-progress/rider-dark.png",
-          "sha256": "7f28cd0bc72c0f553d0e9e04fe8e56ab30b134d59b93634fb09a767c8d725223"
+          "sha256": "deaba3f8fce6f357f68f7efad93884cb240477264ac08aec0daf695e4c3c1a12"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideractivetripstates/in-progress/driver-light.png",
-          "sha256": "0cd0d45acdcb1f88f5c4e6baccfa8e618030364a7b2a71113a7eb30ea5427a56"
+          "sha256": "759010c328521ce4c8cd564e117bb5cccaeec9ab80075c5079ba113a2a566eba"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideractivetripstates/in-progress/driver-dark.png",
-          "sha256": "bbe1f5cb1358679766380a0c21254f1a9d92f82f57a0acc1682b1082a69246f2"
+          "sha256": "79d6355a9a39ea55b37434075ae937eb060325bf4e4d1db536f72863d6cb709d"
         }
       ]
     },
@@ -2234,22 +2234,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideractivetripstates/matching/rider-light.png",
-          "sha256": "517b954bb2b41eb0a4ffb93ae06e91b70cd7b2e55e2cdc15d807dfb03b14b6f5"
+          "sha256": "e796e948ea9c44056f69ba6b4d4aa27b99cc9234edf5d83a004202346bb66f46"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideractivetripstates/matching/rider-dark.png",
-          "sha256": "03a011c8d5513bc5aec3a21a662a712f5f43fe9158923406a02954ba52457340"
+          "sha256": "bf4fa9ce6600cb98a38b8b49541d8bc96e0cd8560279f05bf77320da614fc441"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideractivetripstates/matching/driver-light.png",
-          "sha256": "8f623945f593566cfc6197b56aef8ee1cdb5287fd4649e5edd3ddd95aad20b0d"
+          "sha256": "fc538b5b3dd30ef607ce4adf9d48fe1c14f7b6f65898f33ef1202c7886d7407d"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideractivetripstates/matching/driver-dark.png",
-          "sha256": "a251eabd91803b69cfc7ff2b31853ca8a504af1126d32951e0f4631c83ca4ae8"
+          "sha256": "acfdb68fde30cd0792453fdcb2631f31c1d8659d35c923e68761dba233a0db5b"
         }
       ]
     },
@@ -2261,22 +2261,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideractivetripstates/payment-error/rider-light.png",
-          "sha256": "42abcb179d37e774d5711538b47cd482a30fe1530b41d64ed1b7653b0df2db70"
+          "sha256": "30bc45150b27e92ed272e38db9fa718ae65bf487bb99910f0c38e4548ec99cbf"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideractivetripstates/payment-error/rider-dark.png",
-          "sha256": "5c389219e64426dff773e198ff49d66b0e2cadb3ea9ca8380c39bdd128eaad04"
+          "sha256": "0881b5fda42668115c4de771c98550be9ef554d19559b55e59ff511128d34b44"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideractivetripstates/payment-error/driver-light.png",
-          "sha256": "9f014bde6e41a9c337aefa7cef9a2e5a0b83ef1fe83de56ddd1081119f35807f"
+          "sha256": "2a931ddd44a36d72ba8921b6694742425d3f8b7706127ee874bcdf4e76456fef"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideractivetripstates/payment-error/driver-dark.png",
-          "sha256": "a21b19eb08c2b343089d13898eec00645c5d6e1fa17da914542023987f477969"
+          "sha256": "87be198a77427c15477e546647e8391fc81f00312e4d582ffea711e66cdefb10"
         }
       ]
     },
@@ -2288,22 +2288,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideractivetripstates/route-failed/rider-light.png",
-          "sha256": "e6fe52a4cc9fb01a91e8a906df8650386ad007720ed8c6cb704ed9c32cabad76"
+          "sha256": "0e72fc87678e07df1f8bb025b03f696022b6459af1c8e5be00e6c161348e498d"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideractivetripstates/route-failed/rider-dark.png",
-          "sha256": "ef2d3269bc3a5cfc13f207718425a4b8b951b2022e17f8ee8b03f26501d17e23"
+          "sha256": "ff67201af0b365032588eae5a61e836548338502af2365b07da4639cf05a42c3"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideractivetripstates/route-failed/driver-light.png",
-          "sha256": "6722d4c54dfcca082350e9639782b740fb34789ffd5d2743ed4f5106ea76d285"
+          "sha256": "881dedcbb5319229bafbbb4993571e73375674873e5a99db982505031a3b1997"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideractivetripstates/route-failed/driver-dark.png",
-          "sha256": "de063a6335b748540c047cf3de7f1e65fe5e34680ed8b421a56515130a4f3c2f"
+          "sha256": "fe023804929194f0c871c109ad45399302d43a9936a40e2b54d162d2931152fc"
         }
       ]
     },
@@ -2315,22 +2315,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-rideractivetripstates/text-scale-200/rider-light.png",
-          "sha256": "7b5bf2d7b118e4efff82749328f6a78a80fae566c25833974d4a588a0e5979a3"
+          "sha256": "de5e4ddfc473148f01137c8590f965214d47b40b9cc5dce952e77366e44847b6"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-rideractivetripstates/text-scale-200/rider-dark.png",
-          "sha256": "0d0c6ca0053c1e9cec37059a21a91d0d2e6ad91701e9eb5c3280871ee0953c20"
+          "sha256": "afe497753c59e9b40a81fd538676206e06f75b46fc4383d88972c295ab8284a6"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-rideractivetripstates/text-scale-200/driver-light.png",
-          "sha256": "58720a83e610b3f2c1b3a1894adfc115e14ebbd668210ec21bdc49468100652d"
+          "sha256": "ec6ed660c6a06219b4e1a757e56fd992a10f4ebde759f590ee6b534f670aaa67"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-rideractivetripstates/text-scale-200/driver-dark.png",
-          "sha256": "a5aac4d9550c10bf235dcd6daa7e59218de2c5e017d4050b8c3305a9cd57343c"
+          "sha256": "3df3bbb2c2b4ea6cfe0ed6075e8fc825fb1f2411402127190f5b3e749bcb31f3"
         }
       ]
     },
@@ -2342,22 +2342,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderauthstates/login/rider-light.png",
-          "sha256": "d6f913dfce861822d342906c447a8894786f6d88972962b47aedaa5fc3c6d7d4"
+          "sha256": "8697dba9b71b17f2de24f03ec9be87f7e2d5c1f10765540858f47c3af691c339"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderauthstates/login/rider-dark.png",
-          "sha256": "4001db2765bb55b96c57ceb45fad4301ec44931d72c453cf02ee7d45382ec728"
+          "sha256": "83344a4a4b79d6d30d77c136ff2f2158a1993aedec69cf85c07c576fa9520ffa"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderauthstates/login/driver-light.png",
-          "sha256": "366f4b6a925f9da4a02cd21233bbf6c5ad9cc16868597b3b0e2b24374d93e1b4"
+          "sha256": "d5580ee59d4ce51a57b6b937acfe1623b713a260f76352ec5771b192fb21edb1"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderauthstates/login/driver-dark.png",
-          "sha256": "a69a820a7719f4f8bf2d744c52f6568a94f57ebd87103cfbfd4299a6c08b505c"
+          "sha256": "3346562d2c2b36226dc09d479177b0998a1112b7ff93f1096dd479df036a6d4f"
         }
       ]
     },
@@ -2369,22 +2369,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderauthstates/login-error/rider-light.png",
-          "sha256": "0559b0fa8b610e76abb48e7d85eaac21c435b934282a65ae2b979db596df83cf"
+          "sha256": "e9c3e759ddae571681c67f628353412df22f39fac74273052e85c3150f936187"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderauthstates/login-error/rider-dark.png",
-          "sha256": "d26f8c1764e7d6201f92c8b6d451b1fcb7801c00368d0278c82fba7c827b4823"
+          "sha256": "2c19295a1be31d096bc3cc07b1b46ee7c28eb836d7110324cac707b070817505"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderauthstates/login-error/driver-light.png",
-          "sha256": "db3959b2a0f0284ed60e16935f85b50790c8fb7573a5777160794a174c26dc4f"
+          "sha256": "95c013f50fc8f57f141136ff66ce1f071d28a0f86f6a409e959ed7c00b0c1b6e"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderauthstates/login-error/driver-dark.png",
-          "sha256": "c50b7ea936137e3cf8c29d5f58e13795a197ebf63fd07d2a73966bf04b2a0c22"
+          "sha256": "4b345230e48fe04da25a48ce403f9e62474990c1464d4b571b25776139136ef6"
         }
       ]
     },
@@ -2396,22 +2396,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderauthstates/text-scale-200/rider-light.png",
-          "sha256": "5a0e1a36fddb38fb5fc7e7db9e5f2a8d88e03a5f2e2dc97f0ae0cf0762e84a4e"
+          "sha256": "27f16f8220df7b3aec3bd9e21e0d889dad384265e3587bb2f43d6dc25ce2de71"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderauthstates/text-scale-200/rider-dark.png",
-          "sha256": "25a788b95128f6cfc79489c70b779cc20cfecc4ebdabfef0dea616870d6fff4a"
+          "sha256": "dce29fedb91e6adc100c1f9b3011282615006e2295b0b0c6d8c0a18d1fc3800c"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderauthstates/text-scale-200/driver-light.png",
-          "sha256": "a68b38be3146b28f722cafd5e6cb56a0dd31d30c704f1c5e6633ffcd6389c480"
+          "sha256": "beeb011217cbfed5bdb9e423b855226049cb5b3d43acdb2d0a26ab7c5a35f737"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderauthstates/text-scale-200/driver-dark.png",
-          "sha256": "84c33fffedc45d77c7f272f1b5bd3327e91918aff42ba16eea450cd042d5546a"
+          "sha256": "2625bf652967a6a9ddf06239b7e91af7a51d048468f2bde38b4218166d5b2cfd"
         }
       ]
     },
@@ -2423,22 +2423,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-ridercancellationstates/history-cancelled/rider-light.png",
-          "sha256": "e4ca4f6882ff75355028de54efd2ff7dd27d595790061f24e56a6d2e586fe2a6"
+          "sha256": "d0b5ab4c2ff6a2744e56c43b090e30b78b9131c405f1a4ba3a47b305849df2e9"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-ridercancellationstates/history-cancelled/rider-dark.png",
-          "sha256": "05f9af697aa2f3e1aaf5526979504b5c1ce080ca0f492c8e64f8b098d3c421e3"
+          "sha256": "28096b7b92328ba5d7a71b2518964c2c6a9cc3746b8ee38bf264d50f2531e6c1"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-ridercancellationstates/history-cancelled/driver-light.png",
-          "sha256": "c19965282d428e71fd223b0f8e301fa66b6a78b8bf6c006d6a309da894b826b6"
+          "sha256": "db32730882585f661a65f2499202b42d28830dbe1e4db4916a69daa049b86c38"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-ridercancellationstates/history-cancelled/driver-dark.png",
-          "sha256": "22caf7023e21de6a49b4389d8ba3744b9ede8b8bb28c2ca2e61d83f4008732a2"
+          "sha256": "5080c63bf8dc45baaf1853d4e0ed25b6e116cd7396f9a6e02f33e71e8b7026ca"
         }
       ]
     },
@@ -2450,22 +2450,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-ridercancellationstates/receipt-failed/rider-light.png",
-          "sha256": "5652f914eeb3f3bb85d070418834c7993157268ea431844e2454b5cfa7cc267c"
+          "sha256": "dd05131a9837701874cb93d994fa2e5b1b33cf380967fb252c387be75d446708"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-ridercancellationstates/receipt-failed/rider-dark.png",
-          "sha256": "f9b8c38858f2bcd4c2aa9654e6a228e7bdf4191eeb7868fc21b79956bc3c5294"
+          "sha256": "8724a1078f5f52a7c8afe6d93568240ac1da1d445714edb870b3e26bd164f68e"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-ridercancellationstates/receipt-failed/driver-light.png",
-          "sha256": "fc944dccdee8a499d7efed5aa8df1b820aa8e6a398253b030854e81f13e9c101"
+          "sha256": "152d94b1f651e0a8537ebedd43a95b0ebaa0a7d85f2bea39492da7d233382e05"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-ridercancellationstates/receipt-failed/driver-dark.png",
-          "sha256": "164a02020fc0e4631dee79d9d0eb462df6daff405880f09ccc5a37e02dda1ab8"
+          "sha256": "86d16e6fed1f64c9aaa5926b7358aa1802c21c9dce7c823b7a3d30bd6cfe6aaf"
         }
       ]
     },
@@ -2477,22 +2477,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-ridercancellationstates/receipt-paid/rider-light.png",
-          "sha256": "65ae7dfa6ed3101a171021fcf03a5819c5f7dab9eaf0403d89edb5236e495b5a"
+          "sha256": "908de7e17a5e4ef09b3cd871788a18386e32c6e0df7623a44d2e2e9003eb1d59"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-ridercancellationstates/receipt-paid/rider-dark.png",
-          "sha256": "a4ddaf6ba2f8b0c4e6176cf9bf3599a7f7ffffe4fe46db6d951ec31b77325af0"
+          "sha256": "27c82a40d12ab438cd9f06107b4c6888ce9ad2ee346099239db9a5a6441a20b2"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-ridercancellationstates/receipt-paid/driver-light.png",
-          "sha256": "b3300bc1791543f9ce0a22187cfd04968afbcd0eaa51f0d0008033b32c4eee87"
+          "sha256": "c405621732726a90ad15f9b1099125dd9b2160ee9940167c6cdd0e75f66a6215"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-ridercancellationstates/receipt-paid/driver-dark.png",
-          "sha256": "1e7fa13eb7ac70e7d01d4525f8355d98993fc50edda18dcd5415e60b3af0d935"
+          "sha256": "19f8dda755c1da831ddfd6a523953c1963af9bc556a1d0701f50e77d94132897"
         }
       ]
     },
@@ -2504,22 +2504,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-ridercancellationstates/receipt-pending/rider-light.png",
-          "sha256": "b489510fc8e5d08a8a87086c09ad652250eb52750ac89910a0492642c9b5d87e"
+          "sha256": "06f4829d534da98f704424382fb1e9bf6a4ff6bf62c959ce22d9ff7ae0ea9714"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-ridercancellationstates/receipt-pending/rider-dark.png",
-          "sha256": "1b1226bbc22d62d6a46bd130ef8602609037b9e6cf9907d47d3830717681f86e"
+          "sha256": "17dc0b8579e9d2dfc279f67632d01a64f1df3bc82a1f45aa9c2b16fd7b62811d"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-ridercancellationstates/receipt-pending/driver-light.png",
-          "sha256": "c96840b24ecb0669dc1d3f516359b7bd53445806bdd964c819733ed72dea86d8"
+          "sha256": "3e576241380fe02f661a97b3be81125a278133f4f0fcc58fb212ff400a155d69"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-ridercancellationstates/receipt-pending/driver-dark.png",
-          "sha256": "b5404e3e1e5d690b901f4300958c838093bf91e171ac902496e5ba81de169225"
+          "sha256": "82fbffc05a2262914b439513b3a2ab312d02c550954c8e45515c946d04f65870"
         }
       ]
     },
@@ -2531,22 +2531,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-ridercancellationstates/success/rider-light.png",
-          "sha256": "908c26da50ae49eb46b2364c2069478d9bc3c44025d7f61377b27ff56b866def"
+          "sha256": "99b3bfaabf625a434eadc47b40f4a04335b435ac55bd059705e5955b58023148"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-ridercancellationstates/success/rider-dark.png",
-          "sha256": "dcb0a5914f53ba531da19b372cbb11f50471e9aced3895a445276fe15a60c374"
+          "sha256": "5d0896e09432eb5914c7cca21ab6b59d6bff804ef66a410e23533a53da27056f"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-ridercancellationstates/success/driver-light.png",
-          "sha256": "0fff776617a5bcdca84b6faf5392382d1c5d802799cd953bc624672fc9c0f932"
+          "sha256": "4d15c5a4f12ad8877db88f24e70937aa67c209f73f37adab7e01215f2b7e3fad"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-ridercancellationstates/success/driver-dark.png",
-          "sha256": "55e290bf027ef8d1b020c8d1baf1caea119326dedcde42225a165ce3e0d29fd8"
+          "sha256": "3bbc110a4a6283af026b4020f1ce4227347f4f0a77ea7a91a0344cbc320a9af2"
         }
       ]
     },
@@ -2558,22 +2558,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-ridercancellationstates/text-scale-200/rider-light.png",
-          "sha256": "3d3840836f9750f5b24e1dd6b5c84c840de0fd0bdafb8267e4de7d63dec1e9f2"
+          "sha256": "885ae8853dbdf7f40f859752786b329bf5389acbdee89531fc1e7ee0de97c7e0"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-ridercancellationstates/text-scale-200/rider-dark.png",
-          "sha256": "148fd5d30834affc05ae830831eec390d429c3fc8a2a1052f341d10db861fb72"
+          "sha256": "75eb1eddeddb4b01ce83f45d62fe3d7e999941b99c6d110ca374b0b5bd73c467"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-ridercancellationstates/text-scale-200/driver-light.png",
-          "sha256": "c74b9ea3d515931bcceec4706b89b15139d6889638ff1aae85dfa15eadfd76ae"
+          "sha256": "d6c2e06eaccf8522c024c893cc23cb317863a36f96f20ec4ae62332f65892b05"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-ridercancellationstates/text-scale-200/driver-dark.png",
-          "sha256": "2a6d91ea6d909c2ae2281e364455ee008acc5620c2811b951f78a12c42cdd164"
+          "sha256": "798a1e046cafa38108035bfae728bc853805d48debe14da95e8b7233c3b63ea1"
         }
       ]
     },
@@ -2585,22 +2585,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderhomestates/estimated/rider-light.png",
-          "sha256": "2bee36945c29e83b289e28160eba50e5fa9e9095164a8ee2c4b4b4e7c679d822"
+          "sha256": "b868fe35b15df1df4fb7206550c6492917a8ff82b713a7864501277b8e9d852d"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderhomestates/estimated/rider-dark.png",
-          "sha256": "3bdcb6c0135e1fa2559887e88b1eb093445a090e38baafd33ed33bdb19ebb3a9"
+          "sha256": "2aaf7446052e287a843a5b7c900c147fe3d5cc3954a588e4c12ebf5c3b19483f"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderhomestates/estimated/driver-light.png",
-          "sha256": "28fadb72a78878161792a3b56e595a3c80c808cf1179be8f2b6a973168734e25"
+          "sha256": "47ccb92217d6ac83fa95027cd0547ad34c256b77df54253b0a486a349400ebff"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderhomestates/estimated/driver-dark.png",
-          "sha256": "48800ca51494ab9d6a79152f1e632dd57d1d0fb03391bb197c9462ea87b3eddb"
+          "sha256": "da30baed4c963a760771fafc3dc6521e881162d0ada6ae2342e2666de5194911"
         }
       ]
     },
@@ -2612,22 +2612,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderhomestates/eta-unavailable/rider-light.png",
-          "sha256": "1caee74b4c8b0aa196336cd30ae8db8a151ced0035cc4666129372b0d479bf52"
+          "sha256": "74d493d1b6bc70be50259d9a5d1204f884dc6332ee0e25327f267952e947f313"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderhomestates/eta-unavailable/rider-dark.png",
-          "sha256": "bcc1807f096a0550b8465c1f6bea0cfcecdb4b082b0075207053fb840cfedff6"
+          "sha256": "d96d095e92e1df7dfb343685de6aa1b2059e070433550a60b0fcc6337ff8fbed"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderhomestates/eta-unavailable/driver-light.png",
-          "sha256": "a8781f877dc4f42e6d31968adf8dd1a17d64de6d3a6133389ae95429cf5df1ff"
+          "sha256": "26eaf1333d48d3889132d6153988d61008fc5867a429cc5e0e7b2aa6ddc440e5"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderhomestates/eta-unavailable/driver-dark.png",
-          "sha256": "6e2f01f55d8ac0cfbfae5c309f0edcb5317c33f8e74bb1a5d273133d39164f8a"
+          "sha256": "92e05bd01173898a406a7b612e3ccd2d442710fd402b901a6de8b9124488a50d"
         }
       ]
     },
@@ -2639,22 +2639,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderhomestates/ready/rider-light.png",
-          "sha256": "7612b42e3915254f9e62df7a6e063b45470f7107b1f2ec3609aae556b1960658"
+          "sha256": "722909ecef940fd33914187fd27bdfa64972daba9459122ba245012b9681ca5f"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderhomestates/ready/rider-dark.png",
-          "sha256": "06499ec9d9925ea235407cb53d6e612e28e2e8a9f1d334b18e444a05c1c931ec"
+          "sha256": "b40a05fe93686407ca7a7f3bf7a88dad61342a0f9423729baf5c778998d244b6"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderhomestates/ready/driver-light.png",
-          "sha256": "48c4acf9a05788ea85395599881dd0a01363f4f49d2927f189a4d88c4f3fa2c6"
+          "sha256": "ee0b7836b4c1481c6a8bbc67634c71dd0dcca0a4ceb7461758d137421e373342"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderhomestates/ready/driver-dark.png",
-          "sha256": "b33b09c4d86b549695ff7ac41318efc27600ddd9928bf5e4a48992952f692234"
+          "sha256": "47b754cf9125ce1c06c2c1adac74212867c23a82c255bed377922accc4f5e669"
         }
       ]
     },
@@ -2666,22 +2666,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderhomestates/route-failed/rider-light.png",
-          "sha256": "b670db0f187483eb931c322b2678b6bb08af129b5c2e4e8322ccac84bbc87ec3"
+          "sha256": "e8f863924cf3e4c73f5d960b541bf536d36151054952b4c1317c207cad5b165d"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderhomestates/route-failed/rider-dark.png",
-          "sha256": "cf35ade653602c25cdc278f864af408d80bbdbcd6d37e68c9181b0a3c64ba631"
+          "sha256": "276e23cd1598f6dd6295ec0f4e07ee9baff338b1abcae919399f0ea026afa250"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderhomestates/route-failed/driver-light.png",
-          "sha256": "94b3f31acca577ac9da6a57035c6fbdd3eb30284433e03618b08c6b47fb0eead"
+          "sha256": "e0e6be5c55cf20ab9126e59b43524535e95d7f2af961db00ce86f862cd9d64c4"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderhomestates/route-failed/driver-dark.png",
-          "sha256": "95353eb3259c3afe0a147c530db393ac66f3e3f5f76a6382f84b5d6e59a113e5"
+          "sha256": "e3325b47ef5878fed1a5ca2422b6bc1ba9439eefa0567cc788e5ec4355c31f59"
         }
       ]
     },
@@ -2693,22 +2693,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderhomestates/text-scale-200/rider-light.png",
-          "sha256": "5fae8a9afaba14d38d7fed5a3d11f3088fe8b9e29d38bf4b88f514e927619dd3"
+          "sha256": "412adfc9b3b94b889c10cb051becd335e1324c2bb474bef04f41f494c6eb3003"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderhomestates/text-scale-200/rider-dark.png",
-          "sha256": "9beb7439d048a89ffb997da6ea818734b95e44c25fa2cce6bd6f144b2679b161"
+          "sha256": "dd82a6d0a976dfe82c594712a5ec4092bcc680bf4d3776c3c9022a4dca545f93"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderhomestates/text-scale-200/driver-light.png",
-          "sha256": "28cded121e35774d7b31baf90afacceb6ee624715af566cc698428a946c599aa"
+          "sha256": "267d15809b6bbdd504c6172cd33008b35574b8e4e7d48e57496196131e8c5239"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderhomestates/text-scale-200/driver-dark.png",
-          "sha256": "fee2efc782335fe033a8501d545482ca9d3426f3f6ecab69ae793d34d7bdfa9a"
+          "sha256": "dd5bc5106a1af56fcb4049abbb6be3fb7fcb3160db3ce9f97483c67ce8f85773"
         }
       ]
     },
@@ -2720,22 +2720,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderplacesearchstates/detail/rider-light.png",
-          "sha256": "132faa7206065d518b2560e93763f36f73da9a522e44461cd28262c9fb0c711b"
+          "sha256": "fe4085bd009ea930a353ed4d5e06fa27a46140fa4774591717e22244afcd3e42"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderplacesearchstates/detail/rider-dark.png",
-          "sha256": "4b9eab5ea63cf14534a0276b016440575c63255ad0e6e3a7b917a474487a0255"
+          "sha256": "57f054f8b9af481849e20085b9dd7d5e76540640158636b6009501e669842861"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderplacesearchstates/detail/driver-light.png",
-          "sha256": "0c9d3d6f9b970ab0ea29e5cf4ebe0088a8126c0a2e1b09ace01b869ec3fc2296"
+          "sha256": "1ac61c095db8fc70be8d3bd91699b00c1c16ed66f49a74f1506780b7291a74d2"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderplacesearchstates/detail/driver-dark.png",
-          "sha256": "e27221dd88e922c00de7d4ee33aa9748a3014a55f16d70d19c87633bfaee8f43"
+          "sha256": "9bdafd062d7962f610233d00f7618457516e2d107d0467c9b68a6ef6b0486c61"
         }
       ]
     },
@@ -2747,22 +2747,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderplacesearchstates/detail-empty/rider-light.png",
-          "sha256": "36810353f35295553510a48c57f4406feb62c4627d1f20ac29d232c550af83fa"
+          "sha256": "93e849e792995f4fefce069820b3056b4edeee433283ade80c24c735db3bc9ae"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderplacesearchstates/detail-empty/rider-dark.png",
-          "sha256": "4ed5d286fc86a9776a5ae812247d1422c24432de086b06685e5f547200954c13"
+          "sha256": "6988c0733482df0948746cf09521f3eb8cd777c26a4e1eac6604da2faceacec8"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderplacesearchstates/detail-empty/driver-light.png",
-          "sha256": "650b1e1985f09c890142d7088390bb3a2dfef317d33687600aa874b713f956d9"
+          "sha256": "e875a4a6a3e212b7b12ccb6fce66a3f8242d2149f5e2272557b402004e0d9200"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderplacesearchstates/detail-empty/driver-dark.png",
-          "sha256": "b6b1f5e6c784777f38d3afa7b70ec6bc5fba35260b7121858bf8579cfb73fdc9"
+          "sha256": "9ce266391834ae52eb18bae317f40bd5774ad7eaa9a2a577b8814303e341aece"
         }
       ]
     },
@@ -2774,22 +2774,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderplacesearchstates/detail-error/rider-light.png",
-          "sha256": "8fbdc7d62f0e146ec6e23c9e814b851c9f21b518c71718a652c4ff7144857a01"
+          "sha256": "6f42da520a00d89b31e65a38885e8702ec43c69535eb8eaf026e237b2abfa844"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderplacesearchstates/detail-error/rider-dark.png",
-          "sha256": "b4b81265fddb2e38b22f2b0191a3c70807c31d7e5ed0a1e47d9d38934d6c1d0b"
+          "sha256": "25ca1cbff03b8e731bd5d9bd531d5129d05a84d73f569a0bae1ad97c053be664"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderplacesearchstates/detail-error/driver-light.png",
-          "sha256": "3bbdc1516e6550310c2e0cda8c2ca889600ca218eb75cbd9c1a19de291cdc2f6"
+          "sha256": "92ebaebc678c4ce0c923837f227f934e7179f3e779af7c9a63a18f068afc26f2"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderplacesearchstates/detail-error/driver-dark.png",
-          "sha256": "28902dc322fd908229595313eb9cea0c93940d2f6cf6b0f2ca7481f992c49080"
+          "sha256": "3cbbf8f36e177c2f4f183e3fffbadb66dcb0e1fac3a64eef77fcc81c579e330e"
         }
       ]
     },
@@ -2801,22 +2801,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderplacesearchstates/results/rider-light.png",
-          "sha256": "9be95c67fd8214289066ea1a9308dc0dedb8e6393d3e6050ddeeaabde1d7da7c"
+          "sha256": "efcbf38d777c3410e3eeae2a5fc031eb28e5201718107c7ad5f1860f26e9c12a"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderplacesearchstates/results/rider-dark.png",
-          "sha256": "9a3ef7b81718c88b2517d865e771b5d5ee7b3265c15400480ee25fb49bcae3eb"
+          "sha256": "5f2d5e67e96407b11859c5dd651bd8b616d896080d8f5c3810d0bc5068a74de6"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderplacesearchstates/results/driver-light.png",
-          "sha256": "6c267c67f7cd75f20810714ede6a948847e44394532a2f1171e5cdaf8a1faf41"
+          "sha256": "5e4efc427b8c1935f137ff77e31dd4cfb06150598d6fb32667bb43be274a63e5"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderplacesearchstates/results/driver-dark.png",
-          "sha256": "b3ce5886228309631fda180349bc38548b18a17260188b21ac4f3059ed2684a2"
+          "sha256": "94cc3b9b8195f200a8d12f9df0951cd631dce5a04394408802e7cd2bbfd2e38e"
         }
       ]
     },
@@ -2828,22 +2828,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderplacesearchstates/text-scale-200/rider-light.png",
-          "sha256": "c7605e44f3523154c61f33f53ad6796b6db17326401668678a3bd2773ddb81b7"
+          "sha256": "4d4ec8bd3f7e563686e4abffddbdd880674aef9c045c7100497e94b2e904aad0"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderplacesearchstates/text-scale-200/rider-dark.png",
-          "sha256": "94962e80249281d0c2bb4b9ef2baaf2bd4501f59b64724b29ec5904d35f75c7a"
+          "sha256": "ea7f1f13c703b28a638137c5ec87cf7664294e173c395156686174113af217b7"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderplacesearchstates/text-scale-200/driver-light.png",
-          "sha256": "cace38c2149368331e35672e7bfc640138e71850f1844f8b30d8bc6be9639127"
+          "sha256": "914a54f118ff6db1bf51df5300d94db96d3c4876877d1963bc6e54c1dcb87b6f"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderplacesearchstates/text-scale-200/driver-dark.png",
-          "sha256": "58b1daeaac5dfa3cd4b465802a4e3c818bd70b99a3350ccc5bacb945b5fcbf79"
+          "sha256": "b1437ba52ddee2ed8ea35bba7662bedbc1efce96ad7542a2c5a220f36ea899de"
         }
       ]
     },
@@ -2855,22 +2855,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderreceiptstates/payment-refunded/rider-light.png",
-          "sha256": "4db8f0311082cba3099dc73119915b2e3123d001914f6708342103aa289516f8"
+          "sha256": "31f2555b41950695414dccb88c00dde50bedd151cb0e067a3ad780a05d9c2c6f"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderreceiptstates/payment-refunded/rider-dark.png",
-          "sha256": "ac5858fd6f965bae3f3100e9b3a3a9d26e60bbb1eb01d94d62f1f917d6ffd7d7"
+          "sha256": "ab12e237006814e708cc739217db80476ab5c0e2af567a21ce2c6f44dcb0d19d"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderreceiptstates/payment-refunded/driver-light.png",
-          "sha256": "ef6e15b62ae5feb343ac2a647b9966d6dbba7414ece3d3c6cf2fe30de736ef75"
+          "sha256": "d23486b78c07d56fa485189e96746665f23ef69e8ca11cf954f633975cfc2749"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderreceiptstates/payment-refunded/driver-dark.png",
-          "sha256": "63fbe37e6e6c272ec13d065654a5071548993ec4e20c28ca9f394036cb3d9634"
+          "sha256": "49a25858920b14dc3e3a4aecf47152ecccfbf236591c66cba7c8c17e7649869d"
         }
       ]
     },
@@ -2882,22 +2882,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderreceiptstates/rating-open/rider-light.png",
-          "sha256": "4db8f0311082cba3099dc73119915b2e3123d001914f6708342103aa289516f8"
+          "sha256": "31f2555b41950695414dccb88c00dde50bedd151cb0e067a3ad780a05d9c2c6f"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderreceiptstates/rating-open/rider-dark.png",
-          "sha256": "ac5858fd6f965bae3f3100e9b3a3a9d26e60bbb1eb01d94d62f1f917d6ffd7d7"
+          "sha256": "ab12e237006814e708cc739217db80476ab5c0e2af567a21ce2c6f44dcb0d19d"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderreceiptstates/rating-open/driver-light.png",
-          "sha256": "ef6e15b62ae5feb343ac2a647b9966d6dbba7414ece3d3c6cf2fe30de736ef75"
+          "sha256": "d23486b78c07d56fa485189e96746665f23ef69e8ca11cf954f633975cfc2749"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderreceiptstates/rating-open/driver-dark.png",
-          "sha256": "63fbe37e6e6c272ec13d065654a5071548993ec4e20c28ca9f394036cb3d9634"
+          "sha256": "49a25858920b14dc3e3a4aecf47152ecccfbf236591c66cba7c8c17e7649869d"
         }
       ]
     },
@@ -2909,22 +2909,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderreceiptstates/receipt/rider-light.png",
-          "sha256": "4db8f0311082cba3099dc73119915b2e3123d001914f6708342103aa289516f8"
+          "sha256": "31f2555b41950695414dccb88c00dde50bedd151cb0e067a3ad780a05d9c2c6f"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderreceiptstates/receipt/rider-dark.png",
-          "sha256": "ac5858fd6f965bae3f3100e9b3a3a9d26e60bbb1eb01d94d62f1f917d6ffd7d7"
+          "sha256": "ab12e237006814e708cc739217db80476ab5c0e2af567a21ce2c6f44dcb0d19d"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderreceiptstates/receipt/driver-light.png",
-          "sha256": "ef6e15b62ae5feb343ac2a647b9966d6dbba7414ece3d3c6cf2fe30de736ef75"
+          "sha256": "d23486b78c07d56fa485189e96746665f23ef69e8ca11cf954f633975cfc2749"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderreceiptstates/receipt/driver-dark.png",
-          "sha256": "63fbe37e6e6c272ec13d065654a5071548993ec4e20c28ca9f394036cb3d9634"
+          "sha256": "49a25858920b14dc3e3a4aecf47152ecccfbf236591c66cba7c8c17e7649869d"
         }
       ]
     },
@@ -2936,22 +2936,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderreceiptstates/receipt-error/rider-light.png",
-          "sha256": "4db8f0311082cba3099dc73119915b2e3123d001914f6708342103aa289516f8"
+          "sha256": "31f2555b41950695414dccb88c00dde50bedd151cb0e067a3ad780a05d9c2c6f"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderreceiptstates/receipt-error/rider-dark.png",
-          "sha256": "ac5858fd6f965bae3f3100e9b3a3a9d26e60bbb1eb01d94d62f1f917d6ffd7d7"
+          "sha256": "ab12e237006814e708cc739217db80476ab5c0e2af567a21ce2c6f44dcb0d19d"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderreceiptstates/receipt-error/driver-light.png",
-          "sha256": "ef6e15b62ae5feb343ac2a647b9966d6dbba7414ece3d3c6cf2fe30de736ef75"
+          "sha256": "d23486b78c07d56fa485189e96746665f23ef69e8ca11cf954f633975cfc2749"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderreceiptstates/receipt-error/driver-dark.png",
-          "sha256": "63fbe37e6e6c272ec13d065654a5071548993ec4e20c28ca9f394036cb3d9634"
+          "sha256": "49a25858920b14dc3e3a4aecf47152ecccfbf236591c66cba7c8c17e7649869d"
         }
       ]
     },
@@ -2963,22 +2963,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderreceiptstates/text-scale-200/rider-light.png",
-          "sha256": "da323c18904abe109469ff05e568b20d15abefaf0eada836c06de4cdca82d5c8"
+          "sha256": "b5862e09fcea323b19642a603bcab722b81d7fcdf45d22d12114ce0d4f76eb8f"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderreceiptstates/text-scale-200/rider-dark.png",
-          "sha256": "2256ffe8d577676ec399315211f55b7904436a6f7a6ccc68abba89a21e0c10cf"
+          "sha256": "796a8ecfbe271c5525cf9d4286ef6c1d711e8c498a82fb4d7984ae072f8dc352"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderreceiptstates/text-scale-200/driver-light.png",
-          "sha256": "2dd1532820d12842acfd5f7b9c6d631af986bc17f0539b5660e56ab6d7ea2991"
+          "sha256": "65be77c3c0b9669786c86dfd55b1f14d37dad4f1748c21cfff9b4f0e08e3750a"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderreceiptstates/text-scale-200/driver-dark.png",
-          "sha256": "168210463e0ca7d4e6f03ff977c4bab9ebdede6e7bac9c280542c4b1469ee406"
+          "sha256": "64a3b301bfc608c7747287829901d594f3eda961657efe381863ab3e60c09e3b"
         }
       ]
     },
@@ -2990,22 +2990,22 @@
         {
           "mode": "rider-light",
           "baseline": "compositions-riderreceiptstates/tip-error/rider-light.png",
-          "sha256": "4db8f0311082cba3099dc73119915b2e3123d001914f6708342103aa289516f8"
+          "sha256": "31f2555b41950695414dccb88c00dde50bedd151cb0e067a3ad780a05d9c2c6f"
         },
         {
           "mode": "rider-dark",
           "baseline": "compositions-riderreceiptstates/tip-error/rider-dark.png",
-          "sha256": "ac5858fd6f965bae3f3100e9b3a3a9d26e60bbb1eb01d94d62f1f917d6ffd7d7"
+          "sha256": "ab12e237006814e708cc739217db80476ab5c0e2af567a21ce2c6f44dcb0d19d"
         },
         {
           "mode": "driver-light",
           "baseline": "compositions-riderreceiptstates/tip-error/driver-light.png",
-          "sha256": "ef6e15b62ae5feb343ac2a647b9966d6dbba7414ece3d3c6cf2fe30de736ef75"
+          "sha256": "d23486b78c07d56fa485189e96746665f23ef69e8ca11cf954f633975cfc2749"
         },
         {
           "mode": "driver-dark",
           "baseline": "compositions-riderreceiptstates/tip-error/driver-dark.png",
-          "sha256": "63fbe37e6e6c272ec13d065654a5071548993ec4e20c28ca9f394036cb3d9634"
+          "sha256": "49a25858920b14dc3e3a4aecf47152ecccfbf236591c66cba7c8c17e7649869d"
         }
       ]
     },

@@ -16,6 +16,8 @@ export function RiderTopBar({ open, stage, onOpen, onBack }: RiderTopBarProps) {
   return (
     <TopBar
       testID="rider-top-bar"
+      title="Rider"
+      eyebrow="RIDE HAILING"
       textScale={textScale}
       leading={
         stage === 'search' ? (

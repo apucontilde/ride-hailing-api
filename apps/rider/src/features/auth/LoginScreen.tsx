@@ -123,7 +123,7 @@ export default function LoginScreen({
           backgroundColor: theme.color.bg,
         }}
       >
-        <SectionHeader title="Ride hailing" eyebrow="RIDER SIGN IN" textScale={textScale} />
+        <SectionHeader title="Request a ride" eyebrow="RIDE HAILING · RIDER" textScale={textScale} />
         <TextField
           label="Email"
           placeholder="rider@example.com"
@@ -141,7 +141,7 @@ export default function LoginScreen({
         />
         <Button
           testID="rider-login-submit"
-          label={busy ? 'Signing in…' : 'Sign in'}
+          label={busy ? 'Signing in…' : 'Sign in as rider'}
           onPress={() => onLogin(email, password)}
           disabled={busy || email.length === 0 || password.length === 0}
           textScale={textScale}
@@ -152,7 +152,7 @@ export default function LoginScreen({
           </Text>
         ) : null}
         <Text style={{ color: theme.color.muted, fontSize: theme.font.base * textScale }}>
-          Sign in to request a ride.
+          Sign in to book rides and track your driver.
         </Text>
         <View style={{ gap: theme.space[2] }}>
           <Button

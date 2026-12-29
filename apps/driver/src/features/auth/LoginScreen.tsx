@@ -96,7 +96,7 @@ export function LoginScreen({ onAuthenticated, appearancePreference, onAppearanc
           minWidth: portrait ? undefined : theme.size.touchMin * 6,
         }}
       >
-        <SectionHeader title="Ride hailing" eyebrow="DRIVER SIGN IN" />
+        <SectionHeader title="Go online and drive" eyebrow="RIDE HAILING · DRIVER" />
         <TextField
           label="Email"
           testID="driver-login-email"
@@ -119,7 +119,7 @@ export function LoginScreen({ onAuthenticated, appearancePreference, onAppearanc
         />
         <View testID="driver-login-submit">
           <Button
-            label={busy ? 'Signing in…' : 'Sign in'}
+            label={busy ? 'Signing in…' : 'Sign in as driver'}
             onPress={() => void submit()}
             disabled={busy || email.length === 0 || password.length === 0}
           />

@@ -58,7 +58,7 @@ function RiderAuthState({
             backgroundColor: t.color.bg,
           }}
         >
-          <SectionHeader title="Ride hailing" eyebrow="RIDER SIGN IN" textScale={textScale} />
+          <SectionHeader title="Request a ride" eyebrow="RIDE HAILING · RIDER" textScale={textScale} />
           <TextField
             label="Email"
             placeholder="rider@example.com"
@@ -80,7 +80,7 @@ function RiderAuthState({
           />
           <Button
             testID="rider-login-submit"
-            label={busy ? 'Signing in…' : 'Sign in'}
+            label={busy ? 'Signing in…' : 'Sign in as rider'}
             textScale={textScale}
           />
           {notice ? (
@@ -95,7 +95,7 @@ function RiderAuthState({
               fontSize: t.font.base * textScale,
             }}
           >
-            Sign in to request a ride.
+            Sign in to book rides and track your driver.
           </Text>
           <View style={{ gap: t.space[2] }}>
             <Button

@@ -91,6 +91,8 @@ export function StoryTopBar({ variant = 'home', textScale = 1 }: StoryTopBarProp
   return (
     <TopBar
       testID="rider-top-bar"
+      title="Rider"
+      eyebrow="RIDE HAILING"
       textScale={textScale}
       leading={
         variant === 'search' ? (
