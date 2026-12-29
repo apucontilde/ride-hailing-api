@@ -20,13 +20,15 @@ export function RiderTopBar({ open, stage, onOpen, onBack }: RiderTopBarProps) {
       eyebrow="RIDE HAILING"
       textScale={textScale}
       leading={
-        stage === 'search' ? (
-          <BackButton testID="rider-place-back" onPress={onBack} label="Back" />
-        ) : isRiderMenuSection(stage) ? (
-          <BackButton testID="rider-section-back" onPress={onBack} label="Back" />
-        ) : undefined
+        <>
+          <MenuButton testID="rider-menu-open" onPress={onOpen} open={open} />
+          {stage === 'search' ? (
+            <BackButton testID="rider-place-back" onPress={onBack} label="Back" />
+          ) : isRiderMenuSection(stage) ? (
+            <BackButton testID="rider-section-back" onPress={onBack} label="Back" />
+          ) : null}
+        </>
       }
-      trailing={<MenuButton testID="rider-menu-open" onPress={onOpen} open={open} />}
     />
   );
 }

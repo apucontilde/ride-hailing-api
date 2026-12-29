@@ -10,10 +10,14 @@ function TopBarScene({ back, title }: { readonly back: boolean; readonly title?:
   return (
     <View style={{ width: 390, backgroundColor: t.color.bg }}>
       <TopBar
-        leading={back ? <BackButton label="Back" onPress={() => undefined} /> : undefined}
+        leading={
+          <>
+            <MenuButton onPress={() => undefined} />
+            {back ? <BackButton label="Back" onPress={() => undefined} /> : null}
+          </>
+        }
         eyebrow={back ? 'SEARCH PLACES' : undefined}
         title={title}
-        trailing={<MenuButton onPress={() => undefined} />}
       />
     </View>
   );

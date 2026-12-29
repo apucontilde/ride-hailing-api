@@ -51,16 +51,34 @@ export function TopBar({
           backgroundColor: t.color.bg,
         }}
       >
-        {leading ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
-            {leading}
-          </View>
-        ) : null}
-        <View style={{ flex: 1, minWidth: 0, gap: t.space[1] }}>
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: 'row',
+            alignItems: 'center',
+            gap: t.space[2],
+          }}
+        >
+          {leading}
+        </View>
+        <View
+          style={{
+            flexShrink: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: t.space[1],
+          }}
+        >
           {eyebrow ? (
             <Text
               numberOfLines={1}
-              style={{ color: t.color.muted, ...eyebrowStyle, fontSize: t.font.micro * textScale }}
+              style={{
+                color: t.color.muted,
+                ...eyebrowStyle,
+                fontSize: t.font.micro * textScale,
+                textAlign: 'center',
+              }}
             >
               {eyebrow}
             </Text>
@@ -68,17 +86,29 @@ export function TopBar({
           {title ? (
             <Text
               numberOfLines={1}
-              style={{ color: t.color.fg, ...headingStyle, fontSize: t.font.heading * textScale }}
+              style={{
+                color: t.color.fg,
+                ...headingStyle,
+                fontSize: t.font.heading * textScale,
+                textAlign: 'center',
+              }}
             >
               {title}
             </Text>
           ) : null}
         </View>
-        {trailing ? (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
-            {trailing}
-          </View>
-        ) : null}
+        <View
+          style={{
+            flex: 1,
+            minWidth: 0,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'flex-end',
+            gap: t.space[2],
+          }}
+        >
+          {trailing}
+        </View>
       </View>
     </SafeAreaView>
   );

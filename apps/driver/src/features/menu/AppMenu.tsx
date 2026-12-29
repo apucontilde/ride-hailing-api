@@ -14,7 +14,7 @@ export function DriverTopBar({ open, onOpen }: DriverTopBarProps) {
       testID="driver-top-bar"
       title="Driver"
       eyebrow="RIDE HAILING"
-      trailing={<MenuButton testID="driver-menu-open" onPress={onOpen} open={open} />}
+      leading={<MenuButton testID="driver-menu-open" onPress={onOpen} open={open} />}
     />
   );
 }
