@@ -8,7 +8,7 @@ status: deferred
 
 > **Unnumbered** — it depends only on landed capability (the pgRouting engine is wired; the
 > `elevation_m` column and cost model are landed), not on any open plan
-> (`.opencode/skills/plan-management/SKILL.md`). It replaces Item C of
+> (`skills/plan-management/SKILL.md`). It replaces Item C of
 > `01_[elevation]_duration_and_api_surface.md`, which has been deleted as landed. **Low priority**
 > per plan 03's recorded gate: `ROUTING_ENGINE=native` is the permanent production default and
 > pgRouting serves only long-haul legs where this divergence does not bite.

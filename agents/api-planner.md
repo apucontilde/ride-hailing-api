@@ -15,8 +15,10 @@ and plan files in that directory. Before doing anything, read
   `FEATURE_PGROUTING_ENABLED=false` global-only opt-in with native default (per-region
   overrides are not supported for now). `[routing]_intercity.md` remains
   deferred.
-- Orthogonal sub-series were flattened into tagged chains: `[elevation]` stages 01–05 (all
-  open, plus `[elevation]_review.md`) and `[errors]` stages 01–03 (all open).
+- Orthogonal sub-series were flattened into tagged chains: `[elevation]` is mostly landed
+  (open: `[elevation]_duration_calibration_data.md`, `01_[elevation]_duration_model.md`,
+  `[elevation]_pgrouting_parity.md`; resolved records retained in STATUS) and `[errors]` is
+  landed (see `api_plans/STATUS.md`).
 - Hard invariants: `NavigationRepository` signature frozen; route cost stays meters; native
   engine stays as fallback; migrations append-only (runner executes only `*.up.sql`, version =
   numeric prefix); no assumptions pgRouting is installed; a route outage/no-coverage is HTTP

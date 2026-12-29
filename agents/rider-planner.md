@@ -16,10 +16,8 @@ You own `rider_app_plans/`. You are the only agent that edits
   dual-mode Storybook baselines), generated API client, thin rider loop login → quote → request →
   tracking → trip → receipt, MapLibre GL JS web + MapLibre RN Android, Playwright + Maestro selectors
   from `design/specs/e2e-contract.md`.
-- Open: `rider_app_plans/02_[expo]_background_tracking.md` belongs to the driver role but lives here
-  because it is the owner-locked stage 02 of the `[expo]` chain. Its head landed 2026-11-28, so
-  `depends_on` points at the landed core loop, not an open file. Keep it open until its on-device
-  checklist passes.
+- The `[expo]` chain is landed, including driver background tracking on Android (bug #18 closed;
+  see `driver_app_plans/STATUS.md` `[expo]`). No open `[expo]` plan file remains.
 - Carried-forward invariants: no client-synthesized straight line on failure; `eta_seconds === 300`
   means unknown; money is API cents + `fare_currency`; `is_estimate` keeps API geometry behind a
   banner; vehicle class is a price tier only; 5xx means retryable, never a user error.

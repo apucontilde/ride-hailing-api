@@ -54,7 +54,8 @@ Current state:
    form, primary “Save vehicle” action) without fabricating defaults; a saved vehicle populates
    the form from API fields only.
 4. **Save and stale conflict:** build the PUT body from trimmed draft fields + `expected_version`
-   only when a loaded vehicle has a version (first create omits it). Single-flight/attempt guard
+   only when a loaded vehicle has a version (first create omits it; the API ignores any
+   supplied expected_version when no active row exists). Single-flight/attempt guard
    prevents double submits; editing clears the saved status. On success apply the returned
    vehicle/version to state, show a polite `driver-vehicle-saved` status, and retain the
    authoritative values. On `409` stale version keep the draft visible, show the public server

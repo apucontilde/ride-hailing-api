@@ -54,9 +54,8 @@ Current state:
 
 ## Schema, model, and repository
 
-- Add the next free numbered migration after `047_*` (currently `048`; coordinate the actual
-  number with `api_plans/[payments]_rider_default_payment_method.md`, which also appends a
-  migration — never reuse a prefix):
+- Add migration `050_driver_vehicle_details.up.sql` (migration order locked 2026-12-29:
+  048 stop progress, 049 payments, 050 driver vehicles — never reuse a prefix):
   - `ALTER TABLE driver_vehicles ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;`
   - `CREATE UNIQUE INDEX ux_driver_vehicles_one_active ON driver_vehicles(driver_id) WHERE is_active;`
   - Fresh-start schema policy: append-only migration; no legacy backfill data transformation.
@@ -96,11 +95,10 @@ Current state:
    `version = version + 1` guarded by `WHERE id = $1 AND driver_id = $2 AND version = $expected`.
    A zero-row update returns `repository.ErrStaleVersion` → `409 CONFLICT` with the documented
    public message `vehicle details were modified; refresh and retry`.
-4. **No active row:** if the caller supplied a non-nil `expected_version` other than the
-   “no vehicle” baseline (document the accepted baseline: omit for first create; reject a
-   non-zero expectation), return a stale/conflict response rather than silently creating. Insert
-   an active row with `version = 1`, returning the full row. The partial unique index is the
-   final guard against concurrent first inserts.
+4. **No active row:** create the first active row with `version = 1`, returning the full row;
+   ignore any supplied `expected_version` on first create (including non-zero values) — there is
+   no existing row to be stale against. The partial unique index is the final guard against
+   concurrent first inserts.
 5. Return the full `model.DriverVehicle` in the envelope. All failures use `wrapDB` and the
    standard error envelope; repository causes stay server-side.
 
@@ -169,8 +167,10 @@ Keep the existing route paths (driver group with `authMw` + `RequireRole("driver
   - stale `expected_version` → `409 CONFLICT` with the documented message; repeated save after
     version refresh succeeds; response includes `version` + `X-Entity-Version`.
 - DB-backed integration tests:
-  - first `PUT` inserts one active row with version 1; second `PUT` updates the same row (no
-    duplicate) and increments version; forged/stale expected version conflicts;
+  - first `PUT` inserts one active row with version 1 (including when a caller supplies an
+    `expected_version`, which is ignored because no row exists); second `PUT` updates the same
+    row (no duplicate) and increments version; forged/stale expected version on an existing row
+    conflicts;
   - concurrent first saves and concurrent updates serialize with one active row and no unique
     index violation;
   - partial unique index rejects a direct second active insert/update;

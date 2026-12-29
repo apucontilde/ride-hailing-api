@@ -30,6 +30,13 @@ create mutation, the rider sees the exact request payload a human cares about:
 
 ## Assumptions / decisions
 
+- **Always show the confirmation sheet** (locked 2026-12-29): no feature flag; Home's request
+  button always opens it and only its `Request ride` action creates a ride.
+- **Home CTA copy:** `Confirm ride` (locked 2026-12-29; selector stays `rider-request`).
+- **Sheet copy:** title `Review your ride`, eyebrow `CONFIRM REQUEST`, primary `Request ride`,
+  secondary `Back` (locked 2026-12-29; dismiss-to-edit only — no in-sheet tier/payment editing).
+- **Sheet includes route distance + ETA summary** when known, in addition to pickup, ordered
+  stops, dropoff, tier, payment and total (locked 2026-12-29; snapshot/staleness rules apply).
 - "Vehicle preferences" here means the selected price tier/`vehicle_type` and
   payment method already captured on Home. Extra request attributes (child seat,
   AC, luggage, etc.) have no API contract; if product wants them, they need a
@@ -71,22 +78,25 @@ create mutation, the rider sees the exact request payload a human cares about:
 
 ## UX / behavior contract
 
-1. **Trigger** — Home's existing `rider-request` button becomes the opener.
+1. **Trigger** — Home's existing `rider-request` button becomes the opener and
+   its label is **Confirm ride** (locked 2026-12-29; testID stays `rider-request`).
    It stays disabled under the current conditions (loading, missing endpoints,
    no selected estimate/estimate error, request busy).
 2. **Sheet contents** (scrollable, safe-area + keyboard aware, 200% text scale):
-   - Title/eyebrow (e.g. "Review your ride" / "CONFIRM REQUEST").
+   - Title/eyebrow: **Review your ride** / **CONFIRM REQUEST** (locked).
    - Route section: pickup label, `Stop 1..N` rows in itinerary order with
      labels/`Stop N` fallback, then dropoff label; when there are no intermediate
      stops show an explicit "No stops" / direct route line. Never invent an
-     address for a point without a label.
+     address for a point without a label. When known, include the server route
+     distance + ETA summary (no client calculation; omit if unknown).
    - Vehicle section: selected tier label and its price breakdown rows (reuse
      `estimateBreakdownRows`); total row uses `formatApiMoney`; unknown price
      shows `Price unavailable` rather than `$0`.
    - Payment section: selected payment method label/detail or
      "No payment method".
    - Total / primary action area: the API total (server quote) and one primary
-     **Request ride** button; secondary **Back / Edit ride** dismiss button.
+     **Request ride** button; secondary **Back** dismiss button (closes to Home
+     for edits; no in-sheet tier/payment editing).
 3. **Snapshot + freshness** — On open, capture one immutable request draft
    snapshot (points, ordered stops, selected tier/estimate + currency, payment
    method, route summary/ETA if known). While the sheet is open, pause/ignore
@@ -99,8 +109,8 @@ create mutation, the rider sees the exact request payload a human cares about:
    (created or reconciled) close the sheet and converge to matching/active ride
    exactly as today. On failure keep the sheet open with the public API message
    inline (`ErrorRow`); dismissed/closed sheet clears transient error.
-5. **Dismiss / lifecycle** — Back, Close/Edit, hardware back, and backdrop (if
-   used) close without POST. A stage change (WS/restore, ride created, sign
+5. **Dismiss / lifecycle** — Back, hardware back, and backdrop (if used) close
+   without POST. A stage change (WS/restore, ride created, sign
    out, auth epoch change) closes the sheet and invalidates any in-flight
    result so a stale response cannot reopen or submit.
 6. **Honesty** — No client arithmetic, no fake payment/tier guarantees, no

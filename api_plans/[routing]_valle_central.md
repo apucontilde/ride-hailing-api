@@ -1,15 +1,18 @@
 ---
 tag: routing
 depends_on: ["routing elevation coverage gate + native snap gate (STATUS.md, landed [routing])"]
-status: open
+status: deferred
 ---
 
 # Plan: Valle Central — one Central Valley routing region (`valle_central`)
 
+> **Deferred by owner (2026-12-29).** Kept as the reference design; resume only when the exact
+> Central Valley basin polygon decision is made.
+
 **Independent (unnumbered).** Its prerequisite — the elevation coverage-gate fix (bug #24) and
 the native snap gate — is now **landed capability** (STATUS.md → Landed `[routing]`), not an open
 plan. Per the numbering rule (`NN_` is earned only when `depends_on` names an *open* plan), the
-file is back to `[routing]_valle_central.md` and carries no prefix. This plan is **open** —
+file is back to `[routing]_valle_central.md` and carries no prefix. This plan is **deferred** —
 nothing here is claimed landed, and every runbook step below is unimplemented.
 
 **Supersedes** the earlier `[routing]_nationwide_costa_rica.md` (renamed to this file; git history

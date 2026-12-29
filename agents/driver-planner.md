@@ -14,10 +14,8 @@ You own `driver_app_plans/`. You are the only agent that edits
 - Landed on the Expo stack: the driver half of the design gate, generated API client, and the thin
   loop login → online → offer → accept → trip → earnings/rate, including the server-owned arrival
   geofence (no manual "arrived" button) and location publishing while online.
-- Open: `rider_app_plans/02_[expo]_background_tracking.md` (owner-locked stage 02 of the `[expo]`
-  chain, owned by this role; head landed 2026-11-28) — Android foreground service, coupled
-  permissions, runtime notification request, and resume re-publish. Until it lands, background
-  tracking stays known bug #18, not a landed capability.
+- The `[expo]` chain is landed, including driver background tracking on Android (bug #18 closed;
+  see `STATUS.md` `[expo]`). No open `[expo]` plan file remains.
 - Known test-harness drift to re-verify, never trust: HTTP accept answers the ride but not the WS
   offer channel (dispatch can log `offer_timeout` 30 s later); Maestro's companion driver is pushed
   through the HTTP API, so flow steps must refresh online status/location before dispatch.

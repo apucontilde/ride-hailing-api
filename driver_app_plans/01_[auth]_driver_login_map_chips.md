@@ -1,10 +1,17 @@
 ---
 tag: auth
-depends_on: ["landed driver login screen + shared @poc/ui primitives (STATUS.md)"]
+depends_on:
+  - "../rider_app_plans/[auth]_rider_login_map_chips.md"
+  - "landed driver login screen + shared @poc/ui primitives (STATUS.md)"
 status: open
 ---
 
 # Driver: rotating value chips over the login map (Option 5)
+
+> **Stage 01 of the driver `auth` chain** — depends on the open rider chain head
+> `rider_app_plans/[auth]_rider_login_map_chips.md`, which defines and lands the shared
+> `MapValueChips` / reduced-motion primitive in `packages/ui`. Do not duplicate the primitive
+> in the driver app.
 
 Add a small, non-interactive value-chip rotator hovering over the driver login map so the
 sign-in hero communicates what the driver app is for, while the live map, the sign-in form,
@@ -42,8 +49,9 @@ network changes are required.
 
 In scope:
 
-- Reuse the shared role-agnostic `MapValueChips` primitive and reduced-motion helper added
-  in `packages/ui` (same primitive as the rider plan; if implemented together, build it once).
+- Reuse the shared role-agnostic `MapValueChips` primitive and reduced-motion helper landed
+  by `rider_app_plans/[auth]_rider_login_map_chips.md` in `packages/ui`; wait for that
+  prerequisite rather than duplicating the primitive.
 - Driver login composition wiring/copy, selector contract row, a new driver auth composition
   story with baselines, unit/a11y tests.
 - Update `design/specs/flows.md` login note if needed.
@@ -63,7 +71,7 @@ Initial driver chips, sentence case, honest product copy with no guarantees, liv
 hardcoded currency:
 
 1. `Ride offers near you`
-2. `See today's earnings` (or `See earnings at a glance`)
+2. `See earnings at a glance` (locked 2026-12-29)
 3. `Go online in one tap`
 
 Copy lives in the driver composition (not in `packages/ui`); no mock earnings amounts,
@@ -72,8 +80,8 @@ scale without clipping (prefer wrapping to at most two lines inside the chip).
 
 ## Shared primitive: `MapValueChips`
 
-Use the shared `packages/ui/src/components/MapValueChips.tsx` primitive defined by the rider
-plan (`[auth]_rider_login_map_chips.md`, same tag/chain) — role-agnostic props only,
+Use the shared `packages/ui/src/components/MapValueChips.tsx` primitive landed by the rider
+plan (`rider_app_plans/[auth]_rider_login_map_chips.md`) — role-agnostic props only,
 tokenized surface/shadow/radius/spacing, no role checks in `packages/ui`.
 
 Behavior contract (must hold for driver too):
@@ -91,9 +99,12 @@ Behavior contract (must hold for driver too):
 - Accessibility: decorative ambient copy hidden from the accessibility tree
   (`importantForAccessibility="no-hide-descendants"` / `aria-hidden`), not a live region,
   not focusable. 56px driver targets unaffected (chips are not controls).
-- Placement contract: tokenized overlay inside the map container; safe-area aware; must not
-  cover MapLibre attribution (always visible, bottom corners), driver map controls, or form
-  controls in portrait (map top, form bottom) and landscape (map left, form right).
+- Placement contract (locked 2026-12-29): **top-center** tokenized overlay inside the map
+  container; safe-area aware; must not cover MapLibre attribution (always visible, bottom
+  corners), driver map controls, or form controls in portrait (map top, form bottom) and
+  landscape (map left, form right).
+- Rotation timing (locked 2026-12-29): **4000 ms** loop, pause while hidden/backgrounded,
+  static first chip under reduced motion or `animate === false`.
 
 ## Driver composition
 

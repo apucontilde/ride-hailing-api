@@ -9,7 +9,7 @@ status: resolved
 > **Numbering note — this document is a historical record and its stage numbers are the OLD
 > ones.** The elevation chain was renumbered after this review was written so that its head is
 > unnumbered (a `NN_` prefix is earned only by a `depends_on` naming an *open* plan —
-> `.opencode/skills/plan-management/SKILL.md`). Every "stage N" below means the pre-renumbering
+> `skills/plan-management/SKILL.md`). Every "stage N" below means the pre-renumbering
 > stage: **stage 01** = `[elevation]_directional_cost_model.md` (**landed**, deleted),
 > **stage 02** = `[elevation]_elevation_column_and_repo_plumb.md` (**landed**, deleted),
 > **stage 03** = `[elevation]_dem_ingest_and_noise_control.md` (**landed**, deleted),

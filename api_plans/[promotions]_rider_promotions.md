@@ -42,8 +42,9 @@ admin service/repository management hooks (no admin HTTP routes by design).
   example a `promo_code` input and reservation/expiry contract) needs a product/DTO decision; until
   then riders apply a code to an existing open ride or evaluate a quote via `/promotions/apply`,
   and the app plan remains gated on that contract.
-- Admin promotion HTTP transport/scopes/audit stay in `01_[admin]_admin_ops_apis.md`; driver payout
-  absorption of platform-funded discounts remains a separate product decision.
+- Admin promotion HTTP transport/scopes/audit are landed in `api_plans/STATUS.md` `[admin]`
+  (`/api/v1/admin/promotions` CRUD/archive); driver payout absorption of platform-funded
+  discounts remains a separate product decision.
 
 ## Acceptance criteria for remainder
 

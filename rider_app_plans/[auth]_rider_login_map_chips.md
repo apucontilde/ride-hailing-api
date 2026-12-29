@@ -44,7 +44,7 @@ In scope:
 
 - A shared role-agnostic `MapValueChips` primitive in `packages/ui` (themed via tokens/props,
   no role checks) plus a shared reduced-motion helper/hook.
-- Rider login composition wiring/driver copy, selector contract row, story compositions and
+- Rider login composition wiring/rider copy, selector contract row, story compositions and
   baseline updates, unit/a11y tests.
 - Update `design/specs/flows.md` login note if needed.
 
@@ -95,10 +95,11 @@ New `packages/ui/src/components/MapValueChips.tsx`, exported from the package ba
   (`importantForAccessibility="no-hide-descendants"` / `aria-hidden`) and not a live region
   (rotating announcements are noisy); not focusable; never the only place app/value copy is
   communicated (the form header already carries role identity).
-- Placement contract: caller positions the chip layer over the map via a tokenized
-  absolute/flex overlay inside the map container; safe-area aware; must not cover MapLibre
-  attribution (always visible, bottom corners), map locator/controls, or form controls in
-  portrait and landscape.
+- Placement contract (locked 2026-12-29): **top-center** tokenized overlay inside the map
+  container; safe-area aware; must not cover MapLibre attribution (always visible, bottom
+  corners), map locator/controls, or form controls in portrait and landscape.
+- Rotation timing (locked 2026-12-29): **4000 ms** loop, pause while hidden/backgrounded,
+  static first chip under reduced motion or `animate === false`.
 
 ## Rider composition
 

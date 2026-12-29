@@ -8,13 +8,13 @@ status: open
 
 > **`01_` — dependent stage of the elevation-duration chain.** It `depends_on` the **open** chain
 > head `[elevation]_duration_calibration_data.md`, which is exactly what earns the `NN_` prefix
-> (`.opencode/skills/plan-management/SKILL.md`). The head produces the per-segment grade-vs-speed
+> (`skills/plan-management/SKILL.md`). The head produces the per-segment grade-vs-speed
 > dataset; **this** plan fits and ships `v(g)`. It replaces Item B of
 > `01_[elevation]_duration_and_api_surface.md`, whose Item A (additive response fields) **landed**
 > and which has been deleted as a landed plan. Item C is split out as the unnumbered
 > `[elevation]_pgrouting_parity.md`.
 
-**Status: OPEN — blocked on the calibration dataset head `[elevation]_duration_calibration_data.md`.**
+**Status: OPEN — blocked on the calibration head `[elevation]_duration_calibration_data.md` (local trace dataset or owner-approved reconciled external speed-by-grade reference).**
 
 **User decision (recorded):** the duration model is its own plan and **calibration comes first**:
 fit a speed-vs-grade curve against real drive times *before* choosing constants. **The time fare
@@ -86,18 +86,20 @@ per-ride driver-fix trace `ride_track_points(ride_id, lat, lng, recorded_at)` wh
 `in_progress` (`internal/handler/geo.go:73-77`), and completion derives actual distance/duration
 from it (`internal/service/ride_tracking.go:58-89,94-103`; `internal/service/ride.go:437-453`).
 What is missing is the **derived, documented dataset** that joins those fixes to road-edge signed
-grades and yields observed speed by grade. That derivation — source, join, tool, schema,
-quality controls, coverage reporting and fallback — is the open chain head
-**`[elevation]_duration_calibration_data.md`**; this plan `depends_on` it and must not start
-fitting until it lands. Only then fit `v0/kUp/kDown/vFloor`. **If the head cannot meet its
-acceptance bar (or reconcile an external speed-by-grade reference), this plan stays blocked and
-must not choose constants from the literature and call it calibration.** A blocked plan that says
-so is more honest than a tuned guess.
+grades and yields observed speed by grade. That calibration — local source, join, tool, schema,
+quality controls, coverage reporting and the owner-approved reconciled external speed-by-grade
+reference path — is the open chain head **`[elevation]_duration_calibration_data.md`**; this
+plan `depends_on` it and must not start fitting until a local or reconciled external artifact
+lands. Only then fit `v0/kUp/kDown/vFloor`. **If the head cannot meet its acceptance bar or
+record a reconciled external reference with provenance, this plan stays blocked and must not
+choose unrecorded constants from the literature and call it calibration.** A blocked plan that
+says so is more honest than a tuned guess.
 
 ## Suggested sequence (once the head lands)
 
-1. Read the dataset artifact and its manifest from
-   `[elevation]_duration_calibration_data.md`; do not re-derive the data here.
+1. Read the calibration artifact (local dataset or reconciled external reference), its
+   manifest/provenance and fit procedure from `[elevation]_duration_calibration_data.md`; do
+   not re-derive the data here.
 2. Fit `v(g)`; record the fitted constants, the residuals, and the sample split.
 3. Implement the model as above; keep the flat fallback.
 4. Re-run `make test` and grep the suite for `454` before/after — the count of assertions on the

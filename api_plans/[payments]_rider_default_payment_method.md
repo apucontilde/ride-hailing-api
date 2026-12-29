@@ -44,10 +44,10 @@ request screen starts with no selected method (`apps/rider/App.tsx:177`).
 
 ## Schema and model
 
-- Add the next free numbered migration after `047_*` (currently `048`; coordinate the actual
-  number with `api_plans/[vehicles]_driver_vehicle_details.md`, which also appends a migration —
-  never reuse a prefix), e.g.
-  `internal/database/migrations/048_rider_payment_method_default.up.sql`
+- Add migration `049_rider_payment_method_default.up.sql` (migration order locked 2026-12-29:
+  048 stop progress, 049 payments, 050 driver vehicles — never reuse a prefix; coordinate with
+  `api_plans/[rides]_pending_stop_progress.md` and
+  `api_plans/[vehicles]_driver_vehicle_details.md`)
   - `ALTER TABLE rider_payment_methods ADD COLUMN is_default BOOLEAN NOT NULL DEFAULT FALSE;`
   - `CREATE UNIQUE INDEX ux_rider_payment_methods_one_default ON rider_payment_methods(rider_id) WHERE is_default;`
   - Fresh-start schema policy: append-only migration, no legacy backfill/promotion; existing rows
@@ -72,10 +72,14 @@ request screen starts with no selected method (`apps/rider/App.tsx:177`).
    lock order documented in the repo.
 2. Load the target method scoped by `(rider_id, id)`; unknown/foreign ids return
    `repository.ErrNotFound` (hidden as 404).
-3. Clear the previous default for that rider and set the target row's `is_default = TRUE`
-   (and bump its `version` column if the implementation touches versioned rows; do not expose a
-   breaking contract). The partial unique index is the final guard; repeat calls for the same
-   target succeed idempotently with no error.
+3. Clear the previous default for that rider and set the target row's `is_default = TRUE`;
+   increment the `version` column on every row whose `is_default` changes (the demoted previous
+   default and the promoted target) as server-side change tracking. The route requires **no**
+   `expected_version`/CAS input and never returns a 409 for a stale version — default selection
+   is last-write-wins, serialized by the rider lock, and guarded by the partial unique index. If
+   the target is already the sole default, return the current method as an idempotent no-op
+   without another version bump. Repeat calls for the same target succeed idempotently with no
+   error.
 4. Return the updated method. Any SQL failure uses `wrapDB` and maps through the standard error
    envelope (`500 INTERNAL`, cause attached server-side only).
 
@@ -86,8 +90,8 @@ A method cannot be defaulted after it was deleted (404). There is no cross-rider
 Add to the rider group (`internal/router/router.go`, with the existing rider role middleware):
 
 - `PUT /api/v1/rider/payment-methods/{id}/default`
-  - No body required (unknown/extra body bytes rejected consistently or ignored; document the
-    final choice — prefer no-body endpoint and reject malformed JSON if a body is supplied).
+  - No body endpoint: an absent/empty body is accepted; **any non-empty body is rejected with
+    `400 BAD_REQUEST`** using the standard error envelope (including malformed JSON or `{}`).
   - `idempotencyMw` enabled; add the route to `internal/apicontract/idempotency.go` as a
     **required** payment-method mutation (same category as create/delete), so the generated
     client sends one `Idempotency-Key` per explicit default action and replays the stored result.
@@ -106,7 +110,8 @@ Add to the rider group (`internal/router/router.go`, with the existing rider rol
     }
     ```
   - Repeating the same request returns `200` with the same method (idempotent even without a
-    key replay); setting a different owned method atomically moves the default.
+    key replay; an already-default target is a no-op); setting a different owned method
+    atomically moves the default and bumps version on the rows whose default flag changed.
   - Audit hooks follow the existing payment-method actions (`payment_method.default` success /
     denied / failure, non-sensitive metadata only).
 - `GET /api/v1/rider/payment-methods` keeps its `{payment_methods: [...]}` envelope and adds
@@ -137,8 +142,10 @@ Add to the rider group (`internal/router/router.go`, with the existing rider rol
     method still returns `409`.
 - DB-backed integration tests (`internal/repository/payment_method_integration_test.go` or the
   existing payment integration suite):
-  - setting default A then default B leaves exactly one default (B), A false;
-  - repeat set-default is idempotent; another rider's method/missing id returns not found;
+  - setting default A then default B leaves exactly one default (B), A false, and increments
+    version on both changed rows;
+  - repeat set-default is idempotent and leaves an already-default method/version unchanged;
+    another rider's method/missing id returns not found;
   - deleting the default clears the flag; concurrent set-default and delete serialize without
     unique-index violations or a deleted default;
   - unique partial index rejects a direct second default insert/update;

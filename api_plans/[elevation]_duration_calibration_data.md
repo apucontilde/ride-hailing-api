@@ -8,7 +8,7 @@ status: open
 
 > **Unnumbered chain head.** Its only prerequisites are *landed capability*
 > (`depends_on` above), so it names no open plan and does not earn an `NN_` prefix
-> (`.opencode/skills/plan-management/SKILL.md`). It produces the dataset that
+> (`skills/plan-management/SKILL.md`). It produces the dataset that
 > **`01_[elevation]_duration_model.md`** consumes; that plan earns its `01_` because it now
 > `depends_on` this open head.
 >
@@ -18,7 +18,9 @@ status: open
 > (fit and ship `v(g)`). Splitting them keeps the model plan from carrying an
 > open-ended data-collection task as an unstated prerequisite.
 
-**Status: OPEN — this is the blocker for `01_[elevation]_duration_model.md`.**
+**Status: OPEN — this is the blocker for `01_[elevation]_duration_model.md`; both the local
+trace dataset and a reconciled external published speed-by-grade reference are accepted
+calibration sources (owner decision, 2026-12-29).**
 
 **The blocker is no longer "a driver-trace table does not exist."** It does: migration
 `021_ride_actuals.up.sql:30` creates `ride_track_points(ride_id, lat, lng, recorded_at)`
@@ -135,12 +137,16 @@ direction, and the dataset must record it.
   ≥ 500 accepted segments and ≥ 100 km per populated bin, and ≥ 20 distinct rides in each
   split's uphill **and** downhill populated bins). If a bin is under-populated, it is reported
   as under-populated — it is not extrapolated.
-- **Fallback when coverage is insufficient.** If the acceptance bar is not met (likely on a
-  single-city import), the documented alternative is an **external speed-by-grade reference
-  with provenance** (a published road-speed / grade study), used only if its grade definition,
-  road class and speed unit are reconciled and recorded here. **If neither the derived
-  dataset nor a reconciled external reference exists, this plan stays blocked and `01_` must
-  not choose constants — a blocked plan that says so is more honest than a tuned guess.**
+- **External reference path (owner-approved 2026-12-29).** If the local acceptance bar is not
+  met (likely on a single-city import), actively prepare a reconciled **external speed-by-grade
+  reference with provenance** (a published road-speed / grade study). It is accepted only when
+  its grade definition, road class, speed unit, geography/context and sample provenance are
+  reconciled and recorded in the calibration artifact and fit procedure, including explicit
+  limitations. Record the reference document/date/link, extraction method and any
+  reconciliation adjustments; do not present literature values as local measurements. **If
+  neither the derived dataset nor a reconciled external reference exists, this plan stays
+  blocked and `01_` must not choose constants — a blocked plan that says so is more honest
+  than a tuned guess.**
 
 ## Non-goals
 
@@ -165,14 +171,16 @@ direction, and the dataset must record it.
   connection that cannot write (or inside a `READ ONLY` transaction). No migration, no
   `INSERT`/`UPDATE`/`DELETE`.
 - **Artifacts exist at the documented path** with the manifest (provenance, size,
-  grade coverage, split) and the documented fit procedure; `01_` can be executed from the
-  artifact alone.
+  grade coverage, split) and the documented fit procedure; for an external reference, the
+  artifact records the source citation/date, extraction/reconciliation method, speed/grade
+  units, road-class/context limitations and fit bins; `01_` can be executed from the artifact
+  alone.
 - `gofmt -w <files> && go vet ./...`; `make lint` clean (when the tool is built).
 
 ## Cross-refs
 
 - **Consumer:** `01_[elevation]_duration_model.md` — the code change that fits and ships
-  `v(g)`; it is blocked until this head lands.
+  `v(g)`; it is blocked until a local or reconciled external calibration artifact lands.
 - **Landed source:** `api_plans/STATUS.md` → Landed → `[tracking]` (actual trip distance +
   duration, migration 021) and Landed → `[elevation]` (cost model, DEM ingest, default-on
   flip; `Node.EleM` / per-edge grade).

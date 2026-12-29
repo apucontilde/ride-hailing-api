@@ -86,6 +86,47 @@
   `data/elevation_duration_calibration/**`. Shared helper/parity mirrors remain because routing
   internals are unexported.
 
+- **Single-source snapping + routable graph filtering:** `GetRoute` keeps each
+  pin's `SnapResult` and routes from the resolved vertex IDs via
+  `VertexNavigationRepository.RouteInRegionVertices` (native
+  `RouteWithWeightsIDs`, pgRouting `pgr_dijkstra` on those IDs, composite
+  forwarding); Native `SnapWithError` snaps directly on the same in-memory graph
+  routing uses, eliminating the second/third snap and the PostGIS-vs-Go radius
+  band. `routing.RoutableNodeIDs` / `NewGraph` exclude isolated/self-loop-only
+  vertices and tiny disconnected fragments (<0.1% of the largest component) from
+  the spatial index; region graph loading reuses the same predicate (elevation
+  `known` filtered with nodes) and logs the pruned count. `snapRegionSQL`
+  (pgRouting repo compatibility path) only selects vertices with a usable
+  incident edge whose other endpoint exists in the same region. Contract comment
+  clarifies uncovered/data-gap answers are estimates while genuine large
+  disconnected components still surface `ErrNoRoute`; pinned by
+  `internal/routing/routing_test.go`, `internal/repository/navigation_prune_test.go`,
+  `internal/repository/pin_uncovered_test.go`, `internal/service/regions_test.go`,
+  `internal/repository/regions_integration_test.go` (self-loop/dangling
+  regression + lone-vertex updated), `pin_uncovered_integration_test.go` and
+  `pgrouting_repo_integration_test.go` — `internal/routing/routing.go:59,68,92,318`,
+  `internal/repository/navigation_repo.go:51,133,203,500,687`,
+  `internal/repository/pgrouting_repo.go:148`,
+  `internal/repository/composite_routing_repo.go`, `internal/service/navigation.go:146,185`.
+- **Road import integrity gate:** the importer skips `source = target` ways for
+  both edge tables and reports skipped self-loops plus orphan-vertex counts
+  after copying the pgr tables; runtime filtering remains defense for existing
+  databases — `scripts/import-road-network.sh:624,634-665`.
+
+### [logging]
+- **Routing/fare failure diagnostics:** itinerary errors include `leg i/N` and
+  endpoints; region route errors include region, datasource, both snapped
+  vertex IDs/distances (preserving `%w`); estimate failures include bounded
+  stop count/coordinates; `snapInRegion` distinguishes `sql.ErrNoRows` from
+  real DB errors and logs the latter, while optional `SnapWithErrorRepository`
+  propagates snap DB failures so `resolveRegion` fails closed instead of
+  returning an unlogged 200 estimate — `internal/service/navigation.go:268,416`,
+  `internal/handler/platform.go:494,544`,
+  `internal/repository/navigation_repo.go:58,203`,
+  `internal/repository/pgrouting_repo.go:110`; pinned by
+  `TestGetRoutePropagatesSnapQueryError`,
+  `TestGetItineraryRouteHardLegErrorPropagates`.
+
 ### [errors]
 - Taxonomy: two sentinels (`ErrNotFound`, `ErrConflict`) + a `wrapDB` classifier
   (`internal/repository/errors.go:19,23,56`); all repository sites route through it.
@@ -354,7 +395,7 @@
   `promotion_discount_test.go` (service/handler), `promotion_integration_test.go`,
   `tests/promotions_test.go`; guide updated. Pre-booking `promo_code` on estimates/ride creation and
   its product/DTO/reservation contract are **deferred (owner decision, 2026-12-29)**; admin HTTP
-  exposure belongs to `01_[admin]_admin_ops_apis.md`.
+  exposure is landed in `[admin]` (`/api/v1/admin/promotions` CRUD/archive).
 
 ### [perf]
 - **Response compression + pool budget:** gzip responses ≥2048 bytes via `gin-contrib/gzip`
@@ -513,6 +554,18 @@
   `tests/ride_receipt_authz_test.go`, `tests/authz_payment_test.go`, `tests/authz_remaining_test.go`,
   `internal/service/advance_authz_test.go`. OpenAPI/client sync for new UUID-validation/409
   behavior is covered by `[contract]`.
+- **Web/Expo session token contract (condensed docs record, no API change):** server refresh
+  contract — opaque 32-byte SHA-256 refresh tokens (`JWT_REFRESH_TTL` default 720 h), access
+  `JWT_ACCESS_TTL` default 15 m; `/auth/refresh` rotates and revokes the old token (replay 401;
+  failed revocation is 500, never 401; linear rotation with no token-family reuse cascade);
+  logout revokes the refresh token only (stateless access remains valid until `exp`); 401 is
+  definitive while 5xx is transient; refresh has no idempotency, so clients must single-flight
+  and atomically persist rotated tokens; Bearer auth is required because `AllowAllOrigins: true`
+  rules out credentialed cookie sessions without a CORS allowlist/CSRF change. Guardrails: keep
+  Bearer on login/refresh, keep the 401-vs-5xx split, keep rotation/revocation and refresh
+  response keys stable, and do not enable credentialed CORS casually — `internal/service/auth.go`,
+  `internal/handler/auth.go`, `internal/config/config.go`, `internal/router/router.go`,
+  `tests/auth_test.go`; client obligations landed in `rider_app_plans/STATUS.md` `[auth]`.
 - **Verification + social hardening:** single-use hash-only verification codes with TTL, constant-
   time checks, max-attempt consumption (migration 040), and `AUTH_DEV_ISSUE_CODES` decoupled from
   `DEBUG_LOGGING`; OIDC/JWKS social providers with issuer/audience/alg/key-rotation checks, HS256
@@ -808,16 +861,18 @@ The index below keeps every used bug number resolvable for cross-file references
 
 | File | Tag | What remains |
 | --- | --- | --- |
-| `[elevation]_duration_calibration_data.md` | elevation | **Chain head — partial, data-blocked** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. Remaining: collect real completed ride traces meeting the acceptance bar (or reconcile an external speed-by-grade reference) before `01_` may choose constants |
-| `01_[elevation]_duration_model.md` | elevation | Grade-aware `total_duration_s`; **blocked** on the calibration-data head. Distance stays true meters; the elevation flip changes no duration |
+| `[elevation]_duration_calibration_data.md` | elevation | **Chain head — partial, data-blocked; external reference path allowed (owner decision 2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. Remaining: collect real completed ride traces meeting the acceptance bar **or** reconcile/record a published external speed-by-grade reference with provenance/limitations before `01_` may choose constants |
+| `01_[elevation]_duration_model.md` | elevation | Grade-aware `total_duration_s`; **blocked** on the calibration head (local dataset or reconciled external reference). Distance stays true meters; the elevation flip changes no duration |
 | `[elevation]_pgrouting_parity.md` | elevation | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |
 | `[routing]_intercity.md` | routing | **Deferred** — holds the archived overlay-ports/planner design |
-| `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
+| `[routing]_valle_central.md` | routing | **Deferred (owner decision, 2026-12-29)** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
-| `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
 | `[promotions]_rider_promotions.md` | promotions | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
 | `[payments]_rider_default_payment_method.md` | payments | **Open chain head** — persisted rider-owned single default (`is_default` + partial unique index), idempotent set-default endpoint, additive list response field, contract/client sync, and tests; no implicit default/promotion or ride-create fallback |
-| `[vehicles]_driver_vehicle_details.md` | vehicles | **Open chain head** — replace `/driver/me/vehicle` `StubPayment` routes with real driver-scoped read/upsert (`null` when unset), active-vehicle partial unique index + versioned CAS, strict validation, contract/client sync, and tests |
+| `[vehicles]_driver_vehicle_details.md` | vehicles | **Open chain head** — replace `/driver/me/vehicle` `StubPayment` routes with real driver-scoped read/upsert (`null` when unset), active-vehicle partial unique index + versioned CAS on existing rows (first create ignores supplied `expected_version`), strict validation, contract/client sync, and tests |
+| `[offer]_driver_offer_snapshot.md` | offer | **Open chain head** — enrich `ride.offer` WS payload with privacy-safe snapshot: server expiry (`expires_at` + total), pickup/dropoff area labels + distances, both pickup and trip ETAs/distances, stop count, and server-computed driver payout (minor units); no pending-offer REST read/address/coordinates; WS snapshot only |
+| `[routing]_waypoint_route_contract.md` | routing | **Open** — additive `POST /api/v1/navigation/route` ordered-waypoint contract reusing `GetItineraryRoute` (validated stops, no `legs[]`, generic public error + cause context, whole-itinerary estimate/elevation semantics, one request, route/price parity incl. compose-once pricing), OpenAPI/client/guide sync + tests; retires rider client leg stitching |
+| `[rides]_pending_stop_progress.md` | rides | **Open** — server-authoritative `ride_stops.status`/`passed_at` progression: explicit driver `POST /driver/rides/:id/stops/:sequence/pass` authority + optional geofence assist gated by arrival flag, migration 048 constraints, additive REST fields + `ride.stop_progress` WS frame (no `rides.version` bump), state-machine edges, contract/client sync and tests |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split

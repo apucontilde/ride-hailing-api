@@ -1,10 +1,13 @@
 ---
 tag: auth
 depends_on: ["landed login/auth screens + shared @poc/ui and @poc/mapkit primitives (STATUS.md)"]
-status: open
+status: deferred
 ---
 
 # Login-only map-first immersion — big-picture plan (Option 6)
+
+> **Deferred by owner (2026-12-29).** Kept as the experience/roadmap reference; resume only
+> after the remaining login design decisions are made.
 
 > **Broad chain-head vision for the login screen only** (rider + driver). No API contract
 > changes and no changes to the authenticated app shell. This file sets the experience

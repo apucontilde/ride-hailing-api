@@ -10,7 +10,7 @@ status: resolved
 > (`[elevation]_directional_cost_model.md`, the `elevation_m`/`elevation_source` plumbing, and
 > `[elevation]_dem_ingest_and_noise_control.md` — all condensed into STATUS.md). This file was the
 > **unnumbered head** — a `NN_` prefix is earned only by a `depends_on` naming an *open* plan
-> (`.opencode/skills/plan-management/SKILL.md`) — and is now **resolved** (preserved as the
+> (`skills/plan-management/SKILL.md`) — and is now **resolved** (preserved as the
 > measurement record; see the RESOLVED block near the end). **Filenames and `depends_on` are
 > authoritative.** Body prose below may still say "stage N" in the original scheme, where
 > stage 01 = `[elevation]_directional_cost_model.md` (**landed**), stage 02 =
