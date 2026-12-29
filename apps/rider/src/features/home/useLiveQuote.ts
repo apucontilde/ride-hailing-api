@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import { hasKnownEta, type HandlerEstimate } from '@ride-hailing/api-client';
+import type { HandlerEstimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import { apiFailureMessage, riderApi, type ApiPoint } from '../../services/api';
-import { routeStateFromApi } from '../map/route';
+import { loadLiveQuote } from './quoteLoader';
 
 export interface LiveQuote {
   readonly routeState: RouteRenderState;
@@ -21,13 +21,10 @@ export interface LiveQuote {
 }
 
 const ERROR_ROUTE: RouteRenderState = { status: 'error' };
-
-function finiteNumber(value: number | undefined): number | undefined {
-  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
-}
+const NO_ESTIMATES: readonly HandlerEstimate[] = [];
 
 /**
- * REST-driven quote: a failed leg means no polyline and an API-message retry.
+ * REST-driven quote: a failed route means no polyline and an API-message retry.
  * Without both endpoints nothing is requested and no fictional trip is shown.
  */
 export function useLiveQuote(
@@ -37,7 +34,7 @@ export function useLiveQuote(
   enabled: boolean,
 ): LiveQuote {
   const [routeState, setRouteState] = useState<RouteRenderState>(ERROR_ROUTE);
-  const [estimates, setEstimates] = useState<readonly HandlerEstimate[]>([]);
+  const [estimates, setEstimates] = useState<readonly HandlerEstimate[]>(NO_ESTIMATES);
   const [etaSeconds, setEtaSeconds] = useState<number | undefined>(undefined);
   const [totalDistanceM, setTotalDistanceM] = useState<number | undefined>(undefined);
   const [totalDurationS, setTotalDurationS] = useState<number | undefined>(undefined);
@@ -54,6 +51,10 @@ export function useLiveQuote(
   const toLat = to?.lat;
   const toLng = to?.lng;
   const stopsKey = stops.map((stop) => `${stop.lat},${stop.lng}`).join('|');
+  const hasEndpoints = fromLat !== undefined
+    && fromLng !== undefined
+    && toLat !== undefined
+    && toLng !== undefined;
 
   useEffect(() => {
     // Leaving Home (matching/trip) disables new quote requests, but the
@@ -72,7 +73,7 @@ export function useLiveQuote(
       setEtaSeconds(undefined);
       setTotalDistanceM(undefined);
       setTotalDurationS(undefined);
-      setEstimates([]);
+      setEstimates(NO_ESTIMATES);
       setCurrency(undefined);
       return;
     }
@@ -86,19 +87,30 @@ export function useLiveQuote(
     setEtaSeconds(undefined);
     setTotalDistanceM(undefined);
     setTotalDurationS(undefined);
+    setEstimates(NO_ESTIMATES);
+    setCurrency(undefined);
     // Route first: an outage message must be the route failure, not whichever
-    // concurrent request happened to reject first.
-    riderApi.route(fromPoint, toPoint)
-      .then(async (route) => {
-        const price = await riderApi.price(fromPoint, toPoint, itinerary);
-        if (!alive) return;
-        setRouteState(routeStateFromApi(route, false));
-        setEtaSeconds(hasKnownEta(route.total_duration_s) ? route.total_duration_s : undefined);
-        setTotalDistanceM(finiteNumber(route.total_distance_m));
-        setTotalDurationS(finiteNumber(route.total_duration_s));
-        const list = Array.isArray(price.estimates) ? price.estimates : [];
-        setEstimates(list);
-        setCurrency(list.find((estimate) => estimate.currency !== undefined)?.currency);
+    // concurrent request happened to reject first. One server waypoint route
+    // covers every ordered stop; price is only requested after route success
+    // and never after the effect has gone stale.
+    loadLiveQuote(
+      { from: fromPoint, to: toPoint, stops: itinerary },
+      {
+        route: (stopsFrom, stopsTo, stopsList) =>
+          riderApi.waypointRoute(stopsFrom, stopsTo, stopsList),
+        price: (priceFrom, priceTo, stopsList) =>
+          riderApi.price(priceFrom, priceTo, stopsList),
+        isCurrent: () => alive,
+      },
+    )
+      .then((result) => {
+        if (!alive || !result) return;
+        setRouteState(result.routeState);
+        setEtaSeconds(result.etaSeconds);
+        setTotalDistanceM(result.totalDistanceM);
+        setTotalDurationS(result.totalDurationS);
+        setEstimates(result.estimates);
+        setCurrency(result.currency);
       })
       .catch((cause: unknown) => {
         if (!alive) return;
@@ -106,7 +118,7 @@ export function useLiveQuote(
         setEtaSeconds(undefined);
         setTotalDistanceM(undefined);
         setTotalDurationS(undefined);
-        setEstimates([]);
+        setEstimates(NO_ESTIMATES);
         setCurrency(undefined);
         setError(apiFailureMessage(cause));
       })
@@ -117,6 +129,25 @@ export function useLiveQuote(
       alive = false;
     };
   }, [enabled, fromLat, fromLng, toLat, toLng, stopsKey, version]);
+
+  if (enabled && !hasEndpoints) {
+    // Clearing the request draft (completed receipt Done / sign-out) must not
+    // paint a stale quote for even one render while the effect resets state.
+    return {
+      routeState: ERROR_ROUTE,
+      estimates: NO_ESTIMATES,
+      etaSeconds: undefined,
+      totalDistanceM: undefined,
+      totalDurationS: undefined,
+      currency: undefined,
+      error: undefined,
+      loading: false,
+      refresh,
+      clearError,
+      setRouteState,
+      setEtaSeconds,
+    };
+  }
 
   return {
     routeState,

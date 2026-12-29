@@ -545,6 +545,22 @@ export class RiderApi {
     });
   }
 
+  waypointRoute(
+    from: ApiPoint,
+    to: ApiPoint,
+    stops: readonly ApiPoint[] = [],
+  ): Promise<HandlerNavigationRouteResponse> {
+    const body: Record<string, unknown> = {
+      pickup_lat: from.lat,
+      pickup_lng: from.lng,
+      dropoff_lat: to.lat,
+      dropoff_lng: to.lng,
+    };
+    const itinerary = stopsForApi(stops);
+    if (itinerary.length > 0) body.stops = itinerary;
+    return this.call(OPERATIONS.postNavigationRoute, { body });
+  }
+
   price(
     from: ApiPoint,
     to: ApiPoint,

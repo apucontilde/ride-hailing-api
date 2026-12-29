@@ -48,7 +48,7 @@ export function reorderStop<T extends ItineraryPoint>(
   return next;
 }
 
-/** Quote and create-ride share this exact stop payload shape. */
+/** Quote, waypoint-route and create-ride share this exact stop payload shape. */
 export function stopsForApi(stops: readonly ItineraryPoint[] = []): ApiItineraryStop[] {
   return stops.map((stop) => {
     const payload: { lat: number; lng: number; address?: string } = {

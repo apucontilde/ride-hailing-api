@@ -88,7 +88,7 @@ describe('itinerary stops', () => {
     ]);
   });
 
-  it('sends the identical stops from price and requestRide', async () => {
+  it('sends the identical ordered stops from price, requestRide and waypointRoute', async () => {
     class RecordingApi extends RiderApi {
       readonly calls: Array<{ id: string; args: CallArgs }> = [];
       override async call<T>(operation: OperationDescriptor<T>, args: CallArgs = {}): Promise<T> {
@@ -102,13 +102,28 @@ describe('itinerary stops', () => {
     const stops = [stop(3, 'A'), stop(4, 'B')];
     await api.price(pickup, dropoff, stops);
     await api.requestRide({ pickup, dropoff, stops }, 'key-1');
+    await api.waypointRoute(pickup, dropoff, stops);
+    expect(api.calls.map((call) => call.id)).toEqual([
+      'postEstimatesPrice',
+      'postRides',
+      'postNavigationRoute',
+    ]);
     const priceBody = api.calls[0]?.args.body as Record<string, unknown>;
     const rideBody = api.calls[1]?.args.body as Record<string, unknown>;
+    const routeBody = api.calls[2]?.args.body as Record<string, unknown>;
     expect(priceBody.stops).toEqual(rideBody.stops);
-    expect(priceBody.stops).toEqual([
-      { lat: 3, lng: -84, address: 'A' },
-      { lat: 4, lng: -84, address: 'B' },
-    ]);
+    expect(routeBody.stops).toEqual(priceBody.stops);
+    expect(routeBody).toEqual({
+      pickup_lat: 1,
+      pickup_lng: 2,
+      dropoff_lat: 9,
+      dropoff_lng: 10,
+      stops: [
+        { lat: 3, lng: -84, address: 'A' },
+        { lat: 4, lng: -84, address: 'B' },
+      ],
+    });
+    expect(api.calls[2]?.args.query).toBeUndefined();
     expect(api.calls[1]?.args.headers).toEqual({ 'Idempotency-Key': 'key-1' });
   });
 });

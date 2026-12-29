@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { tokens as roleTokens } from '@poc/tokens';
 import { polylineProps } from '@poc/mapkit';
 import { routeStateFromApi } from '../src/features/map/route';
+// routeStateFromApi wraps the shared strict routeStateFromResponse.
 import { routeLineFeature, routeLinePaint } from '../src/features/map/routeGeoJson';
 import { mapKitTokens } from '../src/features/map/tokens';
 import type { UiTheme } from '@poc/ui';
@@ -21,7 +22,7 @@ const tokens = mapKitTokens({
 } as unknown as UiTheme);
 
 describe('route honesty', () => {
-  it('maps a failed leg to error with no polyline props', () => {
+  it('maps a failed route to error with no polyline props', () => {
     const state = routeStateFromApi({ polyline: [{ lat: 1, lng: 2 }] }, true);
     expect(state).toEqual({ status: 'error' });
     expect(polylineProps(state, tokens)).toBeNull();
@@ -38,9 +39,22 @@ describe('route honesty', () => {
     expect(props?.coordinates).toHaveLength(2);
   });
 
-  it('treats an empty or malformed polyline as an error, never a straight line', () => {
+  it('treats an empty or one-point polyline as an error, never a straight line', () => {
     expect(routeStateFromApi({ polyline: [] }, false)).toEqual({ status: 'error' });
-    expect(routeStateFromApi({ polyline: [{ lat: undefined, lng: 2 }] }, false)).toEqual({ status: 'error' });
+    expect(routeStateFromApi({ polyline: [{ lat: 1, lng: 2 }] }, false)).toEqual({ status: 'error' });
+  });
+
+  it('rejects a malformed 200 payload as a whole instead of filtering a partial line', () => {
+    expect(routeStateFromApi({
+      polyline: [{ lat: 1, lng: 2 }, { lat: undefined, lng: 2 }, { lat: 3, lng: 4 }],
+    }, false)).toEqual({ status: 'error' });
+    expect(routeStateFromApi({
+      polyline: [{ lat: 1, lng: 2 }, { lat: Number.NaN, lng: 4 }],
+    }, false)).toEqual({ status: 'error' });
+    expect(routeStateFromApi({
+      polyline: [{ lat: 1, lng: 2 }, { lat: 91, lng: 4 }],
+    }, false)).toEqual({ status: 'error' });
+    expect(routeStateFromApi({}, false)).toEqual({ status: 'error' });
   });
 
   it('packages the same coordinates into GeoJSON with token paint', () => {
