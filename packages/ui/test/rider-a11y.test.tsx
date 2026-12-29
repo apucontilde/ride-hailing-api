@@ -80,6 +80,22 @@ import riderCancellationMeta, {
   Success as RiderCancellationSuccess,
   TextScale200 as RiderCancellationTextScale200,
 } from '../src/components/RiderCancellationStates.stories';
+import rideConfirmMeta, {
+  Busy as RideConfirmBusy,
+  Error as RideConfirmError,
+  Loading as RideConfirmLoading,
+  NoPayment as RideConfirmNoPayment,
+  Stale as RideConfirmStale,
+  TextScale200 as RideConfirmTextScale200,
+  UnknownPrice as RideConfirmUnknownPrice,
+  WithStops as RideConfirmWithStops,
+  WithoutStops as RideConfirmWithoutStops,
+} from '../src/components/RideConfirmSheet.stories';
+import riderRequestConfirmMeta, {
+  NoPayment as RiderRequestConfirmNoPayment,
+  Stale as RiderRequestConfirmStale,
+  WithStops as RiderRequestConfirmWithStops,
+} from '../src/components/RiderRequestConfirmStates.stories';
 
 vi.mock('../src/icons/Icon', async () => {
   const React = await import('react');
@@ -111,6 +127,7 @@ vi.mock('../src/icons/Icon', async () => {
     ],
     Icon: ({ name }: { name?: string }) =>
       React.createElement('span', { 'data-icon': name }),
+    carIconWidthForHeight: (height: number) => Math.round(height * (120 / 84)),
   };
 });
 
@@ -187,6 +204,16 @@ vi.mock('react-native', async () => {
     if (state?.busy !== undefined) attrs['data-busy'] = String(Boolean(state.busy));
     if (state?.expanded !== undefined) attrs['data-expanded'] = String(Boolean(state.expanded));
     if (props.disabled !== undefined) attrs['data-disabled'] = String(Boolean(props.disabled));
+    if (props.pointerEvents !== undefined) attrs['data-pointer-events'] = String(props.pointerEvents);
+    if (props['aria-hidden'] !== undefined) attrs['aria-hidden'] = String(Boolean(props['aria-hidden']));
+    if (props.accessible !== undefined) attrs['data-accessible'] = String(Boolean(props.accessible));
+    if (props.importantForAccessibility) {
+      attrs['data-important-for-accessibility'] = String(props.importantForAccessibility);
+    }
+    if (props.accessibilityElementsHidden) {
+      attrs['data-accessibility-elements-hidden'] = 'true';
+    }
+    if (props.numberOfLines !== undefined) attrs['data-number-of-lines'] = String(props.numberOfLines);
     return attrs;
   }
 
@@ -572,6 +599,18 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'cancellation/receipt-paid', meta: riderCancellationMeta, story: RiderCancellationReceiptPaid },
   { id: 'cancellation/history', meta: riderCancellationMeta, story: RiderCancellationHistory },
   { id: 'cancellation/composed-text-scale-200', meta: riderCancellationMeta, story: RiderCancellationTextScale200 },
+  { id: 'confirmation/with-stops', meta: rideConfirmMeta, story: RideConfirmWithStops },
+  { id: 'confirmation/without-stops', meta: rideConfirmMeta, story: RideConfirmWithoutStops },
+  { id: 'confirmation/no-payment', meta: rideConfirmMeta, story: RideConfirmNoPayment },
+  { id: 'confirmation/unknown-price', meta: rideConfirmMeta, story: RideConfirmUnknownPrice },
+  { id: 'confirmation/loading', meta: rideConfirmMeta, story: RideConfirmLoading },
+  { id: 'confirmation/error', meta: rideConfirmMeta, story: RideConfirmError },
+  { id: 'confirmation/busy', meta: rideConfirmMeta, story: RideConfirmBusy },
+  { id: 'confirmation/stale', meta: rideConfirmMeta, story: RideConfirmStale },
+  { id: 'confirmation/text-scale-200', meta: rideConfirmMeta, story: RideConfirmTextScale200 },
+  { id: 'confirmation/rider-with-stops', meta: riderRequestConfirmMeta, story: RiderRequestConfirmWithStops },
+  { id: 'confirmation/rider-no-payment', meta: riderRequestConfirmMeta, story: RiderRequestConfirmNoPayment },
+  { id: 'confirmation/rider-stale', meta: riderRequestConfirmMeta, story: RiderRequestConfirmStale },
 ];
 
 describe('composed rider Storybook states cover the planned surfaces', () => {
@@ -594,6 +633,7 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     const loginTags = expectTestIDs(login, [
       'rider-login',
       'rider-login-map',
+      'rider-login-map-chips',
       'rider-login-email',
       'rider-login-password',
       'rider-login-submit',
@@ -603,6 +643,18 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expectNoTestID(login, 'rider-login-error');
     expect(loginTags.filter((tag) => tag.attrs['aria-label'] === 'Pickup')).toHaveLength(1);
     expect(loginTags.filter((tag) => tag.attrs['aria-label'] === 'You')).toHaveLength(1);
+    expect(findTag(loginTags, 'rider-login-marker').attrs['aria-label']).toBe('You');
+    expect(findTag(loginTags, 'rider-login-marker').attrs.role).toBe('image');
+    const loginChips = findTag(loginTags, 'rider-login-map-chips');
+    expect(loginChips.attrs['data-pointer-events']).toBe('none');
+    expect(loginChips.attrs['aria-hidden']).toBe('true');
+    expect(loginChips.attrs['data-accessible']).toBe('false');
+    expect(loginChips.attrs['data-important-for-accessibility']).toBe('no-hide-descendants');
+    expect(loginChips.attrs['data-accessibility-elements-hidden']).toBe('true');
+    expect(loginChips.attrs['data-interactive']).toBeUndefined();
+    expect(loginChips.attrs.role).toBeUndefined();
+    expect(loginChips.attrs['aria-live']).toBeUndefined();
+    expect(login).toContain('Upfront price estimate');
 
     const loginError = renderStory(authMeta, LoginError);
     const errorToast = findTag(parseTags(loginError), 'rider-login-error');
@@ -613,6 +665,7 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     const readyTags = expectTestIDs(ready, [
       'rider-home',
       'rider-home-map',
+      'rider-home-marker',
       'rider-pickup',
       'rider-place-search',
       'rider-route-summary',
@@ -625,6 +678,8 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expectNoTestID(ready, 'rider-route-banner');
     expectNoTestID(ready, 'rider-eta-unavailable');
     expect(readyTags.some((tag) => tag.attrs['aria-label'] === 'Destination')).toBe(true);
+    expect(readyTags.some((tag) => tag.attrs['aria-label'] === 'Pickup')).toBe(true);
+    expect(findTag(readyTags, 'rider-home-marker').attrs['aria-label']).toBe('You');
 
     const estimated = renderStory(homeMeta, Estimated);
     expectTestIDs(estimated, ['rider-route-banner', 'rider-route-summary']);
@@ -689,6 +744,8 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
       'rider-ride-payment-status',
     ]);
     expectNoTestID(matching, 'rider-driver-marker');
+    expectNoTestID(matching, 'rider-home-marker');
+    expect(matching).not.toContain('aria-label="You"');
     const matchingStatus = findTag(matchingTags, 'rider-matching-status');
     expect(matchingStatus.attrs['aria-live']).toBe('polite');
     expect(matchingStatus.attrs.role).toBe('header');
@@ -713,7 +770,12 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expect(arrived).toContain('Waiting at pickup');
 
     const inProgress = renderStory(tripMeta, InProgress);
-    expectTestIDs(inProgress, ['rider-trip-status', 'rider-change-destination']);
+    const inProgressTags = expectTestIDs(inProgress, [
+      'rider-trip-status',
+      'rider-driver-marker',
+      'rider-change-destination',
+    ]);
+    expect(findTag(inProgressTags, 'rider-driver-marker').attrs['aria-label']).toBe('Vehicle');
     expectNoTestID(inProgress, 'rider-cancel-ride');
     expect(inProgress).toContain('On the way');
     expect(inProgress).toContain('Destination · Escazú');
