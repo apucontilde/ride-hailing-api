@@ -42,6 +42,7 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 	db.SetMaxOpenConns(10)
 
 	mustExec(t, db, `CREATE TABLE users (id UUID PRIMARY KEY)`)
+	mustExec(t, db, `CREATE TABLE riders (user_id UUID PRIMARY KEY REFERENCES users(id))`)
 	mustExec(t, db, `CREATE TABLE rider_payment_methods (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 		rider_id UUID NOT NULL REFERENCES users(id),
@@ -50,7 +51,8 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		last4 TEXT NOT NULL DEFAULT '',
 		exp_month INTEGER,
 		exp_year INTEGER,
-		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		version BIGINT NOT NULL DEFAULT 1
 	)`)
 	mustExec(t, db, `CREATE TABLE rides (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -73,6 +75,20 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		fare_region_id TEXT,
 		fare_rate_id UUID,
 		fare_currency TEXT,
+		fare_minor_unit_exponent SMALLINT,
+		fare_base_minor BIGINT,
+		fare_distance_minor BIGINT,
+		fare_time_minor BIGINT,
+		fare_subtotal_minor BIGINT,
+		fare_tax_minor BIGINT,
+		fare_tax_added_minor BIGINT,
+		fare_tax_included_minor BIGINT,
+		fare_fee_minor BIGINT,
+		fare_discount_minor BIGINT,
+		fare_total_minor BIGINT,
+		fare_rules_snapshot JSONB,
+		fare_breakdown_lines JSONB,
+		fare_breakdown_updated_at TIMESTAMPTZ,
 		grade_uplift_pct NUMERIC(6,4),
 		grade_ascent_m DOUBLE PRECISION,
 		actual_duration_s INTEGER,
@@ -95,6 +111,17 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		started_at TIMESTAMPTZ,
 		completed_at TIMESTAMPTZ,
 		cancelled_at TIMESTAMPTZ,
+		version BIGINT NOT NULL DEFAULT 1,
+		cancelled_by TEXT NOT NULL DEFAULT '',
+		cancellation_reason_code TEXT NOT NULL DEFAULT '',
+		cancellation_reason_label TEXT NOT NULL DEFAULT '',
+		cancellation_note TEXT NOT NULL DEFAULT '',
+		cancellation_fee_cents BIGINT NOT NULL DEFAULT 0,
+		cancellation_currency TEXT NOT NULL DEFAULT '',
+		cancellation_fee_policy_id UUID,
+		cancellation_fee_policy_snapshot JSONB,
+		cancellation_fee_waiver_reason TEXT NOT NULL DEFAULT '',
+		cancellation_assessed_at TIMESTAMPTZ,
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`)
@@ -113,6 +140,7 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		"../database/migrations/031_public_payment_failure_codes.up.sql",
 		"../database/migrations/035_payment_domain_model.up.sql",
 		"../database/migrations/047_cancellation_fee_payment_attempts.up.sql",
+		"../database/migrations/049_rider_payment_method_default.up.sql",
 	} {
 		migration, err := os.ReadFile(file)
 		if err != nil {
@@ -128,6 +156,7 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 func seedPaymentActors(t *testing.T, db *sqlx.DB) {
 	t.Helper()
 	mustExec(t, db, `INSERT INTO users (id) VALUES ($1), ($2)`, paymentITRider, paymentITRider2)
+	mustExec(t, db, `INSERT INTO riders (user_id) VALUES ($1), ($2)`, paymentITRider, paymentITRider2)
 	mustExec(t, db, `INSERT INTO rider_payment_methods (id, rider_id, method_type, brand, last4)
 		VALUES ($1, $2, 'card', 'visa', '4242'), ($3, $2, 'card', 'mastercard', '4444')`,
 		paymentITMethod, paymentITRider, paymentITMethod2)

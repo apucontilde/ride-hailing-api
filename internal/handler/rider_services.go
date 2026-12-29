@@ -176,7 +176,7 @@ func validatePaymentMethodRequest(req *paymentMethodRequest) (model.PaymentMetho
 // ListPaymentMethods godoc
 //
 //	@Summary		List rider payment methods
-//	@Description	Returns the authenticated rider's stored non-sensitive payment-method metadata, newest first.
+//	@Description	Returns the authenticated rider's stored non-sensitive payment-method metadata, newest first. Each item carries its additive is_default flag (at most one true).
 //	@Tags			rider
 //	@Produce		json
 //	@Security		BearerAuth
@@ -212,7 +212,7 @@ func (h *PlatformHandler) ListPaymentMethods(c *gin.Context) {
 // CreatePaymentMethod godoc
 //
 //	@Summary		Add a rider payment method
-//	@Description	Stores safe display metadata for a card or wallet. Full PAN/CVV/provider secrets are rejected.
+//	@Description	Stores safe display metadata for a card or wallet (always created with is_default: false). Full PAN/CVV/provider secrets are rejected.
 //	@Tags			rider
 //	@Accept			json
 //	@Produce		json
@@ -271,7 +271,7 @@ func (h *PlatformHandler) CreatePaymentMethod(c *gin.Context) {
 // DeletePaymentMethod godoc
 //
 //	@Summary		Delete a rider payment method
-//	@Description	Deletes an owned payment method. Returns 409 when the method is referenced by an active ride or a pending/failed payment.
+//	@Description	Deletes an owned payment method. Returns 409 when the method is referenced by an active ride or a pending/failed payment. Deleting the default method leaves the rider with no default (no automatic promotion).
 //	@Tags			rider
 //	@Produce		json
 //	@Security		BearerAuth
@@ -338,6 +338,117 @@ func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 	c.JSON(http.StatusOK, MessageResponse{Message: "payment method deleted"})
 }
 
+// rejectNonEmptyBody enforces the no-body contract of SetDefaultPaymentMethod:
+// an absent or empty body is accepted, while any non-empty body (including
+// "{}" or malformed JSON) is rejected.
+func rejectNonEmptyBody(c *gin.Context, logCtx string) error {
+	if c.Request.Body == nil {
+		return nil
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1))
+	if err != nil {
+		return fmt.Errorf("%s read body: %w", logCtx, err)
+	}
+	if len(body) > 0 {
+		return fmt.Errorf("%s non-empty request body is not allowed", logCtx)
+	}
+	return nil
+}
+
+// SetDefaultPaymentMethod godoc
+//
+//	@Summary		Mark a rider payment method as default
+//	@Description	Marks an owned payment method as the rider's single default. No request body is accepted (absent or empty only; any non-empty body is 400 BAD_REQUEST). Requires Idempotency-Key. Repeating the same target is an idempotent no-op; choosing a different owned method atomically moves the default (last-write-wins, no expected_version/409 stale path). Deleting the default leaves no default.
+//	@Tags			rider
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id				path		string	true	"Payment method ID (UUID)"
+//	@Param			Idempotency-Key	header		string	true	"Idempotency key"
+//	@Success		200				{object}	PaymentMethodResponse
+//	@Failure		400				{object}	ErrorResponse	"Request body must be empty"
+//	@Failure		401				{object}	ErrorResponse	"Authentication required"
+//	@Failure		403				{object}	ErrorResponse	"Rider access required"
+//	@Failure		404				{object}	ErrorResponse	"Payment method not found"
+//	@Failure		422				{object}	ErrorResponse	"Invalid payment method id or missing/invalid Idempotency-Key"
+//	@Failure		500				{object}	ErrorResponse	"Failed to update default payment method"
+//	@Router			/api/v1/rider/payment-methods/{id}/default [put]
+func (h *PlatformHandler) SetDefaultPaymentMethod(c *gin.Context) {
+	if h.paymentMethods == nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update default payment method",
+			errors.New("payment method repository is not configured"))
+		return
+	}
+	id := c.Param("id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid payment method id",
+			fmt.Errorf("[payment-methods] invalid payment method id=%q", id))
+		return
+	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanAccessRiderSelf(actor), authzErrorMessages{
+		forbidden:       "rider access required",
+		unauthenticated: "authentication required",
+	}, nil) {
+		auditDenied(c, h.auditor, "payment_method.default", "payment_method", id, nil)
+		return
+	}
+	if berr := rejectNonEmptyBody(c, "[payment-methods]"); berr != nil {
+		auditFailure(c, h.auditor, "payment_method.default", "payment_method", id, berr, nil)
+		fail(c, http.StatusBadRequest, "BAD_REQUEST", "Request body must be empty", berr)
+		return
+	}
+	method, err := h.paymentMethods.FindByRiderAndID(actor.UserID, id)
+	if err != nil {
+		auditFailure(c, h.auditor, "payment_method.default", "payment_method", id, err, nil)
+		if errors.Is(err, repository.ErrNotFound) {
+			fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", err)
+		} else {
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update default payment method", err)
+		}
+		return
+	}
+	if method == nil {
+		nilMethodErr := errors.New("payment method repository returned nil method")
+		auditFailure(c, h.auditor, "payment_method.default", "payment_method", id, nilMethodErr, nil)
+		fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", nilMethodErr)
+		return
+	}
+	if failAuthz(c, authz.CanManagePaymentMethod(actor, *method), authzErrorMessages{
+		hidden:          "payment method not found",
+		forbidden:       "forbidden",
+		invalidState:    "payment method is not in a valid state",
+		unauthenticated: "authentication required",
+	}, nil) {
+		auditDenied(c, h.auditor, "payment_method.default", "payment_method", id, nil)
+		return
+	}
+	updated, err := h.paymentMethods.SetDefaultPaymentMethod(actor.UserID, id)
+	if err != nil {
+		auditFailure(c, h.auditor, "payment_method.default", "payment_method", id, err, nil)
+		if errors.Is(err, repository.ErrNotFound) {
+			fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", err)
+		} else {
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update default payment method", err)
+		}
+		return
+	}
+	if updated == nil {
+		nilUpdatedErr := errors.New("payment method repository returned nil default method")
+		auditFailure(c, h.auditor, "payment_method.default", "payment_method", id, nilUpdatedErr, nil)
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to update default payment method", nilUpdatedErr)
+		return
+	}
+	auditSuccess(c, h.auditor, "payment_method.default", "payment_method", id, map[string]any{
+		"method_type": updated.MethodType,
+		"brand":       updated.Brand,
+		"last4":       updated.Last4,
+	})
+	c.JSON(http.StatusOK, PaymentMethodResponse{
+		Message:       "default payment method updated",
+		PaymentMethod: *updated,
+	})
+}
+
 // GetPreferences godoc
 //
 //	@Summary		Get rider preferences
@@ -347,7 +458,7 @@ func (h *PlatformHandler) DeletePaymentMethod(c *gin.Context) {
 //	@Security		BearerAuth
 //	@Success		200	{object}	PreferencesResponse
 //	@Header			200	{string}	X-Entity-Version	"Current optimistic-concurrency version of the preferences object (omitted before the first save)"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load preferences"
+//	@Failure		500	{object}	ErrorResponse		"Failed to load preferences"
 //	@Router			/api/v1/rider/me/preferences [get]
 //
 // A rider with no stored row gets the empty object, never null or 404.
@@ -408,10 +519,10 @@ func (h *PlatformHandler) GetPreferences(c *gin.Context) {
 //	@Param			expected_version	query		string					false	"Optimistic-concurrency version; alternative to headers"
 //	@Success		200					{object}	PreferencesResponse
 //	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version after the save"
-//	@Failure		400					{object}	ErrorResponse	"Malformed request body"
-//	@Failure		409					{object}	ErrorResponse	"Preferences were modified (stale version)"
-//	@Failure		422					{object}	ErrorResponse	"Preferences must be a JSON object of 16 KiB or less"
-//	@Failure		500					{object}	ErrorResponse	"Failed to save preferences"
+//	@Failure		400					{object}	ErrorResponse		"Malformed request body"
+//	@Failure		409					{object}	ErrorResponse		"Preferences were modified (stale version)"
+//	@Failure		422					{object}	ErrorResponse		"Preferences must be a JSON object of 16 KiB or less"
+//	@Failure		500					{object}	ErrorResponse		"Failed to save preferences"
 //	@Router			/api/v1/rider/me/preferences [put]
 //
 // The preference object is opaque, but it must be a JSON object no larger than 16 KiB.

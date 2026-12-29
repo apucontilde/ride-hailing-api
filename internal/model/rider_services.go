@@ -14,6 +14,7 @@ type PaymentMethod struct {
 	ExpMonth   *int      `db:"exp_month" json:"exp_month"`
 	ExpYear    *int      `db:"exp_year" json:"exp_year"`
 	CreatedAt  time.Time `db:"created_at" json:"created_at"`
+	IsDefault  bool      `db:"is_default" json:"is_default"`
 }
 
 // Payment lifecycle states stored on rides.payment_status (migration 027,

@@ -115,7 +115,8 @@ func (s *PaymentService) effectiveTimeout() time.Duration {
 
 // UpdatePaymentMethod links a new rider-owned payment method inside the
 // repository's ride-row-locked transaction and returns the updated ride. A nil
-// paymentMethodID unlinks the ride's method (there is no default method).
+// paymentMethodID unlinks the ride's method; unlinking never falls back to the
+// rider's default payment method (the default is only a request-UI preference).
 func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string) (*model.Ride, error) {
 	return s.UpdatePaymentMethodWithVersion(rideID, riderID, paymentMethodID, nil)
 }

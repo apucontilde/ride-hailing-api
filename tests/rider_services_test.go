@@ -239,6 +239,7 @@ func TestPaymentMethodsEndpoints(t *testing.T) {
 	card.AssertJSONHas(t, "payment_method.exp_year", float64(expYear))
 	card.AssertJSONHas(t, "payment_method.id")
 	card.AssertJSONHas(t, "payment_method.created_at")
+	card.AssertJSONHas(t, "payment_method.is_default", false)
 	var cardResult struct {
 		PaymentMethod struct {
 			ID string `json:"id"`
@@ -255,6 +256,7 @@ func TestPaymentMethodsEndpoints(t *testing.T) {
 	})
 	wallet.AssertStatus(t, http.StatusCreated)
 	wallet.AssertJSONHas(t, "payment_method.method_type", "wallet")
+	wallet.AssertJSONHas(t, "payment_method.is_default", false)
 
 	list := srv.DoRequest("GET", "/api/v1/rider/payment-methods", token, nil)
 	list.AssertStatus(t, http.StatusOK)
@@ -267,6 +269,9 @@ func TestPaymentMethodsEndpoints(t *testing.T) {
 	second, _ := methods[1].(map[string]any)
 	if first["method_type"] != "wallet" || second["method_type"] != "card" {
 		t.Fatalf("payment methods order = %v, %v; want newest wallet then card", first["method_type"], second["method_type"])
+	}
+	if first["is_default"] != false || second["is_default"] != false {
+		t.Fatalf("new payment methods must be non-default: first=%v second=%v", first["is_default"], second["is_default"])
 	}
 
 	otherList := srv.DoRequest("GET", "/api/v1/rider/payment-methods", otherToken, nil)
@@ -340,6 +345,135 @@ func TestPaymentMethodsEndpoints(t *testing.T) {
 	after.AssertStatus(t, http.StatusOK)
 	if b := decodeJSONBody(t, after); len(b["payment_methods"].([]any)) != 1 {
 		t.Fatalf("after delete methods = %s, want 1", after.Body)
+	}
+}
+
+func TestPaymentMethodDefaultEndpoints(t *testing.T) {
+	srv := newRiderServicesFixture(t)
+	token, _ := srv.register(t, "pm.default.owner@test.com", "+12000000120")
+	otherToken, _ := srv.register(t, "pm.default.other@test.com", "+12000000121")
+	driverToken, _ := registerDriverOn(t, srv.TestServer, "pm.default.driver@test.com", "+12000000122")
+
+	pmA := createPaymentMethod(t, srv, token)
+	pmB := createPaymentMethod(t, srv, token)
+	otherPM := createPaymentMethod(t, srv, otherToken)
+
+	listDefaults := func(t *testing.T) map[string]bool {
+		t.Helper()
+		resp := srv.DoRequest("GET", "/api/v1/rider/payment-methods", token, nil)
+		resp.AssertStatus(t, http.StatusOK)
+		var out struct {
+			PaymentMethods []struct {
+				ID        string `json:"id"`
+				IsDefault bool   `json:"is_default"`
+			} `json:"payment_methods"`
+		}
+		testutil.ParseJSON(t, resp.Body, &out)
+		result := make(map[string]bool, len(out.PaymentMethods))
+		for _, pm := range out.PaymentMethods {
+			result[pm.ID] = pm.IsDefault
+		}
+		return result
+	}
+
+	initial := listDefaults(t)
+	if len(initial) != 2 || initial[pmA] || initial[pmB] {
+		t.Fatalf("initial defaults = %v, want A and B both false", initial)
+	}
+
+	// Required Idempotency-Key is enforced centrally before the handler.
+	missingKey := doRawRequest(t, srv.TestServer, http.MethodPut,
+		"/api/v1/rider/payment-methods/"+pmA+"/default", token, "", nil)
+	assertErrorCode(t, missingKey, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
+	if !strings.Contains(string(missingKey.Body), "Idempotency-Key header is required") {
+		t.Fatalf("missing-key body = %s", missingKey.Body)
+	}
+
+	// Invalid UUID path.
+	invalidID := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/nope/default", token, nil)
+	assertErrorCode(t, invalidID, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
+	if !strings.Contains(strings.ToLower(string(invalidID.Body)), "payment method id") {
+		t.Fatalf("invalid-id body does not name payment method id: %s", invalidID.Body)
+	}
+
+	// No-body endpoint: ANY non-empty body (including {}, whitespace, malformed
+	// JSON) is rejected with 400 BAD_REQUEST in the standard envelope.
+	for i, raw := range []string{`{}`, `{bad json`, `{"is_default":true}`, ` `} {
+		resp := doRawRequest(t, srv.TestServer, http.MethodPut,
+			"/api/v1/rider/payment-methods/"+pmA+"/default", token, raw,
+			map[string]string{"Idempotency-Key": "pm-default-body-" + string(rune('a'+i))})
+		assertErrorCode(t, resp, http.StatusBadRequest, "BAD_REQUEST")
+	}
+	if got := listDefaults(t); got[pmA] || got[pmB] {
+		t.Fatalf("rejected bodies changed defaults: %v", got)
+	}
+
+	// Absent/empty body accepted; creates the single default.
+	setA := doRawRequest(t, srv.TestServer, http.MethodPut,
+		"/api/v1/rider/payment-methods/"+pmA+"/default", token, "",
+		map[string]string{"Idempotency-Key": "pm-default-set-a"})
+	setA.AssertStatus(t, http.StatusOK)
+	setA.AssertJSONHas(t, "message", "default payment method updated")
+	setA.AssertJSONHas(t, "payment_method.id", pmA)
+	setA.AssertJSONHas(t, "payment_method.method_type", "card")
+	setA.AssertJSONHas(t, "payment_method.brand", "visa")
+	setA.AssertJSONHas(t, "payment_method.last4", "4242")
+	setA.AssertJSONHas(t, "payment_method.is_default", true)
+	setA.AssertJSONHas(t, "payment_method.created_at")
+	if got := listDefaults(t); !got[pmA] || got[pmB] {
+		t.Fatalf("defaults after setting A = %v, want only A true", got)
+	}
+
+	// Repeating the same target is an idempotent 200 (with a fresh key).
+	repeatA := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/"+pmA+"/default", token, nil)
+	repeatA.AssertStatus(t, http.StatusOK)
+	repeatA.AssertJSONHas(t, "payment_method.id", pmA)
+	repeatA.AssertJSONHas(t, "payment_method.is_default", true)
+
+	// Setting B atomically moves the single default.
+	setB := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/"+pmB+"/default", token, nil)
+	setB.AssertStatus(t, http.StatusOK)
+	setB.AssertJSONHas(t, "message", "default payment method updated")
+	setB.AssertJSONHas(t, "payment_method.id", pmB)
+	setB.AssertJSONHas(t, "payment_method.is_default", true)
+	if got := listDefaults(t); got[pmA] || !got[pmB] {
+		t.Fatalf("defaults after setting B = %v, want only B true", got)
+	}
+
+	// Hidden 404 for foreign, unknown, and another-rider-owned ids.
+	foreign := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/"+pmA+"/default", otherToken, nil)
+	assertErrorCode(t, foreign, http.StatusNotFound, "NOT_FOUND")
+	unknown := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/33333333-3333-3333-3333-333333333333/default", token, nil)
+	assertErrorCode(t, unknown, http.StatusNotFound, "NOT_FOUND")
+	foreignOwned := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/"+otherPM+"/default", token, nil)
+	assertErrorCode(t, foreignOwned, http.StatusNotFound, "NOT_FOUND")
+	if got := listDefaults(t); got[pmA] || !got[pmB] {
+		t.Fatalf("foreign/unknown attempts changed defaults: %v", got)
+	}
+	otherList := srv.DoRequest("GET", "/api/v1/rider/payment-methods", otherToken, nil)
+	otherList.AssertStatus(t, http.StatusOK)
+	otherList.AssertJSONHas(t, "payment_methods.0.id", otherPM)
+	otherList.AssertJSONHas(t, "payment_methods.0.is_default", false)
+
+	// Non-rider role is forbidden by the rider group middleware.
+	driverForbidden := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/"+pmA+"/default", driverToken, nil)
+	assertErrorCode(t, driverForbidden, http.StatusForbidden, "FORBIDDEN")
+
+	// Repository failure maps to 500 INTERNAL without leaking internals.
+	srv.payments.SetFailNext(errors.New("pq: connection refused"))
+	failed := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/"+pmA+"/default", token, nil)
+	assertErrorCode(t, failed, http.StatusInternalServerError, "INTERNAL")
+	if !strings.Contains(string(failed.Body), "failed to update default payment method") {
+		t.Fatalf("default failure body = %s", failed.Body)
+	}
+
+	// Deleting the default clears it with no automatic promotion.
+	setBAgain := srv.DoRequest("PUT", "/api/v1/rider/payment-methods/"+pmB+"/default", token, nil)
+	setBAgain.AssertStatus(t, http.StatusOK)
+	deleted := srv.DoRequest("DELETE", "/api/v1/rider/payment-methods/"+pmB, token, nil)
+	deleted.AssertStatus(t, http.StatusOK)
+	if got := listDefaults(t); len(got) != 1 || got[pmA] {
+		t.Fatalf("defaults after deleting default B = %v, want only A remaining non-default", got)
 	}
 }
 

@@ -95,12 +95,14 @@ func (m *MockPaymentMethodRepo) CreatePaymentMethod(riderID string, pm *model.Pa
 		ExpMonth:   cloneIntPtr(pm.ExpMonth),
 		ExpYear:    cloneIntPtr(pm.ExpYear),
 		CreatedAt:  time.Now(),
+		IsDefault:  false,
 	}
 	m.methods[stored.ID] = stored
 	m.order = append(m.order, stored.ID)
 	pm.ID = stored.ID
 	pm.RiderID = riderID
 	pm.CreatedAt = stored.CreatedAt
+	pm.IsDefault = false
 	return nil
 }
 
@@ -136,6 +138,30 @@ func (m *MockPaymentMethodRepo) FindByRiderAndID(riderID, id string) (*model.Pay
 	pm, ok := m.methods[id]
 	if !ok || pm.RiderID != riderID {
 		return nil, fmt.Errorf("load payment method: %w", repository.ErrNotFound)
+	}
+	cp := *pm
+	cp.ExpMonth = cloneIntPtr(pm.ExpMonth)
+	cp.ExpYear = cloneIntPtr(pm.ExpYear)
+	return &cp, nil
+}
+
+func (m *MockPaymentMethodRepo) SetDefaultPaymentMethod(riderID, id string) (*model.PaymentMethod, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := m.takeFailLocked(); err != nil {
+		return nil, err
+	}
+	pm, ok := m.methods[id]
+	if !ok || pm.RiderID != riderID {
+		return nil, fmt.Errorf("set default payment method: %w", repository.ErrNotFound)
+	}
+	if !pm.IsDefault {
+		for _, existing := range m.methods {
+			if existing.RiderID == riderID && existing.IsDefault {
+				existing.IsDefault = false
+			}
+		}
+		pm.IsDefault = true
 	}
 	cp := *pm
 	cp.ExpMonth = cloneIntPtr(pm.ExpMonth)
