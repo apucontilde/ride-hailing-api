@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/jmoiron/sqlx"
-
-	"ride-hailing-api/internal/routing"
 )
 
 // These tests need a live PostGIS+pgRouting DB (`docker compose up -d`). Like
@@ -242,6 +240,38 @@ func TestSnapIsRegionScoped(t *testing.T) {
 	})
 }
 
+// A self-loop-only vertex (like the real 63276 artifact) and a vertex whose
+// only edge points at a missing endpoint must not be snap targets: SQL Snap and
+// the native graph must both pick the nearest routable vertex and route.
+func TestSelfLoopAndDanglingVerticesAreNotSnapTargets(t *testing.T) {
+	db := seedRegionTables(t)
+	// Vertices near vertex 4's location (lat 0.004), deliberately closer to the
+	// query pin than routable vertex 4.
+	mustExec(t, db, `INSERT INTO road_network_vertices_pgr (region_id, id, the_geom, lat, lng) VALUES
+		($1, 40, ST_SetSRID(ST_MakePoint(0, 0.0040005), 4326), 0.0040005, 0),
+		($1, 41, ST_SetSRID(ST_MakePoint(0, 0.0040010), 4326), 0.0040010, 0)`, regionSJ)
+	mustExec(t, db, `INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) VALUES
+		($1, 900, 40, 40, 19),
+		($1, 901, 41, 999, 10)`, regionSJ)
+
+	repo := NewNavigationRepo(db)
+	pinLat, pinLng := 0.0040008, 0.0
+	snap, ok := repo.Snap(pinLat, pinLng, "", regionSJ)
+	if !ok {
+		t.Fatal("expected a routable snap")
+	}
+	if snap.VertexID != 4 {
+		t.Fatalf("snap = %+v, want routable vertex 4 (self-loop 40 and dangling 41 must be skipped)", snap)
+	}
+
+	fromLat, fromLng := sjPin(1)
+	got, err := repo.RouteInRegion(regionSJ, "", fromLat, fromLng, pinLat, pinLng)
+	if err != nil {
+		t.Fatalf("route to pin near self-loop artifact: %v", err)
+	}
+	assertChain(t, got, []int64{1, 2, 3, 4}, 300)
+}
+
 func TestRouteInRegionNative(t *testing.T) {
 	db := seedRegionTables(t)
 	repo := NewNavigationRepo(db)
@@ -283,12 +313,24 @@ func TestRouteInRegionNative(t *testing.T) {
 		}
 	})
 
-	t.Run("unreachable_lone_vertex", func(t *testing.T) {
+	t.Run("lone_vertex_snaps_to_nearest_routable_vertex", func(t *testing.T) {
+		// Lone vertex 30 has no usable edge and is not a snap target; the pin
+		// resolves to nearest routable vertex 4 and routes the chain.
 		fLat, fLng := sjPin(1)
 		tLat, tLng := sjPin(30)
-		if _, err := repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng); err != routing.ErrNoRoute {
-			t.Fatalf("got %v, want %v", err, routing.ErrNoRoute)
+		got, err := repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
+		assertChain(t, got, []int64{1, 2, 3, 4}, 300)
+	})
+
+	t.Run("route_from_vertices_skips_resnap", func(t *testing.T) {
+		got, err := repo.RouteInRegionVertices(regionSJ, "", 1, 4)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertChain(t, got, []int64{1, 2, 3, 4}, 300)
 	})
 
 	t.Run("unknown_region_errors", func(t *testing.T) {
@@ -350,12 +392,24 @@ func TestRouteInRegionPGRouting(t *testing.T) {
 		}
 	})
 
-	t.Run("unreachable_lone_vertex", func(t *testing.T) {
+	t.Run("lone_vertex_snaps_to_nearest_routable_vertex", func(t *testing.T) {
+		// Lone vertex 30 has no usable edge and is not a snap target; the pin
+		// resolves to nearest routable vertex 4 and routes the chain.
 		fLat, fLng := sjPin(1)
 		tLat, tLng := sjPin(30)
-		if _, err := repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng); err != routing.ErrNoRoute {
-			t.Fatalf("got %v, want %v", err, routing.ErrNoRoute)
+		got, err := repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
+		assertChain(t, got, []int64{1, 2, 3, 4}, 300)
+	})
+
+	t.Run("route_from_vertices_skips_resnap", func(t *testing.T) {
+		got, err := repo.RouteInRegionVertices(regionSJ, "", 1, 4)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertChain(t, got, []int64{1, 2, 3, 4}, 300)
 	})
 
 	t.Run("invalid_region_id_is_rejected_not_interpolated", func(t *testing.T) {

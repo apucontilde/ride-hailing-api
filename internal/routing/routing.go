@@ -53,15 +53,98 @@ type Graph struct {
 	cells                    [][]int64
 }
 
-// NewGraph builds a graph from a node list and edge list. Self-loops and
-// edges whose endpoints are not in the node set are dropped.
+// IsRoutableEdge reports whether an edge participates in the undirected road
+// graph: non-self-loop, positive cost. Callers must still verify both
+// endpoints exist in the node set.
+func IsRoutableEdge(e Edge) bool {
+	return e.Source != e.Target && e.Cost > 0
+}
+
+// minRoutableComponentFraction drops tiny disconnected fragments (OSM footway
+// islands, clipped service-road stubs) whose vertex count is below 0.1% of the
+// region's largest routable component. The main network and any substantial
+// separate components stay routable; a 3-node footway fragment cannot capture
+// a nearby snap pin and turn it into ErrNoRoute.
+const minRoutableComponentFraction = 0.001
+
+// RoutableNodeIDs returns the node IDs that belong to a component with at least
+// one usable incident edge whose other endpoint is also in nodes. This is the
+// single definition of a routable vertex shared by NewGraph, the region graph
+// loader and coverage filtering so isolated OSM artifacts and tiny disconnected
+// fragments are never snap targets.
+func RoutableNodeIDs(nodes []Node, edges []Edge) map[int64]bool {
+	present := make(map[int64]bool, len(nodes))
+	for _, n := range nodes {
+		present[n.ID] = true
+	}
+	parent := make(map[int64]int64, len(nodes))
+	for _, n := range nodes {
+		parent[n.ID] = n.ID
+	}
+	var find func(int64) int64
+	find = func(x int64) int64 {
+		if parent[x] != x {
+			parent[x] = find(parent[x])
+		}
+		return parent[x]
+	}
+	incident := make(map[int64]bool, len(nodes))
+	for _, e := range edges {
+		if !IsRoutableEdge(e) {
+			continue
+		}
+		if !present[e.Source] || !present[e.Target] {
+			continue
+		}
+		incident[e.Source] = true
+		incident[e.Target] = true
+		ra, rb := find(e.Source), find(e.Target)
+		if ra != rb {
+			parent[ra] = rb
+		}
+	}
+	if len(incident) == 0 {
+		return map[int64]bool{}
+	}
+	sizes := make(map[int64]int)
+	for id := range incident {
+		sizes[find(id)]++
+	}
+	largest := 0
+	for _, size := range sizes {
+		if size > largest {
+			largest = size
+		}
+	}
+	minSize := int(math.Ceil(float64(largest) * minRoutableComponentFraction))
+	if minSize < 1 {
+		minSize = 1
+	}
+	ids := make(map[int64]bool, len(incident))
+	for id := range incident {
+		if sizes[find(id)] >= minSize {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+// NewGraph builds a graph from a node list and edge list. Self-loops, edges
+// with non-positive cost, edges whose endpoints are not in the node set, and
+// vertices with no usable incident edge are dropped: an isolated vertex can
+// never be a routing endpoint, so keeping it in the spatial index would make a
+// nearby pin snap to an unroutable node.
 func NewGraph(nodes []Node, edges []Edge) *Graph {
+	routable := RoutableNodeIDs(nodes, edges)
 	g := &Graph{
-		nodes: make(map[int64]Node, len(nodes)),
-		list:  make([]Node, 0, len(nodes)),
-		adj:   make(map[int64][]adjEdge),
+		nodes: make(map[int64]Node, len(routable)),
+		list:  make([]Node, 0, len(routable)),
+		adj:   make(map[int64][]adjEdge, len(routable)),
 	}
 	for _, n := range nodes {
+		if !routable[n.ID] {
+			continue
+		}
 		if _, ok := g.nodes[n.ID]; ok {
 			continue
 		}
@@ -69,13 +152,13 @@ func NewGraph(nodes []Node, edges []Edge) *Graph {
 		g.list = append(g.list, n)
 	}
 	for _, e := range edges {
+		if !IsRoutableEdge(e) {
+			continue
+		}
 		if _, ok := g.nodes[e.Source]; !ok {
 			continue
 		}
 		if _, ok := g.nodes[e.Target]; !ok {
-			continue
-		}
-		if e.Source == e.Target || e.Cost <= 0 {
 			continue
 		}
 		g.adj[e.Source] = append(g.adj[e.Source], adjEdge{to: e.Target, cost: e.Cost})
@@ -269,7 +352,30 @@ func (g *Graph) RouteWithWeights(fromLat, fromLng, toLat, toLng float64, w CostW
 	if !ok {
 		return nil, ErrNoRoute
 	}
+	return g.routeBetween(start, goal, w)
+}
 
+// RouteWithWeightsIDs runs A* between two already-resolved vertex IDs. It is
+// the single-source-snap entry point: the service resolved both pins through
+// coverage Snap, so the engine must route between those exact vertices instead
+// of re-snapping with a different formula/spatial index. Unknown IDs return
+// ErrNoRoute.
+func (g *Graph) RouteWithWeightsIDs(fromID, toID int64, w CostWeights) (*Path, error) {
+	if err := w.Validate(); err != nil {
+		w = CostWeights{}
+	}
+	start, ok := g.nodes[fromID]
+	if !ok {
+		return nil, ErrNoRoute
+	}
+	goal, ok := g.nodes[toID]
+	if !ok {
+		return nil, ErrNoRoute
+	}
+	return g.routeBetween(start, goal, w)
+}
+
+func (g *Graph) routeBetween(start, goal Node, w CostWeights) (*Path, error) {
 	if start.ID == goal.ID {
 		return &Path{Nodes: []int64{start.ID}, Expanded: 1}, nil
 	}

@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -40,6 +42,24 @@ type NavigationRepository interface {
 	Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool)
 	RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error)
 }
+
+// VertexNavigationRepository is the single-source-snap routing path: the
+// caller already resolved both pins through Snap and passes the resolved
+// vertex IDs, so the engine must not snap again. Implemented by the native,
+// pgRouting and composite repos; older test doubles can keep implementing just
+// NavigationRepository and use the coordinate path.
+type VertexNavigationRepository interface {
+	RouteInRegionVertices(regionID, datasource string, fromVertexID, toVertexID int64) ([]RouteResult, error)
+}
+
+// SnapWithErrorRepository exposes the snap DB error instead of flattening it
+// into "not covered" (which would turn a schema/DB failure into an unlogged
+// 200 estimate). Optional for compatibility with simple test doubles.
+type SnapWithErrorRepository interface {
+	SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error)
+}
+
+var errRoadNetworkMissing = errors.New("road network not imported")
 
 var _ NavigationRepository = (*NativeNavigationRepo)(nil)
 
@@ -125,6 +145,9 @@ WHERE v.region_id = $3
   AND EXISTS (
     SELECT 1
     FROM road_network_edges_pgr e
+    JOIN road_network_vertices_pgr other
+      ON other.region_id = e.region_id
+     AND other.id = CASE WHEN e.source = v.id THEN e.target ELSE e.source END
     WHERE e.region_id = $3
       AND e.source <> e.target
       AND e.cost > 0
@@ -179,23 +202,27 @@ func WithinSnapRadius(distanceM, radiusM float64) bool {
 // ok=false means "not covered": no vertex in that region, the nearest one is
 // beyond radiusM (a non-positive radius never covers), or the pool itself
 // could not answer.
-func snapInRegion(db *sqlx.DB, lat, lng float64, regionID string, radiusM float64) (model.SnapResult, bool) {
+func snapInRegion(db *sqlx.DB, lat, lng float64, regionID string, radiusM float64) (model.SnapResult, bool, error) {
 	if db == nil {
-		return model.SnapResult{}, false
+		return model.SnapResult{}, false, nil
 	}
 	var row snapRow
 	if err := db.Get(&row, snapRegionSQL, lat, lng, regionID); err != nil {
-		return model.SnapResult{}, false
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.SnapResult{}, false, nil
+		}
+		log.Printf("[routing] snap query failed for region %q at (%.6f,%.6f): %v", regionID, lat, lng, err)
+		return model.SnapResult{}, false, err
 	}
 	if !WithinSnapRadius(row.DistanceM, radiusM) {
-		return model.SnapResult{}, false
+		return model.SnapResult{}, false, nil
 	}
 	return model.SnapResult{
 		VertexID:  row.ID,
 		DistanceM: row.DistanceM,
 		Lat:       row.Lat,
 		Lng:       row.Lng,
-	}, true
+	}, true, nil
 }
 
 // regionGraphEntry is one cached per-region graph plus the datasource it was
@@ -464,16 +491,20 @@ func (r *NativeNavigationRepo) loadRegionGraph(regionID, datasource string) (*ro
 		return nil, routing.CostWeights{}, datasourceErr(datasource, err)
 	}
 	if len(nodes) == 0 {
-		return nil, routing.CostWeights{}, fmt.Errorf("road network not imported for region %q: run scripts/import-road-network.sh --region %s", regionID, regionID)
+		return nil, routing.CostWeights{}, fmt.Errorf("%w for region %q: run scripts/import-road-network.sh --region %s", errRoadNetworkMissing, regionID, regionID)
 	}
 	edges, err := loadRegionEdges(db, regionID)
 	if err != nil {
 		return nil, routing.CostWeights{}, datasourceErr(datasource, err)
 	}
 
+	beforePrune := len(nodes)
 	nodes, known = pruneUnroutableNodes(nodes, known, edges)
+	if dropped := beforePrune - len(nodes); dropped > 0 {
+		log.Printf("[routing] region %q pruned %d unroutable vertices", regionID, dropped)
+	}
 	if len(nodes) == 0 {
-		return nil, routing.CostWeights{}, fmt.Errorf("road network for region %q has no routable edges: run scripts/import-road-network.sh --region %s", regionID, regionID)
+		return nil, routing.CostWeights{}, fmt.Errorf("%w for region %q (no routable edges): run scripts/import-road-network.sh --region %s", errRoadNetworkMissing, regionID, regionID)
 	}
 
 	weights := r.resolveElevation(nodes, edges, known)
@@ -481,36 +512,20 @@ func (r *NativeNavigationRepo) loadRegionGraph(regionID, datasource string) (*ro
 	return routing.NewGraph(nodes, edges), weights, nil
 }
 
-// pruneUnroutableNodes drops vertices that have no usable incident edge after
-// the same filtering routing.NewGraph applies (drop self-loops, non-positive
-// cost, and unknown endpoints). Some OSM imports contain self-loop-only
-// vertices sitting on an address; if left in the graph's spatial index, a pin
-// near that address snaps to the isolated vertex and A* returns ErrNoRoute
-// instead of snapping to the nearest real road vertex.
+// pruneUnroutableNodes drops vertices without a usable incident edge using the
+// routing package's single RoutableNodeIDs predicate (self-loops, non-positive
+// cost and unknown endpoints are excluded) and filters the elevation `known`
+// set alongside so coverage math only counts surviving routable vertices.
 func pruneUnroutableNodes(
 	nodes []routing.Node,
 	known map[int64]bool,
 	edges []routing.Edge,
 ) ([]routing.Node, map[int64]bool) {
-	present := make(map[int64]bool, len(nodes))
-	for _, n := range nodes {
-		present[n.ID] = true
-	}
-	incident := make(map[int64]bool, len(nodes))
-	for _, e := range edges {
-		if e.Source == e.Target || e.Cost <= 0 {
-			continue
-		}
-		if !present[e.Source] || !present[e.Target] {
-			continue
-		}
-		incident[e.Source] = true
-		incident[e.Target] = true
-	}
-	out := make([]routing.Node, 0, len(nodes))
+	routable := routing.RoutableNodeIDs(nodes, edges)
+	out := make([]routing.Node, 0, len(routable))
 	outKnown := make(map[int64]bool, len(known))
 	for _, n := range nodes {
-		if !incident[n.ID] {
+		if !routable[n.ID] {
 			continue
 		}
 		out = append(out, n)
@@ -639,7 +654,41 @@ func (r *NativeNavigationRepo) RegisteredRegions() ([]model.RegionRef, error) {
 // rather than an error: the resolver then tries the next candidate, and if none
 // covers the pin the request degrades to a straight-line estimate.
 func (r *NativeNavigationRepo) Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool) {
-	return snapInRegion(poolFor(r.db, r.pools, datasource), lat, lng, regionID, r.snapRadiusM)
+	snap, ok, err := r.SnapWithError(lat, lng, datasource, regionID)
+	if err != nil {
+		return model.SnapResult{}, false
+	}
+	return snap, ok
+}
+
+// SnapWithError satisfies SnapWithErrorRepository for the native repo. It snaps
+// against the same in-memory graph routing uses (single-source snapping), so
+// coverage and routing can never disagree on the vertex or the radius formula.
+func (r *NativeNavigationRepo) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	if db := poolFor(r.db, r.pools, datasource); db == nil {
+		return model.SnapResult{}, false, nil
+	}
+	g, _, err := r.regionGraph(regionID, datasource)
+	if err != nil {
+		if errors.Is(err, ErrDatasourceUnavailable) || errors.Is(err, errRoadNetworkMissing) {
+			return model.SnapResult{}, false, nil
+		}
+		return model.SnapResult{}, false, err
+	}
+	n, ok := g.NearestNode(lat, lng)
+	if !ok {
+		return model.SnapResult{}, false, nil
+	}
+	distanceM := routing.HaversineMeters(lat, lng, n.Lat, n.Lng)
+	if !WithinSnapRadius(distanceM, r.snapRadiusM) {
+		return model.SnapResult{}, false, nil
+	}
+	return model.SnapResult{
+		VertexID:  n.ID,
+		DistanceM: distanceM,
+		Lat:       n.Lat,
+		Lng:       n.Lng,
+	}, true, nil
 }
 
 // RouteInRegion routes against one region's subgraph only, loaded from that
@@ -660,6 +709,16 @@ func (r *NativeNavigationRepo) RouteInRegion(regionID, datasource string, fromLa
 	return routeResults(g, weights, fromLat, fromLng, toLat, toLng)
 }
 
+// RouteInRegionVertices satisfies VertexNavigationRepository: both vertex IDs
+// were resolved through Snap, so A* routes between those exact nodes.
+func (r *NativeNavigationRepo) RouteInRegionVertices(regionID, datasource string, fromVertexID, toVertexID int64) ([]RouteResult, error) {
+	g, weights, err := r.regionGraph(regionID, datasource)
+	if err != nil {
+		return nil, err
+	}
+	return routeResultsByVertices(g, weights, fromVertexID, toVertexID)
+}
+
 // routeResults runs A* on a graph and shapes the node list the service
 // consumes: NodeSeq is the path order and the LAST node carries the total
 // accumulated cost — the route distance in METERS, never the weighted search
@@ -675,7 +734,18 @@ func routeResults(g *routing.Graph, weights routing.CostWeights, fromLat, fromLn
 	if err != nil {
 		return nil, err
 	}
+	return shapeRouteResults(g, p, weights)
+}
 
+func routeResultsByVertices(g *routing.Graph, weights routing.CostWeights, fromVertexID, toVertexID int64) ([]RouteResult, error) {
+	p, err := g.RouteWithWeightsIDs(fromVertexID, toVertexID, weights)
+	if err != nil {
+		return nil, err
+	}
+	return shapeRouteResults(g, p, weights)
+}
+
+func shapeRouteResults(g *routing.Graph, p *routing.Path, weights routing.CostWeights) ([]RouteResult, error) {
 	results := make([]RouteResult, 0, len(p.Nodes))
 	for i, id := range p.Nodes {
 		n, ok := g.NodeByID(id)

@@ -2,18 +2,15 @@
 
 package repository
 
-// The coverage band, measured with the REAL PostGIS on a live database.
+// Single-source snapping against a real database.
 //
-// The unit tests (pin_uncovered_test.go) can only assert that the two
-// predicates DISAGREE, using distances measured in each formula's own units.
-// This file measures the disagreement itself: for one pin near the 50000 m
-// boundary, the region resolver's Snap (PostGIS ST_Distance over ::geography,
-// spheroidal) and the engine's own haversine (a great-circle formula on a
-// 6371 km sphere) are both run, and the answer both give is asserted.
-//
-// It needs a live PostGIS+pgRouting DB (`docker compose up -d`) and shadows the
-// real tables with TEMP tables on a single-connection handle, so the real SJ
-// import is never touched and the test stays fast (a two-vertex graph).
+// Native Snap now uses the same in-memory graph as routing (the offline
+// PostGIS ST_Distance snap path is only retained for direct pgRouting repo
+// compatibility), so coverage and routing agree on the vertex AND the radius
+// formula. This test runs the real DB-backed graph loader + Snap near the
+// 50000 m boundary and asserts the covered pin routes. It needs a live PostGIS
+// DB (`docker compose up -d`) and shadows the real tables with TEMP tables on a
+// single-connection handle, so the real SJ import is never touched.
 
 import (
 	"testing"
@@ -74,57 +71,30 @@ func pinSouthOfVertex(t *testing.T, targetM float64) (lat, lng float64) {
 	return bandVertexAt - (lo+hi)/2, bandVertexNg
 }
 
-// The regression, reproduced against a real database. A pin the resolver covers
-// is routed on the region path; the gate must not be able to contradict that
-// decision afterwards, whatever it measures.
-func TestRealSnapAndEngineGateDisagreeNearTheRadius(t *testing.T) {
+// Covered vs uncovered uses one predicate: a pin the graph Snap accepts routes,
+// and one past the radius does not claim coverage. There is no second formula
+// that can disagree afterwards.
+func TestRealSnapAndEngineGateAgreeOnSingleSnapSource(t *testing.T) {
 	db := seedBandRegion(t)
 	repo := NewNavigationRepo(db, bandRadiusM)
 
-	// Build the band pin: the engine measures 50113 m to the first vertex, which
-	// is what the engine measured for a pin PostGIS called 49850 m.
-	lat, lng := pinSouthOfVertex(t, 50113)
-	goM := routing.HaversineMeters(lat, lng, bandVertexAt, bandVertexNg)
-
-	snap, covered := repo.Snap(lat, lng, "", bandRegion)
+	coveredLat, coveredLng := pinSouthOfVertex(t, 49500)
+	snap, covered := repo.Snap(coveredLat, coveredLng, "", bandRegion)
 	if !covered {
-		t.Fatalf("PostGIS measured the pin at %.1f m; under a %.0f m radius it must be covered "+
-			"(this is the resolver's answer, the one the service acts on)", snap.DistanceM, bandRadiusM)
+		t.Fatalf("a pin ~49500 m from the vertex must be covered under %.0f m", bandRadiusM)
 	}
-	if snap.DistanceM >= bandRadiusM {
-		t.Fatalf("fixture drifted: resolver distance %.1f m is not inside the %.0f m radius", snap.DistanceM, bandRadiusM)
+	if snap.DistanceM >= bandRadiusM || snap.DistanceM != routing.HaversineMeters(coveredLat, coveredLng, bandVertexAt, bandVertexNg) {
+		t.Fatalf("snap distance = %.1f m, want the graph haversine under %.0f m", snap.DistanceM, bandRadiusM)
 	}
-
-	// The engine's own measurement of the SAME pin, from the same graph.
-	if goM <= bandRadiusM {
-		t.Skipf("this PostGIS build measures %.1f m where the Go haversine measures %.1f m — "+
-			"the two formulas agree here, so there is no band to pin", snap.DistanceM, goM)
-	}
-	divergence := (goM/snap.DistanceM - 1) * 100
-	t.Logf("band pin: postgis=%.1f m goHaversine=%.1f m (Go reads %+.2f%%, a %.0f m band at a %.0f m radius)",
-		snap.DistanceM, goM, divergence, goM-snap.DistanceM, bandRadiusM)
-	if goM-snap.DistanceM < 100 {
-		t.Errorf("measured divergence is only %.0f m; the ~265 m band this fix is about is not present", goM-snap.DistanceM)
-	}
-	// The gate's own verdict on the resolver's own accepted pin.
-	if WithinSnapRadius(goM, bandRadiusM) {
-		t.Fatalf("fixture drifted: the gate now agrees at %.1f m, so this pin is not in the band", goM)
+	nodes, err := repo.RouteInRegionVertices(bandRegion, "", snap.VertexID, 2)
+	if err != nil || len(nodes) == 0 || nodes[len(nodes)-1].AggCost != 1112 {
+		t.Fatalf("vertex route after Snap = %+v / %v, want the 1112 m hop", nodes, err)
 	}
 
-	// THE GUARANTEE, on the real code path: the service accepted this pin, so
-	// routing it must not fail. Before the fix this returned routing.ErrNoRoute
-	// and the handler answered 500.
-	nodes, err := repo.RouteInRegion(bandRegion, "", lat, lng, bandVertexAt+0.01, bandVertexNg)
-	if err != nil {
-		t.Fatalf("a pin the resolver covered must route: %v", err)
+	uncoveredLat, uncoveredLng := pinSouthOfVertex(t, 50113)
+	if _, covered := repo.Snap(uncoveredLat, uncoveredLng, "", bandRegion); covered {
+		t.Fatal("a pin beyond the radius must not be covered by the same graph snap")
 	}
-	if len(nodes) == 0 {
-		t.Fatal("expected the road route, got no nodes")
-	}
-	if last := nodes[len(nodes)-1]; last.AggCost != 1112 {
-		t.Errorf("AggCost = %v, want 1112 (the route length in meters)", last.AggCost)
-	}
-
 }
 
 // A pin PostGIS also calls uncovered is not covered: the resolver walks past

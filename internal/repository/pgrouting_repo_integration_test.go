@@ -131,13 +131,22 @@ func TestPGRoutingRepoRouteInRegion(t *testing.T) {
 		}
 	})
 
-	t.Run("empty_dijkstra_lone_vertex", func(t *testing.T) {
+	t.Run("lone_vertex_snaps_to_nearest_routable_vertex", func(t *testing.T) {
 		fLat, fLng := pin(1)
 		tLat, tLng := pin(30)
-		_, err := repo.RouteInRegion(pgrRegion, "", fLat, fLng, tLat, tLng)
-		if err != routing.ErrNoRoute {
-			t.Fatalf("want %v, got %v", routing.ErrNoRoute, err)
+		got, err := repo.RouteInRegion(pgrRegion, "", fLat, fLng, tLat, tLng)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
 		}
+		assertChain(t, got, []int64{1, 2, 3, 4}, 300)
+	})
+
+	t.Run("route_from_vertices_skips_resnap", func(t *testing.T) {
+		got, err := repo.RouteInRegionVertices(pgrRegion, "", 1, 4)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		assertChain(t, got, []int64{1, 2, 3, 4}, 300)
 	})
 }
 

@@ -12,14 +12,20 @@ import (
 // a genuine routing failure and must keep its honest error: flattening it into
 // an estimate would draw a straight line for a trip the network cannot serve.
 func TestGenuineNoPathBetweenCoveredPinsStaysNoRoute(t *testing.T) {
-	// Two components, 50 m apart, no edge between them.
+	// Two routable components, 1 km apart, no edge between them. (An isolated
+	// single vertex is pruned by NewGraph now; a real disconnected component
+	// still has an edge of its own.)
 	g := routing.NewGraph(
 		[]routing.Node{
 			{ID: 1, Lat: 9.9300, Lng: -84.0800},
 			{ID: 2, Lat: 9.9400, Lng: -84.0800},
 			{ID: 3, Lat: 9.9500, Lng: -84.0800},
+			{ID: 4, Lat: 9.9600, Lng: -84.0800},
 		},
-		[]routing.Edge{{Source: 1, Target: 2, Cost: 1112}},
+		[]routing.Edge{
+			{Source: 1, Target: 2, Cost: 1112},
+			{Source: 3, Target: 4, Cost: 1112},
+		},
 	)
 	// Every pin is within 100 m of a vertex, so the radius is not in play.
 	for _, pin := range [][2]float64{{9.9300, -84.0800}, {9.9500, -84.0800}} {

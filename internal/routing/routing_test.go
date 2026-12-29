@@ -76,10 +76,47 @@ func TestRoutePicksCheapestOfTwo(t *testing.T) {
 }
 
 func TestRouteUnreachable(t *testing.T) {
-	g := testGraph()
+	// Two routable components with no path between them. (An isolated vertex is
+	// no longer a snap target at all — see TestIsolatedNodeIsNotASnapTarget.)
+	g := NewGraph(
+		[]Node{
+			{ID: 1, Lat: 10.0, Lng: 10.0},
+			{ID: 2, Lat: 10.1, Lng: 10.0},
+			{ID: 3, Lat: 20.0, Lng: 20.0},
+			{ID: 4, Lat: 20.1, Lng: 20.0},
+		},
+		[]Edge{
+			{Source: 1, Target: 2, Cost: 11132},
+			{Source: 3, Target: 4, Cost: 11132},
+		},
+	)
 	_, _, err := g.Route(10.0, 10.0, 20.0, 20.0)
 	if !errors.Is(err, ErrNoRoute) {
 		t.Fatalf("expected ErrNoRoute, got %v", err)
+	}
+}
+
+func TestIsolatedNodeIsNotASnapTarget(t *testing.T) {
+	g := NewGraph(
+		[]Node{
+			{ID: 1, Lat: 10.0, Lng: 10.0},
+			{ID: 2, Lat: 10.001, Lng: 10.0},
+			{ID: 3, Lat: 10.0001, Lng: 10.0}, // self-loop-only artifact
+		},
+		[]Edge{
+			{Source: 1, Target: 2, Cost: 111},
+			{Source: 3, Target: 3, Cost: 19},
+		},
+	)
+	n, ok := g.NearestNode(10.0001, 10.0)
+	if !ok {
+		t.Fatal("expected a routable nearest node")
+	}
+	if n.ID == 3 {
+		t.Fatalf("snapped to isolated self-loop vertex %d; want the nearest routable vertex", n.ID)
+	}
+	if _, err := g.RouteWithWeightsIDs(1, 3, CostWeights{}); !errors.Is(err, ErrNoRoute) {
+		t.Fatalf("routing to pruned vertex = %v, want ErrNoRoute", err)
 	}
 }
 
@@ -116,20 +153,29 @@ func TestNearestNode(t *testing.T) {
 	}
 }
 
-// grid3x3 returns a 3x3 lattice of nodes with no edges, exercising multiple
-// cells and cell boundaries.
+// grid3x3 returns a connected 3x3 lattice of nodes, exercising multiple cells
+// and cell boundaries. Edges are present so every vertex is routable (isolated
+// vertices are excluded from the graph index).
 func grid3x3() *Graph {
 	var nodes []Node
+	var edges []Edge
 	for i := 0; i < 3; i++ {
 		for j := 0; j < 3; j++ {
+			id := int64(i*3 + j + 1)
 			nodes = append(nodes, Node{
-				ID:  int64(i*3 + j + 1),
+				ID:  id,
 				Lat: 10.0 + float64(i)*0.1,
 				Lng: 10.0 + float64(j)*0.1,
 			})
+			if i > 0 {
+				edges = append(edges, Edge{Source: id - 3, Target: id, Cost: 100})
+			}
+			if j > 0 {
+				edges = append(edges, Edge{Source: id - 1, Target: id, Cost: 100})
+			}
 		}
 	}
-	return NewGraph(nodes, nil)
+	return NewGraph(nodes, edges)
 }
 
 // TestNearestNodeGridEquivalent is the property test that the grid index finds
@@ -187,17 +233,24 @@ func TestNearestNodeGridOutOfBounds(t *testing.T) {
 }
 
 func TestNearestNodeGridDegenerate(t *testing.T) {
-	single := NewGraph([]Node{{ID: 1, Lat: 10.0, Lng: 10.0}}, nil)
+	single := NewGraph(
+		[]Node{{ID: 1, Lat: 10.0, Lng: 10.0}, {ID: 2, Lat: 10.01, Lng: 10.0}},
+		[]Edge{{Source: 1, Target: 2, Cost: 1111}},
+	)
 	if _, ok := single.NearestNode(10.0, 10.0); !ok {
-		t.Fatal("expected single-node graph to snap")
+		t.Fatal("expected a routable node to snap")
 	}
 	if _, ok := single.NearestNode(20.0, 30.0); !ok {
-		t.Fatal("expected out-of-range query on single-node graph to clamp to the node")
+		t.Fatal("expected out-of-range query on a two-node graph to clamp to a node")
 	}
 
 	empty := NewGraph(nil, nil)
 	if _, ok := empty.NearestNode(10.0, 10.0); ok {
 		t.Fatal("expected empty graph to return no node")
+	}
+	isolated := NewGraph([]Node{{ID: 1, Lat: 10.0, Lng: 10.0}}, nil)
+	if _, ok := isolated.NearestNode(10.0, 10.0); ok {
+		t.Fatal("a graph with only isolated nodes must return no node")
 	}
 }
 

@@ -600,6 +600,7 @@ SQL
     FROM ways w
     LEFT JOIN configuration c ON w.tag_id = c.tag_id
     WHERE w.source IS NOT NULL AND w.target IS NOT NULL
+      AND w.source <> w.target
     ON CONFLICT (region_id, id) DO NOTHING;
 SQL
 
@@ -620,10 +621,49 @@ SQL
     FROM ways
     WHERE source IS NOT NULL
       AND target IS NOT NULL
+      AND source <> target
       AND length_m IS NOT NULL
       AND length_m > 0
     ON CONFLICT (region_id, id) DO NOTHING;
 SQL
+
+  # Integrity report: self-loop ways are dropped (they become isolated vertices
+  # in the native graph and are not valid routing edges) and vertices with no
+  # usable incident edge are reported so operators can see import junk. Runtime
+  # routing also filters these as defense for existing databases.
+  SELF_LOOPS_SKIPPED=$(psql_data -Atq <<'SQL' 2>/dev/null || echo 0
+    SELECT count(*) FROM ways
+    WHERE source IS NOT NULL
+      AND target IS NOT NULL
+      AND source = target
+      AND length_m IS NOT NULL
+      AND length_m > 0;
+SQL
+)
+  SELF_LOOPS_SKIPPED=$(echo "$SELF_LOOPS_SKIPPED" | tr -dc '0-9')
+  SELF_LOOPS_SKIPPED=${SELF_LOOPS_SKIPPED:-0}
+  ORPHAN_VERTICES=$(psql_data -Atq -v region="$REGION" <<'SQL' 2>/dev/null || echo 0
+    SELECT count(*)
+    FROM road_network_vertices_pgr v
+    WHERE v.region_id = :'region'
+      AND NOT EXISTS (
+        SELECT 1 FROM road_network_edges_pgr e
+        WHERE e.region_id = :'region'
+          AND e.source <> e.target
+          AND e.cost > 0
+          AND (e.source = v.id OR e.target = v.id)
+      );
+SQL
+)
+  ORPHAN_VERTICES=$(echo "$ORPHAN_VERTICES" | tr -dc '0-9')
+  ORPHAN_VERTICES=${ORPHAN_VERTICES:-0}
+  if [ "$SELF_LOOPS_SKIPPED" -gt 0 ]; then
+    echo "==> WARNING: skipped $SELF_LOOPS_SKIPPED self-loop road ways while importing region '$REGION'."
+  fi
+  if [ "$ORPHAN_VERTICES" -gt 0 ]; then
+    echo "==> WARNING: region '$REGION' has $ORPHAN_VERTICES orphan vertices with no usable incident edge;"
+    echo "    routing ignores them at snap/route time. Check the source extract if this is unexpected."
+  fi
 }
 
 drop_raw_tables() {

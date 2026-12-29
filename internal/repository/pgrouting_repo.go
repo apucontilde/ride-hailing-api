@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -97,6 +99,15 @@ func (r *PGRoutingRepo) RegisteredRegions() ([]model.RegionRef, error) {
 // that region's datasource names. An unresolvable datasource reads as "not
 // covered" so the resolver falls through to the next candidate.
 func (r *PGRoutingRepo) Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool) {
+	snap, ok, err := r.SnapWithError(lat, lng, datasource, regionID)
+	if err != nil {
+		return model.SnapResult{}, false
+	}
+	return snap, ok
+}
+
+// SnapWithError satisfies SnapWithErrorRepository for the pgRouting repo.
+func (r *PGRoutingRepo) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
 	return snapInRegion(poolFor(r.db, r.pools, datasource), lat, lng, regionID, r.snapRadiusM)
 }
 
@@ -111,29 +122,84 @@ func (r *PGRoutingRepo) RouteInRegion(regionID, datasource string, fromLat, from
 		return nil, noPoolErr(datasource)
 	}
 
-	start, ok := snapInRegion(db, fromLat, fromLng, regionID, r.snapRadiusM)
+	start, ok, serr := snapInRegion(db, fromLat, fromLng, regionID, r.snapRadiusM)
+	if serr != nil {
+		return nil, datasourceErr(datasource, serr)
+	}
 	if !ok {
 		return nil, fmt.Errorf("%w: pickup is not within %.0f m of a road in region %q",
 			ErrPinUncovered, r.snapRadiusM, regionID)
 	}
-	goal, ok := snapInRegion(db, toLat, toLng, regionID, r.snapRadiusM)
+	goal, ok, serr := snapInRegion(db, toLat, toLng, regionID, r.snapRadiusM)
+	if serr != nil {
+		return nil, datasourceErr(datasource, serr)
+	}
 	if !ok {
 		return nil, fmt.Errorf("%w: dropoff is not within %.0f m of a road in region %q",
 			ErrPinUncovered, r.snapRadiusM, regionID)
 	}
+	return routeVerticesInRegion(db, regionID, datasource, start.VertexID, goal.VertexID, start.Lat, start.Lng)
+}
 
-	if start.VertexID == goal.VertexID {
+// RouteInRegionVertices satisfies VertexNavigationRepository: both vertex IDs
+// were resolved through Snap, so pgRouting runs on those exact IDs without a
+// second coverage snap. The vertices are re-read from the region's table to
+// return coordinates and prove both IDs belong to that region.
+func (r *PGRoutingRepo) RouteInRegionVertices(regionID, datasource string, fromVertexID, toVertexID int64) ([]RouteResult, error) {
+	if !ValidRegionID(regionID) {
+		return nil, fmt.Errorf("invalid region id %q", regionID)
+	}
+	db := poolFor(r.db, r.pools, datasource)
+	if db == nil {
+		return nil, noPoolErr(datasource)
+	}
+	fromLat, fromLng, err := lookupRegionVertex(db, regionID, fromVertexID)
+	if err != nil {
+		return nil, err
+	}
+	if fromVertexID == toVertexID {
 		return []RouteResult{{
-			NodeID:  int(start.VertexID),
+			NodeID:  int(fromVertexID),
 			NodeSeq: 0,
-			Lat:     start.Lat,
-			Lng:     start.Lng,
+			Lat:     fromLat,
+			Lng:     fromLng,
 		}}, nil
 	}
+	if _, _, err := lookupRegionVertex(db, regionID, toVertexID); err != nil {
+		return nil, err
+	}
+	return routeVerticesInRegion(db, regionID, datasource, fromVertexID, toVertexID, fromLat, fromLng)
+}
 
+func lookupRegionVertex(db *sqlx.DB, regionID string, vertexID int64) (float64, float64, error) {
+	var row struct {
+		Lat float64 `db:"lat"`
+		Lng float64 `db:"lng"`
+	}
+	if err := db.Get(&row, `
+		SELECT lat, lng
+		FROM road_network_vertices_pgr
+		WHERE region_id = $1 AND id = $2`, regionID, vertexID); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return 0, 0, fmt.Errorf("%w: vertex %d is not in region %q", ErrPinUncovered, vertexID, regionID)
+		}
+		return 0, 0, err
+	}
+	return row.Lat, row.Lng, nil
+}
+
+func routeVerticesInRegion(db *sqlx.DB, regionID, datasource string, fromVertexID, toVertexID int64, fromLat, fromLng float64) ([]RouteResult, error) {
+	if fromVertexID == toVertexID {
+		return []RouteResult{{
+			NodeID:  int(fromVertexID),
+			NodeSeq: 0,
+			Lat:     fromLat,
+			Lng:     fromLng,
+		}}, nil
+	}
 	var rows []RouteResult
 	edgesSQLRegion := fmt.Sprintf(regionEdgesSQLFmt, regionID)
-	if err := db.Select(&rows, regionRouteSQL, edgesSQLRegion, start.VertexID, goal.VertexID, regionID); err != nil {
+	if err := db.Select(&rows, regionRouteSQL, edgesSQLRegion, fromVertexID, toVertexID, regionID); err != nil {
 		return nil, datasourceErr(datasource, err)
 	}
 	if len(rows) == 0 {

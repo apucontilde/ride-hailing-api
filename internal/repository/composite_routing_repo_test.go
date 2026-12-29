@@ -25,7 +25,17 @@ func (f *fakeRegionBackend) Snap(_, _ float64, _, _ string) (model.SnapResult, b
 	return model.SnapResult{VertexID: 7, DistanceM: 1}, true
 }
 
+func (f *fakeRegionBackend) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	snap, ok := f.Snap(lat, lng, datasource, regionID)
+	return snap, ok, nil
+}
+
 func (f *fakeRegionBackend) RouteInRegion(regionID, datasource string, _, _, _, _ float64) ([]RouteResult, error) {
+	f.routeCalls = append(f.routeCalls, regionID+"|"+datasource)
+	return []RouteResult{{NodeID: int(f.name[0]), NodeSeq: 0, Lat: 1, Lng: 2, AggCost: 42}}, nil
+}
+
+func (f *fakeRegionBackend) RouteInRegionVertices(regionID, datasource string, _, _ int64) ([]RouteResult, error) {
 	f.routeCalls = append(f.routeCalls, regionID+"|"+datasource)
 	return []RouteResult{{NodeID: int(f.name[0]), NodeSeq: 0, Lat: 1, Lng: 2, AggCost: 42}}, nil
 }

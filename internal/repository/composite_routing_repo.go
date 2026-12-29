@@ -24,6 +24,8 @@ const extensionCacheTTL = 30 * time.Second
 // can delegate to either while keeping its tests DB-free.
 type regionNavigationBackend interface {
 	NavigationRepository
+	SnapWithErrorRepository
+	VertexNavigationRepository
 }
 
 type extensionCacheEntry struct {
@@ -70,6 +72,8 @@ var (
 	_ interface {
 		RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error)
 	} = (*CompositeNavigationRepo)(nil)
+	_ VertexNavigationRepository = (*CompositeNavigationRepo)(nil)
+	_ SnapWithErrorRepository    = (*CompositeNavigationRepo)(nil)
 )
 
 // NewCompositeNavigationRepo wraps the native and pgRouting engines behind the
@@ -142,11 +146,24 @@ func (r *CompositeNavigationRepo) Snap(lat, lng float64, datasource, regionID st
 	return r.native.Snap(lat, lng, datasource, regionID)
 }
 
+// SnapWithError satisfies SnapWithErrorRepository (registry/snap stay native).
+func (r *CompositeNavigationRepo) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	return r.native.SnapWithError(lat, lng, datasource, regionID)
+}
+
 func (r *CompositeNavigationRepo) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
 	if r.usePGRouting(regionID, datasource) {
 		return r.pgrouting.RouteInRegion(regionID, datasource, fromLat, fromLng, toLat, toLng)
 	}
 	return r.native.RouteInRegion(regionID, datasource, fromLat, fromLng, toLat, toLng)
+}
+
+// RouteInRegionVertices satisfies VertexNavigationRepository.
+func (r *CompositeNavigationRepo) RouteInRegionVertices(regionID, datasource string, fromVertexID, toVertexID int64) ([]RouteResult, error) {
+	if r.usePGRouting(regionID, datasource) {
+		return r.pgrouting.RouteInRegionVertices(regionID, datasource, fromVertexID, toVertexID)
+	}
+	return r.native.RouteInRegionVertices(regionID, datasource, fromVertexID, toVertexID)
 }
 
 func (r *CompositeNavigationRepo) usePGRouting(regionID, datasource string) bool {

@@ -228,8 +228,8 @@ func newEstimateStack(t *testing.T, db *estimateScriptedDB) (*FareService, time.
 var estimateVehicleClasses = []string{"sedan", "suv", "luxury"}
 
 // G3: on the estimate path the immutable read sets are queried on the cold
-// pass and never again; the warm pass contains ONLY the live reads
-// (CountNearbyDrivers and the deliberately-uncached PostGIS snap).
+// pass and never again; with single-source snapping (Snap uses the cached
+// in-memory graph) the warm pass contains ONLY the live nearby-driver counts.
 func TestEstimatePathReadAmplificationCollapsesWarm(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	db := newEstimateScriptedDB(10, now)
@@ -274,10 +274,10 @@ func TestEstimatePathReadAmplificationCollapsesWarm(t *testing.T) {
 			t.Errorf("warm estimate pass issued a non-live query: %s", query)
 		}
 	}
-	// 3 vehicle classes x (2 live snaps + 1 live nearby-driver count); every
-	// cached table contributes zero queries on the warm pass.
-	if liveSnaps != 6 || liveCounts != 3 {
-		t.Fatalf("warm live queries: snaps=%d counts=%d, want 6/3", liveSnaps, liveCounts)
+	// 3 vehicle classes x 1 live nearby-driver count; snaps now use the cached
+	// graph and every cached table contributes zero queries on the warm pass.
+	if liveSnaps != 0 || liveCounts != 3 {
+		t.Fatalf("warm live queries: snaps=%d counts=%d, want 0/3", liveSnaps, liveCounts)
 	}
 	if len(warm) >= len(cold) {
 		t.Fatalf("warm queries = %d, cold = %d; the cache did not collapse the read set", len(warm), len(cold))

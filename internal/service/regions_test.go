@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"ride-hailing-api/internal/config"
@@ -52,10 +53,20 @@ type regionRepoFake struct {
 	regionsErr error
 	covered    coverage
 	snapCalls  []snapCall
+	snapErr    error
+	vertexIDs  map[pinKey]int64
 
-	routes    map[string][]repository.RouteResult
-	routesErr error
-	routeIDs  []routeCall
+	routes         map[string][]repository.RouteResult
+	routesErr      error
+	routeIDs       []routeCall
+	routeVertexIDs []vertexRouteCall
+}
+
+type vertexRouteCall struct {
+	RegionID     string
+	Datasource   string
+	FromVertexID int64
+	ToVertexID   int64
 }
 
 func newRegionRepo(regions []model.RegionRef, covered coverage) *regionRepoFake {
@@ -70,11 +81,26 @@ func (f *regionRepoFake) RegisteredRegions() ([]model.RegionRef, error) {
 }
 
 func (f *regionRepoFake) Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool) {
-	f.snapCalls = append(f.snapCalls, snapCall{Lat: lat, Lng: lng, Datasource: datasource, RegionID: regionID})
-	if !f.covered[pinKey{lat, lng}][regionID] {
+	snap, ok, err := f.SnapWithError(lat, lng, datasource, regionID)
+	if err != nil {
 		return model.SnapResult{}, false
 	}
-	return model.SnapResult{VertexID: 1, DistanceM: 12.5, Lat: lat, Lng: lng}, true
+	return snap, ok
+}
+
+func (f *regionRepoFake) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	f.snapCalls = append(f.snapCalls, snapCall{Lat: lat, Lng: lng, Datasource: datasource, RegionID: regionID})
+	if f.snapErr != nil {
+		return model.SnapResult{}, false, f.snapErr
+	}
+	if !f.covered[pinKey{lat, lng}][regionID] {
+		return model.SnapResult{}, false, nil
+	}
+	vertexID := int64(1)
+	if id, ok := f.vertexIDs[pinKey{lat, lng}]; ok {
+		vertexID = id
+	}
+	return model.SnapResult{VertexID: vertexID, DistanceM: 12.5, Lat: lat, Lng: lng}, true, nil
 }
 
 // routeCall is one recorded RouteInRegion call: the region the resolver picked
@@ -86,6 +112,19 @@ type routeCall struct {
 
 func (f *regionRepoFake) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
 	f.routeIDs = append(f.routeIDs, routeCall{RegionID: regionID, Datasource: datasource})
+	return f.routesFor(regionID)
+}
+
+func (f *regionRepoFake) RouteInRegionVertices(regionID, datasource string, fromVertexID, toVertexID int64) ([]repository.RouteResult, error) {
+	f.routeIDs = append(f.routeIDs, routeCall{RegionID: regionID, Datasource: datasource})
+	f.routeVertexIDs = append(f.routeVertexIDs, vertexRouteCall{
+		RegionID: regionID, Datasource: datasource,
+		FromVertexID: fromVertexID, ToVertexID: toVertexID,
+	})
+	return f.routesFor(regionID)
+}
+
+func (f *regionRepoFake) routesFor(regionID string) ([]repository.RouteResult, error) {
 	if f.routesErr != nil {
 		return nil, f.routesErr
 	}
@@ -94,6 +133,40 @@ func (f *regionRepoFake) RouteInRegion(regionID, datasource string, fromLat, fro
 		return nil, routing.ErrNoRoute
 	}
 	return nodes, nil
+}
+
+func TestGetRouteUsesResolvedVertexIDsWithoutResnap(t *testing.T) {
+	repo := newRouterRepo(registry(), cover(sjPin, "cr-sj"))
+	repo.covered[pinKey(sjDropPin)] = map[string]bool{"cr-sj": true}
+	repo.vertexIDs = map[pinKey]int64{
+		pinKey(sjPin):     11,
+		pinKey(sjDropPin): 22,
+	}
+	repo.routes = map[string][]repository.RouteResult{
+		"cr-sj": {{NodeID: 11, AggCost: 0}, {NodeID: 22, AggCost: 1500}},
+	}
+
+	if _, err := NewNavigationService(repo).GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1]); err != nil {
+		t.Fatalf("GetRoute: %v", err)
+	}
+	if len(repo.routeVertexIDs) != 1 {
+		t.Fatalf("vertex route calls = %+v, want exactly one", repo.routeVertexIDs)
+	}
+	if got := repo.routeVertexIDs[0]; got.FromVertexID != 11 || got.ToVertexID != 22 {
+		t.Fatalf("routed vertices = %+v, want the snapped 11 -> 22", got)
+	}
+}
+
+func TestGetRoutePropagatesSnapQueryError(t *testing.T) {
+	repo := newRouterRepo(registry(), cover(sjPin, "cr-sj"))
+	repo.snapErr = errors.New("relation road_network_vertices_pgr does not exist")
+	_, err := NewNavigationService(repo).GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1])
+	if err == nil {
+		t.Fatal("expected snap DB error to fail the route, not degrade silently")
+	}
+	if !strings.Contains(err.Error(), "snap in region") {
+		t.Fatalf("err = %v, want snap region context", err)
+	}
 }
 
 // regionRouterFake is the routing-focused name for the full fake.
@@ -577,6 +650,11 @@ func (f *radiusRepoFake) Snap(lat, lng float64, datasource, regionID string) (mo
 		return model.SnapResult{}, false
 	}
 	return model.SnapResult{VertexID: 1, DistanceM: dist, Lat: lat, Lng: lng}, true
+}
+
+func (f *radiusRepoFake) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	snap, ok := f.Snap(lat, lng, datasource, regionID)
+	return snap, ok, nil
 }
 
 // routesInEveryRegion lets a test assert on the ROUTE without pinning which
