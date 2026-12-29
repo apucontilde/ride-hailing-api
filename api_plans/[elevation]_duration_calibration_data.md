@@ -18,9 +18,12 @@ status: open
 > (fit and ship `v(g)`). Splitting them keeps the model plan from carrying an
 > open-ended data-collection task as an unstated prerequisite.
 
-**Status: OPEN — this is the blocker for `01_[elevation]_duration_model.md`; both the local
-trace dataset and a reconciled external published speed-by-grade reference are accepted
-calibration sources (owner decision, 2026-12-29).**
+**Status: OPEN — local trace dataset partial/data-blocked (`acceptance.met=false`), but a
+reconciled external published speed-by-grade reference has landed (2026-12-29) and its
+shape-only fallback fit (`kUp`/`kDown`) has been executed per the documented procedure
+(`external_reference_fit_result.md`, consumed by `01_`); both the local trace dataset and a
+reconciled external published speed-by-grade reference are accepted calibration sources
+(owner decision, 2026-12-29).**
 
 **The blocker is no longer "a driver-trace table does not exist."** It does: migration
 `021_ride_actuals.up.sql:30` creates `ride_track_points(ride_id, lat, lng, recorded_at)`
@@ -147,6 +150,29 @@ direction, and the dataset must record it.
   neither the derived dataset nor a reconciled external reference exists, this plan stays
   blocked and `01_` must not choose constants — a blocked plan that says so is more honest
   than a tuned guess.**
+  - **Landed external reference (2026-12-29):** Chen X, Li Z, Wang Y, Cui Z, Shi C, Wu H
+    (2017), “Evaluating the impacts of grades on vehicular speeds on interstate highways,”
+    *PLoS ONE* 12(9): e0184142, <https://doi.org/10.1371/journal.pone.0184142> (CC BY 4.0;
+    S1 Dataset <https://doi.org/10.1371/journal.pone.0184142.s001>). Extracted verbatim
+    Tables 1–2 (Interstate 5 and Interstate 90, Seattle WA freeways) and verified raw S1
+    per-grade columns (n = 61 per grade; sample mean/variance reproduce published values).
+    Signed decimal grade `(E_end−E_beg)/(M_end−M_beg)` (− downhill, + uphill) matches the
+    project `g = dz/meters`; speeds km/h converted to m/s by `/3.6`. Artifacts:
+    `data/elevation_duration_calibration/external_reference_plos_one_2017.md` (citation,
+    extraction, schema, limitations, exact fit procedure),
+    `external_reference_plos_one_2017.csv` (verbatim bin aggregates),
+    `external_reference_fit_input.csv` (per-site grade-0 normalized fit observations) and
+    the executed output `external_reference_fit_result.md` (constants, residuals,
+    leave-one-interstate-out, outlier sensitivity, limitations).
+    Primary fit excludes I-5 `+0.04` (raw min 4.99 km/h outlier; sensitivity only).
+    **Limitations recorded:** freeway class (88–111 km/h) vs local ~40–50 km/h urban
+    context; ±3–4% grade domain vs project ±15%; EEMD/Google-Earth grades vs project DEM
+    + deadband; unknown observation unit/dates; no distance weights or holdout split;
+    `v0` fixed from local `avgSpeedMps = 11 m/s` and `vFloor` **not identifiable** from
+    this source. Reconciled as a **shape-only fallback** for `kUp`/`kDown`; the local
+    dataset acceptance bar still governs a full local fit. Screened-out sources (Subotić
+    et al. 2022 two-lane Bosnia; Alomari et al. 2022 urban arterial Jordan; HCM
+    grade-adjustment factors) are documented with reasons in the external reference MD.
 
 ## Non-goals
 
@@ -180,7 +206,11 @@ direction, and the dataset must record it.
 ## Cross-refs
 
 - **Consumer:** `01_[elevation]_duration_model.md` — the code change that fits and ships
-  `v(g)`; it is blocked until a local or reconciled external calibration artifact lands.
+  `v(g)`; it has executed the **external-reference shape-only fit** from
+  `external_reference_plos_one_2017.md` / `external_reference_fit_input.csv` (fixed local
+  `v0`, `vFloor` declared uncalibrated, `|g| ≤ 0.04` validity; result in
+  `external_reference_fit_result.md`); a full four-constant calibration still requires the
+  local dataset to meet its acceptance bar.
 - **Landed source:** `api_plans/STATUS.md` → Landed → `[tracking]` (actual trip distance +
   duration, migration 021) and Landed → `[elevation]` (cost model, DEM ingest, default-on
   flip; `Node.EleM` / per-edge grade).

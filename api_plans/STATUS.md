@@ -61,7 +61,7 @@
   reason; `defaultElevationDeadbandM` is calibrated to the p95 `|Δz|` of relief-certified flat edges
   by `internal/repository/elevation_calibration.go`). Unset/empty env → on, garbage → off
   (fail-closed parse, `internal/config/config.go:331`). `ROUTING_ELEVATION=off` reproduces the
-  pre-elevation engine exactly — `internal/routing/elevation.go:11` (`CostWeights`), `:55,66,74`
+  pre-elevation engine exactly — `internal/routing/elevation.go:11` (`CostWeights`), `:67,76,84`
   (`weightedEdgeCost`/`deadband`/`clamp`), `internal/config/config.go:75` (`RoutingElevation`),
   `internal/repository/navigation_repo.go:423,456` (`resolveElevation`/`fillUnknownElevation`);
   default pinned by `TestRoutingEngineDefaultIsNative` (`internal/config/config_test.go:159`).
@@ -80,11 +80,46 @@
   `data/elevation_duration_calibration/{segments.csv,bins.csv,manifest.json}` plus documented
   schema/fit procedure/provenance in that directory's `README.md` (tracked via a `.gitignore`
   exception). Local read-only run: 0 qualifying rides / 0 accepted segments (only 2 track points;
-  no completed ride with both actual duration and distance), so `acceptance.met=false` and the
-  duration-model stage remains blocked on real calibration data or a reconciled external
-  reference; synthetic tests cover gates/join/bins/split/validation — `cmd/calibtool/**`,
-  `data/elevation_duration_calibration/**`. Shared helper/parity mirrors remain because routing
+  no completed ride with both actual duration and distance), so `acceptance.met=false`;
+  synthetic tests cover gates/join/bins/split/validation — `cmd/calibtool/**`,
+  `data/elevation_duration_calibration/**`. **External speed-by-grade reference reconciled
+  (2026-12-29):** Chen et al. 2017, *PLoS ONE* 12(9):e0184142,
+  <https://doi.org/10.1371/journal.pone.0184142> (Interstate 5/90 Seattle freeways; n=61 per
+  grade; raw S1 verified against Tables 1–2; signed decimal grade matches project `dz/meters`,
+  km/h converted `/3.6`) — artifacts
+  `data/elevation_duration_calibration/external_reference_plos_one_2017.md`,
+  `external_reference_plos_one_2017.csv`, `external_reference_fit_input.csv`; fit procedure is
+  shape-only (`kUp`/`kDown` on per-site grade-0 normalized ratios; I-5 `+0.04` excluded primary
+  due to 4.99 km/h outlier; fixed local `v0=11 m/s`; `vFloor` unidentifiable/uncalibrated;
+  valid `|g|<=0.04`; freeway-context/grade-domain/observation-unit limitations recorded;
+  screened-out sources documented). Shared helper/parity mirrors remain because routing
   internals are unexported.
+- **Grade-aware duration model (external shape-only fallback landed; local four-constant
+  calibration still open):** native routing accumulates per-edge duration in the same A*
+  relaxation as `Meters` using the clamped signed grade `edgeGrade` (`dz` deadbanded and
+  clamped to `MaxGrade`) and `v(g) = v0/(1+kUp·g)` for `g>0`, `v0·(1−kDown·|g|)` for `g<0`,
+  floored at `vFloor` — `internal/routing/duration.go:18-87` (`DurationModelV0Mps=11` fixed
+  local baseline, `DurationModelKUp=2.328526650445`, `DurationModelKDown=0` boundary,
+  `DurationModelVFloorMps=2.5` explicitly uncalibrated, `DurationModelValidGrade=0.04`),
+  `internal/routing/routing.go:390,409,430,461` (`Path.DurationS`);
+  `internal/routing/elevation.go:48,58` (`Path.DurationS`, `edgeGrade`);
+  `internal/repository/navigation_repo.go:41,775` (`RouteResult.DurationS` last-row);
+  `internal/service/navigation.go:591-622` (`routeInfo` uses supplied `DurationS`, documented
+  fallback `distance/avgSpeedMps` when 0 — pgRouting/estimates/legacy doubles);
+  `tests/testutil/mock_navigation_repo.go:24` explicitly emits `DurationS=454`. Fare time
+  quotes follow the resulting duration (`internal/service/fare.go:260,277,414`); booked fare
+  snapshot unchanged. Fit provenance/output (Huber IRLS primary rows, residuals,
+  leave-one-interstate-out, outlier sensitivity, absolute-level diagnostic not shipped,
+  limitations incl. documented downhill branch forcing `kDown=0`) in
+  `data/elevation_duration_calibration/external_reference_fit_result.md` (artifact SHA-256
+  hashes recorded there); the shipped constants are pinned by
+  `TestExternalReferenceFitProvenance` (`internal/routing/duration_test.go`), which re-runs
+  the documented fit from `external_reference_fit_input.csv`. Tests cover
+  grade sign/up/down/floor/extrapolation, elevation-off/no-data flat fallback, aggregate
+  ascent/descent, repo last-row, service fallback/aggregate, fare time component — full
+  `go test ./...`, `go vet ./...`, `golangci-lint` clean. Remaining: local completed-ride
+  dataset meeting the acceptance bar for a full four-constant calibration (incl. local
+  `vFloor`/`v0`) and owner reconciliation of the downhill branch form.
 
 - **Single-source snapping + routable graph filtering:** `GetRoute` keeps each
   pin's `SnapResult` and routes from the resolved vertex IDs via
@@ -112,6 +147,31 @@
   both edge tables and reports skipped self-loops plus orphan-vertex counts
   after copying the pgr tables; runtime filtering remains defense for existing
   databases — `scripts/import-road-network.sh:624,634-665`.
+- **Ordered-waypoint route contract (landed):** additive `POST /api/v1/navigation/route`
+  accepts the shared `pickup_*`/`dropoff_*` + ordered `stops[]` body (`coordinateStopsRequest` /
+  `stopInputs` / `BuildItinerary`, `RIDE_MAX_STOPS`), validates coordinates/stops, builds
+  `[pickup, ...stops, dropoff]` once and calls `NavigationService.GetItineraryRouteContext` once;
+  the response is the existing route shape only (`polyline`, distance/duration/ascent/descent,
+  `elevation_aware`, `is_estimate`) with **no `legs[]`**, generic public `500` (`failed to
+  calculate route`, cause with leg/region/snap context logged only), whole-itinerary
+  `200 is_estimate` on any estimated/mixed-region leg, and endpoints pinned to waypoints.
+  Bearer auth + general rate limiter, read-only (`Cache-Control: no-store`, no
+  `Idempotency-Key`), one `routing_itinerary_outcomes_total` observation plus per-leg route
+  observations (`docs/observability-and-audit.md`). `POST /estimates/price` now composes the
+  itinerary ONCE and prices every vehicle class from that same `RouteInfo` via
+  `FareService.PriceRoute` (no per-class recomputation); route-vs-price parity is pinned.
+  Legacy two-point `GET /navigation/route` is unchanged — `internal/handler/platform.go`
+  (`NavigationWaypointRoute`/`itineraryWaypoints`), `internal/service/navigation.go`
+  (`GetItineraryRouteContext`/`SetItineraryObserver`), `internal/service/fare.go` (`PriceRoute`),
+  `internal/router/{router.go,observability_wiring.go}`; tests
+  `tests/navigation_waypoint_route_test.go`, `internal/handler/platform_waypoint_route_test.go`,
+  `internal/service/{navigation_itinerary_test.go,fare_itinerary_test.go,itinerary_route_integration_test.go}`;
+  OpenAPI 3.1 / generated client / `RIDER_API_GUIDE.md` synced (`npm run api:check` green).
+- **Rider-app waypoint adoption (stage 02):** the rider Home live quote and active-trip
+  destination-change/conflict/retry flows call one `POST /navigation/route` waypoint request
+  (shared strict `routeStateFromResponse`, no client leg stitching, no partial line; price runs
+  only after route success and never after a stale/unmounted effect; trip route stops select
+  non-destination server stops by `kind`) — landed in `rider_app_plans/STATUS.md` `[routing]`.
 
 ### [logging]
 - **Routing/fare failure diagnostics:** itinerary errors include `leg i/N` and
@@ -352,6 +412,32 @@
   `internal/repository/payment_method_repo.go`, `internal/repository/preferences_repo.go`,
   `internal/repository/tip_repo.go`; integration test
   `internal/repository/tip_integration_test.go`.
+- **Rider default payment method (landed):** migration `049_rider_payment_method_default.up.sql`
+  adds `rider_payment_methods.is_default BOOLEAN NOT NULL DEFAULT FALSE` plus the partial unique
+  index `ux_rider_payment_methods_one_default` on `(rider_id) WHERE is_default` (fresh-start,
+  no backfill/promotion). `model.PaymentMethod` gains additive `is_default` on every list/create
+  response (create always `false`; list stays newest-first). `PaymentMethodRepository.SetDefaultPaymentMethod`
+  runs one transaction that first locks the rider row `FOR UPDATE` (the same lock order now taken
+  by `DeletePaymentMethod` first), loads the owned method (unknown/foreign → hidden `404`),
+  returns an already-default target as an idempotent no-op without a version bump, otherwise
+  clears the previous default and promotes the target in one transaction, bumping `version` on
+  every row whose `is_default` changed; last-write-wins with no `expected_version`/`409`.
+  `PUT /api/v1/rider/payment-methods/{id}/default` (rider group, no-body endpoint: malformed/any
+  non-empty body including `{}` → `400 BAD_REQUEST`, invalid UUID → `422`) is classified as a
+  **required** idempotency mutation in `internal/apicontract/idempotency.go` (missing/malformed
+  `Idempotency-Key` → centralized `422 VALIDATION_ERROR`), authorizes rider self + owned method,
+  audits `payment_method.default` success/denied/failure, and returns `200 {message,
+  payment_method}`; deleting a default leaves the rider with no default, ride creation/unlink
+  never falls back to it, and existing `409` money-safety rules are unchanged. Evidence:
+  migrations `049_rider_payment_method_default.{up,down}.sql`, `internal/model/rider_services.go`,
+  `internal/repository/payment_method_repo.go`, `internal/handler/rider_services.go`,
+  `internal/router/router.go`, `internal/apicontract/idempotency.go`, `internal/service/payment.go`,
+  `RIDER_API_GUIDE.md`, `docs/openapi.{json,yaml}`, generated client; tests
+  `tests/rider_services_test.go` (`TestPaymentMethodDefaultEndpoints`),
+  `tests/contract_idempotency_test.go`,
+  `internal/repository/payment_method_integration_test.go` (default move/version bumps,
+  idempotent repeat, foreign/missing, delete default, concurrent serialize, partial unique index).
+  The rider Payments-menu UI remains open in `rider_app_plans/STATUS.md` (`01_[payments]_...`).
 
 ### [favorites]
 - Persisted rider-scoped saved places: migration `033` creates the canonical `rider_favorites` table
@@ -367,6 +453,60 @@
   `internal/repository/favorite_integration_test.go`,
   `packages/api-client/src/generation/overlays.mjs`, `packages/api-client/test/contract.test.ts`,
   `docs/openapi.{json,yaml}`, `RIDER_API_GUIDE.md`.
+
+### [vehicles]
+- **Driver vehicle details (landed):** migration `050_driver_vehicle_details.up.sql` adds
+  `driver_vehicles.version BIGINT NOT NULL DEFAULT 1` and the partial unique index
+  `ux_driver_vehicles_one_active ON driver_vehicles(driver_id) WHERE is_active` (fresh-start,
+  documented dirty-local-data conflict, no backfill); `model.DriverVehicle` gains additive
+  `version` and `RideRepo.FindVehicleByDriverID` keeps `SELECT *` scanning the active row.
+  Dedicated `DriverVehicleRepository` (`FindActiveByDriverID` typed `ErrNotFound`;
+  `UpsertActive` locks the driver row `FOR UPDATE`, inserts the first active row at `version=1`
+  ignoring any supplied `expected_version`, updates an existing active row guarded by supplied
+  or freshly loaded version with `version = version + 1`, zero-row update → typed stale `409`
+  public message `vehicle details were modified; refresh and retry`). `GET /api/v1/driver/me/vehicle`
+  answers `200 {vehicle: null}` when unset or the full row with `version` + `X-Entity-Version`
+  (driver self, `401`/`403`/`404`/`500`, repo outage `500`); `PUT /api/v1/driver/me/vehicle` is
+  strict JSON (unknown/server-owned fields `id`/`driver_id`/`is_active`/`version`/timestamps →
+  `422`, malformed JSON `400`), validates trimmed non-empty ≤64-rune control-free text, `year`
+  `1980..current UTC year + 1`, and the seven-value `vehicle_type` enum, accepts optional
+  `expected_version` via body/`X-Expected-Version`/`If-Match`/query, returns `200 {vehicle}` +
+  `X-Entity-Version`, requires no `Idempotency-Key`; the `/driver/me/vehicle` `StubPayment`
+  routes are removed (documents stubs remain). Evidence:
+  migrations `050_driver_vehicle_details.{up,down}.sql`, `internal/model/user.go`,
+  `internal/repository/driver_vehicle_repo.go`, `internal/handler/driver_vehicle.go`,
+  `internal/router/router.go`, `RIDER_API_GUIDE.md`, `docs/openapi.{json,yaml}`, generated client;
+  tests `tests/driver_vehicle_test.go`, `internal/repository/driver_vehicle_integration_test.go`.
+  The driver Vehicle-menu UI has landed in `driver_app_plans/STATUS.md` (`[vehicles]`).
+
+### [offer]
+- **Privacy-safe driver offer snapshot over WS (landed):** `ride.offer` now carries an
+  `OfferSnapshot` `data` payload built once per ride per dispatch attempt
+  (`OfferSnapshotBuilder.BuildBase`) with per-candidate pickup route + deadline
+  (`OfferSnapshotBuilder.Build`): server `expires_at` (RFC3339 equal to the timer deadline) +
+  `offer_timeout_seconds` (ceil of the same TTL, default 30 s); coarse
+  `pickup_area_label`/`dropoff_area_label` from the nearest named seeded place within **1.5 km**
+  via `PlacesAreaLabeler`/`AreaLabeler` (no street-address fallback, omitted when none);
+  `pickup_distance_m`/`pickup_eta_seconds` from candidate fix → pickup;
+  `trip_distance_m`/`trip_eta_seconds` from pickup → ordered intermediate stops → dropoff via
+  `GetItineraryRoute`; `stops_count` counting non-destination stops (`0` for direct rides,
+  omitted when stops could not be loaded); and server-computed `payout_amount_minor` + `currency`
+  + `minor_unit_exponent` using `round(total_fare × (1 − PAYOUT_COMMISSION_RATE) × 100)` (same
+  formula as the completion ledger credit; all three omitted when currency/exponent/inputs are
+  unusable). Route/label/stops failures log and omit their fields without failing the offer;
+  the payload contains **no** `pickup_*/dropoff_*` coordinates or addresses, route geometry,
+  rider payment/tip data or rider identity, and pending offered drivers remain hidden as `404`
+  on REST reads. Dispatch wiring installs the payout commission rate and places-backed area
+  labeler in `internal/router/router.go`; `packages/api-client/src/ws.ts` types the additive
+  fields, and `RIDER_API_GUIDE.md`/`design/specs/flows.md` document the payload/privacy/omission
+  rules. Evidence: `internal/service/offer_snapshot.go`, `internal/service/dispatch.go`,
+  `internal/service/dispatch_observability.go`, `internal/router/router.go`, `RIDER_API_GUIDE.md`,
+  `packages/api-client/src/ws.ts`; tests `internal/service/offer_snapshot_test.go` (field values,
+  expiry matches timer, payout rounding/commission edges, stops count, route failure omission,
+  area label fallback, trip computed once, withdrawal/accept-race privacy, stops failure),
+  `tests/offer_snapshot_test.go` (privacy + REST authz boundary), `internal/service/dispatch_test.go`.
+  The driver offer-card UI remains open in `driver_app_plans/STATUS.md`
+  (`01_[offer]_ride_offer_snapshot.md`).
 
 ### [promotions]
 - **Rider promotions domain (partial — quote/ride/receipt discount integration remaining):**
@@ -454,13 +594,13 @@
     `requestBody.content`, response `content`, JSON Schema type-union nullability, CSV
     `contentMediaType`, and the `x-error-registry`/`x-idempotency-registry`/`x-cursor-pagination`
     extensions. The zero-dependency generator consumes 3.1 directly and `npm run api:check` rejects
-    Swagger 2.0 fields/content; generated client is in sync (113 operations, 146 schemas) —
+    Swagger 2.0 fields/content; generated client is in sync (119 operations, 155 schemas) —
     `cmd/openapi/{main.go,oas31.go}`, `packages/api-client/scripts/{generate.mjs,check-generated.mjs}`,
     `packages/api-client/src/generation/overlays.mjs`, `internal/apicontract/registry_test.go`.
   - Versioned Go error registry (11 canonical codes/statuses/retryability/message-shape/metadata
     schemas) shared by handlers, generated client `ERROR_REGISTRY`/`ApiError.isRetryable`,
     OpenAPI `x-error-registry`, and guide; centralized required-idempotency route classification
-    (`IdempotencyPolicyVersion=1.1`: 15 required money/state routes reject missing/malformed keys
+    (`IdempotencyPolicyVersion=1.1`: 18 required money/state routes reject missing/malformed keys
     with `422 VALIDATION_ERROR`, optional admin header/body routes documented) —
     `internal/apicontract/{registry.go,idempotency.go}`, `internal/handler/respond.go`.
   - **Idempotency request fingerprints:** migration `047_idempotency_request_fingerprint` adds
@@ -487,7 +627,7 @@
     client emits no lower-camel or convenience domain aliases, and `check-generated.mjs` rejects
     them — `cmd/openapi/main.go`, `internal/router/router.go`,
     `packages/api-client/{scripts,src/generated}/**`, `overlays.mjs`; `npm run api:check` green
-    (113 operations, 146 schemas).
+    (119 operations, 155 schemas).
 
 ### [admin]
 - **Scoped admin/support operations APIs:** explicit scopes/policies (`rides/users/payments/
@@ -501,7 +641,7 @@
   override routes removed; flags are global-only); promotions and cancellation reason/fee-policy
   catalog CRUD/archive hooks; all reads/mutations/denials/failures audited and high-risk mutations
   idempotent/cursor-paginated; route authz manifest updated, OpenAPI 3.1/client/guide synced
-  (113 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
+  (119 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
   `internal/repository/admin_*_repo.go`/`admin_cursor.go`,
   `internal/features/features.go`, `internal/authz/{actor.go,policy.go}`,
   `internal/router/{router.go,route_authz_test.go}`; tests
@@ -700,6 +840,44 @@
   idempotency facades landed in `rider_app_plans/STATUS.md` `[cancel]` /
   `driver_app_plans/STATUS.md` `[cancel]` (no app cancellation plan remains open). Production fee
   policy seeding/rollout remains a product decision (`docs/production-readiness.md`).
+- **Server-authoritative pending/passed stop progress (landed):** migration
+  `048_ride_stop_progress.up.sql` adds `ride_stops.status TEXT NOT NULL DEFAULT 'pending' CHECK
+  (status IN ('pending','passed'))`, nullable `passed_at TIMESTAMPTZ` with
+  `CHECK ((status = 'passed') = (passed_at IS NOT NULL))`, and a destination-sentinel constraint
+  keeping `kind='destination'` rows `status='pending'`/`passed_at IS NULL` (fresh-start;
+  `.down.sql` documentation only). `StopProgressRepository.PassRideStop` locks the ride row
+  `FOR UPDATE`, requires `in_progress`, only allows the next pending intermediate stop in
+  `sequence` order, transitions `pending → passed` with `passed_at=NOW()` under CAS, treats a
+  repeat on an already-passed stop as idempotent `(stop, changed=false)`, rejects
+  destination/out-of-order/non-`in_progress` as `409 CONFLICT`, and never updates `rides` (so
+  `rides.version` is untouched). Explicit driver authority:
+  `POST /api/v1/driver/rides/:id/stops/:sequence/pass` (router wires `idempotencyMw`, registered
+  **required** in `internal/apicontract/idempotency.go`; **contract drift note:** plan prose said
+  missing key → `400`, but the landed centralized required-key contract answers `422
+  VALIDATION_ERROR` with `Idempotency-Key header is required` — tests/guide assert `422`),
+  assigned-driver authz with foreign/wrong-driver hidden `404`, malformed ride id/sequence `422`,
+  non-`in_progress`/out-of-order `409`, `200 {ride_id, stop}`; keyed replay returns the stored
+  response without re-running audit/WS side effects; audit `ride.stop.pass`. Geofence assist is
+  gated by the existing global `FEATURE_ARRIVAL_GEOFENCE_ENABLED` + fresh-fix bound
+  (`GEOFENCE_ACCEPT_FIX_MAX_AGE_S`), arrival radius and MinMove debounce, uses the stored last
+  fix once on entering `in_progress` and live driver fixes afterwards, auto-passes only the next
+  pending intermediate stop, and never requires a device fix (manual action always works).
+  Additive `status`/`passed_at` ride-stop fields flow through create/current/detail/destination/
+  history/admin payloads, and `ride.stop_progress` is a dedicated WS frame to rider + assigned
+  driver (`{type, data}` envelope plus flat fields), never overloading `ride.updated` and never
+  bumping `rides.version`; completion/cancel/no-driver leave statuses as-is and destination
+  changes preserve intermediate statuses. Evidence:
+  migration `048_ride_stop_progress.{up,down}.sql`, `internal/model/ride.go`,
+  `internal/repository/ride_repo.go` (`PassRideStop`),
+  `internal/service/{ride.go,arrival.go}`, `internal/handler/ride.go` (`PassStop`),
+  `internal/authz/policy.go`, `internal/websocket/messages.go`, `internal/router/router.go`,
+  `internal/apicontract/idempotency.go`, `packages/api-client/src/{ws.ts,generation/overlays.mjs}`,
+  `docs/openapi.{json,yaml}`, generated client, `RIDER_API_GUIDE.md`; tests
+  `internal/service/stop_progress_test.go`, `tests/stop_progress_test.go`,
+  `internal/repository/ride_stops_integration_test.go` (`TestRideRepoPassRideStop` CAS/constraint
+  coverage), `internal/database/fresh_schema_integration_test.go`; `go test -count=1 ./...` and
+  `npm run api:check` green. Rider/driver app adoption remains open in the app plan domains
+  (`rider_app_plans/03_...`, `driver_app_plans/01_[routing]_...`).
 
 ### [push]
 - Push pipeline + device tokens (migration 018): device register/unregister persist
@@ -861,18 +1039,13 @@ The index below keeps every used bug number resolvable for cross-file references
 
 | File | Tag | What remains |
 | --- | --- | --- |
-| `[elevation]_duration_calibration_data.md` | elevation | **Chain head — partial, data-blocked; external reference path allowed (owner decision 2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. Remaining: collect real completed ride traces meeting the acceptance bar **or** reconcile/record a published external speed-by-grade reference with provenance/limitations before `01_` may choose constants |
-| `01_[elevation]_duration_model.md` | elevation | Grade-aware `total_duration_s`; **blocked** on the calibration head (local dataset or reconciled external reference). Distance stays true meters; the elevation flip changes no duration |
+| `[elevation]_duration_calibration_data.md` | elevation | **Chain head — local dataset partial/data-blocked; reconciled external reference landed (2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. External shape-only reference (Chen et al. 2017, PLoS ONE, `doi:10.1371/journal.pone.0184142`) reconciled in `data/elevation_duration_calibration/external_reference_*` with citation/extraction/limitations/fit procedure and executed output `external_reference_fit_result.md`; supported for `kUp`/`kDown` only (fixed local `v0`, `vFloor` uncalibrated, `|g|<=0.04`). Remaining: collect real completed ride traces meeting the acceptance bar for a full local four-constant fit |
+| `01_[elevation]_duration_model.md` | elevation | Grade-aware `total_duration_s`; **partial — external shape-only fallback implemented and verified (STATUS `[elevation]`); remaining: local full four-constant calibration (local `vFloor`/`v0`) and owner reconciliation of the documented downhill branch `1−kDown·|g|` whose constraint forces `kDown=0`**. Distance stays true meters; flat fallback preserved |
 | `[elevation]_pgrouting_parity.md` | elevation | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |
 | `[routing]_intercity.md` | routing | **Deferred** — holds the archived overlay-ports/planner design |
 | `[routing]_valle_central.md` | routing | **Deferred (owner decision, 2026-12-29)** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[promotions]_rider_promotions.md` | promotions | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
-| `[payments]_rider_default_payment_method.md` | payments | **Open chain head** — persisted rider-owned single default (`is_default` + partial unique index), idempotent set-default endpoint, additive list response field, contract/client sync, and tests; no implicit default/promotion or ride-create fallback |
-| `[vehicles]_driver_vehicle_details.md` | vehicles | **Open chain head** — replace `/driver/me/vehicle` `StubPayment` routes with real driver-scoped read/upsert (`null` when unset), active-vehicle partial unique index + versioned CAS on existing rows (first create ignores supplied `expected_version`), strict validation, contract/client sync, and tests |
-| `[offer]_driver_offer_snapshot.md` | offer | **Open chain head** — enrich `ride.offer` WS payload with privacy-safe snapshot: server expiry (`expires_at` + total), pickup/dropoff area labels + distances, both pickup and trip ETAs/distances, stop count, and server-computed driver payout (minor units); no pending-offer REST read/address/coordinates; WS snapshot only |
-| `[routing]_waypoint_route_contract.md` | routing | **Open** — additive `POST /api/v1/navigation/route` ordered-waypoint contract reusing `GetItineraryRoute` (validated stops, no `legs[]`, generic public error + cause context, whole-itinerary estimate/elevation semantics, one request, route/price parity incl. compose-once pricing), OpenAPI/client/guide sync + tests; retires rider client leg stitching |
-| `[rides]_pending_stop_progress.md` | rides | **Open** — server-authoritative `ride_stops.status`/`passed_at` progression: explicit driver `POST /driver/rides/:id/stops/:sequence/pass` authority + optional geofence assist gated by arrival flag, migration 048 constraints, additive REST fields + `ride.stop_progress` WS frame (no `rides.version` bump), state-machine edges, contract/client sync and tests |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split
@@ -922,8 +1095,13 @@ The index below keeps every used bug number resolvable for cross-file references
 - **G1 flat-invariance is abandoned as impossible on this import** (no ≤15 m / ≥500-vertex control
   box; best 33 m relief) — a permanent dataset limitation with a recorded accepted risk; importing a
   flat CR extract is not being done. The NO-GO is superseded, never deleted.
-- **Duration is deliberately untouched**: grade-aware `total_duration_s` stays blocked on the
-  calibration-data chain head; the flip does not change the time fare.
+- **Duration model is shape-only from the reconciled external reference** (Chen et al. 2017):
+  native grade-aware `total_duration_s` uses fixed local `v0=11 m/s`, `kUp=2.328526650445`,
+  `kDown=0` boundary (documented downhill branch cannot represent source speed-up >1), and an
+  explicitly uncalibrated `vFloor=2.5 m/s`; valid `|g|<=0.04`, extrapolated beyond. Time fare
+  quotes intentionally follow the new duration (booked quote snapshot unchanged). Full local
+  four-constant calibration remains blocked on the calibration-data chain head; zero weights /
+  elevation-off still reproduce flat `distance/11` exactly.
 - Operating point `asc12_db3.8` supersedes the earlier by-eye `asc12_db8` per the plan's "measured
   wins / no tuning by eye" rule (168 vs 150 qualifying pairs, median ascent 0.9314 vs 0.9461).
 

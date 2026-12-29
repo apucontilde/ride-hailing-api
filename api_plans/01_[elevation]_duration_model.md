@@ -14,26 +14,50 @@ status: open
 > and which has been deleted as a landed plan. Item C is split out as the unnumbered
 > `[elevation]_pgrouting_parity.md`.
 
-**Status: OPEN — blocked on the calibration head `[elevation]_duration_calibration_data.md` (local trace dataset or owner-approved reconciled external speed-by-grade reference).**
+**Status: PARTIAL — external shape-only fallback implemented and verified (2026-12-29).**
+The owner-approved reconciled external reference (`external_reference_plos_one_2017.md` /
+`external_reference_fit_input.csv`) has been fitted per its documented procedure and the
+native routing `Path.DurationS` / `RouteResult.DurationS` / service duration / fare time
+component are implemented; exact constants, residuals, leave-one-interstate-out, outlier
+sensitivity and limitations are recorded in
+`data/elevation_duration_calibration/external_reference_fit_result.md`; the shipped constants
+are pinned by `internal/routing/duration_test.go` (`TestExternalReferenceFitProvenance`).
+Shipped shape: uphill `kUp=2.328526650445`;
+`kDown=0` boundary (the documented `1−kDown·|g|` downhill branch with `kDown>=0` cannot
+represent the source's downhill ratios >1 — owner reconciliation needed); `v0=11 m/s` fixed
+local flat baseline; `vFloor=2.5 m/s` explicitly uncalibrated; valid `|g|<=0.04` (beyond is
+parametric extrapolation, clamped at `MaxGrade=0.15`). Remaining open work: local completed-ride
+dataset meeting the acceptance bar for a full four-constant calibration (local `vFloor`/`v0`)
+and an owner decision on the downhill branch form.
+
+**Landed portion (condensed in `api_plans/STATUS.md` → Landed `[elevation]`):** the external
+shape-only fallback model (`internal/routing/duration.go`, `internal/routing/routing.go`,
+`internal/routing/elevation.go`), last-row `RouteResult.DurationS`
+(`internal/repository/navigation_repo.go`), service supplied-duration/fallback split
+(`internal/service/navigation.go` `routeInfo`, `avgSpeedMps = routing.DurationModelV0Mps`),
+fare time component consuming the duration (`internal/service/fare.go`), explicit mock
+`DurationS=454` (`tests/testutil/mock_navigation_repo.go`), fit/unit tests
+(`internal/routing/duration_test.go`, `internal/repository/navigation_duration_test.go`,
+`internal/service/navigation_duration_test.go`), guide/face docs, and the external-reference
+artifact + executed fit result. This file covers only the **remaining** open work above.
 
 **User decision (recorded):** the duration model is its own plan and **calibration comes first**:
 fit a speed-vs-grade curve against real drive times *before* choosing constants. **The time fare
-follows the new duration** — quotes will change, and that is accepted, not a regression to avoid.
+follows the new duration** — quotes change, and that is accepted, not a regression to avoid.
 
 ## Goal
 
 Replace the flat `total_duration_s = total_distance / 11` with a grade-aware duration derived
 from a speed-vs-grade model, on the native engine. Distance stays true meters (series invariant);
-only the time component changes.
+only the time component changes. The external shape-only fallback in `STATUS.md` is shipped;
+this plan stays open until the local four-constant calibration replaces its provisional
+inputs and the downhill branch form is owner-reconciled.
 
-Today: `avgSpeedMps = 11` at `internal/service/navigation.go:18`; `RouteInfo.DurationSecs` is set
-from `totalDistance / avgSpeedMps` in `routeInfo` (`internal/service/navigation.go:295,313`) and
-`estimateRoute` (`:325,333`). One flat ~40 km/h for every edge, flat or 15 % grade.
-
-## The model (all constants PROVISIONAL until calibrated)
+## The model
 
 In the same per-edge walk that already produces `Meters` / `Cost` / `AscentM` / `DescentM`,
-accumulate a per-edge time from the signed grade `g = dz / meters`:
+accumulate a per-edge time from the signed grade `g = dz / meters` (deadbanded and clamped to
+`MaxGrade` identically to the search cost):
 
 ```
 v(g) = v0 / (1 + kUp·g)          for g > 0   (uphill slows)
@@ -42,76 +66,55 @@ v(g) = max(v(g), vFloor)
 DurationS += meters / v(g)
 ```
 
-Proposed constants — **placeholders, not findings**:
+Currently shipped (external shape-only fallback, see `STATUS.md`):
 
-| constant | provisional | note |
+| constant | shipped | status |
 |---|---|---|
-| `v0` | 13.9 m/s (~50 km/h) | free-flow reference speed |
-| `kUp` | 0.35 | uphill sensitivity |
-| `kDown` | 0.15 | downhill sensitivity |
-| `vFloor` | 2.5 m/s (~9 km/h) | real-ramp floor; keeps `g=MaxGrade` finite |
+| `v0` | 11 m/s (fixed local flat baseline) | local `v0` not yet fitted |
+| `kUp` | 2.328526650445 | external shape-only fit (primary rows, outlier excluded) |
+| `kDown` | 0.0 (boundary; downhill flat at `v0`) | documented branch cannot represent source >1 ratios; owner reconciliation needed |
+| `vFloor` | 2.5 m/s (~9 km/h) | explicitly uncalibrated/non-fitted; not identifiable from ±4% source |
+| valid domain | `|g| <= 0.04` | beyond is parametric extrapolation up to `MaxGrade=0.15` |
 
-They must be fit against **real drive times** (see *Calibration data prerequisite*). A wrong
-speed curve produces confidently wrong ETAs and wrong fares; the calibration head's G6 deadband
-lesson (a provisional 3.0 shipped untested) is the precedent not to repeat.
+The local calibration path will fit all four constants (`v0`, `kUp`, `kDown`, `vFloor`) from
+local `bins.csv` per the chain head's documented procedure; the downhill branch form is an
+open owner decision (the current `1−kDown·|g|` with `kDown >= 0` forces `kDown=0` given the
+source's downhill speed-up). Any replacement constants must remain grounded in a recorded
+fit artifact, not tuned by eye.
 
-## Blast radius (do not discover at the end)
+## Remaining calibration prerequisite
 
-1. **`routing.Path`** gains `DurationS float64`, accumulated in the same edge walk
-   (`internal/routing/routing.go`, the `RouteWithWeights` search). `Path` currently carries
-   `Nodes/Meters/Cost/AscentM/DescentM/Expanded` (`internal/routing/elevation.go:42`).
-2. **`repository.RouteResult`** gains `DurationS` (last-row convention, like `AggCost` / the
-   elevation totals) at `internal/repository/navigation_repo.go:15`, populated in `routeResults`
-   (`:749`).
-3. **`tests/testutil/mock_navigation_repo.go` must explicitly emit 454 s**
-   (`(5000 m)/11 = 454.54 → 454`). It currently emits only `AggCost=5000`
-   (`tests/testutil/mock_navigation_repo.go:13-17`), so a duration field left at zero would
-   silently turn every mock-backed route into 0 s. Every `454` assertion must be re-checked:
-   `tests/ride_lifecycle_test.go:114-115`, `tests/routing_test.go:57,128`.
-4. **`service` fallback** — `routeInfo`/`estimateRoute` switch to the computed `DurationS` when
-   the repo supplies one, with a **documented fallback to `distance/avgSpeedMps`** when it does
-   not (0). Without it, the estimate path and every mock silently report 0 s. Do not delete
-   `avgSpeedMps`: it stays the fallback constant.
-5. **`FareService` time component** prices from it — `timeFare = (dur/60)·timeRate`
-   (`internal/service/fare.go:159`). The quoted fare is **snapshotted onto the ride at booking**
-   (`internal/service/ride.go:217,239-247`), so a wrong duration model is wrong **money**,
-   permanently, for every ride quoted while it is deployed. Both apps display duration and need
-   no code change, but riders will notice.
+The local trace exists but no completed ride in the local DB has both actuals and usable
+trace fixes; the local artifact's `acceptance.met=false`
+(`data/elevation_duration_calibration/README.md`, `manifest.json`). The chain head
+`[elevation]_duration_calibration_data.md` remains open until a local dataset meets its
+acceptance bar (or another owner-approved reconciled source with better local identifiability
+lands). Until then:
+- the local `v0`/`vFloor` are not empirically identified and the external freeway shape is a
+  documented fallback only;
+- the four-constant fit and the downhill branch decision stay open here.
 
-## Calibration data prerequisite (the actual blocker)
+## Remaining sequence (when the local dataset meets the bar)
 
-**The raw trace exists; the calibrated dataset does not.** Migration
-`internal/database/migrations/021_ride_actuals.up.sql:30` already writes an append-only
-per-ride driver-fix trace `ride_track_points(ride_id, lat, lng, recorded_at)` while a ride is
-`in_progress` (`internal/handler/geo.go:73-77`), and completion derives actual distance/duration
-from it (`internal/service/ride_tracking.go:58-89,94-103`; `internal/service/ride.go:437-453`).
-What is missing is the **derived, documented dataset** that joins those fixes to road-edge signed
-grades and yields observed speed by grade. That calibration — local source, join, tool, schema,
-quality controls, coverage reporting and the owner-approved reconciled external speed-by-grade
-reference path — is the open chain head **`[elevation]_duration_calibration_data.md`**; this
-plan `depends_on` it and must not start fitting until a local or reconciled external artifact
-lands. Only then fit `v0/kUp/kDown/vFloor`. **If the head cannot meet its acceptance bar or
-record a reconciled external reference with provenance, this plan stays blocked and must not
-choose unrecorded constants from the literature and call it calibration.** A blocked plan that
-says so is more honest than a tuned guess.
+1. Read the regenerated local calibration artifact (`bins.csv`, `manifest.json`, schema/fit
+   procedure) from `[elevation]_duration_calibration_data.md`; do not re-derive data here.
+2. Execute the documented local four-constant fit; record fitted constants, residuals,
+   held-out metrics and bootstrap intervals; reconcile with or replace the shipped external
+   shape-only constants.
+3. Resolve the owner decision on the downhill branch form; if changed, update the external and
+   local fit procedures and re-fit rather than patching constants by hand.
+4. Update the shipped model in `internal/routing/duration.go` and re-run the suite (including
+   any `454` assertions whose meaning moves); update the pinning provenance test and evidence.
+5. Update fare expectations as needed (quote change is intended) and record verification in
+   `STATUS.md` via the standard landing lifecycle.
 
-## Suggested sequence (once the head lands)
+## Remaining verification
 
-1. Read the calibration artifact (local dataset or reconciled external reference), its
-   manifest/provenance and fit procedure from `[elevation]_duration_calibration_data.md`; do
-   not re-derive the data here.
-2. Fit `v(g)`; record the fitted constants, the residuals, and the sample split.
-3. Implement the model as above; keep the flat fallback.
-4. Re-run `make test` and grep the suite for `454` before/after — the count of assertions on the
-   mocked duration moving is the contract moving.
-5. Update `FareService` expectations/tests; note the quote change is intended.
-6. Land via the standard lifecycle (STATUS.md Landed + adversarial verification).
-
-## Verification (when built)
-
-- `make test` green; grep the suite for `454` before and after and account for every change.
-- A live curl showing `total_duration_s` differs from `distance/11` on a hilly pair and equals the
-  face value of the fitted curve; the flat fallback still holds when the repo supplies no duration.
+- Local fit artifact provenance/pinning (constants, residuals, bootstrap/holdout) and
+  `make test` / `go vet ./...` / `make lint` green.
+- A live curl showing `total_duration_s` differs from `distance/11` on a hilly pair and equals
+  the fitted curve; the flat fallback still holds when the repo supplies no duration
+  (elevation off/missing, estimate, pgRouting, legacy doubles); distance stays true meters.
 - `FareService` estimate tests updated for the new time component; booked-fare snapshot still
-  carried unchanged through completion (`internal/service/ride.go:175`).
+  carried unchanged through completion (`internal/service/ride.go`).
 - `gofmt -w` + `go vet ./...`; `make lint` clean.
