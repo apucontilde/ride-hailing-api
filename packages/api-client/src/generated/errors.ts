@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/openapi.json x-error-registry (version 1.0, sha256 52ce9f980e57661c…).
+// Source: docs/openapi.json x-error-registry (version 1.0, sha256 37d129596464e8b2…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 export const ERROR_REGISTRY_VERSION = "1.0";

@@ -1034,6 +1034,25 @@
         },
         "type": "object"
       },
+      "HandlerDriverVehicleResponse": {
+        "properties": {
+          "vehicle": {
+            "anyOf": [
+              {
+                "allOf": [
+                  {
+                    "$ref": "#/components/schemas/ModelDriverVehicle"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object"
+      },
       "HandlerErrorDetail": {
         "properties": {
           "code": {
@@ -1939,6 +1958,48 @@
         },
         "type": "object"
       },
+      "HandlerPutDriverVehicleRequest": {
+        "properties": {
+          "color": {
+            "example": "Blanco",
+            "type": "string"
+          },
+          "expected_version": {
+            "example": 1,
+            "type": "integer"
+          },
+          "make": {
+            "example": "Toyota",
+            "type": "string"
+          },
+          "model": {
+            "example": "Camry",
+            "type": "string"
+          },
+          "plate_number": {
+            "example": "BCC123",
+            "type": "string"
+          },
+          "vehicle_type": {
+            "enum": [
+              "sedan",
+              "suv",
+              "hatchback",
+              "van",
+              "premium",
+              "motorcycle",
+              "bicycle"
+            ],
+            "example": "sedan",
+            "type": "string"
+          },
+          "year": {
+            "example": 2020,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "HandlerQueueResponse": {
         "properties": {
           "queue": {}
@@ -2359,6 +2420,17 @@
         },
         "type": "object"
       },
+      "HandlerRideStopProgressResponse": {
+        "properties": {
+          "ride_id": {
+            "type": "string"
+          },
+          "stop": {
+            "$ref": "#/components/schemas/ModelRideStop"
+          }
+        },
+        "type": "object"
+      },
       "HandlerRideWithStopsResponse": {
         "properties": {
           "ride": {
@@ -2635,6 +2707,37 @@
         },
         "type": "object"
       },
+      "HandlerWaypointRouteRequest": {
+        "properties": {
+          "dropoff_lat": {
+            "type": "number"
+          },
+          "dropoff_lng": {
+            "type": "number"
+          },
+          "pickup_lat": {
+            "description": "The four coordinates are pointers so an ABSENT value is distinguishable\nfrom a legitimate 0 (the equator / prime meridian, and the value a Go\nzero carries). `required` on a *float64 means \"non-nil\", not \"non-zero\",\nso 0 is accepted while an omitted coordinate stays a 422 naming the\nfield. The callers range-check the dereferenced values themselves.",
+            "type": "number"
+          },
+          "pickup_lng": {
+            "type": "number"
+          },
+          "stops": {
+            "description": "Stops is the ordered list of INTERMEDIATE waypoints, pickup excluded.\nOptional, so a body without it is byte-identical to the pre-016 request.\nOrder in the array IS the visit order; no sequence is accepted. The final\ndestination is never sent here — it is dropoff_lat/dropoff_lng/\ndropoff_address. See service.BuildItinerary for the rules.",
+            "items": {
+              "$ref": "#/components/schemas/HandlerStopRequest"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "dropoff_lat",
+          "dropoff_lng",
+          "pickup_lat",
+          "pickup_lng"
+        ],
+        "type": "object"
+      },
       "ModelCancellationFeePolicy": {
         "properties": {
           "charge_on_statuses": {
@@ -2805,6 +2908,47 @@
         },
         "type": "object"
       },
+      "ModelDriverVehicle": {
+        "properties": {
+          "color": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "driver_id": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "is_active": {
+            "type": "boolean"
+          },
+          "make": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "plate_number": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "vehicle_type": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "year": {
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "ModelFavorite": {
         "properties": {
           "address": {
@@ -2912,6 +3056,9 @@
           },
           "id": {
             "type": "string"
+          },
+          "is_default": {
+            "type": "boolean"
           },
           "last4": {
             "type": "string"
@@ -3234,11 +3381,21 @@
           "lng": {
             "type": "number"
           },
+          "passed_at": {
+            "type": "string"
+          },
           "ride_id": {
             "type": "string"
           },
           "sequence": {
             "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "passed"
+            ],
+            "type": "string"
           },
           "updated_at": {
             "type": "string"
@@ -8100,17 +8257,26 @@
     },
     "/api/v1/driver/me/vehicle": {
       "get": {
+        "description": "Returns the authenticated driver's active vehicle, including its optimistic-concurrency version. Returns {\"vehicle\":null} with 200 when the driver has not saved a vehicle yet (never 404 for an unset optional sub-resource). Only the authenticated driver can read their own vehicle.",
         "operationId": "getDriver-me-vehicle",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HandlerStubResponse"
+                  "$ref": "#/components/schemas/HandlerDriverVehicleResponse"
                 }
               }
             },
-            "description": "Get driver vehicle (placeholder)"
+            "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version when a vehicle exists",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           },
           "401": {
             "content": {
@@ -8122,6 +8288,26 @@
             },
             "description": "Authentication required"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Driver access required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Driver profile not found"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -8130,7 +8316,7 @@
                 }
               }
             },
-            "description": "Internal failure (standard error envelope)"
+            "description": "Failed to load vehicle"
           }
         },
         "security": [
@@ -8138,23 +8324,79 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Get driver vehicle (placeholder)",
+        "summary": "Get the driver's active vehicle",
         "tags": [
           "driver"
         ]
       },
       "put": {
+        "description": "Updates the authenticated driver's active vehicle or creates the first one. The body is strict JSON: unknown or server-owned fields (id, driver_id, is_active, version, timestamps) are rejected with 422. make, model, color and plate_number are trimmed, must be non-empty, at most 64 runes and free of control characters; year is 1980 through the current UTC year + 1; vehicle_type is one of sedan, suv, hatchback, van, premium, motorcycle, bicycle. expected_version is optional (body field or X-Expected-Version / If-Match header): on an existing active vehicle a stale version returns 409 with the public message \"vehicle details were modified; refresh and retry\"; on first create any supplied expected_version is ignored and the row is inserted at version 1. No Idempotency-Key is required.",
         "operationId": "putDriver-me-vehicle",
+        "parameters": [
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandlerPutDriverVehicleRequest"
+              }
+            }
+          },
+          "description": "Vehicle details to save",
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HandlerStubResponse"
+                  "$ref": "#/components/schemas/HandlerDriverVehicleResponse"
                 }
               }
             },
-            "description": "Update driver vehicle (placeholder)"
+            "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version after the save",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed request body"
           },
           "401": {
             "content": {
@@ -8166,6 +8408,46 @@
             },
             "description": "Authentication required"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Driver access required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Driver profile not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Vehicle details were modified (stale version)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
           "500": {
             "content": {
               "application/json": {
@@ -8174,7 +8456,7 @@
                 }
               }
             },
-            "description": "Internal failure (standard error envelope)"
+            "description": "Failed to save vehicle"
           }
         },
         "security": [
@@ -8182,7 +8464,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Update driver vehicle (placeholder)",
+        "summary": "Save the driver's active vehicle",
         "tags": [
           "driver"
         ]
@@ -9171,6 +9453,124 @@
         "x-idempotency-required": true
       }
     },
+    "/api/v1/driver/rides/{id}/stops/{sequence}/pass": {
+      "post": {
+        "description": "Marks the next pending intermediate stop in sequence order as passed (passed_at set) for an in_progress ride. Assigned driver only; repeat on an already-passed stop is idempotent 200. Does not bump ride.version. Requires Idempotency-Key.",
+        "operationId": "postDriver-rides-ByID-stops-ByID-pass",
+        "parameters": [
+          {
+            "description": "Ride ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Stop sequence (1-based)",
+            "in": "path",
+            "name": "sequence",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Required idempotency key (1-255 visible ASCII characters). Missing/malformed -\u003e 422 VALIDATION_ERROR.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerRideStopProgressResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Ride not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Ride is not in progress or stop is not the next pending stop"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Failed to pass ride stop"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Pass the next pending intermediate stop",
+        "tags": [
+          "rides"
+        ],
+        "x-idempotency-category": "rides",
+        "x-idempotency-required": true
+      }
+    },
     "/api/v1/drivers/{id}/location": {
       "get": {
         "operationId": "getDrivers-ByID-location",
@@ -9993,6 +10393,82 @@
           }
         ],
         "summary": "Get a route between two coordinates",
+        "tags": [
+          "navigation"
+        ]
+      },
+      "post": {
+        "description": "Composes one road-following route through pickup → ordered stops → dropoff and returns the same route shape as the GET two-point endpoint. Read-only live computation (Cache-Control: no-store). Whole-itinerary estimate semantics: any estimated leg or mixed-region itinerary collapses to one straight-line is_estimate response, never partial geometry.",
+        "operationId": "postNavigation-route",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandlerWaypointRouteRequest"
+              }
+            }
+          },
+          "description": "Ordered waypoint route request",
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerNavigationRouteResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed request body"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid parameters"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Routing failed"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Get a route through ordered waypoints",
         "tags": [
           "navigation"
         ]
@@ -11403,7 +11879,7 @@
     },
     "/api/v1/rider/payment-methods": {
       "get": {
-        "description": "Returns the authenticated rider's stored non-sensitive payment-method metadata, newest first.",
+        "description": "Returns the authenticated rider's stored non-sensitive payment-method metadata, newest first. Each item carries its additive is_default flag (at most one true).",
         "operationId": "getRider-payment-methods",
         "responses": {
           "200": {
@@ -11458,7 +11934,7 @@
         ]
       },
       "post": {
-        "description": "Stores safe display metadata for a card or wallet. Full PAN/CVV/provider secrets are rejected.",
+        "description": "Stores safe display metadata for a card or wallet (always created with is_default: false). Full PAN/CVV/provider secrets are rejected.",
         "operationId": "postRider-payment-methods",
         "parameters": [
           {
@@ -11559,7 +12035,7 @@
     },
     "/api/v1/rider/payment-methods/{id}": {
       "delete": {
-        "description": "Deletes an owned payment method. Returns 409 when the method is referenced by an active ride or a pending/failed payment.",
+        "description": "Deletes an owned payment method. Returns 409 when the method is referenced by an active ride or a pending/failed payment. Deleting the default method leaves the rider with no default (no automatic promotion).",
         "operationId": "deleteRider-payment-methods-ByID",
         "parameters": [
           {
@@ -11659,6 +12135,115 @@
           }
         ],
         "summary": "Delete a rider payment method",
+        "tags": [
+          "rider"
+        ],
+        "x-idempotency-category": "payments",
+        "x-idempotency-required": true
+      }
+    },
+    "/api/v1/rider/payment-methods/{id}/default": {
+      "put": {
+        "description": "Marks an owned payment method as the rider's single default. No request body is accepted (absent or empty only; any non-empty body is 400 BAD_REQUEST). Requires Idempotency-Key. Repeating the same target is an idempotent no-op; choosing a different owned method atomically moves the default (last-write-wins, no expected_version/409 stale path). Deleting the default leaves no default.",
+        "operationId": "putRider-payment-methods-ByID-default",
+        "parameters": [
+          {
+            "description": "Payment method ID (UUID)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required idempotency key (1-255 visible ASCII characters). Missing/malformed -\u003e 422 VALIDATION_ERROR.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerPaymentMethodResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Request body must be empty"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Rider access required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Payment method not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid payment method id or missing/invalid Idempotency-Key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Failed to update default payment method"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Mark a rider payment method as default",
         "tags": [
           "rider"
         ],
@@ -12579,7 +13164,7 @@
         ]
       },
       "put": {
-        "description": "Links a rider-owned payment method to a ride that is still open\n(pending, accepted, driver_arrived or in_progress), or to a ride\nwhose payment previously failed so the rider can recover. Send\npayment_method_id: null to unlink the method (there is no default\nmethod). The payment lifecycle resets to pending and any prior\nfailure is cleared. Completed/paid or cancelled rides are locked.",
+        "description": "Links a rider-owned payment method to a ride that is still open\n(pending, accepted, driver_arrived or in_progress), or to a ride\nwhose payment previously failed so the rider can recover. Send\npayment_method_id: null to unlink the method; unlinking does not\nfall back to the rider's default method (the default is only a\nrequest-UI preference). The payment lifecycle resets to pending\nand any prior failure is cleared. Completed/paid or cancelled\nrides are locked.",
         "operationId": "putRides-ByID-payment",
         "parameters": [
           {
@@ -13562,6 +14147,13 @@
       },
       {
         "method": "POST",
+        "path": "/api/v1/driver/rides/{id}/stops/{sequence}/pass",
+        "required": true,
+        "category": "rides",
+        "note": "server-authoritative stop progress pass"
+      },
+      {
+        "method": "POST",
         "path": "/api/v1/driver/rides/{id}/rate",
         "required": true,
         "category": "rides",
@@ -13580,6 +14172,13 @@
         "required": true,
         "category": "payments",
         "note": "payment method delete"
+      },
+      {
+        "method": "PUT",
+        "path": "/api/v1/rider/payment-methods/{id}/default",
+        "required": true,
+        "category": "payments",
+        "note": "payment method set default"
       },
       {
         "method": "POST",
@@ -13708,6 +14307,6 @@
         "note": "admin fee policy archive requires reason + header/body idempotency_key"
       }
     ],
-    "version": "1.1"
+    "version": "1.2"
   }
 }

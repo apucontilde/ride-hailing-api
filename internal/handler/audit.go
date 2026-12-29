@@ -38,7 +38,7 @@ type AuditLogEntry struct {
 	Outcome      string         `json:"outcome" enums:"success,denied,failure,system"`
 	Metadata     map[string]any `json:"metadata"`
 	CreatedAt    time.Time      `json:"created_at"`
-} // @name HandlerAuditLogEntry
+} //	@name	HandlerAuditLogEntry
 
 // AuditLogListResponseDoc is the documentation mirror of AuditLogListResponse
 // (same wire fields) used only to generate the Swagger definition with typed
@@ -46,7 +46,7 @@ type AuditLogEntry struct {
 type AuditLogListResponseDoc struct {
 	Entries    []AuditLogEntry `json:"entries"`
 	NextCursor string          `json:"next_cursor,omitempty"`
-} // @name HandlerAuditLogListResponse
+} //	@name	HandlerAuditLogListResponse
 
 // AuditHandler exposes the authorized append-only audit log query API.
 // Routes: GET /api/v1/admin/audit-logs (cursor paginated, newest first).
@@ -132,21 +132,21 @@ func auditFilterFromQuery(c *gin.Context) (repository.AuditLogFilter, error) {
 //	@Tags			admin-audit
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			actor_id		query	string	false	"Filter by actor id (system rows have actor_id null)"
-//	@Param			action			query	string	false	"Filter by action (exact match, e.g. payment.refund.create)"
-//	@Param			resource_type	query	string	false	"Filter by resource type (exact match, e.g. payment)"
-//	@Param			resource_id		query	string	false	"Filter by resource id (exact match)"
-//	@Param			request_id		query	string	false	"Filter by request id (exact match)"
-//	@Param			outcome			query	string	false	"Filter by outcome (success, denied, failure, system)"	Enums(success, denied, failure, system)
-//	@Param			from			query	string	false	"Lower bound on created_at (inclusive, RFC3339)"		format(date-time)
-//	@Param			to				query	string	false	"Upper bound on created_at (exclusive, RFC3339); must be after from"	format(date-time)
-//	@Param			cursor			query	string	false	"Opaque keyset cursor returned as next_cursor by the previous page"
-//	@Param			limit			query	int		false	"Page size (default 50, max 200; values above 200 are clamped)"	default(50)
-//	@Success		200	{object}	AuditLogListResponseDoc
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin/support audit access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error (malformed filter, limit, timestamp or cursor)"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load audit logs"
+//	@Param			actor_id		query		string	false	"Filter by actor id (system rows have actor_id null)"
+//	@Param			action			query		string	false	"Filter by action (exact match, e.g. payment.refund.create)"
+//	@Param			resource_type	query		string	false	"Filter by resource type (exact match, e.g. payment)"
+//	@Param			resource_id		query		string	false	"Filter by resource id (exact match)"
+//	@Param			request_id		query		string	false	"Filter by request id (exact match)"
+//	@Param			outcome			query		string	false	"Filter by outcome (success, denied, failure, system)"					Enums(success, denied, failure, system)
+//	@Param			from			query		string	false	"Lower bound on created_at (inclusive, RFC3339)"						format(date-time)
+//	@Param			to				query		string	false	"Upper bound on created_at (exclusive, RFC3339); must be after from"	format(date-time)
+//	@Param			cursor			query		string	false	"Opaque keyset cursor returned as next_cursor by the previous page"
+//	@Param			limit			query		int		false	"Page size (default 50, max 200; values above 200 are clamped)"	default(50)
+//	@Success		200				{object}	AuditLogListResponseDoc
+//	@Failure		401				{object}	ErrorResponse	"Authentication required"
+//	@Failure		403				{object}	ErrorResponse	"Admin/support audit access required"
+//	@Failure		422				{object}	ErrorResponse	"Validation error (malformed filter, limit, timestamp or cursor)"
+//	@Failure		500				{object}	ErrorResponse	"Failed to load audit logs"
 //	@Router			/api/v1/admin/audit-logs [get]
 func (h *AuditHandler) ListAuditLogs(c *gin.Context) {
 	actor := actorFromContext(c)

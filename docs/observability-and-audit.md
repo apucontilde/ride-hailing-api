@@ -65,6 +65,7 @@ via the redaction policy. Core metrics:
 | `http_request_duration_seconds` (hist) | `method,route` | Latency |
 | `fare_estimate_outcomes_total` | `vehicle_type,outcome` | Fare estimate priced/estimate/error |
 | `routing_route_outcomes_total` | `outcome` | route/estimate/error/empty |
+| `routing_itinerary_outcomes_total` | `outcome` | route/estimate/error/empty — one per `GetItineraryRoute` call (POST `/navigation/route` and itinerary pricing), in addition to per-leg `routing_route_outcomes_total` |
 | `payment_events_total`, `payment_event_count_total` | `kind,provider,outcome` | Webhooks, ops-report alerts, reconciliation |
 | `payment_attempt_outcomes_total` | `outcome` | Configured processor charge outcomes |
 | `payment_provider_operations_total` | `operation,outcome` | Provider adapter operations |
@@ -109,6 +110,9 @@ via the redaction policy. Core metrics:
 - **Dispatch:** page `dispatch_offer_outcomes_total{outcome="search_failed"}` or
   `terminal_write_failed` increase; warn no-candidate ratio.
 - **Routing:** warn `routing_route_outcomes_total{outcome="error"}` ratio > 1%
+  and `routing_itinerary_outcomes_total{outcome="error"}` ratio > 1%; per-leg
+  observations still exist for every itinerary leg, so compare the itinerary
+  count against the sum of leg observations when diagnosing a failure
   or estimate-share spike (routing datasource/coverage data gap).
 - **Fare:** page `fare_estimate_outcomes_total{outcome="error"}` increase (fare
   card/currency/tax config errors fail closed).
@@ -130,7 +134,8 @@ Hooked sensitive actions:
 
 - auth token revocation (`POST /api/v1/auth/logout` → `auth.token.revoke`),
 - account deletion (`DELETE /api/v1/rider/me` → `account.delete`),
-- payment-method add/delete (`payment_method.create`/`payment_method.delete`)
+- payment-method add/delete/default
+  (`payment_method.create`/`payment_method.delete`/`payment_method.default`)
   and ride link/unlink (`payment_method.link`/`payment_method.unlink`),
 - payment gateway webhooks (`payment.webhook.receive`),
 - payment attempt creation (`payment_attempt.create`),

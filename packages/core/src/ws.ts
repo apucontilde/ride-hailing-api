@@ -5,6 +5,7 @@ import {
   type DriverLocationMessage,
   type PongMessage,
   type RideOfferMessage,
+  type RideStopProgressMessage,
   type RideUpdatedMessage,
   type ServerMessage,
 } from '@ride-hailing/api-client';
@@ -13,6 +14,7 @@ import { retryDelay, type BackoffOptions } from './retry.js';
 export type RideEventMap = {
   'ride.offer': RideOfferMessage;
   'ride.updated': RideUpdatedMessage;
+  'ride.stop_progress': RideStopProgressMessage;
   'driver.location': DriverLocationMessage;
   pong: PongMessage;
 };
@@ -271,6 +273,9 @@ export class RideSocketService {
         break;
       case 'ride.updated':
         this.dispatch('ride.updated', message);
+        break;
+      case 'ride.stop_progress':
+        this.dispatch('ride.stop_progress', message);
         break;
       case 'driver.location':
         this.dispatch('driver.location', message);

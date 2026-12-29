@@ -66,7 +66,7 @@ func requireSelfUser(c *gin.Context) (authz.Actor, bool) {
 //	@Security	BearerAuth
 //	@Success	200	{object}	RiderProfileResponse
 //	@Header		200	{string}	X-Entity-Version	"Current optimistic-concurrency version of the rider profile"
-//	@Failure	404	{object}	ErrorResponse	"Rider not found"
+//	@Failure	404	{object}	ErrorResponse		"Rider not found"
 //	@Router		/api/v1/rider/me [get]
 func (h *RiderHandler) GetProfile(c *gin.Context) {
 	actor, ok := requireSelfUser(c)
@@ -96,16 +96,16 @@ func (h *RiderHandler) GetProfile(c *gin.Context) {
 //	@Tags		rider
 //	@Accept		json
 //	@Produce	json
-//	@Security		BearerAuth
-//	@Param			body				body		updateRiderRequest	true	"Profile fields to update"
-//	@Param			X-Expected-Version	header		string				false	"Optimistic-concurrency version; alternative to expected_version in the body"
-//	@Param			If-Match			header		string				false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
-//	@Param			expected_version	query		string				false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
-//	@Success		200					{object}	RiderResponse
-//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version after the update"
-//	@Failure		409					{object}	ErrorResponse	"Rider profile was modified (stale version)"
-//	@Failure		422					{object}	ErrorResponse	"Validation error"
-//	@Router			/api/v1/rider/me [put]
+//	@Security	BearerAuth
+//	@Param		body				body		updateRiderRequest	true	"Profile fields to update"
+//	@Param		X-Expected-Version	header		string				false	"Optimistic-concurrency version; alternative to expected_version in the body"
+//	@Param		If-Match			header		string				false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param		expected_version	query		string				false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success	200					{object}	RiderResponse
+//	@Header		200					{string}	X-Entity-Version	"Current optimistic-concurrency version after the update"
+//	@Failure	409					{object}	ErrorResponse		"Rider profile was modified (stale version)"
+//	@Failure	422					{object}	ErrorResponse		"Validation error"
+//	@Router		/api/v1/rider/me [put]
 func (h *RiderHandler) UpdateProfile(c *gin.Context) {
 	actor, ok := requireSelfUser(c)
 	if !ok {
@@ -182,16 +182,16 @@ func (h *RiderHandler) UpdateProfile(c *gin.Context) {
 //	@Tags		rider
 //	@Accept		json
 //	@Produce	json
-//	@Security		BearerAuth
-//	@Param			body				body		updateStatusRequest	true	"New status (e.g. idle)"
-//	@Param			X-Expected-Version	header		string				false	"Optimistic-concurrency version; alternative to expected_version in the body"
-//	@Param			If-Match			header		string				false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
-//	@Param			expected_version	query		string				false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
-//	@Success		200					{object}	RiderResponse
-//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version after the update"
-//	@Failure		409					{object}	ErrorResponse	"Rider profile was modified (stale version)"
-//	@Failure		422					{object}	ErrorResponse	"Validation error"
-//	@Router			/api/v1/rider/me/status [put]
+//	@Security	BearerAuth
+//	@Param		body				body		updateStatusRequest	true	"New status (e.g. idle)"
+//	@Param		X-Expected-Version	header		string				false	"Optimistic-concurrency version; alternative to expected_version in the body"
+//	@Param		If-Match			header		string				false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param		expected_version	query		string				false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success	200					{object}	RiderResponse
+//	@Header		200					{string}	X-Entity-Version	"Current optimistic-concurrency version after the update"
+//	@Failure	409					{object}	ErrorResponse		"Rider profile was modified (stale version)"
+//	@Failure	422					{object}	ErrorResponse		"Validation error"
+//	@Router		/api/v1/rider/me/status [put]
 func (h *RiderHandler) UpdateStatus(c *gin.Context) {
 	actor, ok := requireSelfUser(c)
 	if !ok {

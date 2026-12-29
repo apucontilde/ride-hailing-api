@@ -19,21 +19,21 @@ import (
 //	@Tags			admin-audit
 //	@Produce		text/csv
 //	@Security		BearerAuth
-//	@Param			actor_id		query	string	false	"Filter by actor id"
-//	@Param			action			query	string	false	"Filter by action (exact match)"
-//	@Param			resource_type	query	string	false	"Filter by resource type"
-//	@Param			resource_id		query	string	false	"Filter by resource id"
-//	@Param			request_id		query	string	false	"Filter by request id"
-//	@Param			outcome			query	string	false	"Filter by outcome"	Enums(success, denied, failure, system)
-//	@Param			from			query	string	false	"Lower bound on created_at (inclusive, RFC3339)"	format(date-time)
-//	@Param			to				query	string	false	"Upper bound on created_at (exclusive, RFC3339)"	format(date-time)
-//	@Param			cursor			query	string	false	"Opaque keyset cursor from next_cursor"
-//	@Param			limit			query	int		false	"Page size (default 50, max 200)"	default(50)
-//	@Success		200	{file}		file	"CSV audit log page"
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin/support audit access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to export audit logs"
+//	@Param			actor_id		query		string			false	"Filter by actor id"
+//	@Param			action			query		string			false	"Filter by action (exact match)"
+//	@Param			resource_type	query		string			false	"Filter by resource type"
+//	@Param			resource_id		query		string			false	"Filter by resource id"
+//	@Param			request_id		query		string			false	"Filter by request id"
+//	@Param			outcome			query		string			false	"Filter by outcome"									Enums(success, denied, failure, system)
+//	@Param			from			query		string			false	"Lower bound on created_at (inclusive, RFC3339)"	format(date-time)
+//	@Param			to				query		string			false	"Upper bound on created_at (exclusive, RFC3339)"	format(date-time)
+//	@Param			cursor			query		string			false	"Opaque keyset cursor from next_cursor"
+//	@Param			limit			query		int				false	"Page size (default 50, max 200)"	default(50)
+//	@Success		200				{file}		file			"CSV audit log page"
+//	@Failure		401				{object}	ErrorResponse	"Authentication required"
+//	@Failure		403				{object}	ErrorResponse	"Admin/support audit access required"
+//	@Failure		422				{object}	ErrorResponse	"Validation error"
+//	@Failure		500				{object}	ErrorResponse	"Failed to export audit logs"
 //	@Router			/api/v1/admin/audit-logs/export [get]
 func (h *AuditHandler) ExportAuditLogs(c *gin.Context) {
 	actor := actorFromContext(c)

@@ -14,6 +14,23 @@ export interface PongMessage {
 export interface RideOfferMessage {
   type: 'ride.offer';
   ride_id: string;
+  /** Additive server-owned offer expiry (RFC3339 UTC) and total TTL seconds. */
+  expires_at?: string;
+  offer_timeout_seconds?: number;
+  /** Coarse pre-accept area labels only; absent when no named place is within 1.5 km. */
+  pickup_area_label?: string;
+  dropoff_area_label?: string;
+  /** Server-computed distances/ETAs; omitted when the route is unavailable. */
+  pickup_distance_m?: number;
+  pickup_eta_seconds?: number;
+  trip_distance_m?: number;
+  trip_eta_seconds?: number;
+  /** Non-destination intermediate stop count (direct ride sends 0). */
+  stops_count?: number;
+  /** Server-computed estimated driver payout in integer minor units. */
+  payout_amount_minor?: number;
+  currency?: string;
+  minor_unit_exponent?: number;
   [key: string]: unknown;
 }
 
@@ -33,6 +50,16 @@ export interface RideUpdatedMessage {
   [key: string]: unknown;
 }
 
+export interface RideStopProgressMessage {
+  type: 'ride.stop_progress';
+  ride_id: string;
+  stop_id: string;
+  sequence: number;
+  status: 'passed';
+  passed_at: string;
+  [key: string]: unknown;
+}
+
 export interface DriverLocationMessage {
   type: 'driver.location';
   driver_id?: string;
@@ -48,7 +75,7 @@ export interface DriverLocationMessage {
   [key: string]: unknown;
 }
 
-export type ServerMessage = PongMessage | RideOfferMessage | RideUpdatedMessage | DriverLocationMessage;
+export type ServerMessage = PongMessage | RideOfferMessage | RideUpdatedMessage | RideStopProgressMessage | DriverLocationMessage;
 /** The /ws hub reads ride commands from the same `{type, data}` envelope it emits. */
 export type ClientMessage = PingMessage
   | { type: 'ride.accept'; data: { ride_id: string } }
@@ -57,7 +84,8 @@ export type ClientMessage = PingMessage
 export function isServerMessage(value: unknown): value is ServerMessage {
   if (!value || typeof value !== 'object') return false;
   const type = (value as { type?: unknown }).type;
-  return type === 'pong' || type === 'ride.offer' || type === 'ride.updated' || type === 'driver.location';
+  return type === 'pong' || type === 'ride.offer' || type === 'ride.updated'
+    || type === 'ride.stop_progress' || type === 'driver.location';
 }
 
 /** 300 is the API's "unknown ETA" sentinel. Only finite, positive, 24-hour-bounded values are usable. */

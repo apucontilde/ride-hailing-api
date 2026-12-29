@@ -463,14 +463,14 @@ func (h *PaymentHandler) GetRidePayment(c *gin.Context) {
 //	@Tags			payments
 //	@Accept			json
 //	@Produce		json
-//	@Param			provider	path		string	true	"Provider name"
-//	@Param			X-Payment-Signature	header	string	true	"HMAC-SHA256 hex signature"
-//	@Param			X-Payment-Timestamp	header	string	true	"Unix timestamp used in the signature"
-//	@Success		200	{object}	PaymentWebhookResponse
-//	@Failure		400	{object}	ErrorResponse	"Malformed webhook body"
-//	@Failure		401	{object}	ErrorResponse	"Invalid webhook signature or timestamp"
-//	@Failure		500	{object}	ErrorResponse	"Webhook processing failed"
-//	@Failure		503	{object}	ErrorResponse	"Webhook verification unavailable"
+//	@Param			provider			path		string	true	"Provider name"
+//	@Param			X-Payment-Signature	header		string	true	"HMAC-SHA256 hex signature"
+//	@Param			X-Payment-Timestamp	header		string	true	"Unix timestamp used in the signature"
+//	@Success		200					{object}	PaymentWebhookResponse
+//	@Failure		400					{object}	ErrorResponse	"Malformed webhook body"
+//	@Failure		401					{object}	ErrorResponse	"Invalid webhook signature or timestamp"
+//	@Failure		500					{object}	ErrorResponse	"Webhook processing failed"
+//	@Failure		503					{object}	ErrorResponse	"Webhook verification unavailable"
 //	@Router			/api/v1/payments/webhooks/{provider} [post]
 func (h *PaymentHandler) PaymentWebhook(c *gin.Context) {
 	if h.verifier == nil {
@@ -645,13 +645,13 @@ func paymentIdempotencyKey(c *gin.Context, bodyKey string) string {
 //	@Param			body	body		PaymentRefundRequest	true	"Refund amount/reason"
 //	@Success		201		{object}	PaymentRefundResponse
 //	@Success		200		{object}	PaymentRefundResponse	"Idempotent replay"
-//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
-//	@Failure		401		{object}	ErrorResponse	"Authentication required"
-//	@Failure		403		{object}	ErrorResponse	"Admin payment access required"
-//	@Failure		404		{object}	ErrorResponse	"Payment not found"
-//	@Failure		409		{object}	ErrorResponse	"Refund exceeds captured balance or conflicts"
-//	@Failure		422		{object}	ErrorResponse	"Validation error"
-//	@Failure		500		{object}	ErrorResponse	"Failed to record refund"
+//	@Failure		400		{object}	ErrorResponse			"Malformed request body"
+//	@Failure		401		{object}	ErrorResponse			"Authentication required"
+//	@Failure		403		{object}	ErrorResponse			"Admin payment access required"
+//	@Failure		404		{object}	ErrorResponse			"Payment not found"
+//	@Failure		409		{object}	ErrorResponse			"Refund exceeds captured balance or conflicts"
+//	@Failure		422		{object}	ErrorResponse			"Validation error"
+//	@Failure		500		{object}	ErrorResponse			"Failed to record refund"
 //	@Router			/api/v1/admin/payments/{id}/refunds [post]
 func (h *PaymentHandler) AdminCreateRefund(c *gin.Context) {
 	if !requireAdminPaymentWrite(c) {
@@ -729,13 +729,13 @@ func (h *PaymentHandler) AdminCreateRefund(c *gin.Context) {
 //	@Param			body	body		PaymentDisputeRequest	true	"Dispute kind/amount/reason"
 //	@Success		201		{object}	PaymentDisputeResponse
 //	@Success		200		{object}	PaymentDisputeResponse	"Idempotent replay"
-//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
-//	@Failure		401		{object}	ErrorResponse	"Authentication required"
-//	@Failure		403		{object}	ErrorResponse	"Admin payment access required"
-//	@Failure		404		{object}	ErrorResponse	"Payment not found"
-//	@Failure		409		{object}	ErrorResponse	"Dispute exceeds captured balance or conflicts"
-//	@Failure		422		{object}	ErrorResponse	"Validation error"
-//	@Failure		500		{object}	ErrorResponse	"Failed to record dispute"
+//	@Failure		400		{object}	ErrorResponse			"Malformed request body"
+//	@Failure		401		{object}	ErrorResponse			"Authentication required"
+//	@Failure		403		{object}	ErrorResponse			"Admin payment access required"
+//	@Failure		404		{object}	ErrorResponse			"Payment not found"
+//	@Failure		409		{object}	ErrorResponse			"Dispute exceeds captured balance or conflicts"
+//	@Failure		422		{object}	ErrorResponse			"Validation error"
+//	@Failure		500		{object}	ErrorResponse			"Failed to record dispute"
 //	@Router			/api/v1/admin/payments/{id}/disputes [post]
 func (h *PaymentHandler) AdminCreateDispute(c *gin.Context) {
 	if !requireAdminPaymentWrite(c) {

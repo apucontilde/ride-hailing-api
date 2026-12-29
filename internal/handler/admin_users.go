@@ -86,16 +86,16 @@ func isValidAdminUserRole(role string) bool {
 //	@Tags			admin-users
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			role	query	string	false	"Filter by role (rider, driver, admin, support)"
-//	@Param			status	query	string	false	"Filter by status (active, suspended, deleted)"
-//	@Param			email	query	string	false	"Exact-match email lookup (result remains masked)"
-//	@Param			cursor	query	string	false	"Opaque keyset cursor from next_cursor"
-//	@Param			limit	query	int		false	"Page size (default 50, max 200)"	default(50)
-//	@Success		200	{object}	AdminUserListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin/support user access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load users"
+//	@Param			role	query		string	false	"Filter by role (rider, driver, admin, support)"
+//	@Param			status	query		string	false	"Filter by status (active, suspended, deleted)"
+//	@Param			email	query		string	false	"Exact-match email lookup (result remains masked)"
+//	@Param			cursor	query		string	false	"Opaque keyset cursor from next_cursor"
+//	@Param			limit	query		int		false	"Page size (default 50, max 200)"	default(50)
+//	@Success		200		{object}	AdminUserListResponse
+//	@Failure		401		{object}	ErrorResponse	"Authentication required"
+//	@Failure		403		{object}	ErrorResponse	"Admin/support user access required"
+//	@Failure		422		{object}	ErrorResponse	"Validation error"
+//	@Failure		500		{object}	ErrorResponse	"Failed to load users"
 //	@Router			/api/v1/admin/users [get]
 func (h *AdminHandler) AdminListUsers(c *gin.Context) {
 	actor := actorFromContext(c)

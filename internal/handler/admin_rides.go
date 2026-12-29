@@ -129,19 +129,19 @@ type adminRideStatusRequest struct {
 //	@Tags			admin-rides
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			status		query	string	false	"Filter by ride status"
-//	@Param			region_id	query	string	false	"Filter by fare region"
-//	@Param			rider_id	query	string	false	"Filter by rider id (UUID)"
-//	@Param			driver_id	query	string	false	"Filter by driver id (UUID)"
-//	@Param			from		query	string	false	"Created-at lower bound (inclusive, RFC3339)"	format(date-time)
-//	@Param			to			query	string	false	"Created-at upper bound (exclusive, RFC3339)"	format(date-time)
-//	@Param			cursor		query	string	false	"Opaque keyset cursor from next_cursor"
-//	@Param			limit		query	int		false	"Page size (default 50, max 200)"	default(50)
-//	@Success		200	{object}	AdminRideListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin/support ride access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load rides"
+//	@Param			status		query		string	false	"Filter by ride status"
+//	@Param			region_id	query		string	false	"Filter by fare region"
+//	@Param			rider_id	query		string	false	"Filter by rider id (UUID)"
+//	@Param			driver_id	query		string	false	"Filter by driver id (UUID)"
+//	@Param			from		query		string	false	"Created-at lower bound (inclusive, RFC3339)"	format(date-time)
+//	@Param			to			query		string	false	"Created-at upper bound (exclusive, RFC3339)"	format(date-time)
+//	@Param			cursor		query		string	false	"Opaque keyset cursor from next_cursor"
+//	@Param			limit		query		int		false	"Page size (default 50, max 200)"	default(50)
+//	@Success		200			{object}	AdminRideListResponse
+//	@Failure		401			{object}	ErrorResponse	"Authentication required"
+//	@Failure		403			{object}	ErrorResponse	"Admin/support ride access required"
+//	@Failure		422			{object}	ErrorResponse	"Validation error"
+//	@Failure		500			{object}	ErrorResponse	"Failed to load rides"
 //	@Router			/api/v1/admin/rides [get]
 func (h *AdminHandler) AdminListRides(c *gin.Context) {
 	actor := actorFromContext(c)

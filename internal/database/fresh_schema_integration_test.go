@@ -76,6 +76,27 @@ func TestFreshSchemaMigrationsAreCanonical(t *testing.T) {
 		}
 	}
 
+	var rideStopProgressColumns int
+	if err := db.Get(&rideStopProgressColumns, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = $1 AND table_name = 'ride_stops'
+		  AND column_name IN ('status', 'passed_at')`, schema); err != nil {
+		t.Fatalf("check ride_stops progress columns: %v", err)
+	}
+	if rideStopProgressColumns != 2 {
+		t.Fatalf("ride_stops progress columns = %d, want 2", rideStopProgressColumns)
+	}
+	var rideStopProgressChecks int
+	if err := db.Get(&rideStopProgressChecks, `SELECT COUNT(*) FROM pg_constraint
+		WHERE conrelid = $1::regclass
+		  AND conname IN ('ride_stops_status_check', 'ride_stops_status_passed_at_check',
+		      'ride_stops_destination_pending_check')`,
+		schema+".ride_stops"); err != nil {
+		t.Fatalf("check ride_stops progress constraints: %v", err)
+	}
+	if rideStopProgressChecks != 3 {
+		t.Fatalf("ride_stops progress check constraints = %d, want 3", rideStopProgressChecks)
+	}
+
 	var constraints, indexes int
 	if err := db.Get(&constraints, `SELECT COUNT(*) FROM pg_constraint
 		WHERE conrelid = $1::regclass

@@ -445,12 +445,6 @@ var contractOverrides = map[string]contractOverride{
 	"POST /api/v1/driver/me/documents": {
 		Summary: "Submit driver documents (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"driver"},
 	},
-	"GET /api/v1/driver/me/vehicle": {
-		Summary: "Get driver vehicle (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"driver"},
-	},
-	"PUT /api/v1/driver/me/vehicle": {
-		Summary: "Update driver vehicle (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"driver"},
-	},
 	"GET /api/v1/geo/isochrone": {
 		Summary: "Get an isochrone (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"geo"},
 	},

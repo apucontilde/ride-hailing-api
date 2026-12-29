@@ -99,19 +99,19 @@ func isValidReconciliationOutcome(outcome string) bool {
 //	@Tags			admin-payments
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			status		query	string	false	"Filter by payment domain status"
-//	@Param			kind		query	string	false	"Filter by obligation kind (ride_fare, cancellation_fee, tip)"
-//	@Param			ride_id		query	string	false	"Filter by ride id (UUID)"
-//	@Param			rider_id	query	string	false	"Filter by rider id (UUID)"
-//	@Param			from		query	string	false	"Created-at lower bound (inclusive, RFC3339)"	format(date-time)
-//	@Param			to			query	string	false	"Created-at upper bound (exclusive, RFC3339)"	format(date-time)
-//	@Param			cursor		query	string	false	"Opaque keyset cursor from next_cursor"
-//	@Param			limit		query	int		false	"Page size (default 50, max 200)"	default(50)
-//	@Success		200	{object}	AdminPaymentListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin payment access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load payments"
+//	@Param			status		query		string	false	"Filter by payment domain status"
+//	@Param			kind		query		string	false	"Filter by obligation kind (ride_fare, cancellation_fee, tip)"
+//	@Param			ride_id		query		string	false	"Filter by ride id (UUID)"
+//	@Param			rider_id	query		string	false	"Filter by rider id (UUID)"
+//	@Param			from		query		string	false	"Created-at lower bound (inclusive, RFC3339)"	format(date-time)
+//	@Param			to			query		string	false	"Created-at upper bound (exclusive, RFC3339)"	format(date-time)
+//	@Param			cursor		query		string	false	"Opaque keyset cursor from next_cursor"
+//	@Param			limit		query		int		false	"Page size (default 50, max 200)"	default(50)
+//	@Success		200			{object}	AdminPaymentListResponse
+//	@Failure		401			{object}	ErrorResponse	"Authentication required"
+//	@Failure		403			{object}	ErrorResponse	"Admin payment access required"
+//	@Failure		422			{object}	ErrorResponse	"Validation error"
+//	@Failure		500			{object}	ErrorResponse	"Failed to load payments"
 //	@Router			/api/v1/admin/payments [get]
 func (h *AdminHandler) AdminListPayments(c *gin.Context) {
 	actor := actorFromContext(c)
@@ -263,17 +263,17 @@ func (h *AdminHandler) AdminGetPayment(c *gin.Context) {
 //	@Tags			admin-payments
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			provider	query	string	false	"Provider name"
-//	@Param			status		query	string	false	"Webhook status"	Enums(received, processed, failed, ignored)
-//	@Param			from		query	string	false	"Received-at lower bound (inclusive, RFC3339)"	format(date-time)
-//	@Param			to			query	string	false	"Received-at upper bound (exclusive, RFC3339)"	format(date-time)
-//	@Param			cursor		query	string	false	"Opaque keyset cursor from next_cursor"
-//	@Param			limit		query	int		false	"Page size (default 50, max 200)"	default(50)
-//	@Success		200	{object}	AdminWebhookListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin payment access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load webhooks"
+//	@Param			provider	query		string	false	"Provider name"
+//	@Param			status		query		string	false	"Webhook status"								Enums(received, processed, failed, ignored)
+//	@Param			from		query		string	false	"Received-at lower bound (inclusive, RFC3339)"	format(date-time)
+//	@Param			to			query		string	false	"Received-at upper bound (exclusive, RFC3339)"	format(date-time)
+//	@Param			cursor		query		string	false	"Opaque keyset cursor from next_cursor"
+//	@Param			limit		query		int		false	"Page size (default 50, max 200)"	default(50)
+//	@Success		200			{object}	AdminWebhookListResponse
+//	@Failure		401			{object}	ErrorResponse	"Authentication required"
+//	@Failure		403			{object}	ErrorResponse	"Admin payment access required"
+//	@Failure		422			{object}	ErrorResponse	"Validation error"
+//	@Failure		500			{object}	ErrorResponse	"Failed to load webhooks"
 //	@Router			/api/v1/admin/payment-webhooks [get]
 func (h *AdminHandler) AdminListPaymentWebhooks(c *gin.Context) {
 	actor := actorFromContext(c)
@@ -355,16 +355,16 @@ func (h *AdminHandler) AdminListPaymentWebhooks(c *gin.Context) {
 //	@Tags			admin-payments
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			provider	query	string	false	"Provider name"
-//	@Param			batch_id	query	string	false	"Settlement batch id"
-//	@Param			outcome		query	string	false	"Outcome filter"	Enums(matched, mismatched, unmatched)
-//	@Param			cursor		query	string	false	"Opaque keyset cursor from next_cursor"
-//	@Param			limit		query	int		false	"Page size (default 50, max 200)"	default(50)
-//	@Success		200	{object}	AdminReconciliationListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin payment access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load reconciliation records"
+//	@Param			provider	query		string	false	"Provider name"
+//	@Param			batch_id	query		string	false	"Settlement batch id"
+//	@Param			outcome		query		string	false	"Outcome filter"	Enums(matched, mismatched, unmatched)
+//	@Param			cursor		query		string	false	"Opaque keyset cursor from next_cursor"
+//	@Param			limit		query		int		false	"Page size (default 50, max 200)"	default(50)
+//	@Success		200			{object}	AdminReconciliationListResponse
+//	@Failure		401			{object}	ErrorResponse	"Authentication required"
+//	@Failure		403			{object}	ErrorResponse	"Admin payment access required"
+//	@Failure		422			{object}	ErrorResponse	"Validation error"
+//	@Failure		500			{object}	ErrorResponse	"Failed to load reconciliation records"
 //	@Router			/api/v1/admin/payment-reconciliations [get]
 func (h *AdminHandler) AdminListPaymentReconciliations(c *gin.Context) {
 	actor := actorFromContext(c)

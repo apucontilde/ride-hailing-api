@@ -166,6 +166,16 @@ export const definitionPatches = {
     ...definition,
     required: ['fee_cents', 'currency'],
   }),
+  // Ride stop progress (migration 048): status is the enum; passed_at is a
+  // pointer timestamp that serializes JSON null until the stop passes.
+  'ModelRideStop': (definition) => patchProperties(definition, {
+    status: { enum: ['pending', 'passed'] },
+    passed_at: { nullable: true },
+  }),
+  'HandlerRideStopProgressResponse': (definition) => ({
+    ...definition,
+    required: ['ride_id', 'stop'],
+  }),
   // POST /rides accepts an optional payment_method_id (and null/omitted means
   // no linked method).
   'HandlerRideRequest': (definition) => patchProperties(definition, {
@@ -313,13 +323,43 @@ export const definitionPatches = {
       'amount_minor',
     ],
   }),
-  // Payment-method display metadata pointers are null when absent.
+  // Payment-method display metadata pointers are null when absent. is_default
+  // is always serialized (false on create, true on the chosen default), so it
+  // is additive to old consumers but required in the current response shape.
   'ModelPaymentMethod': (definition) => ({
     ...patchProperties(definition, {
       exp_month: { nullable: true },
       exp_year: { nullable: true },
     }),
-    required: ['id', 'method_type', 'brand', 'last4', 'exp_month', 'exp_year', 'created_at'],
+    required: ['id', 'method_type', 'brand', 'last4', 'exp_month', 'exp_year', 'created_at', 'is_default'],
+  }),
+  // Driver vehicle details (migration 050): the response always serializes
+  // the full active row (or null for vehicle on GET when unset). The PUT body
+  // requires the six mutable fields; expected_version is optional and nullable.
+  'ModelDriverVehicle': (definition) => ({
+    ...definition,
+    required: [
+      'id',
+      'driver_id',
+      'make',
+      'model',
+      'color',
+      'year',
+      'plate_number',
+      'vehicle_type',
+      'is_active',
+      'created_at',
+      'updated_at',
+      'version',
+    ],
+  }),
+  'HandlerDriverVehicleResponse': (definition) => ({
+    ...definition,
+    required: ['vehicle'],
+  }),
+  'HandlerPutDriverVehicleRequest': (definition) => ({
+    ...patchProperties(definition, { expected_version: { nullable: true } }),
+    required: ['make', 'model', 'color', 'year', 'plate_number', 'vehicle_type'],
   }),
   'ModelRideTip': (definition) => ({
     ...definition,
@@ -466,7 +506,7 @@ export const KNOWN_SPEC_GAPS = [
   },
   {
     id: 'websocket-messages',
-    detail: 'GET /ws has no message schemas. src/ws.ts types ride.offer/ride.updated/driver.location/pong from RIDER_API_GUIDE.md, not from generated code.',
+    detail: 'GET /ws has no message schemas. src/ws.ts types ride.offer/ride.updated/ride.stop_progress/driver.location/pong from RIDER_API_GUIDE.md, not from generated code.',
   },
   {
     id: 'untyped-objects',

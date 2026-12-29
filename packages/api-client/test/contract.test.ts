@@ -8,13 +8,14 @@ import {
 } from '../src/generated/errors.js';
 import { OPERATIONS } from '../src/generated/operations.js';
 import { formatCents } from '../src/money.js';
-import { hasKnownEta } from '../src/ws.js';
+import { hasKnownEta, isServerMessage } from '../src/ws.js';
 import {
   HandlerErrorResponseSchema,
   HandlerAuditLogEntrySchema,
   HandlerCancelRideRequestSchema,
   HandlerRideReceiptCancellationSchema,
   HandlerAuditLogListResponseSchema,
+  HandlerDriverVehicleResponseSchema,
   HandlerEstimateSchema,
   HandlerFavoriteListResponseSchema,
   HandlerFavoriteRequestSchema,
@@ -25,16 +26,21 @@ import {
   HandlerPaymentMethodListResponseSchema,
   HandlerPaymentMethodResponseSchema,
   HandlerPreferencesResponseSchema,
+  HandlerPutDriverVehicleRequestSchema,
   HandlerRatingListResponseSchema,
   HandlerRideListResponseSchema,
   HandlerRideReceiptResponseSchema,
   HandlerRideRequestSchema,
+  HandlerRideStopProgressResponseSchema,
   HandlerTipRequestSchema,
   HandlerTipResponseSchema,
   HandlerUpdateRidePaymentMethodRequestSchema,
   HandlerUpdateRiderRequestSchema,
+  HandlerWaypointRouteRequestSchema,
+  ModelDriverVehicleSchema,
   ModelFavoriteSchema,
   ModelRideSchema,
+  ModelRideStopSchema,
 } from '../src/generated/schemas.js';
 
 describe('generated contract', () => {
@@ -88,7 +94,9 @@ describe('generated contract', () => {
     expect(OPERATIONS.postDriverRidesByIdAccept.idempotencyKeyRequired).toBe(true);
     expect(OPERATIONS.postRiderPaymentMethods.idempotencyKeyRequired).toBe(true);
     expect(OPERATIONS.deleteRiderPaymentMethodsById.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.putRiderPaymentMethodsByIdDefault.idempotencyKeyRequired).toBe(true);
     expect(OPERATIONS.postDriverEarningsWithdraw.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.putDriverMeVehicle.idempotencyKeyRequired).toBeUndefined();
     expect(OPERATIONS.postPromotionsApply.idempotencyKeyRequired).toBeUndefined();
     expect(OPERATIONS.getRidesHistory.idempotencyKeyRequired).toBeUndefined();
   });
@@ -122,6 +130,70 @@ describe('generated contract', () => {
     expect(parsed.elevation_aware).toBe(false);
   });
 
+  it('models the ordered-waypoint POST /navigation/route request and existing response shape', () => {
+    const request = HandlerWaypointRouteRequestSchema.parse({
+      pickup_lat: 9.93,
+      pickup_lng: -84.08,
+      dropoff_lat: 9.95,
+      dropoff_lng: -84.1,
+      stops: [{ kind: 'stop', lat: 9.94, lng: -84.09, address: 'Bakery' }],
+    });
+    expect(request.stops).toHaveLength(1);
+    expect(request.stops?.[0]?.lat).toBe(9.94);
+    expect(HandlerWaypointRouteRequestSchema.safeParse({
+      pickup_lat: 9.93, pickup_lng: -84.08, dropoff_lat: 9.95,
+    }).success).toBe(false);
+
+    expect(OPERATIONS.postNavigationRoute.method).toBe('POST');
+    expect(OPERATIONS.postNavigationRoute.path).toBe('/api/v1/navigation/route');
+    expect(OPERATIONS.postNavigationRoute.idempotencyKeyRequired).toBeUndefined();
+    expect(OPERATIONS.postNavigationRoute.errorStatuses).toEqual([400, 401, 422, 500]);
+  });
+
+  it('models driver vehicle GET/PUT request, nullable response and versioned body', () => {
+    expect(OPERATIONS.getDriverMeVehicle.path).toBe('/api/v1/driver/me/vehicle');
+    expect(OPERATIONS.putDriverMeVehicle.path).toBe('/api/v1/driver/me/vehicle');
+    expect(OPERATIONS.putDriverMeVehicle.errorStatuses).toEqual([400, 401, 403, 404, 409, 422, 500]);
+
+    const empty = HandlerDriverVehicleResponseSchema.parse({ vehicle: null });
+    expect(empty.vehicle).toBeNull();
+    expect(HandlerDriverVehicleResponseSchema.safeParse({}).success).toBe(false);
+
+    const vehicle = {
+      id: 'v1',
+      driver_id: 'd1',
+      make: 'Toyota',
+      model: 'Camry',
+      color: 'Blanco',
+      year: 2020,
+      plate_number: 'BCC123',
+      vehicle_type: 'sedan',
+      is_active: true,
+      created_at: '2026-12-29T00:00:00Z',
+      updated_at: '2026-12-29T00:00:00Z',
+      version: 1,
+    };
+    expect(ModelDriverVehicleSchema.parse(vehicle).version).toBe(1);
+    expect(HandlerDriverVehicleResponseSchema.parse({ vehicle }).vehicle?.plate_number).toBe('BCC123');
+    const withoutVersion: Partial<typeof vehicle> = { ...vehicle };
+    delete withoutVersion.version;
+    expect(ModelDriverVehicleSchema.safeParse(withoutVersion).success).toBe(false);
+
+    const body = {
+      make: 'Toyota',
+      model: 'Camry',
+      color: 'Blanco',
+      year: 2020,
+      plate_number: 'BCC123',
+      vehicle_type: 'sedan',
+      expected_version: null,
+    };
+    expect(HandlerPutDriverVehicleRequestSchema.parse(body).expected_version).toBeNull();
+    expect(HandlerPutDriverVehicleRequestSchema.parse({ ...body, expected_version: 1 }).expected_version).toBe(1);
+    expect(HandlerPutDriverVehicleRequestSchema.safeParse({ ...body, make: undefined }).success).toBe(false);
+    expect(HandlerPutDriverVehicleRequestSchema.safeParse({ ...body, vehicle_type: 'truck' }).success).toBe(false);
+  });
+
   it('models payment request nullability and enum/typed payment DTOs', () => {
     const create = { pickup_lat: 1, pickup_lng: 2, dropoff_lat: 3, dropoff_lng: 4 };
     expect(HandlerRideRequestSchema.parse({ ...create, payment_method_id: null }).payment_method_id).toBeNull();
@@ -143,9 +215,29 @@ describe('generated contract', () => {
       exp_month: 12,
       exp_year: 2030,
       created_at: '2026-12-28T00:00:00Z',
+      is_default: false,
     };
     expect(HandlerPaymentMethodResponseSchema.parse({ message: 'payment method added', payment_method: method }).payment_method.id)
       .toBe('pm-1');
+    expect(HandlerPaymentMethodResponseSchema.parse({
+      message: 'default payment method updated',
+      payment_method: { ...method, is_default: true },
+    }).payment_method.is_default).toBe(true);
+    const legacyMethod = {
+      id: method.id,
+      method_type: method.method_type,
+      brand: method.brand,
+      last4: method.last4,
+      exp_month: method.exp_month,
+      exp_year: method.exp_year,
+      created_at: method.created_at,
+    };
+    expect(HandlerPaymentMethodResponseSchema.safeParse({
+      message: 'payment method added',
+      payment_method: legacyMethod,
+    }).success).toBe(false);
+    expect(OPERATIONS.putRiderPaymentMethodsByIdDefault.path)
+      .toBe('/api/v1/rider/payment-methods/:id/default');
     expect(HandlerPaymentMethodResponseSchema.parse({
       message: 'payment method added',
       payment_method: { ...method, method_type: 'wallet', exp_month: null, exp_year: null },
@@ -331,6 +423,35 @@ describe('generated contract', () => {
     expect(OPERATIONS.getDriverRidesHistory.path).toBe('/api/v1/driver/rides/history');
     expect(OPERATIONS.getRiderRatings.path).toBe('/api/v1/rider/ratings');
     expect(OPERATIONS.getDriverRatings.path).toBe('/api/v1/driver/ratings');
+  });
+
+  it('models server-authoritative stop progress and the pass operation', () => {
+    const pending = ModelRideStopSchema.parse({
+      id: 's1', ride_id: 'r1', sequence: 1, kind: 'stop',
+      lat: 40.72, lng: -74, address: 'Bakery', status: 'pending', passed_at: null,
+    });
+    expect(pending.status).toBe('pending');
+    expect(pending.passed_at).toBeNull();
+    const passed = ModelRideStopSchema.parse({
+      ...pending, status: 'passed', passed_at: '2026-12-29T12:00:00Z',
+    });
+    expect(passed.status).toBe('passed');
+    expect(passed.passed_at).toBe('2026-12-29T12:00:00Z');
+    expect(ModelRideStopSchema.safeParse({ ...pending, status: 'skipped' }).success).toBe(false);
+
+    const response = HandlerRideStopProgressResponseSchema.parse({
+      ride_id: 'r1',
+      stop: { ...pending, status: 'passed', passed_at: '2026-12-29T12:00:00Z' },
+    });
+    expect(response.stop?.status).toBe('passed');
+
+    expect(OPERATIONS.postDriverRidesByIdStopsByIdPass.path)
+      .toBe('/api/v1/driver/rides/:id/stops/:sequence/pass');
+    expect(OPERATIONS.postDriverRidesByIdStopsByIdPass.idempotencyKeyRequired).toBe(true);
+    expect(isServerMessage({
+      type: 'ride.stop_progress', ride_id: 'r1', stop_id: 's1',
+      sequence: 1, status: 'passed', passed_at: '2026-12-29T12:00:00Z',
+    })).toBe(true);
   });
 
   it('only accepts positive finite sane ETAs, preserving 300 as unknown', () => {

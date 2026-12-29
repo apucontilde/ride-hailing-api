@@ -126,13 +126,13 @@ func parseAdminCatalogTime(raw string) (time.Time, error) {
 //	@Tags			admin-catalog
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			region_id	query	string	false	"Optional region override scope"
-//	@Param			at			query	string	false	"Evaluation timestamp (RFC3339, default now)"	format(date-time)
-//	@Success		200	{object}	AdminCancellationReasonListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin/support cancellation catalog access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load cancellation reasons"
+//	@Param			region_id	query		string	false	"Optional region override scope"
+//	@Param			at			query		string	false	"Evaluation timestamp (RFC3339, default now)"	format(date-time)
+//	@Success		200			{object}	AdminCancellationReasonListResponse
+//	@Failure		401			{object}	ErrorResponse	"Authentication required"
+//	@Failure		403			{object}	ErrorResponse	"Admin/support cancellation catalog access required"
+//	@Failure		422			{object}	ErrorResponse	"Validation error"
+//	@Failure		500			{object}	ErrorResponse	"Failed to load cancellation reasons"
 //	@Router			/api/v1/admin/cancellation-reasons [get]
 func (h *AdminHandler) AdminListCancellationReasons(c *gin.Context) {
 	actor := actorFromContext(c)
@@ -178,13 +178,13 @@ func (h *AdminHandler) AdminListCancellationReasons(c *gin.Context) {
 //	@Tags			admin-catalog
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			region_id	query	string	false	"Region scope"
-//	@Param			at			query	string	false	"Evaluation timestamp (RFC3339, default now)"	format(date-time)
-//	@Success		200	{object}	AdminCancellationFeePolicyListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin/support cancellation catalog access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load cancellation fee policies"
+//	@Param			region_id	query		string	false	"Region scope"
+//	@Param			at			query		string	false	"Evaluation timestamp (RFC3339, default now)"	format(date-time)
+//	@Success		200			{object}	AdminCancellationFeePolicyListResponse
+//	@Failure		401			{object}	ErrorResponse	"Authentication required"
+//	@Failure		403			{object}	ErrorResponse	"Admin/support cancellation catalog access required"
+//	@Failure		422			{object}	ErrorResponse	"Validation error"
+//	@Failure		500			{object}	ErrorResponse	"Failed to load cancellation fee policies"
 //	@Router			/api/v1/admin/cancellation-fee-policies [get]
 func (h *AdminHandler) AdminListCancellationFeePolicies(c *gin.Context) {
 	actor := actorFromContext(c)
@@ -231,7 +231,7 @@ func (h *AdminHandler) AdminListCancellationFeePolicies(c *gin.Context) {
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			Idempotency-Key	header		string								false	"Idempotency key (or body idempotency_key)"
+//	@Param			Idempotency-Key	header		string							false	"Idempotency key (or body idempotency_key)"
 //	@Param			body			body		adminCancellationReasonRequest	true	"Cancellation reason config + operator reason"
 //	@Success		201				{object}	AdminCancellationReasonResponse
 //	@Failure		400				{object}	ErrorResponse	"Malformed request body"
@@ -289,7 +289,7 @@ func (h *AdminHandler) AdminCreateCancellationReason(c *gin.Context) {
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			Idempotency-Key	header		string								false	"Idempotency key (or body idempotency_key)"
+//	@Param			Idempotency-Key	header		string							false	"Idempotency key (or body idempotency_key)"
 //	@Param			body			body		adminCancellationReasonRequest	true	"New reason version + operator reason"
 //	@Success		201				{object}	AdminCancellationReasonResponse
 //	@Failure		400				{object}	ErrorResponse	"Malformed request body"
@@ -413,7 +413,7 @@ func (h *AdminHandler) AdminArchiveCancellationReason(c *gin.Context) {
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			Idempotency-Key	header		string									false	"Idempotency key (or body idempotency_key)"
+//	@Param			Idempotency-Key	header		string								false	"Idempotency key (or body idempotency_key)"
 //	@Param			body			body		adminCancellationFeePolicyRequest	true	"Fee policy config + operator reason"
 //	@Success		201				{object}	AdminCancellationFeePolicyResponse
 //	@Failure		400				{object}	ErrorResponse	"Malformed request body"
@@ -675,16 +675,16 @@ func writeAdminPromotionError(c *gin.Context, err error, internal string) {
 //	@Tags			admin-catalog
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			region_id	query	string	false	"Region scope (exact match)"
-//	@Param			code		query	string	false	"Exact promo code lookup (case-insensitive)"
-//	@Param			active		query	bool	false	"Filter by active flag"
-//	@Param			cursor		query	string	false	"Opaque keyset cursor from next_cursor"
-//	@Param			limit		query	int		false	"Page size (default 50, max 200)"	default(50)
-//	@Success		200	{object}	AdminPromotionListResponse
-//	@Failure		401	{object}	ErrorResponse	"Authentication required"
-//	@Failure		403	{object}	ErrorResponse	"Admin/support promotion access required"
-//	@Failure		422	{object}	ErrorResponse	"Validation error"
-//	@Failure		500	{object}	ErrorResponse	"Failed to load promotions"
+//	@Param			region_id	query		string	false	"Region scope (exact match)"
+//	@Param			code		query		string	false	"Exact promo code lookup (case-insensitive)"
+//	@Param			active		query		bool	false	"Filter by active flag"
+//	@Param			cursor		query		string	false	"Opaque keyset cursor from next_cursor"
+//	@Param			limit		query		int		false	"Page size (default 50, max 200)"	default(50)
+//	@Success		200			{object}	AdminPromotionListResponse
+//	@Failure		401			{object}	ErrorResponse	"Authentication required"
+//	@Failure		403			{object}	ErrorResponse	"Admin/support promotion access required"
+//	@Failure		422			{object}	ErrorResponse	"Validation error"
+//	@Failure		500			{object}	ErrorResponse	"Failed to load promotions"
 //	@Router			/api/v1/admin/promotions [get]
 func (h *AdminHandler) AdminListPromotions(c *gin.Context) {
 	actor := actorFromContext(c)

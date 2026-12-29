@@ -27,8 +27,8 @@ type tipRequest struct {
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			id		path		string		true	"Ride ID"
-//	@Param			body	body		tipRequest	true	"Tip amount_cents (integer minor units) and optional payment method"
+//	@Param			id		path		string			true	"Ride ID"
+//	@Param			body	body		tipRequest		true	"Tip amount_cents (integer minor units) and optional payment method"
 //	@Success		201		{object}	TipResponse		"Tip created"
 //	@Success		200		{object}	TipResponse		"Stored tip replayed"
 //	@Failure		400		{object}	ErrorResponse	"Malformed request body"

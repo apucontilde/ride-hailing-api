@@ -80,9 +80,25 @@ type DriverResponse struct {
 	Driver model.Driver `json:"driver"`
 }
 
+// DriverVehicleResponse is returned by GET and PUT /api/v1/driver/me/vehicle.
+// Vehicle is the driver's active vehicle including its optimistic-concurrency
+// version, or null on GET when the driver has not saved one yet.
+type DriverVehicleResponse struct {
+	Vehicle *model.DriverVehicle `json:"vehicle" extensions:"x-nullable"`
+}
+
 // RideResponse wraps a ride object.
 type RideResponse struct {
 	Ride *model.Ride `json:"ride"`
+}
+
+// RideStopProgressResponse is returned by
+// POST /api/v1/driver/rides/{id}/stops/{sequence}/pass. Stop is the persisted
+// stop after progression (status passed plus passed_at), including on an
+// idempotent repeat.
+type RideStopProgressResponse struct {
+	RideID string         `json:"ride_id"`
+	Stop   model.RideStop `json:"stop"`
 }
 
 // RideWithStopsResponse is a ride plus its ordered itinerary (migration 016).
@@ -221,6 +237,7 @@ type RideReceiptPayment struct {
 }
 
 // PaymentMethodListResponse is returned by GET /api/v1/rider/payment-methods.
+// Each method carries its additive is_default flag; at most one item is true.
 type PaymentMethodListResponse struct {
 	PaymentMethods []model.PaymentMethod `json:"payment_methods"`
 }
@@ -239,7 +256,9 @@ type FavoriteResponse struct {
 	Favorite model.Favorite `json:"favorite"`
 }
 
-// PaymentMethodResponse is returned by POST /api/v1/rider/payment-methods.
+// PaymentMethodResponse is returned by POST /api/v1/rider/payment-methods
+// (create always has is_default: false) and PUT
+// /api/v1/rider/payment-methods/{id}/default (is_default: true).
 type PaymentMethodResponse struct {
 	Message       string              `json:"message"`
 	PaymentMethod model.PaymentMethod `json:"payment_method"`
@@ -356,13 +375,17 @@ type PolylinePoint struct {
 	Lng float64 `json:"lng"`
 }
 
-// NavigationRouteResponse is returned by GET /api/v1/navigation/route.
-// IsEstimate is true when the pins fell outside every imported region, so
-// Polyline is the straight line between them rather than a road path
-// (api_plans/05). TotalAscentM/TotalDescentM/ElevationAware are additive
+// NavigationRouteResponse is returned by GET /api/v1/navigation/route (two
+// points) and POST /api/v1/navigation/route (ordered pickup/stops/dropoff
+// waypoints; api_plans/[routing]_waypoint_route_contract.md). IsEstimate is
+// true when the whole itinerary is a straight-line estimate rather than a road
+// path (api_plans/05); a mixed/estimated leg collapses the whole response to
+// one straight-line estimate. Polyline endpoints are pinned to every waypoint
+// in visit order. TotalAscentM/TotalDescentM/ElevationAware are additive
 // elevation fields (api_plans [elevation] stage 01): the raw metres climbed and
 // descended, and whether elevation routing was live for this response. They are
-// always present (0/false when off) so the shape is stable.
+// always present (0/false when off) so the shape is stable. No per-leg array is
+// exposed on this route contract.
 type NavigationRouteResponse struct {
 	Polyline       []PolylinePoint `json:"polyline"`
 	TotalDistanceM float64         `json:"total_distance_m"`

@@ -66,9 +66,13 @@ Mutable aggregates carry an additive integer `version` field and stale writes fa
 `409 CONFLICT` instead of silently overwriting newer state:
 
 - Ride JSON carries `version` (starts at `1`; bumped by guarded ride mutations, including status
-  transitions, destination changes and payment-method changes).
+  transitions, destination changes and payment-method changes; stop-progress passes write only
+  `ride_stops` and do **not** bump it).
 - Rider and driver profile JSON carry `version`; the profile rows and the backing user row increment
   on each successful write.
+- Driver vehicle JSON (`GET/PUT /api/v1/driver/me/vehicle`) carries `version` (starts at `1`, bumped
+  on each saved update); a stale vehicle write fails `409 CONFLICT` with
+  `vehicle details were modified; refresh and retry`.
 - `GET`/`PUT /api/v1/rider/me/preferences` return `version` (omitted while no preferences row exists;
   the first save starts at `1`).
 
@@ -77,7 +81,7 @@ then `X-Expected-Version`, then `If-Match`, then query):
 
 | Where | Form |
 |---|---|
-| JSON body | `"expected_version": 3` (on the profile/status/destination/payment bodies) |
+| JSON body | `"expected_version": 3` (on the profile/status/destination/payment/vehicle bodies) |
 | Header | `X-Expected-Version: 3` |
 | Header | `If-Match: "3"`, `W/"3"`, or `version="3"` (weak prefix, quotes and `version=` are optional) |
 | Query | `?expected_version=3` |
@@ -87,17 +91,18 @@ then `X-Expected-Version`, then `If-Match`, then query):
 - If the supplied version does not match the stored row, the server answers `409 CONFLICT` with a
   refresh-and-retry message (`rider profile was modified; refresh and retry`,
   `driver profile was modified; refresh and retry`, `preferences were modified; refresh and retry`,
-  or the ride destination/payment conflict message). Re-read the entity and retry with the new
-  `version`; do not loop blindly.
-- When the client omits the expectation, profile and ride writes still guard the write with the
-  version the server loaded during that request, so a concurrent modification can still surface as
-  `409`. Preferences `PUT` without an expectation is an unconditional replace (it still increments
-  `version`).
+  `vehicle details were modified; refresh and retry`, or the ride destination/payment conflict
+  message). Re-read the entity and retry with the new `version`; do not loop blindly.
+- When the client omits the expectation, profile, ride and vehicle writes still guard the write with
+  the version the server loaded during that request, so a concurrent modification can still surface
+  as `409`. Preferences `PUT` without an expectation is an unconditional replace (it still
+  increments `version`).
 - A successful versioned write echoes the new `version` in the JSON body and, on
   `GET/PUT /api/v1/rider/me`, `PUT /api/v1/rider/me/status`, `PUT /api/v1/driver/me`,
-  `GET/PUT /api/v1/rider/me/preferences`, `PUT /api/v1/rides/:id/destination` and
-  `PUT /api/v1/rides/:id/payment`, also in the `X-Entity-Version` response header (omitted when the
-  version is `0`). Other entity responses carry `version` in the body only.
+  `GET/PUT /api/v1/driver/me/vehicle`, `GET/PUT /api/v1/rider/me/preferences`,
+  `PUT /api/v1/rides/:id/destination` and `PUT /api/v1/rides/:id/payment`, also in the
+  `X-Entity-Version` response header (omitted when the version is `0`). Other entity responses carry
+  `version` in the body only.
 
 ## Idempotency-Key policy
 
@@ -109,7 +114,7 @@ from `x-idempotency-registry` / `internal/apicontract`; headers are also declare
 in the OpenAPI 3.1 document and the generated `OPERATIONS` descriptor sets
 `idempotencyKeyRequired: true`.
 
-Required routes (15):
+Required routes (18):
 
 | Method | Path |
 |---|---|
@@ -125,9 +130,11 @@ Required routes (15):
 | POST | `/api/v1/driver/rides/:id/decline` |
 | POST | `/api/v1/driver/rides/:id/cancel` |
 | PUT | `/api/v1/driver/rides/:id/status` |
+| POST | `/api/v1/driver/rides/:id/stops/:sequence/pass` |
 | POST | `/api/v1/driver/rides/:id/rate` |
 | POST | `/api/v1/rider/payment-methods` |
 | DELETE | `/api/v1/rider/payment-methods/:id` |
+| PUT | `/api/v1/rider/payment-methods/:id/default` |
 | POST | `/api/v1/driver/earnings/withdraw` |
 
 Replay semantics: keys are scoped by `(user_id, key)` and every stored response is bound to a
@@ -270,13 +277,16 @@ Verify email/phone:
 | GET | `/api/v1/rider/favorites` | Yes, role rider | Persisted saved places for the authenticated rider, newest first |
 | POST | `/api/v1/rider/favorites` | Yes, role rider | Saves a place (`name`, `lat`/`lng` required); `201 Created`; duplicate place `409` |
 | DELETE | `/api/v1/rider/favorites/:id` | Yes, role rider | Deletes an owned saved place; foreign/unknown id `404` |
-| GET | `/api/v1/rider/payment-methods` | Yes, role rider | Persisted non-sensitive payment-method metadata (newest first) |
-| POST | `/api/v1/rider/payment-methods` | Yes, role rider | Adds card/wallet display metadata (no PAN/CVV); `201 Created` |
-| DELETE | `/api/v1/rider/payment-methods/:id` | Yes, role rider | Deletes an owned method; `409 CONFLICT` when in use by an active/failed ride |
+| GET | `/api/v1/rider/payment-methods` | Yes, role rider | Persisted non-sensitive payment-method metadata (newest first), each item with additive `is_default` |
+| POST | `/api/v1/rider/payment-methods` | Yes, role rider | Adds card/wallet display metadata (no PAN/CVV); always `is_default: false`; `201 Created` |
+| PUT | `/api/v1/rider/payment-methods/:id/default` | Yes, role rider | Explicitly marks an owned method as the rider's single default (no request body; requires `Idempotency-Key`; idempotent repeat) |
+| DELETE | `/api/v1/rider/payment-methods/:id` | Yes, role rider | Deletes an owned method; `409 CONFLICT` when in use by an active/failed ride; deleting the default leaves no default |
 
 ### Payment methods
 
-`GET /api/v1/rider/payment-methods` returns the authenticated rider's methods, newest first:
+`GET /api/v1/rider/payment-methods` returns the authenticated rider's methods, newest first.
+Every item carries the additive `is_default` boolean (always present; at most one item is `true`,
+and a rider may have none):
 
 ```json
 {
@@ -288,11 +298,45 @@ Verify email/phone:
       "last4": "4242",
       "exp_month": 12,
       "exp_year": 2030,
-      "created_at": "2026-12-28T00:00:00Z"
+      "created_at": "2026-12-28T00:00:00Z",
+      "is_default": true
     }
   ]
 }
 ```
+
+A rider has zero or one default method. There is **no implicit default or automatic promotion**:
+creating a method always returns `is_default: false`, existing rows start non-default, and deleting
+the default method simply leaves the rider with no default. Choosing a default is always this
+explicit action:
+
+`PUT /api/v1/rider/payment-methods/:id/default`
+
+- No request body is accepted: an absent or empty body succeeds; **any non-empty body** (including
+  `{}` or malformed JSON) is `400 BAD_REQUEST` with the standard error envelope.
+- The route is a **required-key** idempotency mutation: send an `Idempotency-Key` header (missing/
+  malformed → `422 VALIDATION_ERROR`), and a keyed replay returns the stored response. Repeating the
+  same target is also idempotent without replay (an already-default target is a no-op); setting a
+  different owned method atomically moves the default. There is no `expected_version`/CAS input and
+  no stale-version `409` — default selection is last-write-wins, serialized per rider.
+- Success is `200`:
+  ```json
+  {
+    "message": "default payment method updated",
+    "payment_method": {
+      "id": "…", "method_type": "card", "brand": "visa", "last4": "4242",
+      "exp_month": 12, "exp_year": 2030, "created_at": "…", "is_default": true
+    }
+  }
+  ```
+- Unknown and another rider's method ids are indistinguishable (`404 NOT_FOUND`); a malformed UUID
+  is `422 VALIDATION_ERROR` naming `payment method id`; a non-rider gets `403`; write failures are
+  `500 INTERNAL`.
+- The default is a **preference, not a booking fallback**: `POST /api/v1/rides` keeps its explicit
+  optional `payment_method_id` contract and does **not** substitute the default when the field is
+  omitted; `PUT /api/v1/rides/:id/payment` with `null` unlinks and does not fall back to the default.
+  Clients read the default (e.g. to preselect it in the request UI) but the rider can still choose
+  no payment method.
 
 `POST /api/v1/rider/payment-methods` accepts only safe display metadata — full PAN/CVV/provider
 secrets are not accepted (unknown fields such as `card_number`/`cvv` are rejected `422`):
@@ -310,12 +354,14 @@ secrets are not accepted (unknown fields such as `card_number`/`cvv` are rejecte
 - `method_type` is required (`card` or `wallet`). For `card`, `last4` must be exactly 4 digits and
   `exp_month`/`exp_year` must be present and not expired (current month or later, UTC). Wallet
   metadata is optional but any provided value is validated.
-- Success is `201 Created` with `{ "message": "payment method added", "payment_method": { … } }`.
+- Success is `201 Created` with
+  `{ "message": "payment method added", "payment_method": { …, "is_default": false } }`.
 - Malformed JSON is `400 BAD_REQUEST`; validation failures are `422 VALIDATION_ERROR` naming the
   public field.
 - `DELETE /api/v1/rider/payment-methods/:id` returns `200 { "message": "payment method deleted" }`.
   Another rider's id and an unknown id are both `404 NOT_FOUND`; a malformed id is `422`; a method
-  referenced by an active ride or a pending/failed payment is `409 CONFLICT`.
+  referenced by an active ride or a pending/failed payment is `409 CONFLICT`. Deleting the default
+  method is allowed when it is settled and leaves the rider with no default (no silent substitution).
 - Write failures are `500 INTERNAL` with an operation message; they never answer success.
 
 ### Favorites
@@ -420,11 +466,61 @@ is `400 BAD_REQUEST`; a non-object, over-16-KiB body, or malformed expected vers
 | PUT | `/api/v1/driver/me/status` | Yes, role driver | Updates driver status |
 | GET | `/api/v1/driver/me/documents` | Yes, role driver | Stub |
 | POST | `/api/v1/driver/me/documents` | Yes, role driver | Stub |
-| GET | `/api/v1/driver/me/vehicle` | Yes, role driver | Stub |
-| PUT | `/api/v1/driver/me/vehicle` | Yes, role driver | Stub |
+| GET | `/api/v1/driver/me/vehicle` | Yes, role driver | Returns the driver's active vehicle with `version`, or `200 { "vehicle": null }` when none is saved |
+| PUT | `/api/v1/driver/me/vehicle` | Yes, role driver | Saves the active vehicle details (strict body; optional `expected_version`; stale write `409 CONFLICT`) |
 | GET | `/api/v1/driver/me/earnings` | Yes, role driver | Ledger summary in cents (see `## Driver Earnings`) |
 | GET | `/api/v1/driver/ratings` | Yes, role driver | Cursor-paginated ratings the driver submitted (`limit`/`cursor`; optional `ride_id` filter; `has_more`/`next_cursor`) |
 | POST | `/api/v1/driver/earnings/withdraw` | Yes, role driver | Records a pending withdrawal debit in cents (see `## Driver Earnings`) |
+
+### Driver vehicle
+
+`GET/PUT /api/v1/driver/me/vehicle` is the authenticated driver's own active vehicle (same row
+dispatch uses for subsequent offers; existing rides are not rewritten). Another driver's id is not
+addressable and no admin endpoint exists. A driver has at most one active vehicle.
+
+`GET /api/v1/driver/me/vehicle`:
+
+- Success `200` returns the full safe row, and `X-Entity-Version` carries its version:
+  ```json
+  {
+    "vehicle": {
+      "id": "…", "driver_id": "…", "make": "Toyota", "model": "Camry",
+      "color": "Blanco", "year": 2020, "plate_number": "BCC123",
+      "vehicle_type": "sedan", "is_active": true,
+      "created_at": "…", "updated_at": "…", "version": 1
+    }
+  }
+  ```
+- When the driver has no active vehicle the response is `200 { "vehicle": null }` (never `404` for
+  this unset optional sub-resource). Unauthenticated is `401`; a non-driver is `403`; a missing
+  driver profile is `404`; a repository outage is `500 INTERNAL`.
+
+`PUT /api/v1/driver/me/vehicle`:
+
+- Strict JSON body (unknown/server-owned fields such as `id`, `driver_id`, `is_active`, `version`
+  and timestamps are rejected `422`):
+  ```json
+  {
+    "make": "Toyota", "model": "Camry", "color": "Blanco", "year": 2020,
+    "plate_number": "BCC123", "vehicle_type": "sedan", "expected_version": 1
+  }
+  ```
+- Validation (`422 VALIDATION_ERROR` naming the public field): `make`, `model`, `color` and
+  `plate_number` are trimmed and must be non-empty, at most 64 runes, and free of control
+  characters; `year` is an integer in `1980 .. current UTC year + 1`; `vehicle_type` is one of
+  `sedan`, `suv`, `hatchback`, `van`, `premium`, `motorcycle`, `bicycle`. Malformed JSON is
+  `400 BAD_REQUEST`.
+- `expected_version` is optional and accepted in the body or via the shared
+  `X-Expected-Version` / `If-Match` headers or `?expected_version=` query (first present wins, same
+  parsing as other versioned writes). On an existing active vehicle a stale or mismatched version
+  answers `409 CONFLICT` with the public message
+  `vehicle details were modified; refresh and retry` (cause hidden server-side). On the first save
+  any supplied `expected_version` is ignored and the row is inserted at `version: 1`.
+- Success `200` returns `{ "vehicle": { … } }` with the updated/created row including the
+  incrementing `version` and `X-Entity-Version`. Repeating a save after reading the returned version
+  succeeds. No `Idempotency-Key` is required (the upsert is naturally idempotent and
+  `expected_version` provides CAS protection). Unauthenticated `401`, non-driver `403`, missing
+  driver profile `404`, write failure `500 INTERNAL`.
 
 ## Driver Earnings
 
@@ -510,6 +606,7 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
 | POST | `/api/v1/driver/rides/:id/accept` | Yes, role driver | Accepts a dispatched ride |
 | POST | `/api/v1/driver/rides/:id/decline` | Yes, role driver | Declines the active offer (`200 {"status":"declined"}`; `404 NOT_FOUND` when no active offer) |
 | PUT | `/api/v1/driver/rides/:id/status` | Yes, role driver | Advances ride status |
+| POST | `/api/v1/driver/rides/:id/stops/:sequence/pass` | Yes, assigned driver | Passes the next pending intermediate stop (`200 {ride_id, stop}`; requires `Idempotency-Key`; idempotent repeat on an already-passed stop). Does not bump `ride.version` |
 | POST | `/api/v1/driver/rides/:id/cancel` | Yes, role driver | Cancels ride when allowed; requires `Idempotency-Key` and a `{reason_code, note}` body with explicit `reason_code` |
 | POST | `/api/v1/driver/rides/:id/rate` | Yes, role driver | Rates the rider |
 
@@ -552,20 +649,25 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
 
 `vehicle_type` defaults to `sedan`. `payment_method_id` is optional/nullable; when present it must
 belong to the authenticated rider (`404 NOT_FOUND` otherwise), and `null`/omitted means no linked
-method. Rides carry additive `payment_method_id`, `payment_status` (`pending`/`paid`/`failed`),
+method. The rider's saved default payment method is **not** substituted when `payment_method_id` is
+omitted; clients read the default via `GET /api/v1/rider/payment-methods` and send it explicitly.
+Rides carry additive `payment_method_id`, `payment_status` (`pending`/`paid`/`failed`),
 `payment_paid_at`, `payment_failed_at`, and `payment_failure_reason` fields.
 `payment_failure_reason` is a public-safe code (e.g. `card_declined` or `payment_failed`), never raw
 provider text. A nil payment-provider adapter leaves completed rides honestly `pending`.
 
 ### Ride payment lifecycle
 
-The public payment routes are intentionally small and there is **no default payment method**:
+The public payment routes are intentionally small. A rider may save a default payment method as a
+preference (`PUT /api/v1/rider/payment-methods/:id/default`), but ride creation and ride payment
+updates never silently fall back to it:
 
 - **`PUT /api/v1/rides/:id/payment`** — rider only.
   ```json
   { "payment_method_id": "<rider-owned payment method uuid>", "expected_version": 2 }
   ```
-  Send `{ "payment_method_id": null }` to **unlink** the method. `payment_method_id` is required
+  Send `{ "payment_method_id": null }` to **unlink** the method (this never falls back to the
+  rider's default preference). `payment_method_id` is required
   in the body (missing or malformed → `422 VALIDATION_ERROR`); `expected_version` is optional
   (also accepted as `X-Expected-Version`/`If-Match`/query). Allowed while the ride is open
   (`pending`, `accepted`, `driver_arrived`, `in_progress`) or completed and not already paid
@@ -648,15 +750,60 @@ so an older client keeps working unchanged.
   "ride": { "id": "…", "status": "pending", "…": "unchanged" },
   "stops": [
     { "id": "…", "ride_id": "…", "sequence": 1, "kind": "stop",
-      "lat": -23.5555, "lng": -46.6444, "address": "Shopping Paulista" },
+      "lat": -23.5555, "lng": -46.6444, "address": "Shopping Paulista",
+      "status": "pending", "passed_at": null },
     { "id": "…", "ride_id": "…", "sequence": 2, "kind": "destination",
-      "lat": -23.561, "lng": -46.656, "address": "Rua Augusta, 500" }
+      "lat": -23.561, "lng": -46.656, "address": "Rua Augusta, 500",
+      "status": "pending", "passed_at": null }
   ]
 }
 ```
 
 `stops` is always an array, never `null`. For a ride created before multi-stop,
 or one with no intermediate stops, it holds only the destination.
+
+Every ride-stop payload (create, current, detail, destination change, history
+`stops` map and admin ride detail) carries additive `status` (`pending` or
+`passed`) and `passed_at` (RFC3339 once passed, otherwise `null`). The final
+`kind: "destination"` row is a sentinel, never part of pass progression, and
+always stays `status: "pending"` / `passed_at: null`; clients use `kind` to
+exclude it from stop markers/progress.
+
+### Stop progress
+
+Stop progress is server-authoritative and only changes while the ride is
+`in_progress`:
+
+- **Manual authority:** `POST /api/v1/driver/rides/:id/stops/:sequence/pass`
+  (assigned driver only, required `Idempotency-Key`) transitions only the next
+  pending intermediate stop in `sequence` order from `pending` to `passed`
+  (sets `passed_at`). It answers `200 { "ride_id": "…", "stop": { … } }`.
+  Repeating on an already-passed stop in the same ride is idempotent `200`
+  without a duplicate broadcast. A foreign/wrong-driver ride is hidden `404`;
+  a non-`in_progress` ride, a destination sentinel, an unknown sequence or an
+  out-of-order stop answers `409 CONFLICT`; malformed ride id/sequence is `422`;
+  missing/malformed `Idempotency-Key` is `422 VALIDATION_ERROR` (the centralized
+  required-key contract), and a keyed replay returns the stored response
+  without re-running audit/WS side effects.
+- **Geofence assist:** behind the existing global
+  `features.arrival_geofence.enabled` flag and the existing arrival
+  radius/debounce tuning, a fresh valid driver fix (bounded by the existing
+  `GEOFENCE_ACCEPT_FIX_MAX_AGE_S`) near the next pending stop may auto-pass that
+  one stop. Geofence-off, far, missing or stale fixes, or no device fix at all,
+  leave stops pending; the manual action is always available.
+- **State edges:** `pending`, `accepted` and `driver_arrived` keep every stop
+  pending. Destination changes preserve intermediate stop statuses (and the
+  destination stays pending). Completion/cancel/no-driver leave remaining stops
+  exactly as they were (nothing is auto-passed on completion). Two concurrent
+  passes (manual/geofence) serialize through a CAS: one transitions, the other
+  sees the already-passed stop idempotently or conflicts when out of order.
+- **No ride version bump:** stop progression writes only `ride_stops`. It does
+  **not** bump `rides.version`, so destination/payment optimistic concurrency
+  stays keyed to the ride row. `GET /rides/current` remains authoritative on
+  reconnect.
+- **WebSocket:** a transition broadcasts the dedicated `ride.stop_progress`
+  frame to the rider and assigned driver (see `## WebSocket`); `ride.updated`
+  is not overloaded for stop progress.
 
 A rejected itinerary is a `422 VALIDATION_ERROR` naming the offending stop, e.g.
 `"stop 2: the final destination is set by dropoff_lat/dropoff_lng/dropoff_address, not by a stop"`.
@@ -978,7 +1125,8 @@ GET /api/v1/geo/nearby-drivers?lat=-23.5505&lng=-46.6333&radius=5000&limit=20
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `/api/v1/navigation/route` | Yes | Returns route polyline, distance, and duration |
+| GET | `/api/v1/navigation/route` | Yes | Two-point route: returns polyline, distance, duration, elevation fields and `is_estimate` |
+| POST | `/api/v1/navigation/route` | Yes | Ordered-waypoint route (`pickup → stops → dropoff`) returning the same route shape (no `legs[]`) |
 | GET | `/api/v1/places/autocomplete` | Yes | Real PostGIS + full-text search over OSM-seeded places |
 | GET | `/api/v1/places/geocode` | Yes | Real reverse-geocode over the PostGIS place table (`{place: …}`; `place: null` when none is within the radius) |
 | GET | `/api/v1/places/details` | Yes | Real place lookup by UUID (`?id=…`; `404 NOT_FOUND` when unknown, `422` for missing/malformed id) |
@@ -1093,6 +1241,52 @@ behind a visible banner. `apps/rider/src/features/map/route.ts` and `apps/driver
 adapt the generated client's response to that state machine. The old Flutter clients (which drew
 synthesized straight lines) were hard-deleted 2026-11-28; git history is the archive.
 
+### Ordered-waypoint route (`POST /api/v1/navigation/route`)
+
+`POST /api/v1/navigation/route` composes one road-following route over
+`pickup → ordered stops → dropoff` so clients and pricing share one server route
+authority (instead of stitching two-point `GET` calls). It is additive; the
+`GET` two-point route above is unchanged, including its response shape.
+
+Request body — the same coordinate/ordered-stops shape as
+`POST /estimates/price` and `POST /rides`:
+
+```json
+{
+  "pickup_lat": 9.9333,
+  "pickup_lng": -84.0833,
+  "dropoff_lat": 9.9400,
+  "dropoff_lng": -84.1000,
+  "stops": [
+    { "kind": "stop", "lat": 9.9350, "lng": -84.0900, "address": "optional" }
+  ]
+}
+```
+
+- Auth is the same bearer token plus the general API rate limiter. This is a read-only live
+  computation: **no `Idempotency-Key`** is required, responses are not cached, and the handler sets
+  `Cache-Control: no-store`.
+- `pickup_*`/`dropoff_*` are required and range-checked. `stops` is optional and ordered (array
+  position is visit order; no `sequence` field); the same `stopRequest` validation and shared
+  `RIDE_MAX_STOPS` cap (default 8) apply as on create/estimate. A client-supplied
+  `kind: "destination"` stop is rejected; the destination is always the top-level
+  `dropoff_lat`/`dropoff_lng`.
+- **Response shape is identical to `GET /api/v1/navigation/route`** and has **no `legs[]`**:
+  `polyline`, `total_distance_m`, `total_duration_s`, `total_ascent_m`, `total_descent_m`,
+  `elevation_aware`, `is_estimate`. Polyline endpoints are pinned to every waypoint in visit order.
+  The service composes the itinerary once over `[pickup, ...stops, dropoff]`.
+- **Whole-itinerary estimate semantics:** if any leg is estimated (data gap / out-of-coverage) or
+  the itinerary mixes routing regions, the whole response collapses to one `200` `is_estimate: true`
+  straight-line geometry/totals — never partial geometry. Hard leg/routing failures answer
+  `500 INTERNAL` with the generic public message `"failed to calculate route"`; leg index,
+  region/datasource and snapped vertex IDs/distances are attached only as the logged cause.
+- Error contract: malformed JSON body is `400 BAD_REQUEST`; invalid coordinates/stops/cap is
+  `422 VALIDATION_ERROR`; `500 INTERNAL` is generic as above.
+- **Pricing parity:** `POST /api/v1/estimates/price` composes `GetItineraryRoute` once per request
+  over the same waypoints and prices all requested vehicle classes from that same `RouteInfo` (no
+  per-class recomputation). The same waypoints therefore yield the same polyline, totals,
+  `is_estimate` and aggregate distance as `POST /api/v1/navigation/route`.
+
 ### Price estimates
 
 `POST /api/v1/estimates/price` prices the ordered itinerary
@@ -1133,6 +1327,9 @@ cannot drift):
   human message `"a trip can have at most 8 stops"`. This is a **behavior change
   on `POST /rides`** too: more than 8 intermediate stops now gets a 422.
 - A malformed body is `400 BAD_REQUEST`.
+- The itinerary route is composed once per request (shared with `POST /api/v1/navigation/route`)
+  and every returned vehicle class is priced from that same route, so route/price geometry, totals
+  and `is_estimate` stay in parity.
 
 Response (additive only — every pre-existing field keeps its meaning):
 
@@ -1406,10 +1603,43 @@ Auth: Bearer token required before upgrade.
 
 | Type | Notes |
 |---|---|
-| `ride.offer` | Sent to connected drivers during dispatch |
-| `ride.updated` | Sent on ride create, accept, cancel, status changes (including the automatic proximity `accepted -> driver_arrived` when `features.arrival_geofence.enabled` is on), completion, and a destination change. Completion carries additive `payment_status` (`pending`/`paid`/`failed`); payment-method changes and payment attempts do **not** emit a new event (HTTP response only) |
+| `ride.offer` | Sent to connected drivers during dispatch; carries the privacy-safe offer snapshot under `data` (see below) |
+| `ride.updated` | Sent on ride create, accept, cancel, status changes (including the automatic proximity `accepted -> driver_arrived` when `features.arrival_geofence.enabled` is on), completion, and a destination change. Completion carries additive `payment_status` (`pending`/`paid`/`failed`); payment-method changes, payment attempts and stop progress do **not** emit `ride.updated` |
+| `ride.stop_progress` | Broadcast to the rider and assigned driver when an intermediate stop transitions to `passed` (manual pass endpoint or fresh-fix geofence assist). Frame: `{ "type": "ride.stop_progress", "ride_id", "stop_id", "sequence", "status": "passed", "passed_at": "RFC3339" }` (same fields also under `data` for the shared `{type, data}` envelope). Never bumps `ride.version`; reconnect restores from `GET /rides/current` |
 | `driver.location` | Sent to the rider during an active ride; carries the additive proximity fields below while the ride is `accepted` and `features.arrival_geofence.enabled` is on; with the flag off it keeps the legacy shape (no proximity fields) |
 | `pong` | Reply to `ping` |
+
+**`ride.offer` snapshot payload** (`{ "type": "ride.offer", "data": { ... } }`,
+api_plans/[offer]_driver_offer_snapshot.md):
+
+The snapshot enriches the legacy `ride_id`-only offer additively. It is the only pre-accept
+source for the driver offer card: there is no offer-scoped REST endpoint, and a pending offered
+driver still gets `404` from `GET /api/v1/driver/rides/:id` until accept. Exact pickup/dropoff
+addresses and coordinates (and route geometry) are **never** sent before accept; they remain
+available after accept through the existing ride read.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `ride_id` | string | Offered ride id (always present) |
+| `expires_at` | string | RFC3339 UTC timestamp equal to the server offer timer deadline |
+| `offer_timeout_seconds` | number | Positive integer total TTL seconds (default 30); the client derives the remaining countdown/progress |
+| `pickup_area_label` | string? | Coarse label from the nearest named seeded place within 1.5 km; omitted when none (never a street address) |
+| `dropoff_area_label` | string? | Same rule for the dropoff |
+| `pickup_distance_m` | number? | Candidate driver → pickup road distance, computed at offer time |
+| `pickup_eta_seconds` | number? | Candidate driver → pickup ETA (non-negative integer) |
+| `trip_distance_m` | number? | Pickup → ordered intermediate stops → dropoff road distance |
+| `trip_eta_seconds` | number? | Trip ETA (non-negative integer) |
+| `stops_count` | number? | Count of non-destination intermediate stops; a direct ride sends `0` |
+| `payout_amount_minor` | number? | Server-computed estimated driver payout in integer minor units: `round(total_fare × (1 − PAYOUT_COMMISSION_RATE) × 100)`, same formula as the completion ledger credit |
+| `currency` | string? | ISO-4217 currency for the payout |
+| `minor_unit_exponent` | number? | Minor-unit decimal digits for `currency` |
+
+Omission rules: every optional field is absent when unavailable. Missing/erroring route results
+omit the corresponding distances/ETAs rather than sending `300`/`0` placeholders (the legacy
+`eta_seconds` field is not sent for new offers). Missing currency/minor-unit precision omits all
+three payout fields together. The payload never contains `pickup_lat`/`pickup_lng`/
+`dropoff_lat`/`dropoff_lng`, `pickup_address`/`dropoff_address`, route preview, rider identity,
+or rider payment method/provider/tip data.
 
 **Proximity arrival fields on `driver.location`** (additive; only emitted when the global
 `features.arrival_geofence.enabled` capability is on and there is an `accepted` active ride for the
@@ -1429,8 +1659,8 @@ are produced; use `PUT /api/v1/driver/rides/:id/status` to mark arrival.
 ## Current Behavior Notes
 
 - `POST /api/v1/auth/social` verifies a configured provider token; with no provider configured it answers `503 INTERNAL` ("social login is not configured") and it never promotes/links a non-rider account.
-- `POST /api/v1/rides/:id/tip`, `GET/POST/DELETE /api/v1/rider/favorites*`, `GET/POST/DELETE /api/v1/rider/payment-methods*`, `GET/PUT /api/v1/rider/me/preferences`, `GET/POST /api/v1/rides/:id/payment*`, `GET/POST /api/v1/promotions*`, `GET /api/v1/places/*` and `GET /api/v1/rides/:id/receipt` are real persisted endpoints; they are not stubs.
-- Remaining stub endpoints: `GET /api/v1/geo/isochrone`, `GET/POST /api/v1/driver/me/documents`, `GET/PUT /api/v1/driver/me/vehicle`, `GET /api/v1/heatmap`, and the placeholder driver queue/rider-info responses (`/api/v1/driver/rides/queue`, `/api/v1/driver/rides/:id/rider`).
+- `POST /api/v1/rides/:id/tip`, `GET/POST/DELETE /api/v1/rider/favorites*`, `GET/POST/DELETE/PUT /api/v1/rider/payment-methods*` (including `PUT /api/v1/rider/payment-methods/:id/default`), `GET/PUT /api/v1/rider/me/preferences`, `GET/PUT /api/v1/driver/me/vehicle`, `GET/POST /api/v1/rides/:id/payment*`, `GET/POST /api/v1/promotions*`, `GET /api/v1/places/*` and `GET /api/v1/rides/:id/receipt` are real persisted endpoints; they are not stubs.
+- Remaining stub endpoints: `GET /api/v1/geo/isochrone`, `GET/POST /api/v1/driver/me/documents`, `GET /api/v1/heatmap`, and the placeholder driver queue/rider-info responses (`/api/v1/driver/rides/queue`, `/api/v1/driver/rides/:id/rider`).
 - `POST /api/v1/rides` calculates fare using the current fare service, including distance, time, and surge heuristics. Payment fields are additive and `payment_status` is an accounting state (`pending`/`paid`/`failed`); with no provider adapter configured, completed rides stay honestly `pending` and `POST /api/v1/rides/:id/payment/attempts` answers `503 PAYMENT_UNAVAILABLE` (non-retryable).
 - Feature flags are **global-only** for now (on or off for every region together; per-region overrides are not supported and will be revisited later). Tips/pgRouting/promotions are opt-in and default off (`FEATURE_TIPS_ENABLED=false`, `FEATURE_PGROUTING_ENABLED=false`, `FEATURE_PROMOTIONS_ENABLED=false`); the arrival geofence is the default-on exception (`FEATURE_ARRIVAL_GEOFENCE_ENABLED=true`; unset/empty = on, explicit booleans/`on`/`off` accepted, malformed fails closed to off; the legacy `GEOFENCE_ENABLED` toggle is retired). Check `GET /api/v1/version` `features.<name>.enabled` before showing capability UI. Disabled tips and promotions (`GET/POST /api/v1/promotions*`, `/api/v1/admin/promotions*`) answer `404 NOT_FOUND`.
 - `POST /api/v1/driver/rides/:id/accept` and websocket `ride.accept` share one accept funnel: only the currently offered driver with an active parked offer may accept (no force-assign); no active offer → `404`, non-pending/already accepted → `409`, malformed ride id → `422`. Declines/expiries/cancellations close the offer with `ride.offer_closed`; failed accept emits `ride.accept_failed` with a public code.

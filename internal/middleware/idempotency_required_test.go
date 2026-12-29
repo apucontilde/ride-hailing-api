@@ -39,11 +39,13 @@ func TestRequiredIdempotencyKeyIsEnforcedCentrally(t *testing.T) {
 		{"destination change", http.MethodPut, "/api/v1/rides/:id/destination"},
 		{"accept", http.MethodPost, "/api/v1/driver/rides/:id/accept"},
 		{"decline", http.MethodPost, "/api/v1/driver/rides/:id/decline"},
+		{"stop pass", http.MethodPost, "/api/v1/driver/rides/:id/stops/:sequence/pass"},
 		{"ride payment", http.MethodPut, "/api/v1/rides/:id/payment"},
 		{"payment attempts", http.MethodPost, "/api/v1/rides/:id/payment/attempts"},
 		{"tip", http.MethodPost, "/api/v1/rides/:id/tip"},
 		{"payment method create", http.MethodPost, "/api/v1/rider/payment-methods"},
 		{"payment method delete", http.MethodDelete, "/api/v1/rider/payment-methods/:id"},
+		{"payment method set default", http.MethodPut, "/api/v1/rider/payment-methods/:id/default"},
 		{"withdraw", http.MethodPost, "/api/v1/driver/earnings/withdraw"},
 	} {
 		t.Run(tc.name+" missing key", func(t *testing.T) {
@@ -109,6 +111,70 @@ func TestRequiredIdempotencyKeyValidRunsAndReplays(t *testing.T) {
 	}
 	if store.countUser != "user-1" {
 		t.Errorf("replay user = %q, want user-1", store.countUser)
+	}
+}
+
+func TestStopPassIdempotencyReplayDoesNotRerunHandler(t *testing.T) {
+	const route = "/api/v1/driver/rides/:id/stops/:sequence/pass"
+	const concrete = "/api/v1/driver/rides/11111111-1111-1111-1111-111111111111/stops/2/pass"
+	const storedBody = `{"ride_id":"11111111-1111-1111-1111-111111111111","stop":{"sequence":2,"status":"passed"}}`
+	fp := idempotencyRequestFingerprint(httptest.NewRequest(http.MethodPost, concrete, nil), route, nil)
+	store := &fakeStore{
+		count: 1, loadStatus: http.StatusOK, loadContentType: "application/json; charset=utf-8",
+		loadBody: replayableBody([]byte(storedBody)), loadFingerprint: fp,
+	}
+	gin.SetMode(gin.TestMode)
+	ran := 0
+	r := gin.New()
+	r.POST(route,
+		func(c *gin.Context) { c.Set("user_id", "driver-1"); c.Next() },
+		idempotencyWithStore(store),
+		func(c *gin.Context) { ran++; c.JSON(http.StatusOK, gin.H{"fresh": true}) },
+	)
+	req := httptest.NewRequest(http.MethodPost, concrete, nil)
+	req.Header.Set("Idempotency-Key", "stop-pass-replay-key")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.String() != storedBody {
+		t.Fatalf("replay = (%d, %s), want stored 200 body", w.Code, w.Body.String())
+	}
+	if ran != 0 {
+		t.Fatalf("handler ran %d times on replay, want 0", ran)
+	}
+	if store.storeCalls != 0 {
+		t.Fatalf("Store called %d times on replay, want 0", store.storeCalls)
+	}
+}
+
+func TestDefaultPaymentMethodIdempotencyReplayDoesNotRerunHandler(t *testing.T) {
+	const route = "/api/v1/rider/payment-methods/:id/default"
+	const concrete = "/api/v1/rider/payment-methods/11111111-1111-1111-1111-111111111111/default"
+	const storedBody = `{"message":"default payment method updated","payment_method":{"id":"11111111-1111-1111-1111-111111111111","is_default":true}}`
+	fp := idempotencyRequestFingerprint(httptest.NewRequest(http.MethodPut, concrete, nil), route, nil)
+	store := &fakeStore{
+		count: 1, loadStatus: http.StatusOK, loadContentType: "application/json; charset=utf-8",
+		loadBody: replayableBody([]byte(storedBody)), loadFingerprint: fp,
+	}
+	gin.SetMode(gin.TestMode)
+	ran := 0
+	r := gin.New()
+	r.PUT(route,
+		func(c *gin.Context) { c.Set("user_id", "rider-1"); c.Next() },
+		idempotencyWithStore(store),
+		func(c *gin.Context) { ran++; c.JSON(http.StatusOK, gin.H{"fresh": true}) },
+	)
+	req := httptest.NewRequest(http.MethodPut, concrete, nil)
+	req.Header.Set("Idempotency-Key", "pm-default-replay-key")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || w.Body.String() != storedBody {
+		t.Fatalf("replay = (%d, %s), want stored 200 body", w.Code, w.Body.String())
+	}
+	if ran != 0 {
+		t.Fatalf("handler ran %d times on replay, want 0", ran)
+	}
+	if store.storeCalls != 0 {
+		t.Fatalf("Store called %d times on replay, want 0", store.storeCalls)
 	}
 }
 

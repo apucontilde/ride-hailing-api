@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/openapi.json (sha256 52ce9f980e57661c…).
+// Source: docs/openapi.json (sha256 37d129596464e8b2…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -282,8 +282,10 @@ export const ModelRideStopSchema = z.object({
   "kind": z.string().optional(),
   "lat": z.number().optional(),
   "lng": z.number().optional(),
+  "passed_at": z.string().nullable().optional(),
   "ride_id": z.string().optional(),
   "sequence": z.number().int().optional(),
+  "status": z.enum(["pending", "passed"]).optional(),
   "updated_at": z.string().optional(),
 }).catchall(z.unknown());
 
@@ -584,6 +586,27 @@ export const HandlerDriverRiderInfoResponseSchema = z.object({
   "name": z.string().optional(),
   "rating": z.number().optional(),
 }).catchall(z.unknown()).optional(),
+}).catchall(z.unknown());
+
+
+export const ModelDriverVehicleSchema = z.object({
+  "color": z.string(),
+  "created_at": z.string(),
+  "driver_id": z.string(),
+  "id": z.string(),
+  "is_active": z.boolean(),
+  "make": z.string(),
+  "model": z.string(),
+  "plate_number": z.string(),
+  "updated_at": z.string(),
+  "vehicle_type": z.string(),
+  "version": z.number().int(),
+  "year": z.number().int(),
+}).catchall(z.unknown());
+
+
+export const HandlerDriverVehicleResponseSchema = z.object({
+  "vehicle": ModelDriverVehicleSchema.nullable(),
 }).catchall(z.unknown());
 
 
@@ -954,6 +977,7 @@ export const ModelPaymentMethodSchema = z.object({
   "exp_month": z.number().int().nullable(),
   "exp_year": z.number().int().nullable(),
   "id": z.string(),
+  "is_default": z.boolean(),
   "last4": z.string(),
   "method_type": z.string(),
 }).catchall(z.unknown());
@@ -1082,6 +1106,17 @@ export const HandlerPreferencesResponseSchema = z.object({
 export const HandlerPromotionsResponseSchema = z.object({
   "next_cursor": z.string().optional(),
   "promotions": z.array(HandlerPromotionViewSchema),
+}).catchall(z.unknown());
+
+
+export const HandlerPutDriverVehicleRequestSchema = z.object({
+  "color": z.string(),
+  "expected_version": z.number().int().nullable().optional(),
+  "make": z.string(),
+  "model": z.string(),
+  "plate_number": z.string(),
+  "vehicle_type": z.enum(["sedan", "suv", "hatchback", "van", "premium", "motorcycle", "bicycle"]),
+  "year": z.number().int(),
 }).catchall(z.unknown());
 
 
@@ -1222,6 +1257,12 @@ export const HandlerRideResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerRideStopProgressResponseSchema = z.object({
+  "ride_id": z.string(),
+  "stop": ModelRideStopSchema,
+}).catchall(z.unknown());
+
+
 export const HandlerRideWithStopsResponseSchema = z.object({
   "ride": ModelRideSchema.nullable().optional(),
   "stops": z.array(ModelRideStopSchema).optional(),
@@ -1350,6 +1391,15 @@ export const HandlerVersionResponseSchema = z.object({
   "commit": z.string().optional(),
   "features": z.record(z.string(), FeaturesFeatureStateSchema).optional(),
   "version": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerWaypointRouteRequestSchema = z.object({
+  "dropoff_lat": z.number(),
+  "dropoff_lng": z.number(),
+  "pickup_lat": z.number(),
+  "pickup_lng": z.number(),
+  "stops": z.array(HandlerStopRequestSchema).optional(),
 }).catchall(z.unknown());
 
 /**

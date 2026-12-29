@@ -45,6 +45,7 @@ type wiring struct {
 	favorites          repository.FavoriteRepository
 	promotions         repository.PromotionRepository
 	cancellations      repository.CancellationRepository
+	driverVehicles     repository.DriverVehicleRepository
 	pushProvider       push.Provider
 	// featureFlags overrides the shared global feature-flag resolver.
 	// Production/default harnesses build it from cfg.Features; tests can inject
@@ -151,6 +152,14 @@ func WithPromotionRepository(r repository.PromotionRepository) Option {
 // leave it nil to keep the legacy conditional-transition path.
 func WithCancellationRepository(r repository.CancellationRepository) Option {
 	return func(w *wiring) { w.cancellations = r }
+}
+
+// WithDriverVehicleRepository injects the driver self-service vehicle store
+// (api_plans/[vehicles]_driver_vehicle_details.md). Production builds the
+// DB-backed store in SetupWithRepos; db-less harnesses inject an in-memory
+// implementation.
+func WithDriverVehicleRepository(r repository.DriverVehicleRepository) Option {
+	return func(w *wiring) { w.driverVehicles = r }
 }
 
 // WithPushProvider injects the delivery provider (a recording mock under test).
@@ -290,6 +299,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	if cancellationRepo == nil && db != nil {
 		cancellationRepo = repository.NewCancellationRepo(db)
 	}
+	driverVehicleRepo := configured.driverVehicles
+	if driverVehicleRepo == nil && db != nil {
+		driverVehicleRepo = repository.NewDriverVehicleRepo(db)
+	}
 	outboxService := configured.outbox
 	if outboxService == nil && db != nil {
 		outboxService = service.NewOutboxService(repository.NewOutboxRepo(db), service.NewDefaultOutboxDispatcher())
@@ -423,6 +436,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// Services
 	navService := service.NewNavigationService(navRepo)
 	navService.SetRouteObserver(routeOutcomeObserverFor(obsRuntime))
+	navService.SetItineraryObserver(itineraryOutcomeObserverFor(obsRuntime))
 	fareService := service.NewFareService(geoRepo, navService, fareRepo, cfg)
 	promotionService := service.NewPromotionService(promotionRepo, fareRepo)
 	authService := service.NewAuthService(cfg, userRepo)
@@ -437,6 +451,8 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// status transitions stay available.
 	arrivalGeofenceEnabled := featureFlags.IsEnabled(features.FeatureArrivalGeofence)
 	rideService.SetArrivalGeofence(cfg.Arrival, arrivalGeofenceEnabled)
+	rideService.SetGeoRepository(geoRepo)
+	rideService.SetStopProgressFixMaxAgeS(config.GeofenceAcceptFixMaxAgeFromEnv())
 	log.Printf("arrival geofence: feature=%s enabled=%v", features.FeatureArrivalGeofence, arrivalGeofenceEnabled)
 	// Driver earnings ledger: a completed ride credits the driver once, net
 	// of the payout commission (api_plans/[payout]).
@@ -455,6 +471,13 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	}
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	dispatchService.SetOutcomeObserver(dispatchOutcomeObserverFor(obsRuntime))
+	// Rich ride.offer snapshot (api_plans/[offer]_driver_offer_snapshot.md):
+	// server-computed payout uses the completion-credit commission, and the
+	// coarse area labels come from the nearest named seeded place within 1.5 km.
+	dispatchService.SetPayoutCommissionRate(cfg.Payout.CommissionRate)
+	if placesRepo != nil {
+		dispatchService.SetAreaLabeler(service.NewPlacesAreaLabeler(placesRepo))
+	}
 	wsHub.SetDispatchHandler(dispatchService)
 	rideService.SetOfferWithdrawer(dispatchService)
 	// Accept-time proximity arrival uses the same geofence evaluator and the
@@ -469,6 +492,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	riderHandler := handler.NewRiderHandler(riderService, userRepo)
 	riderHandler.SetAuditor(auditService)
 	driverHandler := handler.NewDriverHandlerWithGeo(userRepo, geoRepo)
+	driverVehicleHandler := handler.NewDriverVehicleHandler(userRepo, driverVehicleRepo)
 	geoHandler := handler.NewGeoHandler(geoRepo, rideRepo, wsHub, rideService)
 	rideHandler := handler.NewRideHandler(rideService, dispatchService, rideRepo, cfg.RideMaxStops)
 	rideHandler.SetTipRepository(tipRepo)
@@ -562,6 +586,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rider.GET("/payment-methods", platformHandler.ListPaymentMethods)
 	rider.POST("/payment-methods", idempotencyMw, platformHandler.CreatePaymentMethod)
 	rider.DELETE("/payment-methods/:id", idempotencyMw, platformHandler.DeletePaymentMethod)
+	rider.PUT("/payment-methods/:id/default", idempotencyMw, platformHandler.SetDefaultPaymentMethod)
 
 	// Driver register (no role check — user must register first)
 	r.POST("/api/v1/driver/register", authMw, driverHandler.Register)
@@ -574,8 +599,8 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	driver.PUT("/me/status", driverHandler.UpdateStatus)
 	driver.GET("/me/documents", platformHandler.StubPayment)
 	driver.POST("/me/documents", platformHandler.StubPayment)
-	driver.GET("/me/vehicle", platformHandler.StubPayment)
-	driver.PUT("/me/vehicle", platformHandler.StubPayment)
+	driver.GET("/me/vehicle", driverVehicleHandler.GetVehicle)
+	driver.PUT("/me/vehicle", driverVehicleHandler.PutVehicle)
 	driver.GET("/me/earnings", earningsHandler.GetEarnings)
 	driver.GET("/ratings", rideHandler.GetRatings)
 
@@ -590,6 +615,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	driverRides.GET("/:id/rider", platformHandler.DriverRiderInfo)
 	driverRides.POST("/:id/accept", idempotencyMw, rideHandler.AcceptRide)
 	driverRides.POST("/:id/decline", idempotencyMw, rideHandler.DeclineRide)
+	driverRides.POST("/:id/stops/:sequence/pass", idempotencyMw, rideHandler.PassStop)
 	driverRides.PUT("/:id/status", idempotencyMw, rideHandler.AdvanceStatus)
 	driverRides.POST("/:id/cancel", idempotencyMw, rideHandler.CancelRide)
 	driverRides.POST("/:id/rate", idempotencyMw, rideHandler.RateRide)
@@ -678,10 +704,13 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	admin.POST("/cancellation-fee-policies", idempotencyMw, adminHandler.AdminCreateCancellationFeePolicy)
 	admin.POST("/cancellation-fee-policies/:id/archive", idempotencyMw, adminHandler.AdminArchiveCancellationFeePolicy)
 
-	// Navigation
+	// Navigation: bearer auth + the general API rate limiter. GET is the
+	// legacy two-point route; POST accepts the shared ordered-waypoint body
+	// (api_plans/[routing]_waypoint_route_contract.md) and is read-only.
 	nav := r.Group("/api/v1/navigation")
-	nav.Use(authMw)
+	nav.Use(authMw, generalRL.Middleware())
 	nav.GET("/route", platformHandler.NavigationRoute)
+	nav.POST("/route", platformHandler.NavigationWaypointRoute)
 
 	// Places
 	places := r.Group("/api/v1/places")
