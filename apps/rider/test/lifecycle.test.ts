@@ -79,6 +79,24 @@ describe('rider lifecycle reducer', () => {
     expect(restored.stage).toBe('home');
   });
 
+  it('restores an active ride directly from login and signedIn preserves its stage', () => {
+    const pending = riderLifecycleReducer(initialRiderLifecycleState('login'), {
+      type: 'rideRestored',
+      ride: makeRide('ride-login', 'pending'),
+      stops: [],
+    });
+    expect(pending).toMatchObject({ stage: 'matching', ride: { id: 'ride-login' } });
+    expect(riderLifecycleReducer(pending, { type: 'signedIn' }).stage).toBe('matching');
+
+    const accepted = riderLifecycleReducer(initialRiderLifecycleState('login'), {
+      type: 'rideRestored',
+      ride: makeRide('ride-login', 'accepted'),
+      stops: [],
+    });
+    expect(accepted).toMatchObject({ stage: 'trip', ride: { id: 'ride-login' } });
+    expect(riderLifecycleReducer(accepted, { type: 'signedIn' }).stage).toBe('trip');
+  });
+
   it('restores an active ride authoritatively and clears stale ride-local state', () => {
     const stale = apply(activeState('old-ride', 'pending'), {
       type: 'setRideEta',

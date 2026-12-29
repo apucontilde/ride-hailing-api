@@ -37,6 +37,7 @@ import {
   installFixtureScenario,
   login,
   openApp,
+  requestRideViaApi,
   requestRideThroughUi,
   selectPlace,
   tid,
@@ -260,6 +261,36 @@ test.describe('rider core loop — Expo web', () => {
       await tid(page, 'rider-receipt-rate').click();
       await tid(page, 'rider-receipt-done').click();
       await expect(tid(page, 'rider-home')).toBeVisible();
+    } finally {
+      companion?.close();
+      await context.close();
+    }
+  });
+
+  test('login and reload with an active ride land on the current ride', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newRiderContext(browser);
+    let companion: SocketCompanion | undefined;
+    try {
+      companion = await prepareDriverCompanion(request, driver);
+      const rideId = await requestRideViaApi(request, rider);
+      await acceptRideAsDriver(request, driver, rideId);
+      await waitForRideStatus(request, driver, ['accepted', 'driver_arrived'], 30_000, rideId);
+
+      const page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await expect(tid(page, 'rider-login')).toBeVisible({ timeout: 60_000 });
+      await tid(page, 'rider-login-email').fill(rider.email);
+      await tid(page, 'rider-login-password').fill(rider.password);
+      await tid(page, 'rider-login-submit').click();
+      await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'rider-home')).toHaveCount(0);
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'rider-home')).toHaveCount(0);
     } finally {
       companion?.close();
       await context.close();

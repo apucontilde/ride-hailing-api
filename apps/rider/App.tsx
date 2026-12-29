@@ -436,10 +436,14 @@ function RiderApp() {
           if (!cancelled) setLoginError(NOT_A_RIDER);
           return;
         }
-        rideSocket.connect();
+        // Restore the authoritative current ride before connecting the socket:
+        // the socket's `open` status also triggers a restore, and starting that
+        // newer restore before this one settles lets signedIn invalidate the
+        // in-flight restore epoch, leaving an active-ride rider on Home.
         await restoreCurrentRide();
         if (!cancelled) {
           dispatch({ type: 'signedIn' });
+          rideSocket.connect();
           void registerPushNotifications();
         }
       } catch (cause) {
@@ -666,9 +670,12 @@ function RiderApp() {
     setForgotSent(undefined);
     setResetToken('');
     setSocialError(undefined);
-    rideSocket.connect();
+    // Same ordering as cold-start restore: finish the authoritative current-ride
+    // snapshot before connecting the socket/signing in, so the socket-open
+    // restore cannot supersede this ticket and leave an active ride on Home.
     await restoreCurrentRide();
     dispatch({ type: 'signedIn' });
+    rideSocket.connect();
     void registerPushNotifications();
     return 'ok';
   };
