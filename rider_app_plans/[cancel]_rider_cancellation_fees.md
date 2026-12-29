@@ -1,17 +1,16 @@
 ---
 tag: cancel
-depends_on: ["01_[cancel]_api_cancellation_fees.md"]
+depends_on: ["landed API cancellation options + fee attempts/retry (api_plans/STATUS.md [rides])"]
 status: open
 ---
 
-# Rider: cancellation reasons, fee preview, and fee payment (stage 02)
+# Rider: cancellation reasons, fee preview, and fee payment
 
 **Chain:** big picture [`api_plans/[cancel]_cancellation_big_picture.md`](../api_plans/[cancel]_cancellation_big_picture.md)
-→ API [`api_plans/01_[cancel]_api_cancellation_fees.md`](../api_plans/01_[cancel]_api_cancellation_fees.md)
-→ this rider plan. Do not start UI implementation until the API preview (and fee retry contract)
-in stage 01 lands. The existing cancel endpoint is already live and requires an explicit
-`reason_code` (no default `other`, `detail` rejected; optional `note` only); the current minimal
-cancel action sends `reason_code: "other"` until this plan replaces it with the server sheet.
+→ landed API stage 01 (`api_plans/STATUS.md` `[rides]`) → this rider plan. The API preview and
+fee retry contract are live. The existing cancel endpoint requires an explicit `reason_code` (no
+default `other`, `detail` rejected; optional `note` only); the current minimal cancel action sends
+`reason_code: "other"` until this plan replaces it with the server sheet.
 
 ## Goal
 

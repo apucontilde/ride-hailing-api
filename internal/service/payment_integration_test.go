@@ -152,6 +152,7 @@ func setupServicePaymentSchema(t *testing.T) *sqlx.DB {
 		"../database/migrations/028_payment_attempts.up.sql",
 		"../database/migrations/031_public_payment_failure_codes.up.sql",
 		"../database/migrations/035_payment_domain_model.up.sql",
+		"../database/migrations/047_cancellation_fee_payment_attempts.up.sql",
 	} {
 		migration, err := os.ReadFile(file)
 		if err != nil {

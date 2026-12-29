@@ -366,8 +366,8 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[promotions]_rider_promotions.md` | promotions | `api_plans/[promotions]_rider_promotions.md` | **Remainder only:** wire pre-booking promo-code entry into estimate/ride creation once the API adds a reservation/expiry contract; until then keep list + open-ride apply + non-mutating quote evaluation as landed. |
-| `02_[cancel]_rider_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Rider cancellation options/fee-preview sheet, explicit server reason_code + note (no detail/default other), conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
+| `[promotions]_rider_promotions.md` | promotions | `api_plans/[promotions]_rider_promotions.md` | **Deferred (owner decision, 2026-12-29)** — pre-booking promo-code entry into estimate/ride creation is paused with the deferred API contract; landed list + open-ride apply + non-mutating quote evaluation remain in place. |
+| `[cancel]_rider_cancellation_fees.md` | cancel | landed API cancellation stage 01 (`api_plans/STATUS.md` `[rides]`) | Rider cancellation options/fee-preview sheet, explicit server reason_code + note (no detail/default other), conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
 
 
 ## Decisions & invariants
@@ -398,7 +398,8 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 Remaining thin-loop non-goals: driver isochrone/heatmap, driver queue/rider stubs, iOS verification,
 store signing, and unspecified Flutter parity beyond the open plans above. Promotions list/apply/
 quote evaluation, optimistic concurrency, conditional GET and the expanded receipt breakdown/ledger
-summary are landed; only pre-booking promo code wiring and cancellation-fee UX remain open. Place
+summary are landed; pre-booking promo code wiring is deferred (owner decision, 2026-12-29) and only
+cancellation-fee UX remains active. Place
 geocode/details UI, social login, verify-email/phone UI and the rider account flow remain covered by
 open plans; request-ride, history, profile, safety, feedback, receipt, rating, cancel, map markers
 and push are landed. Re-verify against `internal/router/router.go` before loosening any row.

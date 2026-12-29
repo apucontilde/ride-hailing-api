@@ -15,15 +15,22 @@ import (
 	"ride-hailing-api/internal/model"
 )
 
-// ClaimAttemptRequest asks the repository to claim the ride's one active
-// attempt, or create a durable pending attempt and claim it. AmountCents is
-// integer minor units; the caller converts the ride fare once at this boundary.
+// ClaimAttemptRequest asks the repository to claim the active attempt for one
+// logical payment obligation (default ride_fare), or create a durable pending
+// attempt and claim it. AmountCents is integer minor units; the caller converts
+// the ride fare once at this boundary. Different obligations on the same ride
+// (ride_fare vs cancellation_fee) have independent active-attempt slots.
 type ClaimAttemptRequest struct {
 	RideID          string
 	RiderID         string
 	PaymentMethodID *string
 	AmountCents     int64
 	Currency        string
+	// Kind is the payment obligation kind (default ride_fare). It selects the
+	// obligation whose active attempt is checked/created and, for canceled
+	// rides, prevents a cancellation-fee attempt from colliding with a fare
+	// attempt.
+	Kind string
 	// Provider optionally names the external provider adapter used for this
 	// attempt; persisted so webhook/reconciliation matching stays provider-aware.
 	Provider string
@@ -107,6 +114,15 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = model.PaymentKindRideFare
+	}
+	if !model.IsValidPaymentKind(kind) {
+		return nil, fmt.Errorf("claim payment attempt: invalid kind %q", kind)
+	}
+	req.Kind = kind
+
 	var rideInfo struct {
 		RiderID         string  `db:"rider_id"`
 		PaymentStatus   string  `db:"payment_status"`
@@ -125,18 +141,48 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 	if req.RiderID == "" {
 		req.RiderID = rideInfo.RiderID
 	}
-	// The ride row lock serializes this re-check with completion/method
-	// updates: a stale retry that read payment_status=failed before another
-	// attempt succeeded must not create a second chargeable attempt.
-	if rideInfo.PaymentStatus == model.PaymentStatusPaid {
+	if kind == model.PaymentKindRideFare {
+		// The ride row lock serializes this re-check with completion/method
+		// updates: a stale retry that read payment_status=failed before another
+		// attempt succeeded must not create a second chargeable attempt.
+		if rideInfo.PaymentStatus == model.PaymentStatusPaid {
+			return nil, fmt.Errorf("claim payment attempt: %w", ErrPaymentAttemptConflict)
+		}
+		if rideInfo.PaymentMethodID != nil {
+			req.PaymentMethodID = rideInfo.PaymentMethodID
+		} else if req.PaymentMethodID != nil {
+			// The method was unlinked after the caller read the ride; charging the
+			// stale method would be wrong. Reject rather than start an attempt.
+			return nil, fmt.Errorf("claim payment attempt: %w", ErrPaymentAttemptConflict)
+		}
+	}
+	// Every attempt belongs to a logical obligation. Ensure it inside the same
+	// ride-locked transaction so completion/retry/method changes cannot leave
+	// payment history detached from an obligation.
+	payment, perr := ensurePaymentTx(ctx, tx, EnsurePaymentRequest{
+		RideID:          req.RideID,
+		RiderID:         req.RiderID,
+		PaymentMethodID: req.PaymentMethodID,
+		Kind:            kind,
+		AmountCents:     req.AmountCents,
+		Currency:        req.Currency,
+	})
+	if perr != nil {
+		return nil, perr
+	}
+	if payment == nil {
+		return nil, fmt.Errorf("claim payment attempt: payment obligation missing for ride: %w", ErrPaymentAttemptConflict)
+	}
+	if payment.Status == model.PaymentDomainStatusPaid {
 		return nil, fmt.Errorf("claim payment attempt: %w", ErrPaymentAttemptConflict)
 	}
-	if rideInfo.PaymentMethodID != nil {
-		req.PaymentMethodID = rideInfo.PaymentMethodID
-	} else if req.PaymentMethodID != nil {
-		// The method was unlinked after the caller read the ride; charging the
-		// stale method would be wrong. Reject rather than start an attempt.
-		return nil, fmt.Errorf("claim payment attempt: %w", ErrPaymentAttemptConflict)
+	if kind != model.PaymentKindRideFare {
+		if req.PaymentMethodID == nil || *req.PaymentMethodID == "" {
+			req.PaymentMethodID = payment.PaymentMethodID
+		}
+		if req.PaymentMethodID == nil || *req.PaymentMethodID == "" {
+			return nil, fmt.Errorf("claim payment attempt: payment method is required: %w", ErrPaymentAttemptConflict)
+		}
 	}
 	var methodType, methodBrand, methodLast4 string
 	if req.PaymentMethodID != nil && *req.PaymentMethodID != "" {
@@ -155,26 +201,6 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 			methodType, methodBrand, methodLast4 = method.MethodType, method.Brand, method.Last4
 		}
 	}
-	// Every attempt belongs to a logical obligation. Ensure it inside the same
-	// ride-locked transaction so completion/retry/method changes cannot leave
-	// payment history detached from an obligation.
-	payment, perr := ensurePaymentTx(ctx, tx, EnsurePaymentRequest{
-		RideID:          req.RideID,
-		RiderID:         req.RiderID,
-		PaymentMethodID: req.PaymentMethodID,
-		Kind:            model.PaymentKindRideFare,
-		AmountCents:     req.AmountCents,
-		Currency:        req.Currency,
-	})
-	if perr != nil {
-		return nil, perr
-	}
-	if payment == nil {
-		return nil, fmt.Errorf("claim payment attempt: payment obligation missing for ride: %w", ErrPaymentAttemptConflict)
-	}
-	if payment.Status == model.PaymentDomainStatusPaid {
-		return nil, fmt.Errorf("claim payment attempt: %w", ErrPaymentAttemptConflict)
-	}
 	paymentID := payment.ID
 	staleBefore := req.StaleBefore
 	if staleBefore.IsZero() {
@@ -185,10 +211,12 @@ func (r *PaymentAttemptRepo) ClaimAttempt(ctx context.Context, req ClaimAttemptR
 	qerr := tx.GetContext(ctx, active, `
 		SELECT `+paymentAttemptColumns+`
 		FROM payment_attempts
-		WHERE ride_id = $1 AND status IN ('pending','processing')
+		WHERE status IN ('pending','processing')
+		  AND ((payment_id IS NOT NULL AND payment_id = $2::uuid)
+		       OR (payment_id IS NULL AND ride_id = $1 AND $3 = 'ride_fare'))
 		ORDER BY created_at DESC, id DESC
 		LIMIT 1
-		FOR UPDATE`, req.RideID)
+		FOR UPDATE`, req.RideID, paymentID, kind)
 	switch {
 	case qerr == nil:
 		switch active.Status {
@@ -331,21 +359,36 @@ func (r *PaymentAttemptRepo) FinalizeAttempt(ctx context.Context, req FinalizeAt
 			return nil, wrapDB("find attempt payment obligation", perr)
 		}
 	}
+	paymentKind := model.PaymentKindRideFare
+	if paymentID != "" {
+		var kind string
+		ker := tx.GetContext(ctx, &kind, `SELECT kind FROM payments WHERE id = $1`, paymentID)
+		switch {
+		case ker == nil:
+			paymentKind = kind
+		case errors.Is(ker, sql.ErrNoRows):
+			// No obligation row: preserve legacy ride_fare behavior only.
+		default:
+			return nil, wrapDB("load attempt payment kind", ker)
+		}
+	}
 
 	switch req.Status {
 	case model.PaymentAttemptStatusPaid:
-		if _, uerr := tx.ExecContext(ctx, `
-			UPDATE rides
-			SET payment_status = 'paid',
-			    payment_paid_at = $2,
-			    payment_failed_at = NULL,
-			    payment_failure_reason = '',
-			    updated_at = NOW()
-			WHERE id = $1
-			  AND payment_method_id IS NOT DISTINCT FROM $3::uuid
-			  AND payment_status <> 'paid'`,
-			attempt.RideID, req.FinishedAt, attempt.PaymentMethodID); uerr != nil {
-			return nil, wrapDB("update ride paid from attempt", uerr)
+		if paymentKind == model.PaymentKindRideFare {
+			if _, uerr := tx.ExecContext(ctx, `
+				UPDATE rides
+				SET payment_status = 'paid',
+				    payment_paid_at = $2,
+				    payment_failed_at = NULL,
+				    payment_failure_reason = '',
+				    updated_at = NOW()
+				WHERE id = $1
+				  AND payment_method_id IS NOT DISTINCT FROM $3::uuid
+				  AND payment_status <> 'paid'`,
+				attempt.RideID, req.FinishedAt, attempt.PaymentMethodID); uerr != nil {
+				return nil, wrapDB("update ride paid from attempt", uerr)
+			}
 		}
 		if paymentID != "" {
 			if _, uerr := tx.ExecContext(ctx, `
@@ -376,18 +419,20 @@ func (r *PaymentAttemptRepo) FinalizeAttempt(ctx context.Context, req FinalizeAt
 			}
 		}
 	case model.PaymentAttemptStatusFailed:
-		if _, uerr := tx.ExecContext(ctx, `
-			UPDATE rides
-			SET payment_status = 'failed',
-			    payment_paid_at = NULL,
-			    payment_failed_at = $2,
-			    payment_failure_reason = $3,
-			    updated_at = NOW()
-			WHERE id = $1
-			  AND payment_method_id IS NOT DISTINCT FROM $4::uuid
-			  AND payment_status <> 'paid'`,
-			attempt.RideID, req.FinishedAt, req.FailureCode, attempt.PaymentMethodID); uerr != nil {
-			return nil, wrapDB("update ride failed from attempt", uerr)
+		if paymentKind == model.PaymentKindRideFare {
+			if _, uerr := tx.ExecContext(ctx, `
+				UPDATE rides
+				SET payment_status = 'failed',
+				    payment_paid_at = NULL,
+				    payment_failed_at = $2,
+				    payment_failure_reason = $3,
+				    updated_at = NOW()
+				WHERE id = $1
+				  AND payment_method_id IS NOT DISTINCT FROM $4::uuid
+				  AND payment_status <> 'paid'`,
+				attempt.RideID, req.FinishedAt, req.FailureCode, attempt.PaymentMethodID); uerr != nil {
+				return nil, wrapDB("update ride failed from attempt", uerr)
+			}
 		}
 		if paymentID != "" {
 			if _, uerr := tx.ExecContext(ctx, `

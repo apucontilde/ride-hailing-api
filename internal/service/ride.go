@@ -46,7 +46,8 @@ type RideService struct {
 	// cancellations is the persisted reason catalog + versioned fee-policy +
 	// atomic cancellation transaction (api_plans/01_[cancel]_api_cancellation_fees.md).
 	// Nil keeps the pre-046 conditional transition path for db-less harnesses.
-	cancellations repository.CancellationRepository
+	cancellations   repository.CancellationRepository
+	cancellationNow func() time.Time
 	// outbox is the optional transactional outbox producer/relay service
 	// (api_plans/[consistency]_conditional_transitions_and_outbox.md). Nil is
 	// the documented no-outbox harness mode.
@@ -263,6 +264,11 @@ var ErrPaymentMethodLocked = errors.New("ride payment method can no longer be ch
 // ErrPaymentRetryNotAllowed: a retry was requested for a ride that is not
 // completed, is already paid, or has no payment method to charge.
 var ErrPaymentRetryNotAllowed = errors.New("ride payment cannot be retried")
+
+// ErrCancellationFeeRetryNotAllowed: a cancellation-fee attempt was requested
+// for a ride without a retryable nonzero cancellation-fee obligation (not
+// cancelled, no fee, already paid, active attempt, or no payment method).
+var ErrCancellationFeeRetryNotAllowed = errors.New("cancellation fee cannot be retried")
 
 // ErrPaymentProviderUnavailable: no external payment provider adapter is configured,
 // so a retry cannot be honestly attempted. Handlers answer 503, never a fake
@@ -1020,6 +1026,12 @@ func (s *RideService) UpdatePaymentMethodWithVersion(rideID, riderID string, pay
 // RetryPayment delegates to the payment domain's attempt/charge path.
 func (s *RideService) RetryPayment(rideID, riderID string) (*model.Ride, error) {
 	return s.payments.RetryPayment(rideID, riderID)
+}
+
+// RetryCancellationFee delegates to the payment domain's explicit
+// cancellation-fee retry/attempt path.
+func (s *RideService) RetryCancellationFee(rideID, riderID string) (*model.Ride, error) {
+	return s.payments.RetryCancellationFee(rideID, riderID)
 }
 
 func (s *RideService) Rate(rideID, raterRole, raterID, rateeID string, score int, comment string) error {

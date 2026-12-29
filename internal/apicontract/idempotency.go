@@ -36,6 +36,7 @@ var mutationPolicies = []MutationPolicy{
 	{Method: "PUT", Path: "/api/v1/rides/{id}/destination", Required: true, Category: "rides", Note: "destination/route/fare change"},
 	{Method: "PUT", Path: "/api/v1/rides/{id}/payment", Required: true, Category: "payments", Note: "ride payment method change"},
 	{Method: "POST", Path: "/api/v1/rides/{id}/payment/attempts", Required: true, Category: "payments", Note: "payment charge attempt"},
+	{Method: "POST", Path: "/api/v1/rides/{id}/cancellation-fee/attempts", Required: true, Category: "payments", Note: "cancellation fee charge attempt"},
 	{Method: "POST", Path: "/api/v1/driver/rides/{id}/accept", Required: true, Category: "dispatch", Note: "offer accept"},
 	{Method: "POST", Path: "/api/v1/driver/rides/{id}/decline", Required: true, Category: "dispatch", Note: "offer decline"},
 	{Method: "POST", Path: "/api/v1/driver/rides/{id}/cancel", Required: true, Category: "rides", Note: "driver ride cancel with optional reason"},

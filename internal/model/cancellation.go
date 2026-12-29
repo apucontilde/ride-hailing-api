@@ -140,6 +140,55 @@ type CancellationFeeAssessment struct {
 	Policy       *CancellationFeePolicy
 }
 
+// CancellationDeadlines are the informational server-clock boundaries attached
+// to a cancellation preview. They never replace the commit-time fee
+// re-evaluation: clients display them as copy/countdown hints only.
+type CancellationDeadlines struct {
+	FreeCancelUntil    *time.Time
+	WaitThresholdUntil *time.Time
+}
+
+// CancellationBookedFareMinor resolves the integer-minor booked fare used by
+// cancellation fee evaluation. Percentage and min-fare policies require the
+// stored fare breakdown; there is no legacy-float or currency fallback.
+func CancellationBookedFareMinor(ride *Ride, policy *CancellationFeePolicy) (int64, error) {
+	if ride == nil || policy == nil {
+		return 0, nil
+	}
+	if ride.FareTotalMinor != nil && *ride.FareTotalMinor >= 0 {
+		return *ride.FareTotalMinor, nil
+	}
+	if policy.FeeType == CancellationFeeTypePercentageBps || policy.MinFareMinor > 0 {
+		id := ""
+		if ride != nil {
+			id = ride.ID
+		}
+		return 0, fmt.Errorf("ride %s has no stored fare breakdown for policy evaluation: %w",
+			id, ErrFareBreakdownMismatch)
+	}
+	return 0, nil
+}
+
+// ComputeCancellationDeadlines derives the policy's free-cancel and
+// arrived-wait thresholds from the ride timestamps. Missing timestamps yield a
+// nil boundary rather than a fabricated deadline.
+func ComputeCancellationDeadlines(policy *CancellationFeePolicy, rideStatus string, requestedAt, driverArrivedAt *time.Time) CancellationDeadlines {
+	if policy == nil {
+		return CancellationDeadlines{}
+	}
+	var out CancellationDeadlines
+	if policy.FreeWindowS > 0 && requestedAt != nil && !requestedAt.IsZero() {
+		deadline := requestedAt.UTC().Add(time.Duration(policy.FreeWindowS) * time.Second)
+		out.FreeCancelUntil = &deadline
+	}
+	if policy.DriverArrivedWaitS > 0 && rideStatus == "driver_arrived" &&
+		driverArrivedAt != nil && !driverArrivedAt.IsZero() {
+		threshold := driverArrivedAt.UTC().Add(time.Duration(policy.DriverArrivedWaitS) * time.Second)
+		out.WaitThresholdUntil = &threshold
+	}
+	return out
+}
+
 // ValidCancellationStatuses are the ride states from which a cancellation may
 // occur. Fee-policy ChargeOnStatuses and reason AppliesToStatuses are subsets.
 func ValidCancellationStatuses() []string {

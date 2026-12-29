@@ -1,10 +1,15 @@
 ---
 tag: promotions
-status: open
+status: deferred
 depends_on: ["landed [errors] HTTP contract (api_plans/STATUS.md)", "landed [fare] pricing engine (api_plans/STATUS.md)"]
 ---
 
-# API: Rider promotions and promo codes — remaining integration (partial)
+# API: Rider promotions and promo codes — remaining integration (partial, deferred)
+
+> **Status: 🟠 DEFERRED (owner decision, 2026-12-29).** Pre-booking promotion work is
+> paused. The landed list/apply/redemption/receipt-discount foundation remains in
+> service; the pre-booking `promo_code` quote/booking contract and reservation/expiry
+> work below are not active.
 
 **Landed (api_plans/STATUS.md `[promotions]`):** persisted region-aware `promotions` schema with
 migration 042 (integer cents, effective window, region/currency/vehicle/new-rider/min-fare rules,

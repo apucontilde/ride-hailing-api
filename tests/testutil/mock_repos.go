@@ -1335,6 +1335,32 @@ func (m *MockRideRepo) AssignDriverWithOutbox(_ context.Context, rideID, driverI
 	return cloneRideForMock(r), nil
 }
 
+// SeedCancellationSnapshot directly sets a cancelled ride's fee/reason snapshot
+// for db-less handler/contract tests that exercise retry/receipt paths without
+// a policy-backed CancellationRepo transaction.
+func (m *MockRideRepo) SeedCancellationSnapshot(rideID, actor, code, label, note string, feeCents int64, currency, waiver string) (*model.Ride, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.rides[rideID]
+	if !ok {
+		return nil, fmt.Errorf("load ride: %w", repository.ErrNotFound)
+	}
+	now := time.Now()
+	r.Status = "cancelled"
+	r.CancelledAt = &now
+	r.CancelledBy = actor
+	r.CancellationReasonCode = code
+	r.CancellationReasonLabel = label
+	r.CancellationNote = note
+	r.CancellationFeeCents = feeCents
+	r.CancellationCurrency = currency
+	r.CancellationFeeWaiverReason = waiver
+	assessed := now
+	r.CancellationAssessedAt = &assessed
+	r.UpdatedAt = now
+	return cloneRideForMock(r), nil
+}
+
 // persistCancellationSnapshot records the cancellation snapshot produced by
 // MockCancellationRepo.CancelRideAtomic so later history/receipt reads in
 // db-less tests reflect the same atomic write the DB-backed path commits.

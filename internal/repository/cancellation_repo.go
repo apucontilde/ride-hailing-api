@@ -436,17 +436,9 @@ func (r *CancellationRepo) CancelRideAtomic(ctx context.Context, req CancelRideR
 		}
 		policy = model.SelectCancellationFeePolicy(policies, reason, req.Actor, req.Now)
 	}
-	bookedFareMinor := int64(0)
-	if policy != nil {
-		if ride.FareTotalMinor != nil && *ride.FareTotalMinor >= 0 {
-			bookedFareMinor = *ride.FareTotalMinor
-		} else if policy.FeeType == model.CancellationFeeTypePercentageBps || policy.MinFareMinor > 0 {
-			// A percentage/min-fare policy requires the booked integer-minor
-			// fare breakdown. Do not synthesize it from the legacy float total
-			// or assume USD: unbackfilled/unpriceable rides fail closed.
-			return nil, fmt.Errorf("cancel ride atomic: ride %s has no stored fare breakdown for policy evaluation: %w",
-				ride.ID, model.ErrFareBreakdownMismatch)
-		}
+	bookedFareMinor, bfErr := model.CancellationBookedFareMinor(ride, policy)
+	if bfErr != nil {
+		return nil, fmt.Errorf("cancel ride atomic: %w", bfErr)
 	}
 	assessment, aerr := model.EvaluateCancellationFee(policy, model.CancellationFeeEvaluationInput{
 		RegionID:        regionID,

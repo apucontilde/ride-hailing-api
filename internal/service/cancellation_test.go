@@ -21,7 +21,9 @@ type stubCancellationRepo struct {
 	calls    int
 	lastReq  repository.CancelRideRequest
 
-	findReasonFn func(ctx context.Context, code, regionID string, at time.Time) (*model.CancellationReason, error)
+	findReasonFn   func(ctx context.Context, code, regionID string, at time.Time) (*model.CancellationReason, error)
+	listReasonsFn  func(ctx context.Context, regionID string, at time.Time) ([]model.CancellationReason, error)
+	listPoliciesFn func(ctx context.Context, regionID string, at time.Time) ([]model.CancellationFeePolicy, error)
 
 	createdReason  *model.CancellationReason
 	createdPolicy  *model.CancellationFeePolicy
@@ -40,11 +42,17 @@ func (s *stubCancellationRepo) FindCancellationReason(ctx context.Context, code,
 	return nil, repository.ErrNotFound
 }
 
-func (s *stubCancellationRepo) ListCancellationReasons(context.Context, string, time.Time) ([]model.CancellationReason, error) {
+func (s *stubCancellationRepo) ListCancellationReasons(ctx context.Context, regionID string, at time.Time) ([]model.CancellationReason, error) {
+	if s.listReasonsFn != nil {
+		return s.listReasonsFn(ctx, regionID, at)
+	}
 	return model.DefaultCancellationReasons(), nil
 }
 
-func (s *stubCancellationRepo) ListCancellationFeePolicies(context.Context, string, time.Time) ([]model.CancellationFeePolicy, error) {
+func (s *stubCancellationRepo) ListCancellationFeePolicies(ctx context.Context, regionID string, at time.Time) ([]model.CancellationFeePolicy, error) {
+	if s.listPoliciesFn != nil {
+		return s.listPoliciesFn(ctx, regionID, at)
+	}
 	return []model.CancellationFeePolicy{}, nil
 }
 

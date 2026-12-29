@@ -586,6 +586,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	driverRides.GET("/history", rideHandler.GetRideHistory)
 	driverRides.GET("/queue", platformHandler.DriverRideQueue)
 	driverRides.GET("/:id", rideHandler.GetRideByID)
+	driverRides.GET("/:id/cancellation-options", rideHandler.GetCancellationOptions)
 	driverRides.GET("/:id/rider", platformHandler.DriverRiderInfo)
 	driverRides.POST("/:id/accept", idempotencyMw, rideHandler.AcceptRide)
 	driverRides.POST("/:id/decline", idempotencyMw, rideHandler.DeclineRide)
@@ -610,7 +611,10 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rides.GET("/history", rideHandler.GetRideHistory)
 	rides.GET("/:id", rideHandler.GetRideByID)
 	rides.GET("/:id/receipt", rideHandler.GetRideReceipt)
+	rides.GET("/:id/cancellation-options", rideHandler.GetCancellationOptions)
 	rides.POST("/:id/cancel", middleware.RequireRole("rider"), idempotencyMw, rideHandler.CancelRide)
+	rides.POST("/:id/cancellation-fee/attempts", middleware.RequireRole("rider"), idempotencyMw,
+		rideHandler.CreateCancellationFeeAttempt)
 	rides.POST("/:id/rate", idempotencyMw, rideHandler.RateRide)
 	rides.POST("/:id/tip", middleware.RequireRole("rider"), idempotencyMw, rideHandler.TipDriver)
 	rides.PUT("/:id/destination", middleware.RequireRole("rider"), idempotencyMw, rideHandler.UpdateDestination)

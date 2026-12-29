@@ -8,11 +8,11 @@ status: open
 
 **Purpose:** one shared end-to-end design for explicit cancellation reasons and cancellation
 fees, split into one detailed API plan and one detailed plan per app. This file owns the
-product/architecture decisions; implementation detail lives in the numbered plans:
+product/architecture decisions; implementation detail lives in the app plans:
 
-- **API:** [`01_[cancel]_api_cancellation_fees.md`](01_[cancel]_api_cancellation_fees.md)
-- **Rider app:** [`../rider_app_plans/02_[cancel]_rider_cancellation_fees.md`](../rider_app_plans/02_[cancel]_rider_cancellation_fees.md)
-- **Driver app:** [`../driver_app_plans/03_[cancel]_driver_cancellation_fees.md`](../driver_app_plans/03_[cancel]_driver_cancellation_fees.md)
+- **API:** stage 01 landed in `api_plans/STATUS.md` `[rides]` (preview + fee attempts/retry)
+- **Rider app:** [`../rider_app_plans/[cancel]_rider_cancellation_fees.md`](../rider_app_plans/[cancel]_rider_cancellation_fees.md)
+- **Driver app:** [`../driver_app_plans/[cancel]_driver_cancellation_fees.md`](../driver_app_plans/[cancel]_driver_cancellation_fees.md)
 
 ## Outcome
 
@@ -89,8 +89,9 @@ Landed in migration `046` / model / service / repo:
 - Idempotent repeat cancel returns `200` with no second fee/outbox/ledger row; an explicitly
   invalid reason on repeat is still `422`.
 
-Target additions are detailed in the API plan: read-only fee/reason preview, processor-backed
-cancellation-fee attempts/retry, optional feature gate, and full contract/client docs.
+API stage 01 is landed (`api_plans/STATUS.md` `[rides]`): read-only fee/reason preview,
+processor-backed cancellation-fee attempts/retry, migration `047` per-obligation active attempts,
+and regenerated contract/client/docs. Optional feature gating remains a product decision.
 
 ## End-to-end flow (target)
 
@@ -187,12 +188,12 @@ cancellation-fee attempts/retry, optional feature gate, and full contract/client
 
 ## Delivery chain / sequencing
 
-1. **API plan `01_`** — finish preview/quote endpoint + configured-processor fee attempt/retry +
-   docs/contracts/tests; keep default free and existing cancel contract green.
-2. **Rider plan `02_`** — cancellation sheet from preview, state/convergence/errors, history/
-   receipt fee/payment UX, selectors/tests/E2E.
-3. **Driver plan `03_`** — driver-cancel path, fault/fee disclosure, state convergence, selectors/
-   tests/E2E.
+1. **API stage 01 (landed)** — preview/cancellation-options endpoints + configured-processor fee
+   attempt/retry + docs/contracts/tests in `api_plans/STATUS.md` `[rides]`.
+2. **Rider app `[cancel]_rider_cancellation_fees.md`** — cancellation sheet from preview,
+   state/convergence/errors, history/receipt fee/payment UX, selectors/tests/E2E.
+3. **Driver app `[cancel]_driver_cancellation_fees.md`** — driver-cancel path, fault/fee
+   disclosure, state convergence, selectors/tests/E2E.
 4. **Ops/rollout** — seed/configure region policies only with product approval; optional global
    flag decision; monitoring + runbook.
 

@@ -120,6 +120,7 @@ Required routes (15):
 | PUT | `/api/v1/rides/:id/destination` |
 | PUT | `/api/v1/rides/:id/payment` |
 | POST | `/api/v1/rides/:id/payment/attempts` |
+| POST | `/api/v1/rides/:id/cancellation-fee/attempts` |
 | POST | `/api/v1/driver/rides/:id/accept` |
 | POST | `/api/v1/driver/rides/:id/decline` |
 | POST | `/api/v1/driver/rides/:id/cancel` |
@@ -521,7 +522,10 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
 | GET | `/api/v1/rides/history` | Yes | Cursor-paginated history for rider or driver (`limit`/`cursor`; `has_more`/`next_cursor`), plus each ride's `stops` |
 | GET | `/api/v1/rides/:id` | Yes | Returns ride by ID |
 | GET | `/api/v1/rides/:id/receipt` | Yes | Returns fare breakdown |
+| GET | `/api/v1/rides/:id/cancellation-options` | Yes | Read-only owner-rider cancellation reasons/fee preview (`Cache-Control: no-store`); `200` empty options when not cancellable |
+| GET | `/api/v1/driver/rides/:id/cancellation-options` | Yes, assigned driver | Read-only assigned-driver cancellation reasons/fee preview |
 | POST | `/api/v1/rides/:id/cancel` | Yes | Cancels ride when state allows it; requires `Idempotency-Key` and a `{reason_code, note}` body with explicit `reason_code`; fee/reason snapshot returned and on receipt |
+| POST | `/api/v1/rides/:id/cancellation-fee/attempts` | Yes, role rider | Explicit retry/attempt for a pending/failed nonzero `cancellation_fee` obligation; `200` updated `receipt.cancellation`; `409`/`503 PAYMENT_UNAVAILABLE`/`422` |
 | POST | `/api/v1/rides/:id/rate` | Yes | Rates the other party |
 | POST | `/api/v1/rides/:id/tip` | Yes, role rider | Records an idempotent tip on a completed ride (`201` first create / `200` replay; opt-in feature flag) |
 | PUT | `/api/v1/rides/:id/destination` | Yes, role rider | Changes the destination of a ride that is still open |
@@ -762,6 +766,27 @@ before any write.
   for cancelled rides / rides with a cancellation snapshot; `fee_cents`/`currency` are always
   present when the section exists. `payment` is the ledger-derived `cancellation_fee` obligation
   summary and is **owner-rider only** — driver receipts see the reason/fee but never payment detail.
+- **Cancellation preview:** `GET /api/v1/rides/:id/cancellation-options` (owner rider) and
+  `GET /api/v1/driver/rides/:id/cancellation-options` (assigned driver) are read-only and
+  `Cache-Control: no-store`. They return `{ride_id, status, actor, as_of, currency, cancellable,
+  options[]}` where each option carries `reason_code`, `label`, resolved `fault_party`,
+  `chargeable`, integer-minor `fee_cents`/`currency`, stable public `waiver_reason`,
+  `free_cancel_until`, `wait_threshold_until` (nullable server-clock hints), and `policy_code`.
+  Options contain only active/effective catalog reasons applicable to the caller actor and ride
+  status, evaluated by the same policy selection/evaluation used at cancel commit (no client fee
+  math). Non-cancellable states return `200` with `cancellable: false` and `options: []`.
+  Malformed id → `422`; foreign/unknown/wrong-role rides are hidden as `404`.
+- **Cancellation-fee charging/retry:** when a cancel commits a nonzero fee obligation and a
+  provider adapter is configured, the server attempts capture after the cancel commit using the
+  durable attempt/CAS/provider-idempotency path; a decline records `failed` + a public failure code
+  without undoing the cancellation, and no processor/method leaves it honestly `pending`.
+  `POST /api/v1/rides/:id/cancellation-fee/attempts` (rider owner, required `Idempotency-Key`, no
+  body required) explicitly retries a `pending`/`failed` nonzero obligation with a method and
+  returns `200 {"receipt":{"cancellation": …}}` with the updated payment summary. It answers
+  `409 CONFLICT` when not chargeable/already paid/no method/an active attempt, `422` on malformed
+  id, and `503 PAYMENT_UNAVAILABLE` (non-retryable) when no processor is configured. Cancellation-fee
+  attempts never mutate `ride.payment_status` (the ride-fare projection) or expose payment detail to
+  drivers.
 
 The `accepted -> driver_arrived` edge is **server-owned** (proximity arrival geofence) while the
 global-only `features.arrival_geofence.enabled` capability (`FEATURE_ARRIVAL_GEOFENCE_ENABLED`,

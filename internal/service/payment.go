@@ -243,6 +243,94 @@ func (s *PaymentService) ProcessCompletionPayment(ctx context.Context, ride *mod
 	return nil
 }
 
+// ProcessCancellationFeePayment attempts to capture the cancellation_fee
+// obligation created by the cancellation transaction. It runs after the cancel
+// commit (never inside it): nil provider or missing method leaves the
+// obligation honestly pending, a provider decline records failed without
+// undoing the cancellation, and a persistence error is returned so the caller
+// surfaces it honestly. A concurrent active attempt is left alone.
+func (s *PaymentService) ProcessCancellationFeePayment(ctx context.Context, ride *model.Ride, now time.Time) error {
+	if ride == nil || ride.CancellationFeeCents <= 0 {
+		return nil
+	}
+	if s.provider == nil {
+		return nil
+	}
+	if s.domain == nil {
+		return errors.New("payment domain repository is not configured")
+	}
+	if s.attempts == nil {
+		return errors.New("payment attempt repository is not configured")
+	}
+	payment, err := s.domain.FindPaymentByRide(ctx, ride.ID, model.PaymentKindCancellationFee)
+	if err != nil {
+		return fmt.Errorf("load cancellation fee obligation: %w", err)
+	}
+	if payment == nil || payment.Status == model.PaymentDomainStatusPaid {
+		return nil
+	}
+	if payment.Status != model.PaymentDomainStatusPending && payment.Status != model.PaymentDomainStatusFailed {
+		return fmt.Errorf("cancellation fee obligation is not chargeable from status %q", payment.Status)
+	}
+	if payment.PaymentMethodID == nil || strings.TrimSpace(*payment.PaymentMethodID) == "" {
+		return nil
+	}
+	if err := s.chargeAttempt(ctx, ride, payment, now); err != nil {
+		if errors.Is(err, repository.ErrPaymentAttemptInProgress) {
+			log.Printf("ride %s: cancellation fee payment skipped: another payment attempt is in progress", ride.ID)
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// RetryCancellationFee explicitly retries a pending/failed cancellation-fee
+// obligation for the owning rider. The obligation and payment method are
+// re-read server-side; a missing processor answers ErrPaymentProviderUnavailable
+// (503), while a non-chargeable/already-paid/no-method state answers
+// ErrCancellationFeeRetryNotAllowed (409).
+func (s *PaymentService) RetryCancellationFee(rideID, riderID string) (*model.Ride, error) {
+	ride, err := s.rideRepo.FindByID(rideID)
+	if err != nil {
+		return nil, err
+	}
+	decision := authz.CanModifyRide(authz.NewRiderActor(riderID), *ride, authz.RideActionRetryCancellationFee)
+	if !decision.Allowed {
+		if decision.Reason != authz.ReasonInvalidState {
+			return nil, ErrNotRideRider
+		}
+		return nil, fmt.Errorf("%w: cancellation fee is not retryable", ErrCancellationFeeRetryNotAllowed)
+	}
+	if s.domain == nil {
+		return nil, errors.New("payment domain repository is not configured")
+	}
+	if s.attempts == nil {
+		return nil, errors.New("payment attempt repository is not configured")
+	}
+	payment, err := s.domain.FindPaymentByRide(context.Background(), rideID, model.PaymentKindCancellationFee)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, fmt.Errorf("%w: cancellation fee obligation not found", ErrCancellationFeeRetryNotAllowed)
+		}
+		return nil, err
+	}
+	if payment == nil || payment.AmountCents <= 0 ||
+		(payment.Status != model.PaymentDomainStatusPending && payment.Status != model.PaymentDomainStatusFailed) {
+		return nil, fmt.Errorf("%w: cancellation fee is not chargeable", ErrCancellationFeeRetryNotAllowed)
+	}
+	if payment.PaymentMethodID == nil || strings.TrimSpace(*payment.PaymentMethodID) == "" {
+		return nil, fmt.Errorf("%w: payment method is required", ErrCancellationFeeRetryNotAllowed)
+	}
+	if s.provider == nil {
+		return nil, ErrPaymentProviderUnavailable
+	}
+	if err := s.chargeAttempt(context.Background(), ride, payment, time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	return ride, nil
+}
+
 // rideCurrency returns the ride's declared ISO-4217 fare currency, failing
 // closed when it is missing or unsupported (no USD default).
 func rideCurrency(ride *model.Ride) (string, error) {
@@ -313,17 +401,19 @@ func (s *PaymentService) ensureRideObligation(ctx context.Context, ride *model.R
 	return payment, nil
 }
 
-// chargeAttempt claims (or recovers) the ride's active attempt, calls the
-// provider adapter OUTSIDE any transaction under a bounded context, then
-// CAS-finalizes both the attempt and the ride's payment outcome. A nil adapter
-// or missing method is honest pending: nothing is charged and no fake paid is
-// written.
+// chargeAttempt claims (or recovers) the active attempt for one payment
+// obligation (ride_fare or cancellation_fee), calls the provider adapter
+// OUTSIDE any transaction under a bounded context, then CAS-finalizes both the
+// attempt and its payment obligation. Only a ride_fare outcome mutates the
+// ride's payment_status; a cancellation_fee outcome never touches it. A nil
+// adapter or missing method is honest pending: nothing is charged and no fake
+// paid is written.
 func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, payment *model.Payment, now time.Time) error {
 	if s.provider == nil {
 		return nil
 	}
-	if ride.PaymentMethodID == nil || *ride.PaymentMethodID == "" {
-		return nil
+	if ride == nil {
+		return errors.New("ride is required")
 	}
 	if s.domain == nil {
 		return errors.New("payment domain repository is not configured")
@@ -331,16 +421,56 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, pa
 	if s.attempts == nil {
 		return errors.New("payment attempt repository is not configured")
 	}
-	currency, err := rideCurrency(ride)
-	if err != nil {
-		return fmt.Errorf("charge payment attempt: %w", err)
+	kind := model.PaymentKindRideFare
+	if payment != nil && strings.TrimSpace(payment.Kind) != "" {
+		kind = strings.TrimSpace(payment.Kind)
 	}
-	amountCents, cerr := rideAmountMinor(ride, currency)
-	if cerr != nil || amountCents <= 0 {
+	var (
+		methodID    *string
+		amountCents int64
+		currency    string
+	)
+	switch kind {
+	case model.PaymentKindRideFare:
+		methodID = ride.PaymentMethodID
+		if methodID == nil || strings.TrimSpace(*methodID) == "" {
+			return nil
+		}
+		canonical, err := rideCurrency(ride)
+		if err != nil {
+			return fmt.Errorf("charge payment attempt: %w", err)
+		}
+		currency = canonical
+		amount, cerr := rideAmountMinor(ride, currency)
 		if cerr != nil {
 			return fmt.Errorf("charge payment attempt: %w", cerr)
 		}
-		return nil
+		if amount <= 0 {
+			return nil
+		}
+		amountCents = amount
+	case model.PaymentKindCancellationFee:
+		if payment == nil {
+			return errors.New("cancellation fee payment obligation is required")
+		}
+		if payment.Status == model.PaymentDomainStatusPaid {
+			return nil
+		}
+		methodID = payment.PaymentMethodID
+		if methodID == nil || strings.TrimSpace(*methodID) == "" {
+			return nil
+		}
+		canonical, err := model.CanonicalCurrency(payment.Currency)
+		if err != nil {
+			return fmt.Errorf("charge cancellation fee attempt: invalid currency: %w", err)
+		}
+		currency = canonical
+		if payment.AmountCents <= 0 {
+			return nil
+		}
+		amountCents = payment.AmountCents
+	default:
+		return fmt.Errorf("charge payment attempt: unsupported payment kind %q", kind)
 	}
 	timeout := s.effectiveTimeout()
 	staleBefore := time.Time{}
@@ -349,21 +479,26 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, pa
 		// reclaim the SAME row/key rather than creating a new charge contract.
 		staleBefore = time.Now().Add(-2 * timeout)
 	}
+	riderID := ride.RiderID
+	if payment != nil && strings.TrimSpace(payment.RiderID) != "" {
+		riderID = payment.RiderID
+	}
 	attempt, err := s.attempts.ClaimAttempt(ctx, repository.ClaimAttemptRequest{
 		RideID:          ride.ID,
-		RiderID:         ride.RiderID,
-		PaymentMethodID: ride.PaymentMethodID,
+		RiderID:         riderID,
+		PaymentMethodID: methodID,
 		AmountCents:     amountCents,
 		Currency:        currency,
+		Kind:            kind,
 		StaleBefore:     staleBefore,
 	})
 	if err != nil {
 		return fmt.Errorf("claim payment attempt: %w", err)
 	}
 
-	methodID := ""
+	method := ""
 	if attempt.PaymentMethodID != nil {
-		methodID = *attempt.PaymentMethodID
+		method = *attempt.PaymentMethodID
 	}
 	paymentID := ""
 	if attempt.PaymentID != nil {
@@ -377,11 +512,12 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, pa
 		PaymentID:       paymentID,
 		AttemptID:       attempt.ID,
 		RideID:          ride.ID,
-		RiderID:         ride.RiderID,
-		PaymentMethodID: methodID,
+		RiderID:         riderID,
+		PaymentMethodID: method,
 		IdempotencyKey:  attempt.ProviderIdempotencyKey,
 		AmountCents:     attempt.AmountCents,
 		Currency:        attempt.Currency,
+		Reason:          kind,
 	})
 
 	finalize := repository.FinalizeAttemptRequest{
@@ -394,7 +530,7 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, pa
 		finalize.Status = model.PaymentAttemptStatusFailed
 		finalize.FailureCode = code
 		finalize.FailureDetail = detail
-		log.Printf("ride %s: payment attempt %s failed (code=%s): %s", ride.ID, attempt.ID, code, detail)
+		log.Printf("ride %s: %s payment attempt %s failed (code=%s): %s", ride.ID, kind, attempt.ID, code, detail)
 	} else {
 		finalize.Status = model.PaymentAttemptStatusPaid
 	}
@@ -402,10 +538,13 @@ func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, pa
 	if ferr != nil {
 		return fmt.Errorf("finalize payment attempt: %w", ferr)
 	}
-	applyAttemptOutcome(ride, finalized)
+	if kind == model.PaymentKindRideFare {
+		applyAttemptOutcome(ride, finalized)
+	}
 	if s.outbox != nil {
 		s.enqueuePaymentOutbox("payment.updated", ride.ID, map[string]any{
 			"ride_id":            ride.ID,
+			"payment_kind":       kind,
 			"attempt_id":         finalized.ID,
 			"payment_status":     finalized.Status,
 			"failure_code":       finalized.FailureCode,

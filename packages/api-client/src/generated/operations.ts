@@ -35,6 +35,7 @@ export const API_PATHS = {
   getDriverMeVehicle: "/api/v1/driver/me/vehicle",
   getDriverRatings: "/api/v1/driver/ratings",
   getDriverRidesById: "/api/v1/driver/rides/:id",
+  getDriverRidesByIdCancellationOptions: "/api/v1/driver/rides/:id/cancellation-options",
   getDriverRidesByIdRider: "/api/v1/driver/rides/:id/rider",
   getDriverRidesCurrent: "/api/v1/driver/rides/current",
   getDriverRidesHistory: "/api/v1/driver/rides/history",
@@ -59,6 +60,7 @@ export const API_PATHS = {
   getRiderPaymentMethods: "/api/v1/rider/payment-methods",
   getRiderRatings: "/api/v1/rider/ratings",
   getRidesById: "/api/v1/rides/:id",
+  getRidesByIdCancellationOptions: "/api/v1/rides/:id/cancellation-options",
   getRidesByIdPayment: "/api/v1/rides/:id/payment",
   getRidesByIdReceipt: "/api/v1/rides/:id/receipt",
   getRidesCurrent: "/api/v1/rides/current",
@@ -105,6 +107,7 @@ export const API_PATHS = {
   postRiderPaymentMethods: "/api/v1/rider/payment-methods",
   postRides: "/api/v1/rides",
   postRidesByIdCancel: "/api/v1/rides/:id/cancel",
+  postRidesByIdCancellationFeeAttempts: "/api/v1/rides/:id/cancellation-fee/attempts",
   postRidesByIdPaymentAttempts: "/api/v1/rides/:id/payment/attempts",
   postRidesByIdRate: "/api/v1/rides/:id/rate",
   postRidesByIdTip: "/api/v1/rides/:id/tip",
@@ -412,6 +415,17 @@ export const OPERATIONS = {
     auth: true,
     response: schemas.HandlerRideWithStopsResponseSchema,
   }),
+  /** GET /api/v1/driver/rides/{id}/cancellation-options — spec operationId: getDriver-rides-ByID-cancellation-options */
+  getDriverRidesByIdCancellationOptions: defineOperation({
+    id: "getDriverRidesByIdCancellationOptions",
+    specOperationId: "getDriver-rides-ByID-cancellation-options",
+    method: "GET",
+    path: "/api/v1/driver/rides/:id/cancellation-options",
+    successStatuses: [200],
+    errorStatuses: [401, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerCancellationOptionsResponseSchema,
+  }),
   /** GET /api/v1/driver/rides/{id}/rider — spec operationId: getDriver-rides-ByID-rider */
   getDriverRidesByIdRider: defineOperation({
     id: "getDriverRidesByIdRider",
@@ -675,6 +689,17 @@ export const OPERATIONS = {
     errorStatuses: [401, 404],
     auth: true,
     response: schemas.HandlerRideWithStopsResponseSchema,
+  }),
+  /** GET /api/v1/rides/{id}/cancellation-options — spec operationId: getRides-ByID-cancellation-options */
+  getRidesByIdCancellationOptions: defineOperation({
+    id: "getRidesByIdCancellationOptions",
+    specOperationId: "getRides-ByID-cancellation-options",
+    method: "GET",
+    path: "/api/v1/rides/:id/cancellation-options",
+    successStatuses: [200],
+    errorStatuses: [401, 404, 422, 500],
+    auth: true,
+    response: schemas.HandlerCancellationOptionsResponseSchema,
   }),
   /** GET /api/v1/rides/{id}/payment — spec operationId: getRides-ByID-payment */
   getRidesByIdPayment: defineOperation({
@@ -1224,6 +1249,18 @@ export const OPERATIONS = {
     requestBodySchema: schemas.HandlerCancelRideRequestSchema,
     response: schemas.HandlerRideResponseSchema,
   }),
+  /** POST /api/v1/rides/{id}/cancellation-fee/attempts — spec operationId: postRides-ByID-cancellation-fee-attempts */
+  postRidesByIdCancellationFeeAttempts: defineOperation({
+    id: "postRidesByIdCancellationFeeAttempts",
+    specOperationId: "postRides-ByID-cancellation-fee-attempts",
+    method: "POST",
+    path: "/api/v1/rides/:id/cancellation-fee/attempts",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500, 503],
+    auth: true,
+    idempotencyKeyRequired: true,
+    response: schemas.HandlerCancellationFeeAttemptResponseSchema,
+  }),
   /** POST /api/v1/rides/{id}/payment/attempts — spec operationId: postRides-ByID-payment-attempts */
   postRidesByIdPaymentAttempts: defineOperation({
     id: "postRidesByIdPaymentAttempts",
@@ -1665,6 +1702,13 @@ export class ApiClient {
     return this.call(OPERATIONS.getDriverRidesById, { path: { "id": String(args.id) } }, init);
   }
 
+  /** GET /api/v1/driver/rides/{id}/cancellation-options */
+  getDriverRidesByIdCancellationOptions(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerCancellationOptionsResponse> {
+    return this.call(OPERATIONS.getDriverRidesByIdCancellationOptions, { path: { "id": String(args.id) } }, init);
+  }
+
   /** GET /api/v1/driver/rides/{id}/rider */
   getDriverRidesByIdRider(args: {
     "id": string,
@@ -1835,6 +1879,13 @@ export class ApiClient {
     "id": string,
   }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
     return this.call(OPERATIONS.getRidesById, { path: { "id": String(args.id) } }, init);
+  }
+
+  /** GET /api/v1/rides/{id}/cancellation-options */
+  getRidesByIdCancellationOptions(args: {
+    "id": string,
+  }, init?: RequestInit): Promise<types.HandlerCancellationOptionsResponse> {
+    return this.call(OPERATIONS.getRidesByIdCancellationOptions, { path: { "id": String(args.id) } }, init);
   }
 
   /** GET /api/v1/rides/{id}/payment */
@@ -2186,6 +2237,14 @@ export class ApiClient {
     headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerRideResponse> {
     return this.call(OPERATIONS.postRidesByIdCancel, { body: args.body, path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/rides/{id}/cancellation-fee/attempts */
+  postRidesByIdCancellationFeeAttempts(args: {
+    "id": string,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerCancellationFeeAttemptResponse> {
+    return this.call(OPERATIONS.postRidesByIdCancellationFeeAttempts, { path: { "id": String(args.id) }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rides/{id}/payment/attempts */

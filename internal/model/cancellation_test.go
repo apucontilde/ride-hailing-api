@@ -514,3 +514,44 @@ func TestEvaluateCancellationFeeBoundariesAndWaivers(t *testing.T) {
 		}
 	})
 }
+
+func TestCancellationPreviewHelpersDeadlinesAndBookedFare(t *testing.T) {
+	requested := time.Date(2026, 12, 28, 15, 0, 0, 0, time.UTC)
+	arrived := requested.Add(4 * time.Minute)
+	p := baseCancellationPolicy()
+	p.FixedMinor = 350
+	p.FreeWindowS = 120
+	p.DriverArrivedWaitS = 180
+
+	deadlines := ComputeCancellationDeadlines(&p, "driver_arrived", &requested, &arrived)
+	if deadlines.FreeCancelUntil == nil || !deadlines.FreeCancelUntil.Equal(requested.Add(120*time.Second)) {
+		t.Fatalf("free cancel until = %v, want %v", deadlines.FreeCancelUntil, requested.Add(120*time.Second))
+	}
+	if deadlines.WaitThresholdUntil == nil || !deadlines.WaitThresholdUntil.Equal(arrived.Add(180*time.Second)) {
+		t.Fatalf("wait threshold = %v, want %v", deadlines.WaitThresholdUntil, arrived.Add(180*time.Second))
+	}
+	accepted := ComputeCancellationDeadlines(&p, "accepted", &requested, nil)
+	if accepted.WaitThresholdUntil != nil {
+		t.Fatalf("accepted wait threshold = %v, want nil", accepted.WaitThresholdUntil)
+	}
+	if got := ComputeCancellationDeadlines(nil, "accepted", &requested, &arrived); got.FreeCancelUntil != nil || got.WaitThresholdUntil != nil {
+		t.Fatalf("nil policy deadlines = %+v, want zero", got)
+	}
+
+	stored := int64(1250)
+	ride := &Ride{ID: "ride-1", FareTotalMinor: &stored}
+	if got, err := CancellationBookedFareMinor(ride, &p); err != nil || got != 1250 {
+		t.Fatalf("booked fare = %d err=%v, want 1250", got, err)
+	}
+	fixedOnly := baseCancellationPolicy()
+	if got, err := CancellationBookedFareMinor(&Ride{ID: "legacy"}, &fixedOnly); err != nil || got != 0 {
+		t.Fatalf("fixed policy legacy booked fare = %d err=%v, want 0 nil", got, err)
+	}
+	percentagePolicy := baseCancellationPolicy()
+	percentagePolicy.FeeType = CancellationFeeTypePercentageBps
+	percentagePolicy.FixedMinor = 0
+	percentagePolicy.RateBps = 500
+	if _, err := CancellationBookedFareMinor(&Ride{ID: "legacy"}, &percentagePolicy); !errors.Is(err, ErrFareBreakdownMismatch) {
+		t.Fatalf("percentage legacy error = %v, want ErrFareBreakdownMismatch", err)
+	}
+}

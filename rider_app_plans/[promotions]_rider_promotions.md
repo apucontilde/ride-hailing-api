@@ -1,10 +1,14 @@
 ---
 tag: promotions
-status: open
+status: deferred
 depends_on: ["api_plans/[promotions]_rider_promotions.md"]
 ---
 
-# Rider: pre-booking promo-code application (remaining)
+# Rider: pre-booking promo-code application (remaining, deferred)
+
+> **Status: 🟠 DEFERRED (owner decision, 2026-12-29).** Pre-booking promotion work is
+> paused until the deferred API promo contract is resumed. Landed list/open-ride
+> apply/quote evaluation remain in place; no new promotion wiring is active.
 
 The rider promotions list, open-ride apply/redeem, non-mutating quote evaluation, capability gate
 (`features.promotions.enabled` fail closed), integer-minor display, idempotency-key handling and

@@ -829,8 +829,12 @@ func applySucceededWebhookTx(ctx context.Context, tx *sqlx.Tx, req ProcessWebhoo
 			model.NormalizeCurrency(req.Currency), attempt.Currency)
 	}
 	paymentID := ""
+	paymentKind := model.PaymentKindRideFare
 	if attempt.PaymentID != nil {
 		paymentID = *attempt.PaymentID
+		if kerr := tx.GetContext(ctx, &paymentKind, `SELECT kind FROM payments WHERE id = $1`, paymentID); kerr != nil {
+			return wrapDB("load webhook attempt payment kind", kerr)
+		}
 	} else {
 		payment, perr := ensurePaymentTx(ctx, tx, EnsurePaymentRequest{
 			RideID: attempt.RideID, RiderID: attempt.RiderID, PaymentMethodID: attempt.PaymentMethodID,
@@ -841,6 +845,7 @@ func applySucceededWebhookTx(ctx context.Context, tx *sqlx.Tx, req ProcessWebhoo
 		}
 		if payment != nil {
 			paymentID = payment.ID
+			paymentKind = payment.Kind
 		}
 	}
 	chargeID := firstNonEmpty(req.ProviderChargeID, attempt.ProviderChargeID)
@@ -858,14 +863,16 @@ func applySucceededWebhookTx(ctx context.Context, tx *sqlx.Tx, req ProcessWebhoo
 			RETURNING `+paymentAttemptColumns, attempt.ID, chargeID, req.ProviderEventID, now); uerr != nil {
 			return wrapDB("finalize attempt from webhook", uerr)
 		}
-		if _, uerr := tx.ExecContext(ctx, `
-			UPDATE rides
-			SET payment_status = 'paid', payment_paid_at = $2, payment_failed_at = NULL,
-			    payment_failure_reason = '', updated_at = NOW()
-			WHERE id = $1
-			  AND payment_method_id IS NOT DISTINCT FROM $3::uuid
-			  AND payment_status <> 'paid'`, attempt.RideID, now, attempt.PaymentMethodID); uerr != nil {
-			return wrapDB("update ride paid from webhook", uerr)
+		if paymentKind == model.PaymentKindRideFare {
+			if _, uerr := tx.ExecContext(ctx, `
+				UPDATE rides
+				SET payment_status = 'paid', payment_paid_at = $2, payment_failed_at = NULL,
+				    payment_failure_reason = '', updated_at = NOW()
+				WHERE id = $1
+				  AND payment_method_id IS NOT DISTINCT FROM $3::uuid
+				  AND payment_status <> 'paid'`, attempt.RideID, now, attempt.PaymentMethodID); uerr != nil {
+				return wrapDB("update ride paid from webhook", uerr)
+			}
 		}
 		if paymentID != "" {
 			if _, uerr := tx.ExecContext(ctx, `
@@ -927,14 +934,22 @@ func applyFailedWebhookTx(ctx context.Context, tx *sqlx.Tx, req ProcessWebhookEv
 		attempt.ID, code, strings.TrimSpace(req.Reason), req.ProviderEventID, now); uerr != nil && !errors.Is(uerr, sql.ErrNoRows) {
 		return wrapDB("finalize failed attempt from webhook", uerr)
 	}
-	if _, uerr := tx.ExecContext(ctx, `
-		UPDATE rides
-		SET payment_status = 'failed', payment_paid_at = NULL, payment_failed_at = $2,
-		    payment_failure_reason = $3, updated_at = NOW()
-		WHERE id = $1
-		  AND payment_method_id IS NOT DISTINCT FROM $4::uuid
-		  AND payment_status <> 'paid'`, attempt.RideID, now, code, attempt.PaymentMethodID); uerr != nil {
-		return wrapDB("update ride failed from webhook", uerr)
+	paymentKind := model.PaymentKindRideFare
+	if attempt.PaymentID != nil {
+		if kerr := tx.GetContext(ctx, &paymentKind, `SELECT kind FROM payments WHERE id = $1`, *attempt.PaymentID); kerr != nil {
+			return wrapDB("load webhook attempt payment kind", kerr)
+		}
+	}
+	if paymentKind == model.PaymentKindRideFare {
+		if _, uerr := tx.ExecContext(ctx, `
+			UPDATE rides
+			SET payment_status = 'failed', payment_paid_at = NULL, payment_failed_at = $2,
+			    payment_failure_reason = $3, updated_at = NOW()
+			WHERE id = $1
+			  AND payment_method_id IS NOT DISTINCT FROM $4::uuid
+			  AND payment_status <> 'paid'`, attempt.RideID, now, code, attempt.PaymentMethodID); uerr != nil {
+			return wrapDB("update ride failed from webhook", uerr)
+		}
 	}
 	if attempt.PaymentID != nil {
 		if _, uerr := tx.ExecContext(ctx, `

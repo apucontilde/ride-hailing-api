@@ -23,15 +23,17 @@ type Payment struct {
 type RideAction string
 
 const (
-	RideActionCancel              RideAction = "cancel"
-	RideActionUpdateDestination   RideAction = "update_destination"
-	RideActionUpdatePaymentMethod RideAction = "update_payment_method"
-	RideActionRetryPayment        RideAction = "retry_payment"
-	RideActionTip                 RideAction = "tip"
-	RideActionRate                RideAction = "rate"
-	RideActionAccept              RideAction = "accept"
-	RideActionDecline             RideAction = "decline"
-	RideActionAdvanceStatus       RideAction = "advance_status"
+	RideActionCancel               RideAction = "cancel"
+	RideActionUpdateDestination    RideAction = "update_destination"
+	RideActionUpdatePaymentMethod  RideAction = "update_payment_method"
+	RideActionRetryPayment         RideAction = "retry_payment"
+	RideActionRetryCancellationFee RideAction = "retry_cancellation_fee"
+	RideActionTip                  RideAction = "tip"
+	RideActionRate                 RideAction = "rate"
+	RideActionAccept               RideAction = "accept"
+	RideActionDecline              RideAction = "decline"
+	RideActionAdvanceStatus        RideAction = "advance_status"
+	RideActionPreviewCancellation  RideAction = "preview_cancellation"
 )
 
 // Privileged scope helpers. Read scopes are honored only for admin/support
@@ -397,9 +399,41 @@ func CanModifyRide(actor Actor, ride model.Ride, action RideAction) Decision {
 		}
 		return Allow()
 
+	case RideActionRetryCancellationFee:
+		if !owner && !hasPaymentWrite(actor) {
+			return Deny(ReasonForbidden)
+		}
+		if ride.Status != "cancelled" || ride.CancellationFeeCents <= 0 {
+			return Deny(ReasonInvalidState)
+		}
+		return Allow()
+
 	default:
 		return Deny(ReasonForbidden)
 	}
+}
+
+// CanPreviewCancellation is the read-only cancellation-options authorization.
+// The rider route permits only the owner rider and the driver route only the
+// assigned driver; wrong-role and foreign callers are hidden as 404 (there is
+// no side effect and no reason to reveal ride existence). Cancellation state
+// eligibility is NOT checked here: non-cancellable states still return a 200
+// preview with cancellable=false / empty options.
+func CanPreviewCancellation(actor Actor, ride model.Ride, callerActor string) Decision {
+	if actor.UserID == "" {
+		return Deny(ReasonUnauthenticated)
+	}
+	switch callerActor {
+	case "rider":
+		if isOwnerRider(actor, ride.RiderID) {
+			return Allow()
+		}
+	case "driver":
+		if isAssignedDriver(actor, rideDriverID(ride)) {
+			return Allow()
+		}
+	}
+	return Deny(ReasonHidden)
 }
 
 // CanAccessSelf reports whether actor is acting on their own user-scoped

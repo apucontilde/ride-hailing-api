@@ -1,17 +1,17 @@
 ---
 tag: cancel
-depends_on: ["01_[cancel]_api_cancellation_fees.md"]
+depends_on: ["landed API cancellation options + fee attempts/retry (api_plans/STATUS.md [rides])"]
 status: open
 ---
 
-# Driver: cancellation reasons and fault/fee disclosure (stage 03)
+# Driver: cancellation reasons and fault/fee disclosure
 
 **Chain:** big picture [`api_plans/[cancel]_cancellation_big_picture.md`](../api_plans/[cancel]_cancellation_big_picture.md)
-→ API [`api_plans/01_[cancel]_api_cancellation_fees.md`](../api_plans/01_[cancel]_api_cancellation_fees.md)
-→ this driver plan (parallel sibling: rider `02_`). Do not start UI implementation until stage 01
-preview contract lands. The existing driver cancel endpoint already requires an explicit
-`reason_code` (no default `other`, `detail` rejected; optional `note` only); this plan replaces
-the current minimal path with server-derived applicable reasons/fault/fee disclosure.
+→ landed API stage 01 (`api_plans/STATUS.md` `[rides]`) → this driver plan (parallel sibling:
+rider `[cancel]_rider_cancellation_fees.md`). The API preview contract is live. The existing
+driver cancel endpoint requires an explicit `reason_code` (no default `other`, `detail` rejected;
+optional `note` only); this plan replaces the current minimal path with server-derived applicable
+reasons/fault/fee disclosure.
 
 ## Goal
 

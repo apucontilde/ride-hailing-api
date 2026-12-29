@@ -24,6 +24,51 @@ type CancellationInput struct {
 
 const maxCancellationNoteRunes = 500
 
+// CancellationOptionResult is one server-evaluated reason option in the
+// read-only cancellation preview. Money is integer minor units in Currency;
+// deadlines are informational server-clock boundaries and never replace the
+// commit-time re-evaluation.
+type CancellationOptionResult struct {
+	ReasonCode         string
+	Label              string
+	FaultParty         string
+	Chargeable         bool
+	FeeCents           int64
+	Currency           string
+	WaiverReason       string
+	FreeCancelUntil    *time.Time
+	WaitThresholdUntil *time.Time
+	PolicyCode         string
+}
+
+// CancellationOptionsResult is the rider/driver read-only cancellation
+// preview. Non-cancellable states answer Cancellable=false with an empty
+// Options slice.
+type CancellationOptionsResult struct {
+	RideID      string
+	Status      string
+	Actor       string
+	AsOf        time.Time
+	Currency    string
+	Cancellable bool
+	Options     []CancellationOptionResult
+}
+
+// SetCancellationClock injects a deterministic clock for cancellation
+// preview/commit tests. Nil restores time.Now.
+func (s *RideService) SetCancellationClock(now func() time.Time) {
+	if s != nil {
+		s.cancellationNow = now
+	}
+}
+
+func (s *RideService) cancellationTime() time.Time {
+	if s != nil && s.cancellationNow != nil {
+		return s.cancellationNow().UTC()
+	}
+	return time.Now().UTC()
+}
+
 func cancellationValidationError(err error) error {
 	switch {
 	case errors.Is(err, model.ErrCancellationReasonUnknown):
@@ -45,7 +90,7 @@ func (s *RideService) validateCancellationReasonForRepeat(ctx context.Context, r
 	if s.cancellations == nil {
 		return errors.New("cancellation repository is not configured")
 	}
-	now := time.Now().UTC()
+	now := s.cancellationTime()
 	regionID := ""
 	if ride.FareRegionID != nil {
 		regionID = strings.TrimSpace(*ride.FareRegionID)
@@ -110,7 +155,7 @@ func (s *RideService) CancelRideWithReason(rideID, actor, callerID string, input
 		return ride, nil
 	}
 
-	now := time.Now().UTC()
+	now := s.cancellationTime()
 	event := rideUpdatedOutboxEvent(rideID, ride.Status, "cancelled", actor, reasonCode, now)
 	result, err := s.cancellations.CancelRideAtomic(context.Background(), repository.CancelRideRequest{
 		RideID:       rideID,
@@ -163,7 +208,152 @@ func (s *RideService) CancelRideWithReason(rideID, actor, callerID string, input
 		offeredDriverID = s.offerWithdrawer.WithdrawOffer(rideID, websocket.OfferClosedReasonCancelled)
 	}
 	s.broadcastCancelled(fresh, actor, offeredDriverID)
+	if fresh.CancellationFeeCents > 0 && s.payments != nil {
+		if perr := s.payments.ProcessCancellationFeePayment(context.Background(), fresh, now); perr != nil {
+			return nil, fmt.Errorf("cancellation committed but cancellation fee payment outcome could not be persisted: %w", perr)
+		}
+	}
 	return fresh, nil
+}
+
+// GetCancellationOptions builds the read-only role-aware cancellation preview
+// for the owner rider or assigned driver. It evaluates every effective,
+// applicable catalog reason with the same model selection/evaluation code the
+// cancellation transaction uses; there are no writes and no client fee math.
+func (s *RideService) GetCancellationOptions(ctx context.Context, rideID, actor, callerID string) (*CancellationOptionsResult, error) {
+	ride, err := s.rideRepo.FindByID(rideID)
+	if err != nil {
+		return nil, err
+	}
+	decision := authz.CanPreviewCancellation(serviceActor(actor, callerID), *ride, actor)
+	if !decision.Allowed {
+		if actor == "driver" {
+			return nil, ErrNotRideDriver
+		}
+		return nil, ErrNotRideRider
+	}
+	if s.cancellations == nil {
+		return nil, errors.New("cancellation repository is not configured")
+	}
+	now := s.cancellationTime()
+	regionID := ""
+	if ride.FareRegionID != nil {
+		regionID = strings.TrimSpace(*ride.FareRegionID)
+	}
+	currency, err := s.cancellationRideCurrency(ride, regionID)
+	if err != nil {
+		return nil, err
+	}
+	result := &CancellationOptionsResult{
+		RideID:      ride.ID,
+		Status:      ride.Status,
+		Actor:       actor,
+		AsOf:        now,
+		Currency:    currency,
+		Cancellable: model.IsCancellableStatus(ride.Status),
+		Options:     []CancellationOptionResult{},
+	}
+	if !result.Cancellable {
+		return result, nil
+	}
+	reasons, err := s.cancellations.ListCancellationReasons(ctx, regionID, now)
+	if err != nil {
+		return nil, err
+	}
+	var policies []model.CancellationFeePolicy
+	if regionID != "" {
+		policies, err = s.cancellations.ListCancellationFeePolicies(ctx, regionID, now)
+		if err != nil {
+			return nil, err
+		}
+	}
+	for i := range reasons {
+		reason := reasons[i]
+		if verr := model.ValidateCancellationReasonForCancel(&reason, actor, ride.Status, now, true); verr != nil {
+			continue
+		}
+		var policy *model.CancellationFeePolicy
+		if regionID != "" {
+			policy = model.SelectCancellationFeePolicy(policies, &reason, actor, now)
+		}
+		bookedFareMinor, bfErr := model.CancellationBookedFareMinor(ride, policy)
+		if bfErr != nil {
+			return nil, fmt.Errorf("cancellation preview: %w", bfErr)
+		}
+		assessment, aerr := model.EvaluateCancellationFee(policy, model.CancellationFeeEvaluationInput{
+			RegionID:        regionID,
+			Currency:        currency,
+			Actor:           actor,
+			FaultParty:      reason.FaultParty,
+			ReasonCode:      reason.Code,
+			RideStatus:      ride.Status,
+			BookedFareMinor: bookedFareMinor,
+			RequestedAt:     ride.RequestedAt,
+			DriverArrivedAt: ride.DriverArrivedAt,
+			Now:             now,
+		})
+		if aerr != nil {
+			return nil, fmt.Errorf("cancellation preview: evaluate fee policy for %q: %w", reason.Code, aerr)
+		}
+		deadlines := model.ComputeCancellationDeadlines(policy, ride.Status, ride.RequestedAt, ride.DriverArrivedAt)
+		optionCurrency := assessment.Currency
+		if optionCurrency == "" {
+			optionCurrency = currency
+		}
+		policyCode := ""
+		if assessment.Policy != nil {
+			policyCode = assessment.Policy.Code
+		} else if policy != nil {
+			policyCode = policy.Code
+		}
+		chargeable := !assessment.Free && assessment.FeeCents > 0
+		result.Options = append(result.Options, CancellationOptionResult{
+			ReasonCode:         reason.Code,
+			Label:              reason.Label,
+			FaultParty:         model.ResolveCancellationFaultParty(reason.FaultParty, actor),
+			Chargeable:         chargeable,
+			FeeCents:           assessment.FeeCents,
+			Currency:           optionCurrency,
+			WaiverReason:       assessment.WaiverReason,
+			FreeCancelUntil:    deadlines.FreeCancelUntil,
+			WaitThresholdUntil: deadlines.WaitThresholdUntil,
+			PolicyCode:         policyCode,
+		})
+	}
+	return result, nil
+}
+
+func (s *RideService) cancellationRideCurrency(ride *model.Ride, regionID string) (string, error) {
+	if ride == nil {
+		return "", nil
+	}
+	raw := ""
+	if ride.FareCurrency != nil {
+		raw = strings.TrimSpace(*ride.FareCurrency)
+	}
+	if raw != "" {
+		canonical, err := model.CanonicalCurrency(raw)
+		if err != nil {
+			return "", fmt.Errorf("cancellation preview: ride %s fare currency: %w", ride.ID, err)
+		}
+		return canonical, nil
+	}
+	if regionID != "" && s.fareService != nil && s.fareService.fareRepo != nil {
+		region, err := s.fareService.fareRepo.GetFareRegion(regionID)
+		switch {
+		case err == nil:
+			canonical, cerr := model.CanonicalCurrency(region.Currency)
+			if cerr != nil {
+				return "", fmt.Errorf("cancellation preview: region %q currency: %w", regionID, cerr)
+			}
+			return canonical, nil
+		case errors.Is(err, repository.ErrNotFound):
+			return "", nil
+		default:
+			return "", fmt.Errorf("cancellation preview: load fare region %q: %w", regionID, err)
+		}
+	}
+	return "", nil
 }
 
 // CancellationService exposes policy-neutral admin/catalog management hooks for

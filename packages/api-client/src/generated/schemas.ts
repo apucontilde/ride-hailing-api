@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/openapi.json (sha256 b4c71280458e4961…).
+// Source: docs/openapi.json (sha256 52ce9f980e57661c…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -455,6 +455,66 @@ export const HandlerAuditLogListResponseSchema = z.object({
 export const HandlerCancelRideRequestSchema = z.object({
   "reason_code": z.string(),
   "note": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerRideReceiptPaymentSchema = z.object({
+  "adjustment_cents": z.number().int().optional(),
+  "amount_cents": z.number().int().optional(),
+  "captured_cents": z.number().int().optional(),
+  "chargeback_cents": z.number().int().optional(),
+  "currency": z.string().optional(),
+  "net_cents": z.number().int().optional(),
+  "payment_id": z.string().optional(),
+  "refunded_cents": z.number().int().optional(),
+  "status": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerRideReceiptCancellationSchema = z.object({
+  "cancelled_by": z.string().optional(),
+  "currency": z.string(),
+  "fee_cents": z.number().int(),
+  "note": z.string().optional(),
+  "payment": HandlerRideReceiptPaymentSchema.optional(),
+  "reason_code": z.string().optional(),
+  "reason_label": z.string().optional(),
+  "waiver_reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerCancellationFeeReceiptSchema = z.object({
+  "cancellation": HandlerRideReceiptCancellationSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerCancellationFeeAttemptResponseSchema = z.object({
+  "receipt": HandlerCancellationFeeReceiptSchema.optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerCancellationOptionViewSchema = z.object({
+  "chargeable": z.boolean().optional(),
+  "currency": z.string().optional(),
+  "fault_party": z.string().optional(),
+  "fee_cents": z.number().int().optional(),
+  "free_cancel_until": z.string().optional(),
+  "label": z.string().optional(),
+  "policy_code": z.string().optional(),
+  "reason_code": z.string().optional(),
+  "wait_threshold_until": z.string().optional(),
+  "waiver_reason": z.string().optional(),
+}).catchall(z.unknown());
+
+
+export const HandlerCancellationOptionsResponseSchema = z.object({
+  "actor": z.string().optional(),
+  "as_of": z.string().optional(),
+  "cancellable": z.boolean().optional(),
+  "currency": z.string().optional(),
+  "options": z.array(HandlerCancellationOptionViewSchema).optional(),
+  "ride_id": z.string().optional(),
+  "status": z.string().optional(),
 }).catchall(z.unknown());
 
 
@@ -1128,31 +1188,6 @@ export const HandlerRideReceiptBreakdownSchema = z.object({
   "time_fare_minor": z.number().int(),
   "tip_minor": z.number().int(),
   "total_minor": z.number().int(),
-}).catchall(z.unknown());
-
-
-export const HandlerRideReceiptPaymentSchema = z.object({
-  "adjustment_cents": z.number().int().optional(),
-  "amount_cents": z.number().int().optional(),
-  "captured_cents": z.number().int().optional(),
-  "chargeback_cents": z.number().int().optional(),
-  "currency": z.string().optional(),
-  "net_cents": z.number().int().optional(),
-  "payment_id": z.string().optional(),
-  "refunded_cents": z.number().int().optional(),
-  "status": z.string().optional(),
-}).catchall(z.unknown());
-
-
-export const HandlerRideReceiptCancellationSchema = z.object({
-  "cancelled_by": z.string().optional(),
-  "currency": z.string(),
-  "fee_cents": z.number().int(),
-  "note": z.string().optional(),
-  "payment": HandlerRideReceiptPaymentSchema.optional(),
-  "reason_code": z.string().optional(),
-  "reason_label": z.string().optional(),
-  "waiver_reason": z.string().optional(),
 }).catchall(z.unknown());
 
 

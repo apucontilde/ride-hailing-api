@@ -199,6 +199,46 @@ func (m *MockPaymentDomainRepo) ListLedgerEntries(_ context.Context, paymentID s
 	return out, nil
 }
 
+// ApplyAttemptOutcome mirrors the production attempt-finalize side effects on
+// the in-memory payment obligation (status/failure/capture ledger), without
+// touching rides.payment_status.
+func (m *MockPaymentDomainRepo) ApplyAttemptOutcome(paymentID, attemptStatus, failureCode string, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.payments[paymentID]
+	if !ok || p.Status == model.PaymentDomainStatusPaid {
+		return
+	}
+	if attemptStatus == model.PaymentAttemptStatusPaid {
+		p.Status = model.PaymentDomainStatusPaid
+		p.PaidAt = &at
+		p.FailedAt = nil
+		p.FailureReason = ""
+		for _, e := range m.ledger {
+			if e.PaymentID == paymentID && e.EntryType == model.LedgerEntryCapture {
+				return
+			}
+		}
+		rideID := p.RideID
+		m.ledger = append(m.ledger, &model.PaymentLedgerEntry{
+			ID:             newID(),
+			PaymentID:      paymentID,
+			RideID:         &rideID,
+			EntryType:      model.LedgerEntryCapture,
+			AmountCents:    p.AmountCents,
+			Currency:       p.Currency,
+			IdempotencyKey: "capture:" + paymentID,
+			Actor:          "system:attempt",
+			CreatedAt:      at,
+		})
+		return
+	}
+	p.Status = model.PaymentDomainStatusFailed
+	p.PaidAt = nil
+	p.FailedAt = &at
+	p.FailureReason = failureCode
+}
+
 func (m *MockPaymentDomainRepo) ListRefunds(_ context.Context, paymentID string) ([]model.PaymentRefund, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

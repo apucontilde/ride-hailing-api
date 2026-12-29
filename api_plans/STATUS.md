@@ -352,9 +352,9 @@
   `breakdown.total_minor`, replay never double-applies — `internal/repository/promotion_repo.go`,
   `internal/service/{promotion.go,fare.go,ride.go}`, `internal/handler/ride.go`; tests
   `promotion_discount_test.go` (service/handler), `promotion_integration_test.go`,
-  `tests/promotions_test.go`; guide updated. Remaining partial: pre-booking `promo_code` on
-  estimates/ride creation needs a product/DTO/reservation contract; admin HTTP exposure belongs to
-  `01_[admin]_admin_ops_apis.md`.
+  `tests/promotions_test.go`; guide updated. Pre-booking `promo_code` on estimates/ride creation and
+  its product/DTO/reservation contract are **deferred (owner decision, 2026-12-29)**; admin HTTP
+  exposure belongs to `01_[admin]_admin_ops_apis.md`.
 
 ### [perf]
 - **Response compression + pool budget:** gzip responses ≥2048 bytes via `gin-contrib/gzip`
@@ -606,7 +606,7 @@
   `internal/repository/ride_status_transition_integration_test.go`. Closes the plan's remaining
   race scope; `api_plans/STATUS.md [rides]` landed and was condensed here.
 
-- **Cancellation reasons + fee policies (partial — configured-processor capture/retry remaining):**
+- **Cancellation reasons + fee policies + preview/retry (landed stage 01):**
   self-healing migration `046` adds versioned/effective-dated cancellation reason catalog
   (canonical global seeds) and region/currency-consistent fee policies (fixed minor/bps, caps,
   min-fare, free window, driver-arrived wait, charge statuses, active partial indexes/currency
@@ -619,15 +619,31 @@
   `400`, missing/blank → `422`), db-less legacy cancellation path removed; ride/history expose
   additive cancellation fields, receipt exposes
   `receipt.cancellation` + owner-rider ledger payment, drivers omit payment detail; policy-neutral
-  admin hooks for reason/policy create/version/archive — migration `046_cancellation_fees_and_reasons.up.sql`,
-  `internal/model/cancellation.go`, `internal/repository/cancellation_repo.go`,
-  `internal/service/{cancellation.go,ride.go}`, `internal/handler/{cancellation.go,ride.go,responses.go}`,
-  `internal/router/router.go`; tests `internal/model/cancellation_test.go`,
-  `internal/service/cancellation_test.go`, `internal/handler/cancellation_test.go`,
-  `internal/repository/cancellation_integration_test.go`,
-  `tests/cancel_fees_reasons_test.go`. Remaining: configured-processor attempt/capture/retry for
-  `cancellation_fee` (currently honest pending obligation + fee ledger only; no fake `paid`);
-  admin catalog HTTP exposure belongs to admin plan.
+  admin hooks for reason/policy create/version/archive. Stage 01 adds read-only
+  `GET /api/v1/rides/:id/cancellation-options` (owner rider) and
+  `GET /api/v1/driver/rides/:id/cancellation-options` (assigned driver) — `Cache-Control: no-store`,
+  role/status-filtered active/effective options using the same model policy selection/evaluation
+  as cancel commit (integer minor units, waiver reason, resolved fault party, free/wait deadline
+  hints, `cancellable=false` + empty options for non-cancellable states, hidden wrong-role/foreign
+  rides); post-commit configured-processor capture on nonzero cancellation fees with decline
+  recorded `failed` + public code without undoing cancellation and honest pending when no
+  processor/method; migration `047` scopes active payment attempts per payment obligation
+  (`ride_fare` vs `cancellation_fee`, legacy fallback) and finalize/webhook paths avoid touching
+  `ride.payment_status` for fee attempts; explicit rider-only
+  `POST /api/v1/rides/:id/cancellation-fee/attempts` with required `Idempotency-Key` returns
+  updated `receipt.cancellation`, reuses durable attempt/CAS/provider-idempotency key, maps
+  `409`/`422`/`503 PAYMENT_UNAVAILABLE` (no processor); metrics cover preview/retry outcomes.
+  Evidence: migrations `046_cancellation_fees_and_reasons.up.sql`,
+  `047_cancellation_fee_payment_attempts.up.sql`, `internal/model/cancellation.go`,
+  `internal/repository/{cancellation_repo.go,payment_attempt_repo.go,payment_domain_repo.go}`,
+  `internal/service/{cancellation.go,payment.go,ride.go}`,
+  `internal/handler/{cancellation.go,ride.go,responses.go}`, `internal/router/router.go`,
+  `RIDER_API_GUIDE.md`; tests `internal/model/cancellation_test.go`,
+  `internal/service/{cancellation_test.go,cancellation_options_test.go,cancellation_fee_test.go,payment_provider_test.go}`,
+  `internal/handler/cancellation_test.go`, `internal/repository/cancellation_integration_test.go`,
+  `tests/{cancel_contract_test.go,cancel_fees_reasons_test.go,cancellation_options_test.go}`.
+  OpenAPI/client regenerated (`api:check` green). Admin catalog HTTP exposure belongs to the
+  admin plan; app cancel sheets remain open in rider/driver plans.
 
 ### [push]
 - Push pipeline + device tokens (migration 018): device register/unregister persist
@@ -796,9 +812,8 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[cancel]_cancellation_big_picture.md` | cancel | **Open chain head** — end-to-end cancellation experience/architecture, decisions, sequencing and app/API handoff |
-| `01_[cancel]_api_cancellation_fees.md` | cancel | **Open stage 01** — read-only cancellation options/preview endpoint, configured-processor cancellation-fee attempts/retry/late-failure, contract/docs/tests (foundation already landed in `[rides]`) |
-| `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |
+| `[cancel]_cancellation_big_picture.md` | cancel | **Open chain head** — end-to-end cancellation experience/architecture; API stage 01 is landed in `[rides]`, remaining work is the rider/driver app cancellation plans |
+| `[promotions]_rider_promotions.md` | promotions | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split

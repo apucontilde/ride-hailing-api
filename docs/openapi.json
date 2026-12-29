@@ -850,6 +850,86 @@
         ],
         "type": "object"
       },
+      "HandlerCancellationFeeAttemptResponse": {
+        "properties": {
+          "receipt": {
+            "$ref": "#/components/schemas/HandlerCancellationFeeReceipt"
+          }
+        },
+        "type": "object"
+      },
+      "HandlerCancellationFeeReceipt": {
+        "properties": {
+          "cancellation": {
+            "$ref": "#/components/schemas/HandlerRideReceiptCancellation"
+          }
+        },
+        "type": "object"
+      },
+      "HandlerCancellationOptionView": {
+        "properties": {
+          "chargeable": {
+            "type": "boolean"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "fault_party": {
+            "type": "string"
+          },
+          "fee_cents": {
+            "type": "integer"
+          },
+          "free_cancel_until": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "policy_code": {
+            "type": "string"
+          },
+          "reason_code": {
+            "type": "string"
+          },
+          "wait_threshold_until": {
+            "type": "string"
+          },
+          "waiver_reason": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "HandlerCancellationOptionsResponse": {
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "as_of": {
+            "type": "string"
+          },
+          "cancellable": {
+            "type": "boolean"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/HandlerCancellationOptionView"
+            },
+            "type": "array"
+          },
+          "ride_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "HandlerChangeDestinationRequest": {
         "properties": {
           "address": {
@@ -8682,6 +8762,84 @@
         "x-idempotency-required": true
       }
     },
+    "/api/v1/driver/rides/{id}/cancellation-options": {
+      "get": {
+        "description": "Read-only, role-aware cancellation preview. Returns only active/effective reasons applicable to the caller actor and ride status, each evaluated against the effective region fee policy with server-authoritative integer minor-unit fee/free/waiver data and server-clock deadline hints. Non-cancellable states return 200 with cancellable=false and an empty options array. Cache-Control: no-store; foreign/unknown/role-mismatched rides are hidden as 404.",
+        "operationId": "getDriver-rides-ByID-cancellation-options",
+        "parameters": [
+          {
+            "description": "Ride ID (UUID)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerCancellationOptionsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Ride not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid ride id"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Failed to load cancellation options"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview cancellation reasons and fees",
+        "tags": [
+          "rides"
+        ]
+      }
+    },
     "/api/v1/driver/rides/{id}/decline": {
       "post": {
         "operationId": "postDriver-rides-ByID-decline",
@@ -11974,6 +12132,213 @@
         "x-idempotency-required": true
       }
     },
+    "/api/v1/rides/{id}/cancellation-fee/attempts": {
+      "post": {
+        "description": "Explicit owner-rider retry for a pending/failed cancellation_fee obligation. Requires Idempotency-Key and a retryable nonzero fee obligation with a payment method. Uses the same durable attempt/CAS/provider-idempotency machinery as ride-fare attempts, returns the updated receipt.cancellation summary, and answers 503 PAYMENT_UNAVAILABLE (non-retryable) when no processor is configured.",
+        "operationId": "postRides-ByID-cancellation-fee-attempts",
+        "parameters": [
+          {
+            "description": "Required idempotency key (1-255 visible ASCII characters). Missing/malformed -\u003e 422 VALIDATION_ERROR.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Ride ID (UUID)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerCancellationFeeAttemptResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed request body"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Rider access required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Ride not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Cancellation fee cannot be retried"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid ride id"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Failed to retry cancellation fee"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Payment processing is unavailable"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Retry a cancellation fee charge",
+        "tags": [
+          "rides"
+        ],
+        "x-idempotency-category": "payments",
+        "x-idempotency-required": true
+      }
+    },
+    "/api/v1/rides/{id}/cancellation-options": {
+      "get": {
+        "description": "Read-only, role-aware cancellation preview. Returns only active/effective reasons applicable to the caller actor and ride status, each evaluated against the effective region fee policy with server-authoritative integer minor-unit fee/free/waiver data and server-clock deadline hints. Non-cancellable states return 200 with cancellable=false and an empty options array. Cache-Control: no-store; foreign/unknown/role-mismatched rides are hidden as 404.",
+        "operationId": "getRides-ByID-cancellation-options",
+        "parameters": [
+          {
+            "description": "Ride ID (UUID)",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerCancellationOptionsResponse"
+                }
+              }
+            },
+            "description": "OK"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Ride not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Invalid ride id"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Failed to load cancellation options"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Preview cancellation reasons and fees",
+        "tags": [
+          "rides"
+        ]
+      }
+    },
     "/api/v1/rides/{id}/destination": {
       "put": {
         "description": "Changes the final destination of a ride that is still open\n(pending, accepted, driver_arrived or in_progress).\nOnly the ride's own rider may do this, and only the ride's own\nrider. The booking-time fare is unchanged and no status transition\noccurs: this is a data mutation. Re-request\n`GET /api/v1/navigation/route` for the new leg.",
@@ -13159,6 +13524,13 @@
         "required": true,
         "category": "payments",
         "note": "payment charge attempt"
+      },
+      {
+        "method": "POST",
+        "path": "/api/v1/rides/{id}/cancellation-fee/attempts",
+        "required": true,
+        "category": "payments",
+        "note": "cancellation fee charge attempt"
       },
       {
         "method": "POST",

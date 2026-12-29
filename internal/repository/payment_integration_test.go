@@ -112,6 +112,7 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		"../database/migrations/028_payment_attempts.up.sql",
 		"../database/migrations/031_public_payment_failure_codes.up.sql",
 		"../database/migrations/035_payment_domain_model.up.sql",
+		"../database/migrations/047_cancellation_fee_payment_attempts.up.sql",
 	} {
 		migration, err := os.ReadFile(file)
 		if err != nil {
@@ -370,6 +371,86 @@ func TestPaymentAttemptFinalizeIsConditionalOnMethodAndFailedRetryCreatesNewAtte
 	}
 	if latest.ID != b2.ID {
 		t.Fatalf("latest attempt = %s, want %s", latest.ID, b2.ID)
+	}
+}
+
+func TestPaymentAttemptActiveUniquenessScopedPerPaymentKind(t *testing.T) {
+	db := setupPaymentSchema(t)
+	seedPaymentActors(t, db)
+	seedPaymentRide(t, db, paymentITRide1, paymentITRider, paymentITMethod, "cancelled", "pending", 12.5)
+	attemptRepo := NewPaymentAttemptRepo(db)
+	domainRepo := NewPaymentDomainRepo(db)
+	ctx := context.Background()
+
+	farePayment, err := domainRepo.EnsureRideObligation(ctx, EnsurePaymentRequest{
+		RideID: paymentITRide1, RiderID: paymentITRider, PaymentMethodID: strPtr(paymentITMethod),
+		Kind: model.PaymentKindRideFare, AmountCents: 1250, Currency: "USD",
+	})
+	if err != nil {
+		t.Fatalf("ensure fare obligation: %v", err)
+	}
+	cancelPayment, err := domainRepo.EnsureRideObligation(ctx, EnsurePaymentRequest{
+		RideID: paymentITRide1, RiderID: paymentITRider, PaymentMethodID: strPtr(paymentITMethod),
+		Kind: model.PaymentKindCancellationFee, AmountCents: 350, Currency: "USD",
+	})
+	if err != nil {
+		t.Fatalf("ensure cancellation fee obligation: %v", err)
+	}
+	fareAttempt, err := attemptRepo.ClaimAttempt(ctx, ClaimAttemptRequest{
+		RideID: paymentITRide1, RiderID: paymentITRider, AmountCents: 1250, Currency: "USD",
+		Kind: model.PaymentKindRideFare,
+	})
+	if err != nil {
+		t.Fatalf("claim fare attempt: %v", err)
+	}
+	if fareAttempt.PaymentID == nil || *fareAttempt.PaymentID != farePayment.ID {
+		t.Fatalf("fare attempt payment_id = %+v, want %s", fareAttempt.PaymentID, farePayment.ID)
+	}
+	cancelAttempt, err := attemptRepo.ClaimAttempt(ctx, ClaimAttemptRequest{
+		RideID: paymentITRide1, RiderID: paymentITRider, AmountCents: 350, Currency: "USD",
+		Kind: model.PaymentKindCancellationFee,
+	})
+	if err != nil {
+		t.Fatalf("claim cancellation fee attempt alongside active fare attempt: %v", err)
+	}
+	if cancelAttempt.PaymentID == nil || *cancelAttempt.PaymentID != cancelPayment.ID ||
+		cancelAttempt.AmountCents != 350 {
+		t.Fatalf("cancellation attempt = %+v, want payment %s amount 350", cancelAttempt, cancelPayment.ID)
+	}
+	if _, err := attemptRepo.ClaimAttempt(ctx, ClaimAttemptRequest{
+		RideID: paymentITRide1, RiderID: paymentITRider, AmountCents: 350, Currency: "USD",
+		Kind: model.PaymentKindCancellationFee,
+	}); !errors.Is(err, ErrPaymentAttemptInProgress) {
+		t.Fatalf("second cancellation fee claim error = %v, want ErrPaymentAttemptInProgress", err)
+	}
+	finished := time.Now().UTC()
+	if _, err := attemptRepo.FinalizeAttempt(ctx, FinalizeAttemptRequest{
+		AttemptID: cancelAttempt.ID, Status: model.PaymentAttemptStatusPaid,
+		ProviderChargeID: "ch_cancel_kind_1", FinishedAt: finished,
+	}); err != nil {
+		t.Fatalf("finalize cancellation fee attempt: %v", err)
+	}
+	var ridePaymentStatus string
+	if err := db.Get(&ridePaymentStatus, `SELECT payment_status FROM rides WHERE id=$1`, paymentITRide1); err != nil {
+		t.Fatalf("read ride payment status: %v", err)
+	}
+	if ridePaymentStatus != model.PaymentStatusPending {
+		t.Fatalf("ride.payment_status = %q after cancellation-fee finalize, want pending", ridePaymentStatus)
+	}
+	paidCancel, err := domainRepo.FindPaymentByID(ctx, cancelPayment.ID)
+	if err != nil || paidCancel.Status != model.PaymentDomainStatusPaid {
+		t.Fatalf("cancellation payment = %+v err=%v, want paid", paidCancel, err)
+	}
+	totals, err := domainRepo.GetPaymentTotals(ctx, cancelPayment.ID)
+	if err != nil || totals.CapturedCents != 350 || totals.NetCents != 350 {
+		t.Fatalf("cancellation totals = %+v err=%v, want captured/net 350", totals, err)
+	}
+	var fareAttemptStatus string
+	if err := db.Get(&fareAttemptStatus, `SELECT status FROM payment_attempts WHERE id=$1`, fareAttempt.ID); err != nil {
+		t.Fatalf("read fare attempt status: %v", err)
+	}
+	if fareAttemptStatus != model.PaymentAttemptStatusProcessing {
+		t.Fatalf("fare attempt status = %q after cancellation-fee finalize, want processing", fareAttemptStatus)
 	}
 }
 

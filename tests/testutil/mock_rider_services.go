@@ -150,7 +150,9 @@ func (m *MockPaymentMethodRepo) FindByRiderAndID(riderID, id string) (*model.Pay
 type MockPaymentAttemptRepo struct {
 	mu           sync.Mutex
 	rideRepo     *MockRideRepo
+	domain       *MockPaymentDomainRepo
 	attempts     map[string]*model.PaymentAttempt
+	kinds        map[string]string
 	order        []string
 	failNext     error
 	failFinalize error
@@ -160,7 +162,17 @@ func NewMockPaymentAttemptRepo(rideRepo *MockRideRepo) *MockPaymentAttemptRepo {
 	return &MockPaymentAttemptRepo{
 		rideRepo: rideRepo,
 		attempts: make(map[string]*model.PaymentAttempt),
+		kinds:    make(map[string]string),
 	}
+}
+
+// SetPaymentDomainRepository links an in-memory payment domain store so
+// cancellation_fee attempts update their own obligation instead of the ride's
+// fare payment_status projection.
+func (m *MockPaymentAttemptRepo) SetPaymentDomainRepository(domain *MockPaymentDomainRepo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.domain = domain
 }
 
 func (m *MockPaymentAttemptRepo) SetFailNext(err error) {
@@ -186,18 +198,44 @@ func cloneAttempt(a *model.PaymentAttempt) *model.PaymentAttempt {
 	return &cp
 }
 
-func (m *MockPaymentAttemptRepo) ClaimAttempt(_ context.Context, req repository.ClaimAttemptRequest) (*model.PaymentAttempt, error) {
-	if m.rideRepo != nil {
-		if ride, err := m.rideRepo.FindByID(req.RideID); err == nil {
-			if ride.PaymentStatus == model.PaymentStatusPaid {
-				return nil, repository.ErrPaymentAttemptConflict
+func (m *MockPaymentAttemptRepo) ClaimAttempt(ctx context.Context, req repository.ClaimAttemptRequest) (*model.PaymentAttempt, error) {
+	kind := strings.TrimSpace(req.Kind)
+	if kind == "" {
+		kind = model.PaymentKindRideFare
+	}
+	if kind == model.PaymentKindRideFare {
+		if m.rideRepo != nil {
+			if ride, err := m.rideRepo.FindByID(req.RideID); err == nil {
+				if ride.PaymentStatus == model.PaymentStatusPaid {
+					return nil, repository.ErrPaymentAttemptConflict
+				}
+				if ride.PaymentMethodID != nil {
+					req.PaymentMethodID = cloneStringPtr(ride.PaymentMethodID)
+				}
+				if req.RiderID == "" {
+					req.RiderID = ride.RiderID
+				}
 			}
-			if ride.PaymentMethodID != nil {
-				req.PaymentMethodID = cloneStringPtr(ride.PaymentMethodID)
-			}
-			if req.RiderID == "" {
-				req.RiderID = ride.RiderID
-			}
+		}
+	}
+	m.mu.Lock()
+	domain := m.domain
+	m.mu.Unlock()
+	var payment *model.Payment
+	if domain != nil {
+		var err error
+		payment, err = domain.EnsureRideObligation(ctx, repository.EnsurePaymentRequest{
+			RideID: req.RideID, RiderID: req.RiderID, PaymentMethodID: req.PaymentMethodID,
+			Kind: kind, AmountCents: req.AmountCents, Currency: req.Currency,
+		})
+		if err != nil {
+			return nil, err
+		}
+		if payment != nil && payment.Status == model.PaymentDomainStatusPaid {
+			return nil, repository.ErrPaymentAttemptConflict
+		}
+		if kind != model.PaymentKindRideFare && req.PaymentMethodID == nil && payment != nil {
+			req.PaymentMethodID = cloneStringPtr(payment.PaymentMethodID)
 		}
 	}
 	m.mu.Lock()
@@ -208,7 +246,7 @@ func (m *MockPaymentAttemptRepo) ClaimAttempt(_ context.Context, req repository.
 	now := time.Now()
 	for i := len(m.order) - 1; i >= 0; i-- {
 		a := m.attempts[m.order[i]]
-		if a == nil || a.RideID != req.RideID {
+		if a == nil || a.RideID != req.RideID || m.kinds[a.ID] != kind {
 			continue
 		}
 		if a.Status != model.PaymentAttemptStatusPending && a.Status != model.PaymentAttemptStatusProcessing {
@@ -226,8 +264,14 @@ func (m *MockPaymentAttemptRepo) ClaimAttempt(_ context.Context, req repository.
 		return nil, repository.ErrPaymentAttemptInProgress
 	}
 	id := newID()
+	var paymentID *string
+	if payment != nil {
+		pid := payment.ID
+		paymentID = &pid
+	}
 	a := &model.PaymentAttempt{
 		ID:                     id,
+		PaymentID:              paymentID,
 		RideID:                 req.RideID,
 		RiderID:                req.RiderID,
 		PaymentMethodID:        cloneStringPtr(req.PaymentMethodID),
@@ -239,6 +283,7 @@ func (m *MockPaymentAttemptRepo) ClaimAttempt(_ context.Context, req repository.
 		StartedAt:              now,
 	}
 	m.attempts[id] = a
+	m.kinds[id] = kind
 	m.order = append(m.order, id)
 	return cloneAttempt(a), nil
 }
@@ -272,19 +317,32 @@ func (m *MockPaymentAttemptRepo) FinalizeAttempt(_ context.Context, req reposito
 	a.FinishedAt = &at
 	out := cloneAttempt(a)
 	rideRepo := m.rideRepo
+	domain := m.domain
+	kind := m.kinds[a.ID]
+	if kind == "" {
+		kind = model.PaymentKindRideFare
+	}
+	paymentID := cloneStringPtr(a.PaymentID)
 	methodID := cloneStringPtr(a.PaymentMethodID)
 	rideID := a.RideID
 	status := a.Status
 	m.mu.Unlock()
 
+	reason := ""
+	if status == model.PaymentAttemptStatusFailed {
+		reason = model.NormalizePaymentFailureCode(req.FailureCode)
+	}
+	if domain != nil && paymentID != nil && *paymentID != "" && kind != model.PaymentKindRideFare {
+		domain.ApplyAttemptOutcome(*paymentID, status, reason, at)
+		return out, nil
+	}
 	if rideRepo != nil {
-		reason := ""
-		if status == model.PaymentAttemptStatusFailed {
-			reason = model.NormalizePaymentFailureCode(req.FailureCode)
-		}
 		if err := rideRepo.applyAttemptFinalization(rideID, methodID, ridePaymentStatus(status), reason, at); err != nil {
 			return nil, err
 		}
+	}
+	if domain != nil && paymentID != nil && *paymentID != "" {
+		domain.ApplyAttemptOutcome(*paymentID, status, reason, at)
 	}
 	return out, nil
 }

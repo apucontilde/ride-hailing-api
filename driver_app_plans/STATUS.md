@@ -289,7 +289,7 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `03_[cancel]_driver_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Driver cancellation sheet with explicit server reason_code/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
+| `[cancel]_driver_cancellation_fees.md` | cancel | landed API cancellation stage 01 (`api_plans/STATUS.md` `[rides]`) | Driver cancellation sheet with explicit server reason_code/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
 
 ## Decisions & invariants
 
