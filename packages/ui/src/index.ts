@@ -57,6 +57,19 @@ export { RatingSheet } from './components/RatingSheet';
 export type { RatingSheetProps } from './components/RatingSheet';
 export { CancellationSheet } from './components/CancellationSheet';
 export type { CancellationSheetProps } from './components/cancellation';
+export { RideConfirmSheet } from './components/RideConfirmSheet';
+export type {
+  RideConfirmBreakdownRow,
+  RideConfirmSheetProps,
+  RideConfirmStopView,
+  RideConfirmTestIDs,
+  ResolvedRideConfirmTestIDs,
+} from './components/rideConfirm';
+export {
+  canSubmitRideConfirmSheet,
+  resolveRideConfirmTestIDs,
+  rideConfirmStopTestID,
+} from './components/rideConfirm';
 export {
   canConfirmCancellation,
   cancellationDeadlineHint,

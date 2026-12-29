@@ -61,6 +61,8 @@ declare module '@poc/ui' {
   export interface IconProps {
     name: IconName;
     size?: number;
+    width?: number;
+    height?: number;
     color?: string;
     filled?: boolean;
   }
@@ -204,10 +206,16 @@ declare module '@poc/ui' {
 
   export type OfferCardVariant = 'full' | 'compact';
   export interface OfferCardProps {
-    pickup: string;
-    dropoff: string;
-    estimate: string;
-    etaLabel?: string;
+    pickupArea?: string;
+    pickupDistance?: string;
+    pickupEta?: string;
+    dropoffArea?: string;
+    tripDistance?: string;
+    tripEta?: string;
+    stopsLabel?: string;
+    payoutLabel?: string;
+    payout?: string;
+    loading?: boolean;
     secondsRemaining?: number;
     totalSeconds?: number;
     onAccept?: () => void;
@@ -223,12 +231,22 @@ declare module '@poc/ui' {
     variant?: OfferCardVariant;
     density?: Density;
     mode?: TokenMode;
+    title?: string;
+    eyebrow?: string;
     testID?: string;
     countdownTestID?: string;
+    expiryTestID?: string;
+    pickupAreaTestID?: string;
+    pickupDistanceTestID?: string;
+    pickupEtaTestID?: string;
+    dropoffAreaTestID?: string;
+    tripDistanceTestID?: string;
+    tripEtaTestID?: string;
+    stopsTestID?: string;
+    payoutTestID?: string;
     passTestID?: string;
     acceptTestID?: string;
     dismissTestID?: string;
-    etaTestID?: string;
   }
   export function OfferCard(props: OfferCardProps): ReactElement;
 
@@ -542,4 +560,96 @@ declare module '@poc/ui' {
     testIDs: ResolvedCancellationTestIDs,
     reasonCode: string,
   ): string | undefined;
+
+  export interface RideConfirmStopView {
+    readonly label: string;
+    readonly detail?: string;
+  }
+  export interface RideConfirmBreakdownRow {
+    readonly label: string;
+    readonly value: string;
+  }
+  export interface RideConfirmTestIDs {
+    readonly root?: string;
+    readonly pickup?: string;
+    readonly dropoff?: string;
+    readonly stops?: string;
+    readonly stopPrefix?: string;
+    readonly tier?: string;
+    readonly payment?: string;
+    readonly total?: string;
+    readonly submit?: string;
+    readonly dismiss?: string;
+    readonly error?: string;
+  }
+  export interface ResolvedRideConfirmTestIDs {
+    readonly root?: string;
+    readonly pickup?: string;
+    readonly dropoff?: string;
+    readonly stops?: string;
+    readonly stopPrefix?: string;
+    readonly tier?: string;
+    readonly payment?: string;
+    readonly total?: string;
+    readonly submit?: string;
+    readonly dismiss?: string;
+    readonly error?: string;
+  }
+  export interface RideConfirmSheetProps {
+    readonly title: string;
+    readonly eyebrow?: string;
+    readonly pickupLabel: string;
+    readonly pickup: string;
+    readonly dropoffLabel: string;
+    readonly dropoff: string;
+    readonly stops: readonly RideConfirmStopView[];
+    readonly stopsLabel?: string;
+    readonly stopsEmptyLabel?: string;
+    readonly routeSummary?: string | undefined;
+    readonly routeSummaryLabel?: string;
+    readonly tierHeading?: string;
+    readonly tierLabel: string;
+    readonly tierCaveat: string;
+    readonly breakdown: readonly RideConfirmBreakdownRow[];
+    readonly totalLabel?: string;
+    readonly total: string;
+    readonly totalNote?: string | undefined;
+    readonly paymentHeading?: string;
+    readonly paymentMethod: string;
+    readonly paymentDetail?: string | undefined;
+    readonly error?: string | undefined;
+    readonly stale?: boolean;
+    readonly staleMessage?: string;
+    readonly refreshLabel?: string;
+    readonly onRefresh?: (() => void) | undefined;
+    readonly loading?: boolean;
+    readonly loadingLabel?: string;
+    readonly busy?: boolean;
+    readonly submitLabel?: string;
+    readonly busyLabel?: string;
+    readonly dismissLabel?: string;
+    readonly onConfirm: () => void;
+    readonly onDismiss: () => void;
+    readonly canSubmit?: boolean;
+    readonly textScale?: number;
+    readonly density?: Density;
+    readonly mode?: TokenMode;
+    readonly testIDPrefix?: string;
+    readonly testIDs?: RideConfirmTestIDs;
+  }
+  export function RideConfirmSheet(props: RideConfirmSheetProps): ReactElement;
+  export function resolveRideConfirmTestIDs(
+    prefix: string | undefined,
+    overrides: RideConfirmTestIDs | undefined,
+  ): ResolvedRideConfirmTestIDs;
+  export function rideConfirmStopTestID(
+    testIDs: ResolvedRideConfirmTestIDs,
+    index: number,
+  ): string | undefined;
+  export function canSubmitRideConfirmSheet(input: {
+    readonly busy: boolean;
+    readonly stale: boolean;
+    readonly loading: boolean;
+    readonly canSubmit: boolean;
+  }): boolean;
 }
