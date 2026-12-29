@@ -219,7 +219,6 @@ export default function HomeScreen({
         }}
       >
         <SectionHeader title="Where to?" eyebrow="LIVE QUOTE" textScale={textScale} />
-        {cancelSuccess}
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2], paddingBottom: theme.space[2] }}>
           <Pressable
             testID="rider-pickup"
@@ -629,14 +628,16 @@ export default function HomeScreen({
         </ScrollView>
 
         <View style={{ paddingTop: theme.space[2], paddingBottom: theme.space[3] }}>
-          <Button
-            testID="rider-request"
-            label={confirmLabel}
-            icon="check"
-            onPress={onRequest}
-            disabled={confirmDisabled}
-            textScale={textScale}
-          />
+          {cancelSuccess ?? (
+            <Button
+              testID="rider-request"
+              label={confirmLabel}
+              icon="check"
+              onPress={onRequest}
+              disabled={confirmDisabled}
+              textScale={textScale}
+            />
+          )}
         </View>
       </View>
     </ScreenFrame>

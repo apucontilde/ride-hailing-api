@@ -37,7 +37,7 @@
 | Place map/details | `rider-place-map`, `rider-place-details-<placeId>`, `rider-place-detail`, `rider-place-detail-close`, `rider-place-detail-retry`, `rider-place-detail-select`, `rider-place-detail-error` | Map-backed search context, per-result details action, and explicit detail loading/empty/error/select states |
 | Matching | `rider-matching`, `rider-matching-status` | Matching screen + status text |
 | Matching / Trip | `rider-cancel-ride`, `rider-cancel-confirm`, `rider-cancel-dismiss`, `rider-cancel-error` | Explicit cancel action, confirmation, dismissal, and retryable error |
-| Cancellation | `rider-cancel-open`, `rider-cancel-sheet`, `rider-cancel-loading`, `rider-cancel-reason-<code>`, `rider-cancel-note`, `rider-cancel-fee`, `rider-cancel-confirm`, `rider-cancel-dismiss`, `rider-cancel-error`, `rider-cancel-success`, `rider-cancel-fee-retry`, `rider-history-cancel-fee`, `rider-receipt-cancellation` | Server-authoritative cancellation sheet (reason options, note, fee/waiver/deadline preview), explicit result/conflict recovery, and owner-rider cancellation payment/retry visibility on receipt/history |
+| Cancellation | `rider-cancel-open`, `rider-cancel-sheet`, `rider-cancel-loading`, `rider-cancel-reason-<code>`, `rider-cancel-note`, `rider-cancel-fee`, `rider-cancel-confirm`, `rider-cancel-dismiss`, `rider-cancel-error`, `rider-cancel-success`, `rider-cancel-continue`, `rider-cancel-fee-retry`, `rider-history-cancel-fee`, `rider-receipt-cancellation` | Server-authoritative cancellation sheet (reason options, note, fee/waiver/deadline preview), explicit result/conflict recovery, and owner-rider cancellation payment/retry visibility on receipt/history. While `rider-cancel-success` is shown it replaces Home's bottom action bar (no `rider-request`); `rider-cancel-continue` returns Home with prior endpoints/stops kept and the vehicle-tier selection cleared |
 | Trip | `rider-trip`, `rider-trip-status`, `rider-driver-marker` | Active trip, status, driver marker |
 | Trip | `rider-change-destination`, `rider-confirm-destination`, `rider-destination-error`, `rider-destination-retry` | Destination change + confirmation and explicit retry after a refresh-on-conflict, with the selection preserved |
 | Receipt | `rider-receipt`, `rider-receipt-total`, `rider-receipt-base`, `rider-receipt-distance`, `rider-receipt-time`, `rider-receipt-conditions`, `rider-receipt-uplift`, `rider-receipt-subtotal`, `rider-receipt-tax`, `rider-receipt-fees`, `rider-receipt-tax-<code>`, `rider-receipt-fee-<code>`, `rider-receipt-discount`, `rider-receipt-tip`, `rider-receipt-fare-total`, `rider-receipt-grand-total`, `rider-receipt-error`, `rider-receipt-retry`, `rider-receipt-rate`, `rider-receipt-done` | Completion, integer-minor breakdown rows and itemized tax/fee lines, retryable error, + receipt actions |
@@ -56,7 +56,7 @@
 | Safety | `rider-safety`, `rider-safety-sos`, `rider-safety-confirm`, `rider-safety-cancel`, `rider-safety-result`, `rider-safety-error` | Explicit-confirm SOS action and API result/error |
 | Support | `rider-feedback`, `rider-feedback-type`, `rider-feedback-message`, `rider-feedback-submit`, `rider-feedback-error`, `rider-feedback-sent` | Feedback form, submit state, and result/error |
 | Favorites | `rider-favorites`, `rider-favorite-<id>`, `rider-favorite-save`, `rider-favorite-remove`, `rider-favorites-error` | Saved places in the place picker: select/remove, save current endpoint, retryable errors |
-| Menu | `rider-top-bar`, `rider-menu-open`, `rider-menu`, `rider-menu-close` | Shared top bar, sidebar trigger in the trailing slot, drawer root, and explicit close action |
+| Menu | `rider-top-bar`, `rider-menu-open`, `rider-menu`, `rider-menu-close` | Shared top bar, sidebar trigger at the left of the leading slot, drawer root, and explicit close action |
 | Menu | `rider-menu-item-<id>`, `rider-menu-appearance-settings`, `rider-menu-appearance-system`, `rider-menu-appearance-light`, `rider-menu-appearance-dark`, `rider-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 
 ## Driver selectors
@@ -83,16 +83,16 @@
 | Support | `driver-feedback`, `driver-feedback-type`, `driver-feedback-message`, `driver-feedback-submit`, `driver-feedback-error`, `driver-feedback-sent` | Feedback form, submit state, and result/error |
 | Rating | `driver-rate-rider`, `driver-rate-score-1`…`driver-rate-score-5`, `driver-rate-comment`, `driver-rate-submit`, `driver-rating-submitted`, `driver-rating-error` | Accessible 1-5 control, optional comment, submit, success announcement, retryable rating error |
 | Appearance | `driver-appearance-settings`, `driver-appearance-system`, `driver-appearance-light`, `driver-appearance-dark` | Login appearance root + System/light/dark choices (online screen has none; the menu owns authenticated appearance) |
-| Menu | `driver-top-bar`, `driver-menu-open`, `driver-menu`, `driver-menu-close` | Shared top bar, sidebar trigger in the trailing slot, drawer root, and explicit close action |
+| Menu | `driver-top-bar`, `driver-menu-open`, `driver-menu`, `driver-menu-close` | Shared top bar, sidebar trigger at the left of the leading slot, drawer root, and explicit close action |
 | Menu | `driver-menu-item-<id>`, `driver-menu-appearance-settings`, `driver-menu-appearance-system`, `driver-menu-appearance-light`, `driver-menu-appearance-dark`, `driver-menu-sign-out` | Drawer item rows, drawer appearance choices, and sign out |
 
 ## Shared rules for both apps
 
 - `testID` values are literal strings; no app name or role appears in `packages/**`.
-- Every authenticated stage renders the shared `*-top-bar` row: a Back control (when the
-  screen has one) in the leading slot, and the sidebar trigger (`*-menu-open`) in the
-  trailing slot — never on login, boot, or boot-error screens. The bar is layout, not an
-  overlay, so it never covers a screen control. A stage change or sign out closes the
+- Every authenticated stage renders the shared `*-top-bar` row: the sidebar trigger
+  (`*-menu-open`) at the far left of the leading slot, with a Back control (when the screen
+  has one) next to it, and the centered role title — never on login, boot, or boot-error
+  screens. The bar is layout, not an overlay, so it never covers a screen control. A stage change or sign out closes the
   drawer. Items whose plans have not landed are visible as disabled rows badged `Planned`;
   they never navigate to a dead screen.
 - A screen rendered after an error keeps the same root `testID` and exposes a

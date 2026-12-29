@@ -316,6 +316,14 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-home')).toBeVisible({ timeout: 30_000 });
       await expect(tid(page, 'rider-matching')).toHaveCount(0);
       await expect(tid(page, 'rider-cancel-sheet')).toHaveCount(0);
+      // The cancellation result owns the bottom action bar while visible.
+      await expect(tid(page, 'rider-request')).toHaveCount(0);
+      await tid(page, 'rider-cancel-continue').click();
+      await expect(tid(page, 'rider-cancel-success')).toHaveCount(0);
+      await expect(tid(page, 'rider-request')).toBeVisible();
+      // Previous destination stays selected, but the vehicle tier must be re-chosen.
+      await expect(tid(page, 'rider-dropoff')).not.toContainText('Where to?');
+      await expect(page.locator('[data-testid^="rider-tier-detail-"]')).toHaveCount(0);
       await waitForRideStatus(request, rider, ['cancelled'], 20_000, rideId);
     } finally {
       companion?.close();

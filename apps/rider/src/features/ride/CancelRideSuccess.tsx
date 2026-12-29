@@ -82,6 +82,7 @@ export function CancelRideSuccess({ result, onDismiss }: CancelRideSuccessProps)
         </Text>
       ) : null}
       <Button
+        testID="rider-cancel-continue"
         label="Continue"
         variant="secondary"
         density="compact"
