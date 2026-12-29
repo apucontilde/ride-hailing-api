@@ -22,7 +22,8 @@ import { useArrivalGeofenceCapability } from './useArrivalGeofenceCapability';
 export interface TripScreenProps {
   readonly pickup: ApiPoint;
   readonly dropoff: ApiPoint;
-  readonly stops: readonly MapPoint[];
+  /** Pending intermediate stop markers only; the destination renders once as dropoff. */
+  readonly markerStops: readonly MapPoint[];
   readonly driver?: MapPoint;
   readonly routeState: RouteRenderState;
   readonly rideId?: string | undefined;
@@ -42,7 +43,7 @@ export interface TripScreenProps {
 export default function TripScreen({
   pickup,
   dropoff,
-  stops,
+  markerStops,
   driver,
   routeState,
   rideId,
@@ -85,7 +86,7 @@ export default function TripScreen({
           pickup={{ ...pickup, label: pickup.label ?? 'Pickup' }}
           dropoff={{ ...dropoff, label: dropoff.label ?? 'Dropoff' }}
           driver={driver}
-          stops={stops}
+          stops={markerStops}
           driverMarkerTestID={driver ? 'rider-driver-marker' : undefined}
         />
         {routeState.status === 'estimate' ? (

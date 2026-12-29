@@ -10,7 +10,6 @@ import {
   locatorItineraryPoints,
   mapCenterPoint,
   mapFraming,
-  mapFramingPoints,
   markerSpec,
   resolveLocatorPress,
   type LocatorFocus,
@@ -30,6 +29,11 @@ import { LocatorControl, useTheme } from '@poc/ui';
 import { useTextScale } from '../a11y/textScale';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature } from './routeGeoJson';
+import {
+  hasRiderFramingItinerary,
+  riderItineraryKey,
+  riderMapFraming,
+} from './framing';
 import { useRiderLocation } from './useRiderLocation';
 import type { MapPoint, RiderMapProps } from './types';
 
@@ -69,8 +73,14 @@ export default function MapView({
   const hasLocation = isValidLocation(riderLocation.location);
   const currentPoint = hasLocation ? riderLocation.location : undefined;
   const hasItinerary = hasLocatorItinerary(pickup, dropoff);
-  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
-  const lastEndpointKeyRef = useRef(endpointKey);
+  const itineraryKey = riderItineraryKey({ pickup, stops, dropoff });
+  const fallbackKey = hasRiderFramingItinerary({ pickup, stops, dropoff })
+    ? ''
+    : `${rider?.lat ?? ''},${rider?.lng ?? ''}|${currentPoint?.lat ?? ''},${currentPoint?.lng ?? ''}`;
+  const framingKey = `${itineraryKey}|${fallbackKey}`;
+  const lastItineraryKeyRef = useRef(itineraryKey);
+  const framingInputRef = useRef({ pickup, stops, dropoff, rider, current: currentPoint, route });
+  framingInputRef.current = { pickup, stops, dropoff, rider, current: currentPoint, route };
 
   const styleUrl = webOptions.style;
   const backgroundColor = webOptions.backgroundColor;
@@ -79,6 +89,8 @@ export default function MapView({
   const coordinateKey = route.status === 'error'
     ? 'error'
     : route.coordinates.map((point) => `${point.lat},${point.lng}`).join(';');
+  const revealDurationRef = useRef(0);
+  revealDurationRef.current = routeLine?.props.revealDurationMs ?? 0;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -121,10 +133,10 @@ export default function MapView({
   }, [styleUrl, backgroundColor, attributionControl, attributionCompact]);
 
   useEffect(() => {
-    if (lastEndpointKeyRef.current === endpointKey) return;
-    lastEndpointKeyRef.current = endpointKey;
+    if (lastItineraryKeyRef.current === itineraryKey) return;
+    lastItineraryKeyRef.current = itineraryKey;
     setLocatorFocus('idle');
-  }, [endpointKey, setLocatorFocus]);
+  }, [itineraryKey, setLocatorFocus]);
 
   useEffect(() => {
     if (hasLocation || locatorFocus === 'idle') return;
@@ -153,16 +165,20 @@ export default function MapView({
     if (!map || !ready) return;
     // Route/endpoint auto-fit must not pull the camera away from an intentional
     // locator focus; the next locator press or itinerary change re-enables it.
+    // Only itinerary identity triggers a fit: route coordinate updates and
+    // driver/location fixes must not yank the camera.
     if (locatorFocusRef.current !== 'idle') return;
-    const points = mapFramingPoints({
-      pickup,
-      dropoff,
-      current: currentPoint,
-      rider,
+    const latest = framingInputRef.current;
+    const framing = riderMapFraming({
+      pickup: latest.pickup,
+      stops: latest.stops,
+      dropoff: latest.dropoff,
+      rider: latest.rider,
+      current: latest.current,
+      route: latest.route,
     });
-    const framing = mapFraming(points);
     if (!framing) return;
-    const duration = routeLine?.props.revealDurationMs ?? 0;
+    const duration = revealDurationRef.current;
     if (framing.kind === 'center') {
       map.flyTo({
         center: [framing.center.lng, framing.center.lat],
@@ -183,18 +199,7 @@ export default function MapView({
         maxZoom: LOCATOR_ZOOM,
       },
     );
-  }, [
-    ready,
-    pickup?.lat,
-    pickup?.lng,
-    dropoff?.lat,
-    dropoff?.lng,
-    currentPoint?.lat,
-    currentPoint?.lng,
-    rider?.lat,
-    rider?.lng,
-    coordinateKey,
-  ]);
+  }, [ready, framingKey, theme.space]);
 
   useEffect(() => {
     const map = mapRef.current;

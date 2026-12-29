@@ -1,36 +1,38 @@
 import {
   hasKnownEta,
   type HandlerNavigationRouteResponse,
-  type ModelRideStop,
 } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import type { ApiPoint } from '../../services/api';
 import { routeStateFromApi } from '../map/route';
+import {
+  pendingRoutePointsFromStops,
+  type RideStopInput,
+} from './stops';
+import { isTerminalRideStatus, type RiderStage } from './state';
 
 export const TRIP_ROUTE_ERROR_MESSAGE = 'failed to calculate route';
 
+function finiteNumber(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
 /**
  * The server ride response carries the destination as a typed
- * `kind: 'destination'` row. Route waypoints are the intermediate stops only,
- * selected by kind (never by array position) in visit order.
+ * `kind: 'destination'` row and passed intermediate stops as
+ * `status: 'passed'`. Route waypoints are the pending intermediate stops only,
+ * in sequence order (shared mapkit selector; never positional slicing).
  */
 export function tripRouteStopsFromServer(
-  stops: readonly ModelRideStop[] | null | undefined,
+  stops: readonly RideStopInput[] | null | undefined,
 ): ApiPoint[] {
-  if (!Array.isArray(stops)) return [];
-  return stops.flatMap((stop): ApiPoint[] => {
-    if (stop?.kind === 'destination') return [];
-    if (typeof stop?.lat !== 'number' || typeof stop?.lng !== 'number') return [];
-    if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) return [];
-    const label = typeof stop.address === 'string' ? stop.address.trim() : '';
-    return [{ lat: stop.lat, lng: stop.lng, ...(label.length > 0 ? { label } : {}) }];
-  });
+  return pendingRoutePointsFromStops(stops);
 }
 
 export interface TripRouteInput {
   readonly from: ApiPoint;
   readonly destination: ApiPoint;
-  readonly serverStops: readonly ModelRideStop[] | null | undefined;
+  readonly serverStops: readonly RideStopInput[] | null | undefined;
 }
 
 export interface TripRouteDeps {
@@ -46,6 +48,45 @@ export interface TripRouteResult {
   readonly response: HandlerNavigationRouteResponse;
   readonly routeState: RouteRenderState;
   readonly etaSeconds: number | undefined;
+  readonly totalDistanceM: number | undefined;
+  readonly totalDurationS: number | undefined;
+}
+
+export interface TripRouteGuardTicket {
+  readonly authEpoch: number;
+  readonly rideId: string;
+  readonly requestId: number;
+  readonly stages: readonly RiderStage[];
+}
+
+export interface TripRouteGuardSnapshot {
+  readonly authEpoch: number;
+  readonly hasSession: boolean;
+  readonly requestId: number;
+  readonly rideId: string | undefined;
+  readonly terminalRideId: string | undefined;
+  readonly stage: RiderStage;
+  readonly status: string | undefined;
+}
+
+/**
+ * Route request identity guard. It deliberately does not use the lifecycle
+ * dispatch epoch: unrelated WS dispatches (driver.location, ride updates,
+ * stop-progress frames) must not discard an in-flight route retry, while a
+ * newer route request (destination change, stop-progress refresh, retry),
+ * ride change, auth change or terminal transition still invalidates it.
+ */
+export function isTripRouteRequestCurrent(
+  ticket: TripRouteGuardTicket,
+  snapshot: TripRouteGuardSnapshot,
+): boolean {
+  return snapshot.hasSession
+    && snapshot.authEpoch === ticket.authEpoch
+    && snapshot.requestId === ticket.requestId
+    && snapshot.rideId === ticket.rideId
+    && snapshot.terminalRideId !== ticket.rideId
+    && ticket.stages.includes(snapshot.stage)
+    && !isTerminalRideStatus(snapshot.status);
 }
 
 /**
@@ -76,5 +117,31 @@ export async function requestTripWaypointRoute(
     etaSeconds: hasKnownEta(response.total_duration_s)
       ? response.total_duration_s
       : undefined,
+    totalDistanceM: finiteNumber(response.total_distance_m),
+    totalDurationS: finiteNumber(response.total_duration_s),
   };
+}
+
+export type TripRouteLoadOutcome =
+  | { readonly kind: 'loaded'; readonly result: TripRouteResult }
+  | { readonly kind: 'error'; readonly error: unknown }
+  | { readonly kind: 'stale' };
+
+/**
+ * Shared route-load funnel: maps stale/current responses and failures into one
+ * outcome so every caller applies route state + totals together or clears them
+ * together, and late failures after staleness never surface as errors.
+ */
+export async function loadTripRoute(
+  input: TripRouteInput,
+  deps: TripRouteDeps,
+): Promise<TripRouteLoadOutcome> {
+  try {
+    const result = await requestTripWaypointRoute(input, deps);
+    if (result === undefined) return { kind: 'stale' };
+    return { kind: 'loaded', result };
+  } catch (error) {
+    if (!deps.isCurrent()) return { kind: 'stale' };
+    return { kind: 'error', error };
+  }
 }

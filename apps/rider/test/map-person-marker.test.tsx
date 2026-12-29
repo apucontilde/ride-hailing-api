@@ -130,19 +130,25 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
   interface MockProps {
     children?: import('react').ReactNode;
     center?: [number, number];
+    bounds?: [number, number, number, number];
+    padding?: Record<string, number>;
     lngLat?: [number, number];
     zoom?: number;
   }
   const Container = ({ children }: MockProps) =>
     React.createElement('div', { 'data-maplibre': 'true' }, children);
-  const Camera = React.forwardRef(({ center, zoom }: MockProps, ref: unknown) => {
-    void ref;
-    return React.createElement('div', {
-      'data-testid': 'mock-camera',
-      'data-center': JSON.stringify(center),
-      'data-zoom': String(zoom),
-    });
-  });
+  const Camera = React.forwardRef(
+    ({ center, bounds, padding, zoom }: MockProps, ref: unknown) => {
+      void ref;
+      return React.createElement('div', {
+        'data-testid': 'mock-camera',
+        ...(center !== undefined ? { 'data-center': JSON.stringify(center) } : {}),
+        ...(bounds !== undefined ? { 'data-bounds': JSON.stringify(bounds) } : {}),
+        ...(padding !== undefined ? { 'data-padding': JSON.stringify(padding) } : {}),
+        ...(zoom !== undefined ? { 'data-zoom': String(zoom) } : {}),
+      });
+    },
+  );
   Camera.displayName = 'MockCamera';
   const Marker = ({ children, lngLat }: MockProps) =>
     React.createElement(
@@ -289,7 +295,7 @@ describe('rider person marker composition scope', () => {
       createElement(TripScreen, {
         pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
         dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
-        stops: [],
+        markerStops: [],
         driver: { lat: 40.713, lng: -74.006, label: 'Driver', heading: 45 },
         routeState: READY_ROUTE,
         rideId: 'ride-1',
@@ -308,6 +314,32 @@ describe('rider person marker composition scope', () => {
     expect(tripProps.riderMarkerTestID).toBeUndefined();
     expect(tripProps.driver).toBeDefined();
     expect(tripProps.driverMarkerTestID).toBe('rider-driver-marker');
+  });
+
+  it('TripScreen forwards pending markerStops without duplicating the dropoff marker', () => {
+    const html = render(
+      createElement(TripScreen, {
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        markerStops: [{ lat: 40.73, lng: -73.99, label: 'Stop One' }],
+        routeState: READY_ROUTE,
+        rideId: 'ride-1',
+        status: 'in_progress',
+        etaSeconds: 180,
+        error: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        onConfirmCancel: async () => ({} as never),
+        onChangeDestination: NOOP,
+        onRetryRoute: NOOP,
+      }),
+    );
+    const props = mapProps(html);
+    expect(props.stops).toEqual([{ lat: 40.73, lng: -73.99, label: 'Stop One' }]);
+    expect(props.dropoff).toEqual({ lat: 40.758, lng: -73.9855, label: 'Destination Plaza' });
+    expect(props.stops).not.toContainEqual(
+      expect.objectContaining({ lat: 40.758, lng: -73.9855 }),
+    );
   });
 });
 
@@ -355,5 +387,39 @@ describe('native MapView rider marker camera and rendering', () => {
     expect(html).toContain('aria-label="You"');
     expect(html).toContain('data-testid="rider-driver-marker"');
     expect(html).toContain('data-testid="rider-home-marker"');
+  });
+
+  it('frames pickup, pending stops, dropoff and route geometry together natively', () => {
+    const html = render(
+      createElement(MapViewNative, {
+        route: {
+          status: 'ready',
+          coordinates: [
+            { lat: 40.7128, lng: -74.006 },
+            { lat: 40.74, lng: -73.97 },
+            { lat: 40.77, lng: -73.96 },
+            { lat: 40.758, lng: -73.9855 },
+          ],
+        },
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup' },
+        stops: [{ lat: 40.75, lng: -73.95, label: 'Stop' }],
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination' },
+      }),
+    );
+    expect(html).toContain('data-bounds="[-74.006,40.7128,-73.95,40.77]"');
+    expect(html).toContain('data-padding=');
+    expect(html).not.toContain('data-center="[0,0]"');
+  });
+
+  it('frames the rider-only fallback marker and keeps stop markers visible', () => {
+    const html = render(
+      createElement(MapViewNative, {
+        route: NO_ROUTE,
+        rider: { lat: 37.7749, lng: -122.4194, label: 'You' },
+        riderMarkerTestID: 'rider-login-marker',
+      }),
+    );
+    expect(html).toContain('data-center="[-122.4194,37.7749]"');
+    expect(html).toContain('data-zoom="15"');
   });
 });

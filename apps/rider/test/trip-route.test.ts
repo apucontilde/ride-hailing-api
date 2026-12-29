@@ -51,14 +51,14 @@ function routeResponse(
 }
 
 describe('trip waypoint route', () => {
-  it('filters intermediate stops by kind (never positional slicing) and keeps visit order', () => {
+  it('filters intermediate pending stops by kind/status in sequence order', () => {
     expect(tripRouteStopsFromServer([
       serverStop(9, 'destination', 40.758, -73.9855, 'Destination'),
       serverStop(2, 'stop', 40.74, -73.98, 'Museum'),
       serverStop(1, 'stop', 40.73, -73.99, '  Transit Center  '),
     ])).toEqual([
-      { lat: 40.74, lng: -73.98, label: 'Museum' },
       { lat: 40.73, lng: -73.99, label: 'Transit Center' },
+      { lat: 40.74, lng: -73.98, label: 'Museum' },
     ]);
     expect(tripRouteStopsFromServer([
       serverStop(1, 'stop', 40.73, -73.99),
@@ -66,6 +66,22 @@ describe('trip waypoint route', () => {
       { sequence: 2, kind: 'stop', lat: Number.NaN, lng: -73 },
     ])).toEqual([{ lat: 40.73, lng: -73.99 }]);
     expect(tripRouteStopsFromServer(undefined)).toEqual([]);
+  });
+
+  it('excludes passed stops from on-trip route waypoints', () => {
+    expect(tripRouteStopsFromServer([
+      {
+        ...serverStop(1, 'stop', 40.73, -73.99, 'Passed Stop'),
+        status: 'passed',
+        passed_at: '2026-12-29T10:00:00Z',
+      },
+      {
+        ...serverStop(2, 'stop', 40.74, -73.98, 'Pending Stop'),
+        status: 'pending',
+        passed_at: null,
+      },
+      serverStop(3, 'destination', 40.758, -73.9855, 'Destination'),
+    ])).toEqual([{ lat: 40.74, lng: -73.98, label: 'Pending Stop' }]);
   });
 
   it('destination change issues one waypoint route without the destination sentinel', async () => {
@@ -83,6 +99,34 @@ describe('trip waypoint route', () => {
       routeState: { status: 'ready' },
       etaSeconds: 240,
     });
+  });
+
+  it('route requests with server stops omit stops already marked passed', async () => {
+    const route = routeMock();
+    await requestTripWaypointRoute(
+      {
+        from,
+        destination,
+        serverStops: [
+          {
+            ...serverStop(1, 'stop', 40.73, -73.99, 'Passed Stop'),
+            status: 'passed',
+            passed_at: '2026-12-29T10:00:00Z',
+          },
+          {
+            ...serverStop(2, 'stop', 40.74, -73.98, 'Museum'),
+            status: 'pending',
+            passed_at: null,
+          },
+          serverStop(3, 'destination', 40.758, -73.9855, 'Destination'),
+        ],
+      },
+      { route, isCurrent: () => true },
+    );
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(route).toHaveBeenCalledWith(from, destination, [
+      { lat: 40.74, lng: -73.98, label: 'Museum' },
+    ]);
   });
 
   it('destination conflict reconciliation uses the refreshed server stops', async () => {

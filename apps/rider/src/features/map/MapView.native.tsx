@@ -15,6 +15,7 @@ import {
   type LocatorFocus,
   type LocatorPoint,
   type LocatorPressResult,
+  type MapFraming,
   type MarkerKind,
   type MarkerSpecOptions,
 } from '@poc/mapkit';
@@ -23,9 +24,15 @@ import { Icon, LocatorControl, useTheme } from '@poc/ui';
 import { useTextScale } from '../a11y/textScale';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature, routeLinePaint } from './routeGeoJson';
+import {
+  hasRiderFramingItinerary,
+  riderItineraryKey,
+  riderMapFraming,
+} from './framing';
 import { useRiderLocation } from './useRiderLocation';
 import type { MapPoint, RiderMapProps } from './types';
 
+const DEFAULT_ZOOM = 13;
 const LOCATOR_ZOOM = 15;
 
 export default function MapView({
@@ -80,27 +87,59 @@ export default function MapView({
     centerPoint?.lng ?? 0,
     centerPoint?.lat ?? 0,
   ];
-  // Changing the route endpoints or the rider person marker is a deliberate
-  // camera move; location fixes are not (the route reveal is the only map
-  // motion on a fresh fix).
-  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
-  const cameraTargetKey = `${endpointKey}|${rider?.lat ?? ''},${rider?.lng ?? ''}`;
-  const lastCameraTargetKey = useRef(cameraTargetKey);
-  const initialCameraSyncedRef = useRef(centerPoint !== undefined);
+  // Changing the itinerary endpoints/pending stops or resolving the initial
+  // rider marker is a deliberate camera move; route coordinate updates and
+  // driver/location fixes are not (the route reveal is the only map motion on
+  // a fresh fix).
+  const itineraryKey = riderItineraryKey({ pickup, stops, dropoff });
+  const framingItinerary = hasRiderFramingItinerary({ pickup, stops, dropoff });
+  const fallbackKey = framingItinerary
+    ? ''
+    : `${rider?.lat ?? ''},${rider?.lng ?? ''}|${currentPoint?.lat ?? ''},${currentPoint?.lng ?? ''}`;
+  const latestFramingRef = useRef({ pickup, stops, dropoff, rider, current: currentPoint, route });
+  latestFramingRef.current = { pickup, stops, dropoff, rider, current: currentPoint, route };
+  const computeFraming = useCallback(
+    (): MapFraming | null => riderMapFraming(latestFramingRef.current),
+    [],
+  );
+  const [cameraFraming, setCameraFraming] = useState<MapFraming | null>(() => computeFraming());
+  const cameraBounds = cameraFraming?.kind === 'bounds'
+    ? [
+        cameraFraming.bounds.west,
+        cameraFraming.bounds.south,
+        cameraFraming.bounds.east,
+        cameraFraming.bounds.north,
+      ] as [number, number, number, number]
+    : undefined;
+  const cameraCenter: [number, number] = cameraFraming?.kind === 'center'
+    ? [cameraFraming.center.lng, cameraFraming.center.lat]
+    : center;
+  const lastItineraryKeyRef = useRef(itineraryKey);
   useEffect(() => {
-    if (lastCameraTargetKey.current === cameraTargetKey) return;
-    lastCameraTargetKey.current = cameraTargetKey;
+    if (lastItineraryKeyRef.current === itineraryKey) return;
+    lastItineraryKeyRef.current = itineraryKey;
     setLocatorFocus('idle');
-    setCameraVersion((version) => version + 1);
-  }, [cameraTargetKey, setLocatorFocus]);
+    setCameraFraming(computeFraming());
+    setCameraVersion((version) => (version < Number.MAX_SAFE_INTEGER ? version + 1 : version));
+  }, [itineraryKey, computeFraming, setLocatorFocus]);
+  const lastFallbackKeyRef = useRef(fallbackKey);
+  useEffect(() => {
+    if (lastFallbackKeyRef.current === fallbackKey) return;
+    lastFallbackKeyRef.current = fallbackKey;
+    if (framingItinerary || locatorFocusRef.current !== 'idle') return;
+    setCameraFraming(computeFraming());
+    setCameraVersion((version) => (version < Number.MAX_SAFE_INTEGER ? version + 1 : version));
+  }, [fallbackKey, framingItinerary, computeFraming]);
+  const initialCameraSyncedRef = useRef(centerPoint !== undefined);
   // The map mounts before the first fix resolves; once a real point arrives
   // (including a rider-only login marker), recreate the camera at it so the
   // map does not stay on the (0, 0) placeholder.
   useEffect(() => {
     if (initialCameraSyncedRef.current || !centerPoint) return;
     initialCameraSyncedRef.current = true;
+    setCameraFraming(computeFraming());
     setCameraVersion((version) => (version < Number.MAX_SAFE_INTEGER ? version + 1 : version));
-  }, [centerPoint?.lat, centerPoint?.lng, rider?.lat, rider?.lng]);
+  }, [centerPoint?.lat, centerPoint?.lng, computeFraming]);
   useEffect(() => {
     if (hasLocation || locatorFocus === 'idle') return;
     setLocatorFocus('idle');
@@ -241,7 +280,26 @@ export default function MapView({
           if (event.nativeEvent.userInteraction) setLocatorFocus('idle');
         }}
       >
-        <Camera key={`camera-${cameraVersion}`} ref={cameraRef} center={center} zoom={13} />
+        {cameraBounds ? (
+          <Camera
+            key={`camera-${cameraVersion}`}
+            ref={cameraRef}
+            bounds={cameraBounds}
+            padding={{
+              top: theme.space[4],
+              right: theme.space[4],
+              bottom: theme.space[4],
+              left: theme.space[4],
+            }}
+          />
+        ) : (
+          <Camera
+            key={`camera-${cameraVersion}`}
+            ref={cameraRef}
+            center={cameraCenter}
+            zoom={cameraFraming === null ? DEFAULT_ZOOM : LOCATOR_ZOOM}
+          />
+        )}
         {line ? (
           <GeoJSONSource id="rider-route-source" data={routeLineFeature(line)}>
             <Layer

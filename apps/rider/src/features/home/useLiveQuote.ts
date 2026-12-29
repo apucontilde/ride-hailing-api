@@ -4,6 +4,13 @@ import type { RouteRenderState } from '@poc/mapkit';
 import { apiFailureMessage, riderApi, type ApiPoint } from '../../services/api';
 import { loadLiveQuote } from './quoteLoader';
 
+export interface RouteResultState {
+  readonly routeState: RouteRenderState;
+  readonly etaSeconds: number | undefined;
+  readonly totalDistanceM: number | undefined;
+  readonly totalDurationS: number | undefined;
+}
+
 export interface LiveQuote {
   readonly routeState: RouteRenderState;
   readonly estimates: readonly HandlerEstimate[];
@@ -15,9 +22,11 @@ export interface LiveQuote {
   readonly loading: boolean;
   readonly refresh: () => void;
   readonly clearError: () => void;
-  /** Trip-stage destination changes refresh only the route, not the quote. */
+  /** Trip-stage route changes refresh line + summary totals atomically, not the quote. */
   readonly setRouteState: (state: RouteRenderState) => void;
   readonly setEtaSeconds: (seconds: number | undefined) => void;
+  readonly setRouteResult: (result: RouteResultState) => void;
+  readonly resetRouteResult: () => void;
 }
 
 const ERROR_ROUTE: RouteRenderState = { status: 'error' };
@@ -45,6 +54,18 @@ export function useLiveQuote(
 
   const refresh = useCallback(() => setVersion((current) => current + 1), []);
   const clearError = useCallback(() => setError(undefined), []);
+  const setRouteResult = useCallback((result: RouteResultState) => {
+    setRouteState(result.routeState);
+    setEtaSeconds(result.etaSeconds);
+    setTotalDistanceM(result.totalDistanceM);
+    setTotalDurationS(result.totalDurationS);
+  }, []);
+  const resetRouteResult = useCallback(() => {
+    setRouteState(ERROR_ROUTE);
+    setEtaSeconds(undefined);
+    setTotalDistanceM(undefined);
+    setTotalDurationS(undefined);
+  }, []);
 
   const fromLat = from?.lat;
   const fromLng = from?.lng;
@@ -146,6 +167,8 @@ export function useLiveQuote(
       clearError,
       setRouteState,
       setEtaSeconds,
+      setRouteResult,
+      resetRouteResult,
     };
   }
 
@@ -162,5 +185,7 @@ export function useLiveQuote(
     clearError,
     setRouteState,
     setEtaSeconds,
+    setRouteResult,
+    resetRouteResult,
   };
 }

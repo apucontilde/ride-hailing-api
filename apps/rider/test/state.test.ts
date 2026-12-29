@@ -128,6 +128,8 @@ describe('ride data helpers', () => {
     expect(riderRouteRetryReset()).toEqual({
       routeState: { status: 'error' },
       etaSeconds: undefined,
+      totalDistanceM: undefined,
+      totalDurationS: undefined,
       rideEta: undefined,
     });
   });
