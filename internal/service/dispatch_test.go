@@ -120,6 +120,12 @@ type fakeRideRepo struct {
 	riderID              string
 	pickupLat, pickupLng float64
 	driverID             string
+	// ride, when set, is the full template returned by FindByID (ID/status and
+	// assigned driver still reflect the mutable fake state).
+	ride *model.Ride
+	// stops is returned by FindStopsByRideID; stopsErr overrides it.
+	stops    []model.RideStop
+	stopsErr error
 
 	statusUpdates []string
 	assignments   []string
@@ -144,6 +150,14 @@ func (r *fakeRideRepo) FindRatingsByRater(string, string, string, int, *cursor.K
 func (r *fakeRideRepo) CreateEvent(*model.RideEvent) error { return nil }
 func (r *fakeRideRepo) CreateRating(*model.Rating) error   { return nil }
 func (r *fakeRideRepo) FindStopsByRideID(string) ([]model.RideStop, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.stopsErr != nil {
+		return nil, r.stopsErr
+	}
+	if r.stops != nil {
+		return append([]model.RideStop(nil), r.stops...), nil
+	}
 	return nil, nil
 }
 func (r *fakeRideRepo) FindStopsByRideIDs([]string) (map[string][]model.RideStop, error) {
@@ -229,15 +243,29 @@ func (r *fakeRideRepo) FindByID(id string) (*model.Ride, error) {
 		return nil, r.findErr
 	}
 	status := r.status
-	if status == "" {
-		status = "pending"
-	}
-	ride := &model.Ride{
-		ID:        id,
-		RiderID:   r.riderID,
-		Status:    status,
-		PickupLat: r.pickupLat,
-		PickupLng: r.pickupLng,
+	var ride *model.Ride
+	if r.ride != nil {
+		cp := *r.ride
+		ride = &cp
+		ride.ID = id
+		if status == "" {
+			status = ride.Status
+		}
+		if status == "" {
+			status = "pending"
+		}
+		ride.Status = status
+	} else {
+		if status == "" {
+			status = "pending"
+		}
+		ride = &model.Ride{
+			ID:        id,
+			RiderID:   r.riderID,
+			Status:    status,
+			PickupLat: r.pickupLat,
+			PickupLng: r.pickupLng,
+		}
 	}
 	if r.driverID != "" {
 		driverID := r.driverID
@@ -344,10 +372,30 @@ func (h *fakeHub) offersTo() []string {
 	defer h.mu.Unlock()
 	var out []string
 	for _, om := range h.sent {
-		if om.Type == "ride.offer" {
-			if data, ok := om.Data.(map[string]string); ok {
-				out = append(out, data["ride_id"])
-			}
+		if om.Type != "ride.offer" {
+			continue
+		}
+		switch data := om.Data.(type) {
+		case OfferSnapshot:
+			out = append(out, data.RideID)
+		case map[string]string:
+			out = append(out, data["ride_id"])
+		}
+	}
+	return out
+}
+
+// offerSnapshots returns every sent ride.offer snapshot in send order.
+func (h *fakeHub) offerSnapshots() []OfferSnapshot {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []OfferSnapshot
+	for _, om := range h.sent {
+		if om.Type != "ride.offer" {
+			continue
+		}
+		if data, ok := om.Data.(OfferSnapshot); ok {
+			out = append(out, data)
 		}
 	}
 	return out

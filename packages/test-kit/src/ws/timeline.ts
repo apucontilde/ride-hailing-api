@@ -10,10 +10,18 @@ export function wsTimeline(scenario: ScenarioName = 'happy'): ServerMessage[] {
   const offer: ServerMessage = {
     type: 'ride.offer',
     ride_id: RIDE_ID,
-    pickup: COORDS.pickup,
-    dropoff: COORDS.dropoff,
-    vehicle_type: 'sedan',
     expires_at: TIME.acceptedAt,
+    offer_timeout_seconds: 30,
+    pickup_area_label: 'Escazú',
+    dropoff_area_label: 'San José centro',
+    pickup_distance_m: 820,
+    pickup_eta_seconds: 165,
+    trip_distance_m: 5400,
+    trip_eta_seconds: 780,
+    stops_count: 0,
+    payout_amount_minor: 1054,
+    currency: 'USD',
+    minor_unit_exponent: 2,
   };
   if (scenario === 'offer-expired') return [offer];
   const location: ServerMessage = {

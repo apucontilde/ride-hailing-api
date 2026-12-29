@@ -126,6 +126,12 @@ type DispatchService struct {
 	// outcomeObserver is the optional metrics hook for dispatch attempt
 	// outcomes (no_candidates, accepted, search_failed, ...).
 	outcomeObserver func(rideID, outcome string, candidates int)
+	// areaLabeler resolves coarse pre-accept area labels from seeded places
+	// (api_plans/[offer]_driver_offer_snapshot.md). Nil omits both labels.
+	areaLabeler AreaLabeler
+	// payoutCommissionRate is PAYOUT_COMMISSION_RATE, used to compute the
+	// offer snapshot's server-owned estimated driver payout.
+	payoutCommissionRate float64
 }
 
 // SetOutcomeObserver wires the dispatch offer outcome metrics hook.
@@ -151,6 +157,18 @@ func (s *DispatchService) SetArrivalEvaluator(e AcceptArrivalEvaluator) {
 // A non-positive value skips accept-time evaluation (fail-closed).
 func (s *DispatchService) SetAcceptFixMaxAgeS(seconds float64) {
 	s.acceptFixMaxAgeS = seconds
+}
+
+// SetPayoutCommissionRate installs the payout commission used for the
+// estimated driver payout in the ride.offer snapshot.
+func (s *DispatchService) SetPayoutCommissionRate(rate float64) {
+	s.payoutCommissionRate = rate
+}
+
+// SetAreaLabeler installs the optional coarse area-label resolver for the
+// ride.offer snapshot. Nil (or a nil labeler result) omits the labels.
+func (s *DispatchService) SetAreaLabeler(labeler AreaLabeler) {
+	s.areaLabeler = labeler
 }
 
 func NewDispatchService(rideRepo repository.RideRepository, geoRepo repository.GeoRepository, userRepo repository.UserRepository, hub DriverHub, navSvc *NavigationService) *DispatchService {
@@ -297,8 +315,13 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 	type parkedCandidate struct {
 		driverID string
 		attempt  int
+		driver   model.NearbyDriverResult
 	}
 	var parked []parkedCandidate
+	// Per-ride offer snapshot base (trip route, stops, labels, payout) is
+	// computed once per dispatch attempt and reused for each candidate; only
+	// the pickup route and timer deadline vary per candidate.
+	plan := &offerAttemptPlan{}
 
 	stop := false
 	// done means the terminal state was already recorded and the attempt must
@@ -334,7 +357,7 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 			// socket-wait count and the skip tally both stay exact.
 			logOfferRearm(ride.ID, driverID, attempt, total,
 				"socket absent after fast backoff; parked for the re-arm window")
-			parked = append(parked, parkedCandidate{driverID: driverID, attempt: attempt})
+			parked = append(parked, parkedCandidate{driverID: driverID, attempt: attempt, driver: drivers[attempt-1]})
 		case offerDeclined, offerTimedOut:
 			// Both were recorded inside offerRideToDriver; keep going.
 		}
@@ -345,7 +368,7 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 			break
 		}
 		attempt := i + 1
-		outcome, offerErr := s.offerRideToDriver(ride.ID, d.DriverID, attempt, len(drivers), true)
+		outcome, offerErr := s.offerRideToDriver(ride.ID, d, attempt, len(drivers), true, plan)
 		handleOutcome(d.DriverID, attempt, len(drivers), outcome, offerErr)
 	}
 	if done {
@@ -385,7 +408,7 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 			}
 			// withBackoff=false: presence was just confirmed, so the fast
 			// backoff would only add latency (and extra socket-wait lines).
-			outcome, offerErr := s.offerRideToDriver(ride.ID, p.driverID, p.attempt, len(drivers), false)
+			outcome, offerErr := s.offerRideToDriver(ride.ID, p.driver, p.attempt, len(drivers), false, plan)
 			switch outcome {
 			case offerAccepted:
 				s.traceRecorder().noteAccepted(ride.ID)
@@ -433,6 +456,13 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 	s.traceRecorder().end(ride.ID)
 }
 
+// offerAttemptPlan caches the per-ride offer snapshot base across candidates
+// within one dispatch attempt (api_plans/[offer]_driver_offer_snapshot.md).
+type offerAttemptPlan struct {
+	ready bool
+	base  OfferSnapshotBase
+}
+
 // offerRideToDriver delivers the offer to one candidate and waits for the
 // answer. withBackoff=true runs the fast hub poll first (round one); false is
 // used by the re-arm rounds, where presence was just confirmed.
@@ -442,7 +472,8 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 // is what stops the loop from sending a misleading offer between candidates
 // after an accept or cancel committed; the conditional Accept/Update writes
 // remain the security authority.
-func (s *DispatchService) offerRideToDriver(rideID, driverID string, attempt, total int, withBackoff bool) (offerOutcome, error) {
+func (s *DispatchService) offerRideToDriver(rideID string, candidate model.NearbyDriverResult, attempt, total int, withBackoff bool, plan *offerAttemptPlan) (offerOutcome, error) {
+	driverID := candidate.DriverID
 	// A DB-fresh driver whose socket is not in the hub yet is RETRIED, not
 	// skipped: the hub registers a client a moment after the /ws handshake, and
 	// a reconnect re-enters that window. The hard skip is what made the search
@@ -460,6 +491,26 @@ func (s *DispatchService) offerRideToDriver(rideID, driverID string, attempt, to
 	if current == nil || current.Status != "pending" {
 		return offerNotPending, nil
 	}
+
+	timeout := offerTimeout
+	if plan == nil {
+		plan = &offerAttemptPlan{}
+	}
+	builder := NewOfferSnapshotBuilder(s.navSvc, s.areaLabeler)
+	if !plan.ready {
+		stops, stopsErr := s.rideRepo.FindStopsByRideID(rideID)
+		stopsLoaded := stopsErr == nil
+		if stopsErr != nil {
+			log.Printf("ride %s: offer snapshot stops unavailable (omitting stops_count and trip metrics): %v", rideID, stopsErr)
+		}
+		plan.base = builder.BuildBase(current, stops, stopsLoaded, s.payoutCommissionRate)
+		plan.ready = true
+	}
+	// Expiry is the actual server timer deadline: the timer below waits until
+	// exactly this instant, and the snapshot carries the same timestamp plus
+	// the total TTL seconds for the client's progress bar.
+	expiresAt := time.Now().UTC().Add(timeout)
+	snapshot := builder.Build(plan.base, &candidate, expiresAt, timeout)
 
 	offer := activeOffer{driverID: driverID, ch: make(chan offerAnswer, 1)}
 
@@ -497,10 +548,10 @@ func (s *DispatchService) offerRideToDriver(rideID, driverID string, attempt, to
 
 	s.hub.SendToUser(driverID, websocket.OutgoingMessage{
 		Type: "ride.offer",
-		Data: map[string]string{"ride_id": rideID},
+		Data: snapshot,
 	})
 
-	timer := time.NewTimer(offerTimeout)
+	timer := time.NewTimer(time.Until(expiresAt))
 	defer timer.Stop()
 	select {
 	case result := <-offer.ch:
@@ -516,7 +567,7 @@ func (s *DispatchService) offerRideToDriver(rideID, driverID string, attempt, to
 		}
 		s.hub.SendToUser(driverID, offerClosedMessage(rideID, websocket.OfferClosedReasonExpired))
 		s.recordSkip(rideID, driverID, attempt, total, skipOfferTimeout,
-			fmt.Sprintf("no answer within %s", offerTimeout))
+			fmt.Sprintf("no answer within %s", timeout))
 		return offerTimedOut, nil
 	}
 }
