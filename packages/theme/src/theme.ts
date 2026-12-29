@@ -60,6 +60,8 @@ export interface SemanticColors {
   readonly muted: string;
   readonly action: string;
   readonly actionInk: string;
+  readonly danger: string;
+  readonly dangerInk: string;
   readonly line: string;
   readonly mapBg: string;
   readonly mapGrid: string;
@@ -117,6 +119,8 @@ export function createTheme(
       muted: tokens.color.muted,
       action: tokens.color.action,
       actionInk: tokens.color.actionInk,
+      danger: tokens.color.danger,
+      dangerInk: tokens.color.dangerInk,
       line: tokens.color.line,
       mapBg: tokens.color.mapBg,
       mapGrid: tokens.color.mapGrid,

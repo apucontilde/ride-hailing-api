@@ -22,6 +22,10 @@ export const tokens = {
       "1": "#7BC47F",
       "2": "#10240F"
     },
+    "red": {
+      "0": "#B42318",
+      "1": "#F97066"
+    },
     "map": {
       "darkBg": "#1B1C19",
       "lightBg": "#F1F2ED"
@@ -57,6 +61,8 @@ export const tokens = {
     "routeWidth": "3.5px",
     "marker": "24px",
     "vehicle": "32px",
+    "buttonMinWidth": "128px",
+    "buttonMaxWidth": "240px",
     "touchMin": "48px"
   },
   "font": {
@@ -84,6 +90,8 @@ export const tokens = {
     "muted": "#73736E",
     "action": "#2F6F4F",
     "actionInk": "#FFFFFF",
+    "danger": "#B42318",
+    "dangerInk": "#FFFFFF",
     "line": "#E0E2D9",
     "mapBg": "#F1F2ED",
     "mapGrid": "#E0E2D9",

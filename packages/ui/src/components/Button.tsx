@@ -4,12 +4,19 @@ import { numericText } from '../theme/style';
 import type { Density, TokenMode } from '../theme/types';
 import { Icon, type IconName } from '../icons/Icon';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'quiet';
+export type ButtonVariant = 'primary' | 'secondary' | 'quiet' | 'danger';
 
 export interface ButtonProps {
   label: string;
   onPress?: () => void;
   variant?: ButtonVariant;
+  /**
+   * Stretch to the parent's width. Default false: buttons size to their content
+   * and center on the cross axis so a lone button in a column does not span the
+   * whole screen. Set true for buttons that share a flex row or an intentional
+   * full-width form CTA.
+   */
+  fullWidth?: boolean;
   density?: Density;
   mode?: TokenMode;
   disabled?: boolean;
@@ -27,6 +34,7 @@ export function Button({
   label,
   onPress,
   variant = 'primary',
+  fullWidth = false,
   density = 'default',
   mode,
   disabled = false,
@@ -42,9 +50,16 @@ export function Button({
   const horizontal =
     density === 'compact' ? t.space[2] : density === 'comfortable' ? t.space[4] : t.space[3];
   const vertical = density === 'compact' ? t.space[1] : t.space[2];
-  const emphasized = variant === 'primary' && !disabled;
-  const background = emphasized ? t.color.action : t.color.surface;
-  const ink = disabled ? t.color.muted : emphasized ? t.color.actionInk : t.color.fg;
+  const primary = variant === 'primary' && !disabled;
+  const destructive = variant === 'danger' && !disabled;
+  const background = primary ? t.color.action : destructive ? t.color.danger : t.color.surface;
+  const ink = disabled
+    ? t.color.muted
+    : primary
+      ? t.color.actionInk
+      : destructive
+        ? t.color.dangerInk
+        : t.color.fg;
 
   return (
     <Pressable
@@ -56,6 +71,9 @@ export function Button({
       onPress={onPress}
       testID={testID}
       style={{
+        alignSelf: fullWidth ? 'stretch' : 'center',
+        minWidth: t.size.buttonMinWidth,
+        maxWidth: t.size.buttonMaxWidth,
         minHeight: t.size.touchMin,
         paddingHorizontal: horizontal,
         paddingVertical: vertical,
@@ -77,7 +95,19 @@ export function Button({
           filled={iconFilled}
         />
       ) : null}
-      <Text style={{ color: ink, fontSize: t.font.base * textScale, ...numericText(t) }}>{label}</Text>
+      <Text
+        numberOfLines={1}
+        ellipsizeMode="tail"
+        style={{
+          color: ink,
+          fontSize: t.font.base * textScale,
+          flexShrink: 1,
+          textAlign: 'center',
+          ...numericText(t),
+        }}
+      >
+        {label}
+      </Text>
     </Pressable>
   );
 }

@@ -52,6 +52,9 @@ export function OnlineScreen({
 }: OnlineScreenProps) {
   const theme = useTheme();
   const statusLabel = online ? 'Online' : 'Offline';
+  const toggleLabel = busy ? 'Updating…' : online ? 'Go offline' : 'Go online';
+  const toggleIcon = online ? 'power' : 'play';
+  const toggleVariant = online ? 'danger' : 'primary';
 
   return (
     <SafeAreaView testID="driver-online" style={{ flex: 1, backgroundColor: theme.color.bg }}>
@@ -74,8 +77,9 @@ export function OnlineScreen({
           />
           <View testID="driver-online-toggle">
             <Button
-              label={busy ? 'Updating…' : online ? 'Go offline' : 'Go online'}
-              icon="power"
+              label={toggleLabel}
+              icon={toggleIcon}
+              variant={toggleVariant}
               onPress={onToggle}
               disabled={busy}
               density="comfortable"

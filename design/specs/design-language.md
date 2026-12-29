@@ -18,11 +18,13 @@ decoration.
 | Neutral ramp | `#FFFFFF`, `#FAFAF8`, `#F1F2ED`, `#E0E2D9`, `#73736E`, `#1C1C1A` |
 | Dark ramp | `#171816`, `#22231F`, `#30322C`, `#A6A79F`, `#F4F4EF` |
 | Green ramp | `#2F6F4F`, `#7BC47F`, `#10240F` |
+| Red ramp | `#B42318`, `#F97066` |
 | Spacing | `4 / 8 / 16 / 24 / 32` px |
 | Radius | `4 / 10 / 16` px (default surface = 10) |
 | Motion | `fast 120ms`, `normal 240ms`, easing `ease-out` |
 | Shadow | `0 4px 16px rgba(28,28,26,.10)` |
 | Border | 1px solid `var(--line)`; never a second hairline weight |
+| Button width | min `128px`, max `240px`; content-sized and centered when alone in a column |
 
 ## Per-role semantic deltas (only these differ — `src/{rider,driver}.json`)
 
@@ -34,6 +36,8 @@ decoration.
 | `color.muted` | `#73736E` | `#A6A79F` | secondary text |
 | `color.action` | `#2F6F4F` | `#7BC47F` | CTAs, active tier |
 | `color.actionInk` | `#FFFFFF` | `#10240F` | text on action |
+| `color.danger` | `#B42318` | `#F97066` | destructive actions (e.g. go offline) |
+| `color.dangerInk` | `#FFFFFF` | `#171816` | text on danger |
 | `color.mapBg` | `#F1F2ED` | `#1B1C19` | map style background |
 | `color.mapGrid` | `#E0E2D9` | `#30322C` | road casings |
 | `color.route` | `#2F6F4F` | `#7BC47F` | server polyline / estimate |

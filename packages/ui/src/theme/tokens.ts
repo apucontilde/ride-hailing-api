@@ -43,7 +43,14 @@ interface RawTokenSet {
   motion: { ease: string };
   border: { width: string; style: string };
   shadow: { surface: string };
-  size: { routeWidth: string; touchMin: string; marker: string; vehicle: string };
+  size: {
+    routeWidth: string;
+    touchMin: string;
+    marker: string;
+    vehicle: string;
+    buttonMinWidth: string;
+    buttonMaxWidth: string;
+  };
   font: {
     size: {
       display: string;
@@ -131,7 +138,14 @@ export interface UiTheme {
   radius: { sm: number; md: number; lg: number };
   border: { width: number; style: string };
   shadow: { surface: string };
-  size: { touchMin: number; routeWidth: number; marker: number; vehicle: number };
+  size: {
+    touchMin: number;
+    routeWidth: number;
+    marker: number;
+    vehicle: number;
+    buttonMinWidth: number;
+    buttonMaxWidth: number;
+  };
   font: {
     display: number;
     title: number;
@@ -179,6 +193,8 @@ function build(mode: TokenMode, appearance: 'light' | 'dark'): UiTheme {
       routeWidth: px(raw.size.routeWidth),
       marker: px(raw.size.marker),
       vehicle: px(raw.size.vehicle),
+      buttonMinWidth: px(raw.size.buttonMinWidth),
+      buttonMaxWidth: px(raw.size.buttonMaxWidth),
     },
     font: {
       display: px(raw.font.size.display),

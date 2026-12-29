@@ -94,8 +94,9 @@ value differs between the two built sets, on one-sided semantic paths, and on an
 that does not resolve to the exact locked table above.
 
 `npm run check:contrast` resolves both sets and checks `fg/bg`, `fg/surface`, `muted/bg`,
-`muted/surface`, `actionInk/action` at AA 4.5:1, plus `action/bg` and `action/surface` at 3:1 for
-non-text UI, and enforces touch targets of at least 48 px (rider) / 56 px (driver).
+`muted/surface`, `actionInk/action`, `dangerInk/danger`, `danger/bg` and `danger/surface` at AA
+4.5:1, plus `action/bg`, `action/surface`, `danger/bg` and `danger/surface` at 3:1 for non-text UI,
+and enforces touch targets of at least 48 px (rider) / 56 px (driver).
 
 ## Locked primitive map
 
@@ -104,15 +105,17 @@ non-text UI, and enforces touch targets of at least 48 px (rider) / 56 px (drive
 | `palette.neutral.0…5` | `#FFFFFF`, `#FAFAF8`, `#F1F2ED`, `#E0E2D9`, `#73736E`, `#1C1C1A` |
 | `palette.dark.0…4` | `#171816`, `#22231F`, `#30322C`, `#A6A79F`, `#F4F4EF` |
 | `palette.green.0…2` | `#2F6F4F`, `#7BC47F`, `#10240F` |
+| `palette.red.0…1` | `#B42318`, `#F97066` |
 | `palette.map.darkBg` | `#1B1C19` (locked driver `color.mapBg`) |
 | `space.1…5` | `4px`, `8px`, `16px`, `24px`, `32px` |
 | `radius.sm/md/lg` | `4px`, `10px`, `16px` (`md` is the default surface radius) |
 | `duration.fast/normal`, `motion.ease` | `120ms`, `240ms`, `ease-out` |
 | `border.width/style`, `shadow.surface`, `size.routeWidth` | `1px`, `solid`, `0 4px 16px rgba(28,28,26,.10)`, `3.5px` |
+| `size.buttonMinWidth/maxWidth` | `128px`, `240px` |
 | `font.size.micro`, `font.weight.strong`, `font.tracking.*` | `10px`, `700`, `-0.02em` tabular / `0.08em` micro-label |
 
 Semantic aliases (`color.bg`, `color.surface`, `color.fg`, `color.muted`, `color.action`,
-`color.actionInk`, `color.mapBg`, `color.mapGrid`, `color.route`, plus `color.line` for the
+`color.actionInk`, `color.danger`, `color.dangerInk`, `color.mapBg`, `color.mapGrid`, `color.route`, plus `color.line` for the
 documented `1px solid var(--line)` border contract) are declared once per role and point straight
 into these ramps.
 

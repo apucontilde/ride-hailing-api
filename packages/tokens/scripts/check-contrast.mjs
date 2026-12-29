@@ -42,6 +42,11 @@ const PAIRS = [
   ['muted / bg', 'color.muted', 'color.bg', 4.5],
   ['muted / surface', 'color.muted', 'color.surface', 4.5],
   ['actionInk / action', 'color.actionInk', 'color.action', 4.5],
+  ['dangerInk / danger', 'color.dangerInk', 'color.danger', 4.5],
+  ['danger text / bg', 'color.danger', 'color.bg', 4.5],
+  ['danger text / surface', 'color.danger', 'color.surface', 4.5],
+  ['danger / bg', 'color.danger', 'color.bg', 3],
+  ['danger / surface', 'color.danger', 'color.surface', 3],
   // Selected tier/payment rows render action-colored normal text.
   ['action text / bg', 'color.action', 'color.bg', 4.5],
   ['action text / surface', 'color.action', 'color.surface', 4.5],

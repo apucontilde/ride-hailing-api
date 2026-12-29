@@ -204,6 +204,7 @@ export function OfferCard({
               icon="x"
               onPress={onPass}
               variant="secondary"
+              fullWidth
               density={density}
               mode={mode}
               disabled={disabled}
@@ -216,6 +217,7 @@ export function OfferCard({
               icon="check"
               onPress={onAccept}
               variant="primary"
+              fullWidth
               density={density}
               mode={mode}
               disabled={disabled}

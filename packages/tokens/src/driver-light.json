@@ -6,6 +6,8 @@
     "muted": { "$value": "{palette.neutral.4}", "$type": "color" },
     "action": { "$value": "{palette.green.0}", "$type": "color" },
     "actionInk": { "$value": "{palette.neutral.0}", "$type": "color" },
+    "danger": { "$value": "{palette.red.0}", "$type": "color" },
+    "dangerInk": { "$value": "{palette.neutral.0}", "$type": "color" },
     "line": { "$value": "{palette.neutral.3}", "$type": "color" },
     "mapBg": { "$value": "{palette.map.lightBg}", "$type": "color" },
     "mapGrid": { "$value": "{palette.neutral.3}", "$type": "color" },

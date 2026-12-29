@@ -19,6 +19,8 @@ export interface BuiltTokens {
     readonly muted: string;
     readonly action: string;
     readonly actionInk: string;
+    readonly danger: string;
+    readonly dangerInk: string;
     readonly line: string;
     readonly mapBg: string;
     readonly mapGrid: string;
@@ -30,7 +32,14 @@ export interface BuiltTokens {
   readonly motion: { readonly ease: string };
   readonly border: { readonly width: string; readonly style: string };
   readonly shadow: { readonly surface: string };
-  readonly size: { readonly touchMin: string; readonly routeWidth: string };
+  readonly size: {
+    readonly touchMin: string;
+    readonly routeWidth: string;
+    readonly marker: string;
+    readonly vehicle: string;
+    readonly buttonMinWidth: string;
+    readonly buttonMaxWidth: string;
+  };
   readonly font: {
     readonly size: { readonly micro: string; readonly base: string };
     readonly weight: { readonly strong: number };

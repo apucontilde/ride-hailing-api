@@ -20,6 +20,10 @@
       "1": { "$value": "#7BC47F", "$type": "color" },
       "2": { "$value": "#10240F", "$type": "color" }
     },
+    "red": {
+      "0": { "$value": "#B42318", "$type": "color" },
+      "1": { "$value": "#F97066", "$type": "color" }
+    },
     "map": {
       "darkBg": { "$value": "#1B1C19", "$type": "color" },
       "lightBg": { "$value": "#F1F2ED", "$type": "color" }
@@ -54,7 +58,9 @@
   "size": {
     "routeWidth": { "$value": "3.5px", "$type": "dimension" },
     "marker": { "$value": "24px", "$type": "dimension" },
-    "vehicle": { "$value": "32px", "$type": "dimension" }
+    "vehicle": { "$value": "32px", "$type": "dimension" },
+    "buttonMinWidth": { "$value": "128px", "$type": "dimension" },
+    "buttonMaxWidth": { "$value": "240px", "$type": "dimension" }
   },
   "font": {
     "size": {

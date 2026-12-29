@@ -16,6 +16,8 @@
   --palette-green-0: #2F6F4F;
   --palette-green-1: #7BC47F;
   --palette-green-2: #10240F;
+  --palette-red-0: #B42318;
+  --palette-red-1: #F97066;
   --palette-map-dark-bg: #1B1C19;
   --palette-map-light-bg: #F1F2ED;
   --space-1: 4px;
@@ -35,6 +37,8 @@
   --size-route-width: 3.5px;
   --size-marker: 24px;
   --size-vehicle: 32px;
+  --size-button-min-width: 128px;
+  --size-button-max-width: 240px;
   --size-touch-min: 48px;
   --font-size-display: 32px;
   --font-size-title: 24px;
@@ -52,6 +56,8 @@
   --color-muted: #73736E;
   --color-action: #2F6F4F;
   --color-action-ink: #FFFFFF;
+  --color-danger: #B42318;
+  --color-danger-ink: #FFFFFF;
   --color-line: #E0E2D9;
   --color-map-bg: #F1F2ED;
   --color-map-grid: #E0E2D9;
