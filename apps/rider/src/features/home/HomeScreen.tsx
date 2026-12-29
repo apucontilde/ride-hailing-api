@@ -44,6 +44,8 @@ export interface HomeScreenProps {
   readonly pickup: ApiPoint | null;
   readonly dropoff: ApiPoint | null;
   readonly stops?: readonly ApiPoint[];
+  /** The rider's own current-location fix for the Home person marker. */
+  readonly riderLocation?: { readonly lat: number; readonly lng: number } | null;
   readonly routeState: RouteRenderState;
   readonly totalDistanceM?: number | undefined;
   readonly totalDurationS?: number | undefined;
@@ -53,7 +55,6 @@ export interface HomeScreenProps {
   readonly selectedTier: string | undefined;
   readonly loading: boolean;
   readonly quoteError: string | undefined;
-  readonly requestError: string | undefined;
   readonly requestBusy: boolean;
   readonly nearbyDrivers?: NearbyDriversState;
   readonly notifications?: PushRegistrationState;
@@ -72,7 +73,7 @@ export interface HomeScreenProps {
   readonly onReorderStop?: (index: number) => void;
   readonly onSelectTier: (tierId: string) => void;
   readonly onRetryQuote: () => void;
-  readonly onRequest: () => void;
+  readonly onReview: () => void;
   readonly paymentMethods?: readonly RiderPaymentMethodView[];
   readonly paymentMethodsLoading?: boolean;
   readonly paymentMethodsError?: string | undefined;
@@ -81,6 +82,7 @@ export interface HomeScreenProps {
   readonly onRetryPaymentMethods?: (() => void) | undefined;
   readonly promo?: ReactNode;
   readonly cancelSuccess?: ReactNode;
+  readonly confirmation?: ReactNode;
 }
 
 const NO_NEARBY_DRIVERS: NearbyDriversState = {
@@ -93,6 +95,7 @@ export default function HomeScreen({
   pickup,
   dropoff,
   stops = [],
+  riderLocation,
   routeState,
   totalDistanceM,
   totalDurationS,
@@ -102,7 +105,6 @@ export default function HomeScreen({
   selectedTier,
   loading,
   quoteError,
-  requestError,
   requestBusy,
   nearbyDrivers = NO_NEARBY_DRIVERS,
   notifications,
@@ -121,7 +123,7 @@ export default function HomeScreen({
   onReorderStop,
   onSelectTier,
   onRetryQuote,
-  onRequest,
+  onReview,
   paymentMethods = [],
   paymentMethodsLoading = false,
   paymentMethodsError,
@@ -130,6 +132,7 @@ export default function HomeScreen({
   onRetryPaymentMethods,
   promo,
   cancelSuccess,
+  confirmation,
 }: HomeScreenProps) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -150,20 +153,14 @@ export default function HomeScreen({
         (estimate, estimateIndex) => tierIdFor(estimate.vehicle_type, estimateIndex) === selectedTier,
       );
   const selectedEstimate = selectedIndex >= 0 ? estimates[selectedIndex] : undefined;
-  const selectedLabel = selectedEstimate !== undefined
-    ? tierLabelFor(selectedEstimate.vehicle_type, selectedIndex)
-    : undefined;
-  const confirmLabel = requestBusy
-    ? 'Confirming…'
-    : selectedLabel !== undefined
-      ? `Confirm ${selectedLabel}`
-      : 'Confirm ride';
   const confirmDisabled = requestBusy
     || loading
     || pickup === null
     || dropoff === null
     || selectedEstimate === undefined
-    || estimates.length === 0;
+    || estimates.length === 0
+    || quoteError !== undefined
+    || confirmation !== undefined;
   const routeSummary = hasEndpoints && routeState.status !== 'error'
     ? routeSummaryText(totalDistanceM, totalDurationS)
     : undefined;
@@ -185,6 +182,9 @@ export default function HomeScreen({
           pickup={pickup ? { ...pickup, label: pickup.label ?? 'Pickup' } : undefined}
           dropoff={dropoff ? { ...dropoff, label: dropoff.label ?? 'Dropoff' } : undefined}
           stops={stops}
+          currentLocation={riderLocation ?? undefined}
+          rider={riderLocation ? { ...riderLocation, label: 'You' } : undefined}
+          riderMarkerTestID={riderLocation ? 'rider-home-marker' : undefined}
         />
         {routeState.status === 'estimate' ? (
           <View testID="rider-route-banner">
@@ -488,7 +488,6 @@ export default function HomeScreen({
               />
             </View>
           ) : null}
-          {requestError ? <ErrorRow message={requestError} /> : null}
           {loading ? (
             <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
               Updating quote…
@@ -631,15 +630,16 @@ export default function HomeScreen({
           {cancelSuccess ?? (
             <Button
               testID="rider-request"
-              label={confirmLabel}
+              label="Confirm ride"
               icon="check"
-              onPress={onRequest}
+              onPress={onReview}
               disabled={confirmDisabled}
               textScale={textScale}
             />
           )}
         </View>
       </View>
+      {confirmation}
     </ScreenFrame>
   );
 }

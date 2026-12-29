@@ -4,6 +4,7 @@ import {
   initialRiderLifecycleState,
   riderLifecycleReducer,
   rideStatusRank,
+  shouldApplyRestoredRideEndpoints,
   type RiderLifecycleState,
 } from '../src/features/ride/state';
 import {
@@ -372,10 +373,54 @@ describe('missing-local-ride WS recovery and terminal convergence', () => {
       type: 'rideUpdated',
       message: { type: 'ride.updated', ride_id: 'ride-14', status: 'completed' },
     });
-    const done = riderLifecycleReducer(completed, { type: 'rideDone' });
+    expect(completed).toMatchObject({
+      stage: 'receipt',
+      ride: { id: 'ride-14' },
+      rideStatus: 'completed',
+      terminalRideId: 'ride-14',
+      terminalStatus: 'completed',
+    });
+    const staleReceipt = {
+      ...completed,
+      receipt: { ride: makeRide('ride-14', 'completed') } as never,
+      receiptError: 'Receipt unavailable.',
+      ratingOpen: true,
+      ratingBusy: true,
+      ratingError: 'Rating failed.',
+      ratedScore: 4,
+      paymentBusy: true,
+      paymentError: 'Payment failed.',
+      paymentErrorKind: 'change' as const,
+      paymentRetryNonRetryable: true,
+      requestError: 'Request failed.',
+      tripRouteError: 'Route failed.',
+      cancelError: 'Cancel failed.',
+      pendingDestination: { id: 'p1', name: 'Plaza', lat: 1, lng: 2 },
+    };
+    const done = riderLifecycleReducer(staleReceipt, { type: 'rideDone' });
     expect(done).toMatchObject({
       stage: 'home',
+      menuSection: null,
       ride: null,
+      rideStops: [],
+      rideStatus: undefined,
+      rideEta: undefined,
+      driver: undefined,
+      receipt: undefined,
+      receiptError: undefined,
+      ratingOpen: false,
+      ratingBusy: false,
+      ratingError: undefined,
+      ratedScore: undefined,
+      paymentBusy: false,
+      paymentError: undefined,
+      paymentErrorKind: undefined,
+      paymentRetryNonRetryable: false,
+      requestError: undefined,
+      tripRouteError: undefined,
+      cancelBusy: false,
+      cancelError: undefined,
+      pendingDestination: undefined,
       terminalRideId: 'ride-14',
       terminalStatus: 'completed',
     });
@@ -392,6 +437,26 @@ describe('missing-local-ride WS recovery and terminal convergence', () => {
       ride: makeRide('ride-14', 'completed'),
       stops: [],
     })).toBe(done);
+    expect(riderLifecycleReducer(done, {
+      type: 'rideRestored',
+      ride: null,
+      stops: [],
+    })).toBe(done);
+    // A late completed-ride restore/WS frame must not refill pickup/dropoff.
+    expect(shouldApplyRestoredRideEndpoints(done, makeRide('ride-14', 'completed'))).toBe(false);
+    expect(shouldApplyRestoredRideEndpoints(done, makeRide('ride-14', 'accepted'))).toBe(false);
+    expect(shouldApplyRestoredRideEndpoints(completed, makeRide('ride-14', 'completed'))).toBe(false);
+    // Active-ride restore and a different/new ride still fill endpoints.
+    const active = activeState('ride-15', 'accepted');
+    expect(shouldApplyRestoredRideEndpoints(
+      active,
+      makeRide('ride-15', 'accepted'),
+    )).toBe(true);
+    expect(shouldApplyRestoredRideEndpoints(
+      initialRiderLifecycleState('login'),
+      makeRide('ride-15', 'accepted'),
+    )).toBe(true);
+    expect(shouldApplyRestoredRideEndpoints(done, makeRide('ride-16', 'accepted'))).toBe(true);
 
     const nextRide = riderLifecycleReducer(done, {
       type: 'rideCreated',

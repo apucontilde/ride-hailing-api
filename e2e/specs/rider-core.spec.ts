@@ -51,6 +51,7 @@ import {
 
 const PICKUP: LatLng = { latitude: 40.7128, longitude: -74.006 };
 const DRIVER_SPOT: LatLng = { latitude: 40.713, longitude: -74.006 };
+const FRESH_PICKUP: LatLng = { latitude: 40.758, longitude: -73.9855 };
 
 async function newRiderContext(browser: Browser): Promise<BrowserContext> {
   return browser.newContext({
@@ -59,6 +60,30 @@ async function newRiderContext(browser: Browser): Promise<BrowserContext> {
     permissions: ['geolocation'],
     geolocation: PICKUP,
   });
+}
+
+async function expectMarkerCentered(
+  page: Page,
+  markerTestID: string,
+  mapTestID: string,
+): Promise<void> {
+  const marker = tid(page, markerTestID);
+  await expect(marker).toBeVisible({ timeout: 60_000 });
+  await expect(marker).toBeInViewport();
+  await expect(marker).toHaveAttribute('aria-label', 'You');
+  const mapBox = await tid(page, mapTestID).boundingBox();
+  const markerBox = await marker.boundingBox();
+  expect(mapBox).not.toBeNull();
+  expect(markerBox).not.toBeNull();
+  if (!mapBox || !markerBox) return;
+  const dx = Math.abs(
+    markerBox.x + markerBox.width / 2 - (mapBox.x + mapBox.width / 2),
+  );
+  const dy = Math.abs(
+    markerBox.y + markerBox.height / 2 - (mapBox.y + mapBox.height / 2),
+  );
+  expect(dx).toBeLessThanOrEqual(4);
+  expect(dy).toBeLessThanOrEqual(4);
 }
 
 /** Put a real driver at the pickup before the rider requests. */
@@ -99,6 +124,39 @@ test.describe('rider core loop — Expo web', () => {
 
       await tid(page, 'rider-appearance-light').click();
       await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('person marker is visible and centered on login without permission and after a location fix, then on Home', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const noPermission = await browser.newContext({
+      viewport: VIEWPORT,
+      locale: 'en-US',
+    });
+    try {
+      const page = await noPermission.newPage();
+      await page.goto(RIDER_URL, { waitUntil: 'domcontentloaded' });
+      await expect(tid(page, 'rider-login')).toBeVisible({ timeout: 60_000 });
+      await expectMarkerCentered(page, 'rider-login-marker', 'rider-login-map');
+      await expectMapAttribution(page);
+    } finally {
+      await noPermission.close();
+    }
+
+    const context = await newRiderContext(browser);
+    try {
+      const page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await expect(tid(page, 'rider-login')).toBeVisible({ timeout: 60_000 });
+      await expectMarkerCentered(page, 'rider-login-marker', 'rider-login-map');
+      await login(page, 'rider', rider);
+      await expect(tid(page, 'rider-home')).toBeVisible();
+      await expect(tid(page, 'rider-home-map')).toBeVisible();
+      await expectMarkerCentered(page, 'rider-home-marker', 'rider-home-map');
+      await expect(page.locator('[aria-label="Pickup"]')).toBeVisible();
     } finally {
       await context.close();
     }
@@ -148,6 +206,83 @@ test.describe('rider core loop — Expo web', () => {
     }
   });
 
+  test('confirmation sheet reviews stops/price/tier/payment, dismisses with zero POST, then submits once', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newRiderContext(browser);
+    let companion: SocketCompanion | undefined;
+    let page: Page | undefined;
+
+    try {
+      companion = await prepareDriverCompanion(request, driver);
+      page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+      await expect(tid(page, 'rider-home')).toBeVisible();
+
+      // One intermediate stop in visit order, then the destination.
+      await tid(page, 'rider-stop-add').click();
+      await selectPlace(page, { alreadyOpen: true, query: 'E2E Transit' });
+      await expect(tid(page, 'rider-stops')).toContainText('2 E2E Way');
+      await selectPlace(page, { query: 'E2E Museum' });
+      await expect(tid(page, 'rider-dropoff')).toContainText('3 E2E Way');
+      await expect(tid(page, 'rider-quote')).toBeVisible({ timeout: 30_000 });
+      await tid(page, 'rider-tier-sedan').click();
+      const openReview = tid(page, 'rider-request');
+      await expect(openReview).toBeEnabled();
+      await expect(openReview).toContainText('Confirm ride');
+
+      const ridePosts: Request[] = [];
+      const onRequest = (outgoing: Request): void => {
+        if (
+          outgoing.method() === 'POST'
+          && new URL(outgoing.url()).pathname.endsWith('/api/v1/rides')
+        ) {
+          ridePosts.push(outgoing);
+        }
+      };
+      page.on('request', onRequest);
+
+      await openReview.click();
+      await expect(tid(page, 'rider-request-confirm')).toBeVisible();
+      await expect(tid(page, 'rider-request-confirm-pickup')).toBeVisible();
+      await expect(tid(page, 'rider-request-confirm-dropoff')).toContainText('3 E2E Way');
+      await expect(tid(page, 'rider-request-confirm-stops')).toContainText('Stop 1');
+      await expect(tid(page, 'rider-request-confirm-stop-0')).toContainText('2 E2E Way');
+      await expect(tid(page, 'rider-request-confirm-tier')).toContainText(/sedan/i);
+      await expect(tid(page, 'rider-request-confirm-tier')).toContainText('Price tier only');
+      await expect(tid(page, 'rider-request-confirm-tier')).toContainText(/[0-9]+\.[0-9]{2}/);
+      await expect(tid(page, 'rider-request-confirm-payment')).toContainText('No payment method');
+      await expect(tid(page, 'rider-request-confirm-total')).toContainText(/[0-9]+\.[0-9]{2}/);
+      await expect(tid(page, 'rider-request-confirm-total')).not.toContainText('Price unavailable');
+
+      // Dismissing the review sheet must never create a ride.
+      await tid(page, 'rider-request-confirm-dismiss').click();
+      await expect(tid(page, 'rider-request-confirm')).toHaveCount(0);
+      await expect(tid(page, 'rider-home')).toBeVisible();
+      await expect(tid(page, 'rider-dropoff')).toContainText('3 E2E Way');
+      expect(ridePosts).toHaveLength(0);
+
+      // Re-open and explicitly submit; single-flight keeps a double-click to one POST.
+      await openReview.click();
+      await expect(tid(page, 'rider-request-confirm')).toBeVisible();
+      const submit = tid(page, 'rider-request-confirm-submit');
+      await submit.click();
+      await submit.click({ force: true, timeout: 1_000 }).catch(() => undefined);
+
+      await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'rider-request-confirm')).toHaveCount(0);
+      await waitForRideStatus(request, rider, ['pending']);
+      expect(ridePosts).toHaveLength(1);
+      expect(ridePosts[0]?.headers()['idempotency-key']).toBeTruthy();
+      page.off('request', onRequest);
+    } finally {
+      companion?.close();
+      await context.close();
+    }
+  });
+
   test('login → quote/request → matching → trip → receipt', async ({ browser, request }) => {
     test.slow();
     const rider = await createAccount(request, uniqueCredentials('rider'));
@@ -169,6 +304,7 @@ test.describe('rider core loop — Expo web', () => {
       await login(page, 'rider', rider);
       await expect(tid(page, 'rider-home-map')).toBeVisible();
       await expectMapAttribution(page);
+      await expect(tid(page, 'rider-pickup')).toContainText('Current location');
 
       await requestRideThroughUi(page);
       await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
@@ -189,7 +325,7 @@ test.describe('rider core loop — Expo web', () => {
       // Destination change is a confirm-then-PUT, not a silent move.
       await tid(page, 'rider-change-destination').click();
       await selectPlace(page, { alreadyOpen: true, query: 'E2E Transit' });
-      const destinationRouteRequests: string[] = [];
+      const destinationRouteBodies: Array<Record<string, unknown>> = [];
       let confirmedDestination: { lat: number; lng: number } | undefined;
       page.on('request', (request) => {
         if (
@@ -204,8 +340,9 @@ test.describe('rider core loop — Expo web', () => {
         }
       });
       await page.route('**/api/v1/navigation/route*', async (route) => {
-        destinationRouteRequests.push(route.request().url());
-        if (destinationRouteRequests.length === 1) {
+        expect(route.request().method()).toBe('POST');
+        destinationRouteBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+        if (destinationRouteBodies.length === 1) {
           await route.fulfill({
             status: 500,
             contentType: 'application/json',
@@ -219,26 +356,27 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-trip')).toBeVisible();
       await expect(tid(page, 'rider-route-retry')).toBeVisible();
       const retriedRoute = page.waitForResponse((response) =>
-        response.url().includes('/api/v1/navigation/route') && response.request().method() === 'GET',
+        response.url().includes('/api/v1/navigation/route') && response.request().method() === 'POST',
       );
       await tid(page, 'rider-route-retry').click();
       const retriedRouteResponse = await retriedRoute;
       await expect(retriedRouteResponse.status()).toBe(200);
       console.log('Destination retry response:', await retriedRouteResponse.text());
       await expect(tid(page, 'rider-route-retry')).toHaveCount(0);
-      expect(destinationRouteRequests).toHaveLength(2);
-      expect(destinationRouteRequests[1]).toBe(destinationRouteRequests[0]);
+      expect(destinationRouteBodies).toHaveLength(2);
+      expect(destinationRouteBodies[1]).toEqual(destinationRouteBodies[0]);
+      expect(destinationRouteBodies[0]?.stops).toBeUndefined();
       expect(confirmedDestination).toBeDefined();
-      const destinationInRoute = (url: string) => {
-        const query = new URL(url).searchParams;
-        return { lat: Number(query.get('to_lat')), lng: Number(query.get('to_lng')) };
-      };
-      expect(destinationInRoute(destinationRouteRequests[0])).toEqual(confirmedDestination);
-      expect(destinationInRoute(destinationRouteRequests[0])).not.toEqual({
+      const destinationInRoute = (body: Record<string, unknown> | undefined) => ({
+        lat: Number(body?.dropoff_lat),
+        lng: Number(body?.dropoff_lng),
+      });
+      expect(destinationInRoute(destinationRouteBodies[0])).toEqual(confirmedDestination);
+      expect(destinationInRoute(destinationRouteBodies[0])).not.toEqual({
         lat: 40.758,
         lng: -73.9855,
       });
-      expect(destinationInRoute(destinationRouteRequests[1])).toEqual(confirmedDestination);
+      expect(destinationInRoute(destinationRouteBodies[1])).toEqual(confirmedDestination);
       await page.unroute('**/api/v1/navigation/route*');
 
       // Arrival is server-owned; the companion pushes a fix at the pickup.
@@ -258,9 +396,35 @@ test.describe('rider core loop — Expo web', () => {
         currency,
       });
 
+      // Move the physical fix before leaving the receipt so the post-Done
+      // auto-location must run fresh instead of reusing the completed pickup.
+      await context.setGeolocation(FRESH_PICKUP);
       await tid(page, 'rider-receipt-rate').click();
       await tid(page, 'rider-receipt-done').click();
       await expect(tid(page, 'rider-home')).toBeVisible();
+      await expect(tid(page, 'rider-receipt')).toHaveCount(0);
+      // Done clears the completed ride's request draft: empty dropoff/stops,
+      // no quote/tier/route summary/error, and no stale enabled confirm CTA.
+      await expect(tid(page, 'rider-dropoff')).toContainText('Where to?');
+      await expect(tid(page, 'rider-dropoff')).not.toContainText('E2E Transit');
+      await expect(tid(page, 'rider-stops').locator('[data-testid^="rider-stop-remove-"]')).toHaveCount(0);
+      await expect(page.locator('[data-testid^="rider-tier-"]')).toHaveCount(0);
+      await expect(tid(page, 'rider-route-summary')).toHaveCount(0);
+      await expect(tid(page, 'rider-route-retry')).toHaveCount(0);
+      await expect(tid(page, 'rider-cancel-success')).toHaveCount(0);
+      await expect(tid(page, 'rider-request')).toBeDisabled();
+      await expect(tid(page, 'rider-request')).toContainText('Confirm ride');
+      // Normal fresh auto-location runs against the new physical fix.
+      await expect(tid(page, 'rider-pickup')).toContainText('1 E2E Way', { timeout: 30_000 });
+      await expect(tid(page, 'rider-pickup')).not.toContainText('Current location');
+      // A new dropoff gets a fresh quote and enables the request CTA.
+      await selectPlace(page, { query: 'E2E Museum' });
+      await expect(tid(page, 'rider-dropoff')).toContainText('3 E2E Way');
+      const freshTier = page.locator('[data-testid^="rider-tier-"]').first();
+      await expect(freshTier).toBeVisible({ timeout: 30_000 });
+      await freshTier.click();
+      await expect(tid(page, 'rider-request')).toBeEnabled();
+      await expect(tid(page, 'rider-request')).toContainText(/Confirm /);
     } finally {
       companion?.close();
       await context.close();

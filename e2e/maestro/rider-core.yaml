@@ -117,6 +117,51 @@ env:
     timeout: 10000
 - tapOn:
     id: rider-request
+- extendedWaitUntil:
+    visible:
+      id: rider-request-confirm
+    timeout: 10000
+- assertVisible:
+    id: rider-request-confirm-pickup
+- assertVisible:
+    id: rider-request-confirm-dropoff
+- assertVisible:
+    id: rider-request-confirm-stops
+- assertVisible:
+    id: rider-request-confirm-tier
+- swipe:
+    start: 540,1800
+    end: 540,800
+    duration: 500
+- assertVisible:
+    id: rider-request-confirm-payment
+- assertVisible:
+    id: rider-request-confirm-total
+- assertVisible:
+    text: ".*[0-9]+\\.[0-9]{2}.*"
+# Dismissing the review sheet must never create a ride.
+- tapOn:
+    id: rider-request-confirm-dismiss
+- assertNotVisible:
+    id: rider-request-confirm
+- assertVisible:
+    id: rider-request
+- runScript:
+    file: api.js
+    env:
+      ACTION: assert-no-current-ride
+- tapOn:
+    id: rider-request
+- extendedWaitUntil:
+    visible:
+      id: rider-request-confirm
+    timeout: 10000
+- swipe:
+    start: 540,1800
+    end: 540,800
+    duration: 500
+- tapOn:
+    id: rider-request-confirm-submit
 
 - extendedWaitUntil:
     visible:

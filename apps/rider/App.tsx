@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView, useColorScheme, View } from 'react-native';
-import { hasKnownEta, type ModelRide, type ModelRideStop } from '@ride-hailing/api-client';
+import type { ModelRide, ModelRideStop } from '@ride-hailing/api-client';
 import { getDefaultStorage, loginFailureMessage, toApiFailure } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, canSubmitRating, ratingRequestBody, useTheme } from '@poc/ui';
@@ -12,9 +12,18 @@ import ResetPasswordScreen from './src/features/auth/ResetPasswordScreen';
 import { resetTokenFromResponse } from './src/features/auth/resetToken';
 import { parseSocialProviders } from './src/features/auth/social';
 import HomeScreen from './src/features/home/HomeScreen';
+import { RequestConfirmOverlay } from './src/features/home/RequestConfirmOverlay';
+import {
+  buildRequestConfirmationSnapshot,
+  canOpenRequestConfirmation,
+  isRequestConfirmationStale,
+  requestConfirmationCreateInput,
+  type RequestConfirmationInput,
+  type RequestConfirmationSnapshot,
+} from './src/features/home/requestConfirmation';
 import { useLiveQuote } from './src/features/home/useLiveQuote';
 import HistoryScreen from './src/features/history/HistoryScreen';
-import { routeStateFromApi } from './src/features/map/route';
+import { requestTripWaypointRoute } from './src/features/ride/tripRoute';
 import ProfileScreen from './src/features/profile/ProfileScreen';
 import MatchingScreen from './src/features/ride/MatchingScreen';
 import ReceiptScreen from './src/features/ride/ReceiptScreen';
@@ -59,6 +68,7 @@ import {
   riderLifecycleReducer,
   riderRouteRetryReset,
   riderEtaForStage,
+  shouldApplyRestoredRideEndpoints,
   type RiderLifecycleAction,
   type RiderMenuSection,
   type RiderStage,
@@ -73,7 +83,6 @@ import type { RidePaymentSectionProps } from './src/features/payments/RidePaymen
 import {
   isRidePaymentConflict,
   paymentRetryErrorState,
-  resolveSelectedPaymentMethodId,
   ridePaymentExpectedVersion,
 } from './src/features/payments/payments';
 import { runRidePaymentChange } from './src/features/payments/paymentFlow';
@@ -172,12 +181,16 @@ function RiderApp() {
   const pickupRef = useRef<ApiPoint | null>(null);
   const dropoffRef = useRef<ApiPoint | null>(null);
   const [intermediateStops, setIntermediateStops] = useState<readonly ApiPoint[]>([]);
+  const [riderLocation, setRiderLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [locationStatus, setLocationStatus] = useState<RiderLocationStatus>('idle');
   const locationRequestRef = useRef(0);
   const [selectedTier, setSelectedTier] = useState<string | undefined>(undefined);
   const [selectedPaymentMethodId, setSelectedPaymentMethodId] = useState<string | undefined>(undefined);
   const [requestBusy, setRequestBusy] = useState(false);
   const requestBusyRef = useRef(false);
+  const [requestConfirm, setRequestConfirm] = useState<RequestConfirmationSnapshot | undefined>(undefined);
+  const requestConfirmRef = useRef<RequestConfirmationSnapshot | undefined>(undefined);
+  const requestConfirmTokenRef = useRef(0);
   const cancelBusyRef = useRef(false);
   const ratingBusyRef = useRef(false);
   const ratingSubmittedRef = useRef(false);
@@ -186,6 +199,7 @@ function RiderApp() {
   const restoreRequestRef = useRef(0);
   const destinationBusyRef = useRef(false);
   const destinationRequestRef = useRef(0);
+  const serverRideStopsRef = useRef<readonly ModelRideStop[] | undefined>(undefined);
   const authEpochRef = useRef(0);
   const sessionExpiryRef = useRef(false);
   const signOutInProgressRef = useRef(false);
@@ -215,7 +229,21 @@ function RiderApp() {
     document.documentElement.style.backgroundColor = theme.color.bg;
   }, [appearanceState.appearance, theme.color.bg]);
 
-  const quote = useLiveQuote(pickup, dropoff, intermediateStops, stage === 'home' && !booting);
+  const closeRequestConfirmation = useCallback((): void => {
+    requestConfirmTokenRef.current += 1;
+    requestConfirmRef.current = undefined;
+    setRequestConfirm(undefined);
+    if (lifecycleRef.current.requestError !== undefined) {
+      dispatch({ type: 'setRequestError', message: undefined });
+    }
+  }, [dispatch]);
+
+  const quote = useLiveQuote(
+    pickup,
+    dropoff,
+    intermediateStops,
+    stage === 'home' && !booting && requestConfirm === undefined,
+  );
   const nearbyDrivers = useNearbyDrivers(pickup, stage === 'home' && !booting);
   const paymentMethodsActive = !booting
     && menuSection === null
@@ -237,6 +265,63 @@ function RiderApp() {
   const etaSeconds = riderEtaForStage(stage, quote.etaSeconds, rideEta);
   const displayedRouteError = stage === 'home' ? quote.error : tripRouteError;
   const visibleStage: RiderStage = menuSection ?? stage;
+  const requestConfirmationInput: RequestConfirmationInput = {
+    pickup,
+    dropoff,
+    stops: intermediateStops,
+    selectedTier,
+    estimates: quote.estimates,
+    currency: quote.currency,
+    routeState: quote.routeState,
+    totalDistanceM: quote.totalDistanceM,
+    totalDurationS: quote.totalDurationS,
+    paymentMethods: paymentMethodList.methods,
+    selectedPaymentMethodId,
+    loading: quote.loading,
+    quoteError: displayedRouteError,
+    requestBusy,
+    rideActive: ride !== null || stage !== 'home' || menuSection !== null,
+  };
+  const requestConfirmStale = requestConfirm !== undefined
+    && isRequestConfirmationStale(requestConfirm, requestConfirmationInput);
+
+  const openRequestConfirmation = (): void => {
+    if (!canOpenRequestConfirmation(requestConfirmationInput)) return;
+    const snapshot = buildRequestConfirmationSnapshot(requestConfirmationInput);
+    if (snapshot === undefined) return;
+    requestConfirmTokenRef.current += 1;
+    if (lifecycleRef.current.requestError !== undefined) {
+      dispatch({ type: 'setRequestError', message: undefined });
+    }
+    requestConfirmRef.current = snapshot;
+    setRequestConfirm(snapshot);
+  };
+
+  const handleDismissRequestConfirmation = (): void => {
+    if (requestBusy || requestBusyRef.current) return;
+    closeRequestConfirmation();
+  };
+
+  const handleRefreshRequestConfirmation = (): void => {
+    if (requestBusy || requestBusyRef.current) return;
+    if (!canOpenRequestConfirmation(requestConfirmationInput)) {
+      closeRequestConfirmation();
+      quote.refresh();
+      return;
+    }
+    const snapshot = buildRequestConfirmationSnapshot(requestConfirmationInput);
+    if (snapshot === undefined) {
+      closeRequestConfirmation();
+      quote.refresh();
+      return;
+    }
+    requestConfirmTokenRef.current += 1;
+    requestConfirmRef.current = snapshot;
+    setRequestConfirm(snapshot);
+    if (lifecycleRef.current.requestError !== undefined) {
+      dispatch({ type: 'setRequestError', message: undefined });
+    }
+  };
 
   const locateCurrentLocation = useCallback(async (): Promise<void> => {
     const requestId = locationRequestRef.current + 1;
@@ -258,6 +343,7 @@ function RiderApp() {
       return;
     }
     const base: ApiPoint = { lat: fix.lat, lng: fix.lng };
+    setRiderLocation({ lat: fix.lat, lng: fix.lng });
     pickupRef.current = base;
     setPickup(base);
     setSelectedTier(undefined);
@@ -324,6 +410,14 @@ function RiderApp() {
   useEffect(() => {
     setMenuOpen(false);
   }, [stage]);
+
+  // Leaving Home, an active/completed ride, or a menu section invalidates the
+  // confirmation snapshot and any in-flight create result.
+  useEffect(() => {
+    if (stage !== 'home' || ride !== null || menuSection !== null) {
+      closeRequestConfirmation();
+    }
+  }, [stage, ride, menuSection, closeRequestConfirmation]);
 
   // History is read-only and must never hide an active ride stage.
   useEffect(() => {
@@ -398,7 +492,10 @@ function RiderApp() {
     });
     if (result.kind !== 'ride') return false;
     const active = result.ride;
-    if (active) applyRideEndpoints(active);
+    serverRideStopsRef.current = result.stops;
+    if (active && shouldApplyRestoredRideEndpoints(lifecycleRef.current, active)) {
+      applyRideEndpoints(active);
+    }
     // A null current ride is the normal signed-in state; keep failures as
     // outages and never turn them into "no ride".
     dispatch({
@@ -407,8 +504,9 @@ function RiderApp() {
       stops: result.stops,
       ...(options?.cancelError !== undefined ? { cancelError: options.cancelError } : {}),
     });
+    closeRequestConfirmation();
     return true;
-  }, [applyRideEndpoints, dispatch]);
+  }, [applyRideEndpoints, closeRequestConfirmation, dispatch]);
 
   const registerPushNotifications = useCallback(async (): Promise<void> => {
     const generation = pushGenerationRef.current + 1;
@@ -483,6 +581,7 @@ function RiderApp() {
         && !isTerminalRideStatus(status)
         && (missingLocalRide ? !staleForMissing : activeTransition);
       dispatch({ type: 'rideUpdated', message });
+      closeRequestConfirmation();
       if (needsRestore) void restoreCurrentRide();
     });
     const offDriver = rideSocket.on('driver.location', (message) => {
@@ -503,7 +602,7 @@ function RiderApp() {
       offDriver();
       offStatus();
     };
-  }, [restoreCurrentRide, dispatch]);
+  }, [restoreCurrentRide, dispatch, closeRequestConfirmation]);
 
   useEffect(() => {
     if (stage !== 'receipt' || !ride?.id) return;
@@ -773,44 +872,46 @@ function RiderApp() {
     }
   };
 
-  const handleRequest = async (): Promise<void> => {
+  const handleRequest = async (snapshot: RequestConfirmationSnapshot): Promise<void> => {
     const current = lifecycleRef.current;
     if (
-      selectedTier === undefined
-      || requestBusy
+      requestBusy
       || requestBusyRef.current
-      || pickup === null
-      || dropoff === null
       || current.ride !== null
       || current.stage !== 'home'
+      || current.menuSection !== null
     ) {
       return;
     }
+    const activeSnapshot = requestConfirmRef.current;
+    if (activeSnapshot === undefined || activeSnapshot.fingerprint !== snapshot.fingerprint) {
+      return;
+    }
+    if (!canOpenRequestConfirmation(requestConfirmationInput)) return;
+    if (isRequestConfirmationStale(snapshot, requestConfirmationInput)) return;
     requestBusyRef.current = true;
     setRequestBusy(true);
     setCancelResult(undefined);
     dispatch({ type: 'setRequestError', message: undefined });
     const authEpoch = authEpochRef.current;
+    const confirmToken = requestConfirmTokenRef.current;
     const isCurrent = (): boolean =>
-      authEpoch === authEpochRef.current && session.current() !== null;
-    const index = quote.estimates.findIndex(
-      (estimate, estimateIndex) => tierIdFor(estimate.vehicle_type, estimateIndex) === selectedTier,
-    );
-    const chosen = index >= 0 ? quote.estimates[index] : undefined;
-    const paymentMethodId = resolveSelectedPaymentMethodId(
-      paymentMethodList.methods,
-      selectedPaymentMethodId,
-    );
+      authEpoch === authEpochRef.current
+      && session.current() !== null
+      && confirmToken === requestConfirmTokenRef.current;
+    const createInput = requestConfirmationCreateInput(snapshot);
     try {
       const idempotencyKey = newIdempotencyKey();
       const outcome = await resolveRideCreation({
         create: () => riderApi.requestRide(
           {
-            pickup,
-            dropoff,
-            stops: intermediateStops,
-            vehicleType: chosen?.vehicle_type,
-            ...(paymentMethodId !== undefined ? { paymentMethodId } : {}),
+            pickup: createInput.pickup,
+            dropoff: createInput.dropoff,
+            stops: createInput.stops,
+            vehicleType: createInput.vehicleType,
+            ...(createInput.paymentMethodId !== undefined
+              ? { paymentMethodId: createInput.paymentMethodId }
+              : {}),
           },
           idempotencyKey,
         ),
@@ -820,7 +921,9 @@ function RiderApp() {
       });
       if (outcome.kind === 'stale') return;
       if (outcome.kind === 'ride') {
+        serverRideStopsRef.current = outcome.stops;
         ratingSubmittedRef.current = false;
+        closeRequestConfirmation();
         if (outcome.source === 'created') {
           dispatch({ type: 'rideCreated', ride: outcome.ride, stops: outcome.stops });
         } else {
@@ -958,6 +1061,7 @@ function RiderApp() {
       });
       if (outcome.kind === 'stale') return;
       if (outcome.kind === 'changed') {
+        if (outcome.stops !== undefined) serverRideStopsRef.current = outcome.stops;
         const confirmedRide = outcome.ride;
         const confirmedDestination: ApiPoint | undefined =
           typeof confirmedRide.dropoff_lat === 'number'
@@ -993,10 +1097,17 @@ function RiderApp() {
         dispatch({ type: 'setPendingDestination', destination: undefined });
         const from = pickupRef.current;
         if (!from || !destination) throw new Error('Missing ride endpoints');
-        const route = await riderApi.route(from, destination);
-        if (!isCurrentRide()) return;
-        quote.setRouteState(routeStateFromApi(route, false));
-        quote.setEtaSeconds(hasKnownEta(route.total_duration_s) ? route.total_duration_s : undefined);
+        const routeResult = await requestTripWaypointRoute(
+          { from, destination, serverStops: outcome.stops ?? serverRideStopsRef.current },
+          {
+            route: (routeFrom, routeTo, stops) =>
+              riderApi.waypointRoute(routeFrom, routeTo, stops),
+            isCurrent: isCurrentRide,
+          },
+        );
+        if (!routeResult) return;
+        quote.setRouteState(routeResult.routeState);
+        quote.setEtaSeconds(routeResult.etaSeconds);
         dispatch({ type: 'setRideEta', eta: undefined });
         dispatch({ type: 'stage', stage: 'trip' });
         return;
@@ -1008,6 +1119,7 @@ function RiderApp() {
           return;
         }
         if (outcome.ride && outcome.ride.id === rideId) {
+          if (outcome.stops !== undefined) serverRideStopsRef.current = outcome.stops;
           dispatch({
             type: 'rideSynced',
             ride: outcome.ride,
@@ -1037,12 +1149,21 @@ function RiderApp() {
             const from = pickupRef.current;
             if (from) {
               try {
-                const route = await riderApi.route(from, authoritative);
-                if (!isCurrentRide()) return;
-                quote.setRouteState(routeStateFromApi(route, false));
-                quote.setEtaSeconds(
-                  hasKnownEta(route.total_duration_s) ? route.total_duration_s : undefined,
+                const routeResult = await requestTripWaypointRoute(
+                  {
+                    from,
+                    destination: authoritative,
+                    serverStops: outcome.stops ?? serverRideStopsRef.current,
+                  },
+                  {
+                    route: (routeFrom, routeTo, stops) =>
+                      riderApi.waypointRoute(routeFrom, routeTo, stops),
+                    isCurrent: isCurrentRide,
+                  },
                 );
+                if (!routeResult) return;
+                quote.setRouteState(routeResult.routeState);
+                quote.setEtaSeconds(routeResult.etaSeconds);
                 dispatch({ type: 'setRideEta', eta: undefined });
               } catch (routeCause) {
                 if (!isCurrentRide()) return;
@@ -1103,10 +1224,17 @@ function RiderApp() {
       const destination = latestRiderDestination(dropoffRef.current ?? undefined, dropoff ?? undefined);
       const from = pickupRef.current;
       if (!from || !destination) throw new Error('Missing ride endpoints');
-      const route = await riderApi.route(from, destination);
-      if (!isCurrentRide()) return;
-      quote.setRouteState(routeStateFromApi(route, false));
-      quote.setEtaSeconds(hasKnownEta(route.total_duration_s) ? route.total_duration_s : undefined);
+      const routeResult = await requestTripWaypointRoute(
+        { from, destination, serverStops: serverRideStopsRef.current },
+        {
+          route: (routeFrom, routeTo, stops) =>
+            riderApi.waypointRoute(routeFrom, routeTo, stops),
+          isCurrent: isCurrentRide,
+        },
+      );
+      if (!routeResult) return;
+      quote.setRouteState(routeResult.routeState);
+      quote.setEtaSeconds(routeResult.etaSeconds);
     } catch (cause) {
       if (!isCurrentRide()) return;
       console.error('Rider route retry failed', cause);
@@ -1177,6 +1305,9 @@ function RiderApp() {
       dispatch({ type: 'cancelFailed', rideId, message: outcome.message });
       if (outcome.kind === 'conflict' || outcome.kind === 'ambiguous') {
         if (outcome.reconciled !== undefined) {
+          if (outcome.reconciled.stops !== undefined) {
+            serverRideStopsRef.current = outcome.reconciled.stops;
+          }
           const refreshedRide = outcome.reconciled.ride;
           if (refreshedRide && refreshedRide.status === 'cancelled') {
             setCancelResult(outcome.result ?? cancellationResultFromRide(refreshedRide));
@@ -1244,6 +1375,7 @@ function RiderApp() {
           retryChange,
         });
         if (outcome.ride && outcome.ride.id === rideId) {
+          if (outcome.stops !== undefined) serverRideStopsRef.current = outcome.stops;
           dispatch({
             type: 'rideSynced',
             ride: outcome.ride,
@@ -1359,6 +1491,7 @@ function RiderApp() {
 
   const handlePromoSynced = useCallback(
     (updatedRide: ModelRide, stops?: readonly ModelRideStop[]): void => {
+      if (stops !== undefined) serverRideStopsRef.current = stops;
       dispatch({
         type: 'rideSynced',
         ride: updatedRide,
@@ -1375,26 +1508,64 @@ function RiderApp() {
     setSelectedTier(undefined);
   };
 
+  /**
+   * Single request-draft reset shared by completed-receipt Done and sign-out.
+   * Bumps every in-flight request generation so late location/geocode/search/
+   * destination responses cannot restore the finished ride's draft fields.
+   */
+  const resetRequestDraft = useCallback((): void => {
+    locationRequestRef.current += 1;
+    locationGeocodeRef.current += 1;
+    destinationRequestRef.current += 1;
+    restoreRequestRef.current += 1;
+    paymentRequestRef.current += 1;
+    requestBusyRef.current = false;
+    requestConfirmTokenRef.current += 1;
+    requestConfirmRef.current = undefined;
+    setRequestConfirm(undefined);
+    destinationBusyRef.current = false;
+    setRequestBusy(false);
+    setSelectedTier(undefined);
+    setSelectedPaymentMethodId(undefined);
+    setCancelResult(undefined);
+    setDestinationError(undefined);
+    setSearchMode('dropoff');
+    setPlaceQuery('');
+    setPlaceResults([]);
+    setPlaceError(undefined);
+    setPlaceLoading(false);
+    setPlaceVersion(0);
+    setPlaceDetail(initialPlaceDetailState());
+    setPlaceDetailTarget(undefined);
+    setPlaceDetailVersion(0);
+    setLocationAddressStatus('idle');
+    setLocationAddressError(undefined);
+    pickupRef.current = null;
+    setPickup(null);
+    dropoffRef.current = null;
+    setDropoff(null);
+    serverRideStopsRef.current = undefined;
+    setIntermediateStops([]);
+    setRiderLocation(null);
+    setLocationStatus('idle');
+  }, []);
+
   const handleDone = (): void => {
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
     paymentBusyRef.current = false;
-    setCancelResult(undefined);
     setReceiptVersion(0);
-    setSelectedTier(undefined);
-    setSelectedPaymentMethodId(undefined);
+    resetRequestDraft();
     dispatch({ type: 'rideDone' });
   };
 
   const clearRiderAuthenticatedState = useCallback((notice?: string): void => {
     setPushState({ status: 'idle' });
-    locationRequestRef.current += 1;
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
     cancelBusyRef.current = false;
     dispatch({ type: 'signOut' });
-    setSelectedTier(undefined);
-    setSelectedPaymentMethodId(undefined);
+    resetRequestDraft();
     setAuthScreen('login');
     setAuthError(undefined);
     setAuthBusy(false);
@@ -1406,29 +1577,8 @@ function RiderApp() {
     setSocialError(undefined);
     setSocialBusy(false);
     socialBusyRef.current = false;
-    setRequestBusy(false);
-    setSearchMode('dropoff');
-    setDestinationError(undefined);
-    setPlaceQuery('');
-    setPlaceResults([]);
-    setPlaceError(undefined);
-    setPlaceLoading(false);
-    setPlaceVersion(0);
-    setPlaceDetail(initialPlaceDetailState());
-    setPlaceDetailTarget(undefined);
-    setPlaceDetailVersion(0);
-    locationGeocodeRef.current += 1;
-    setLocationAddressStatus('idle');
-    setLocationAddressError(undefined);
     setReceiptVersion(0);
-    setCancelResult(undefined);
-    pickupRef.current = null;
-    setPickup(null);
-    dropoffRef.current = null;
-    setDropoff(null);
-    setIntermediateStops([]);
-    setLocationStatus('idle');
-  }, [dispatch]);
+  }, [dispatch, resetRequestDraft]);
 
   /**
    * Session cleared by a failed token refresh, a persistent 401, or external
@@ -1580,6 +1730,7 @@ function RiderApp() {
                 pickup={pickup}
                 dropoff={dropoff}
                 stops={intermediateStops}
+                riderLocation={riderLocation}
                 routeState={quote.routeState}
                 totalDistanceM={quote.totalDistanceM}
                 totalDurationS={quote.totalDurationS}
@@ -1589,7 +1740,6 @@ function RiderApp() {
                 selectedTier={selectedTier}
                 loading={quote.loading}
                 quoteError={displayedRouteError}
-                requestError={requestError}
                 requestBusy={requestBusy}
                 nearbyDrivers={nearbyDrivers}
                 notifications={pushState}
@@ -1608,7 +1758,18 @@ function RiderApp() {
                 onReorderStop={handleReorderStop}
                 onSelectTier={setSelectedTier}
                 onRetryQuote={handleRetryRoute}
-                onRequest={handleRequest}
+                onReview={openRequestConfirmation}
+                confirmation={requestConfirm ? (
+                  <RequestConfirmOverlay
+                    snapshot={requestConfirm}
+                    stale={requestConfirmStale}
+                    busy={requestBusy}
+                    error={requestError}
+                    onConfirm={() => void handleRequest(requestConfirm)}
+                    onDismiss={handleDismissRequestConfirmation}
+                    onRefresh={handleRefreshRequestConfirmation}
+                  />
+                ) : undefined}
                 cancelSuccess={cancelResult ? (
                   <CancelRideSuccess
                     result={cancelResult}

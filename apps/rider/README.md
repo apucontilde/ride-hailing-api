@@ -78,8 +78,9 @@ curl.exe -sS -X POST http://127.0.0.1:8099/api/v1/driver/register -H "Authorizat
    (e.g. `40.71281, -74.00601`) so a fresh position reaches dispatch; an online driver with
    no fresh fix is invisible to dispatch. Keep the driver socket connected (the WS status
    chip on the online screen shows the connection).
-3. In the rider app, sign in, optionally search a place, choose a price tier, then
-   **Confirm ride**. The server offers the ride only to the connected, positioned driver.
+3. In the rider app, sign in, optionally search a place, choose a price tier, then tap
+   **Confirm ride**, review the confirmation sheet and tap **Request ride**. The server offers
+   the ride only to the connected, positioned driver.
 4. In the driver app, **Accept** the offer. When `GET /api/v1/version` reports
    `features.arrival_geofence.enabled: true`, move the driver fix onto the pickup to trigger
    the server geofence (`driver_arrived`). When that global capability is off/missing, the

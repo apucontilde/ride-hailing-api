@@ -931,6 +931,20 @@ function reduceRideUpdated(
   };
 }
 
+/**
+ * A restored ride may fill the Home request draft endpoints only while it is
+ * still an acceptable active/restorable ride. A finished receipt or dismissed
+ * terminal ride must never repopulate pickup/dropoff from a late restore frame.
+ */
+export function shouldApplyRestoredRideEndpoints(
+  state: RiderLifecycleState,
+  ride: ModelRide,
+): boolean {
+  if (state.terminalRideId !== ride.id) return true;
+  if (state.terminalStatus === 'completed') return false;
+  return !(state.ride === null && isTerminalRideStatus(state.terminalStatus));
+}
+
 export function riderLifecycleReducer(
   state: RiderLifecycleState,
   action: RiderLifecycleAction,
