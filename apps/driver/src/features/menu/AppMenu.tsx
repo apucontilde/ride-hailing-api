@@ -19,7 +19,7 @@ export function DriverTopBar({ open, onOpen }: DriverTopBarProps) {
   );
 }
 
-export type DriverSection = 'home' | 'earnings' | 'history' | 'profile' | 'feedback';
+export type DriverSection = 'home' | 'earnings' | 'vehicle' | 'history' | 'profile' | 'feedback';
 
 export interface DriverAppMenuProps {
   readonly open: boolean;
@@ -60,6 +60,15 @@ export function DriverAppMenu({
       state: 'available',
       active: section === 'earnings',
       onPress: () => onNavigate('earnings'),
+    },
+    {
+      id: 'vehicle',
+      label: 'Vehicle',
+      description: 'Vehicle details and plate',
+      icon: 'car',
+      state: 'available',
+      active: section === 'vehicle',
+      onPress: () => onNavigate('vehicle'),
     },
     {
       id: 'history',

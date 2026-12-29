@@ -113,6 +113,7 @@ import { OfferSheet } from './src/features/offer/OfferSheet';
 import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
 import { ProfileScreen } from './src/features/profile/ProfileScreen';
 import { FeedbackScreen } from './src/features/support/FeedbackScreen';
+import { VehicleScreen } from './src/features/vehicle/VehicleScreen';
 import { TripScreen } from './src/features/trip/TripScreen';
 import { routeTargetsForStage } from './src/features/trip/routeTargets';
 import { submitRideStatusTransition, type DriverRideStatus } from './src/features/trip/rideStatusFlow';
@@ -1505,6 +1506,7 @@ function DriverApp() {
               </>
             ) : null}
             {section === 'earnings' ? <EarningsScreen /> : null}
+            {section === 'vehicle' ? <VehicleScreen /> : null}
             {section === 'history' ? <HistoryScreen /> : null}
             {section === 'profile' ? (
               <ProfileScreen onDriverVersionChange={handleDriverVersionChange} />

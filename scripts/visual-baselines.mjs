@@ -368,6 +368,7 @@ async function main() {
           const phoneCapture = story.title === 'Compositions/DriverLedgerStates'
             || story.title === 'Compositions/DriverCancellationStates'
             || story.title === 'Compositions/DriverAuthStates'
+            || story.title === 'Compositions/DriverVehicleStates'
             || (riderComposition && mode.startsWith('rider'));
           if (phoneCapture) {
             for (const viewport of PHONE_VIEWPORTS) {

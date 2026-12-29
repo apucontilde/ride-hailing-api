@@ -13,9 +13,11 @@ import {
 import type {
   HandlerCancellationOptionsResponse,
   HandlerDeviceResponse,
+  HandlerDriverVehicleResponse,
   HandlerEstimatesETAResponse,
   HandlerFeedbackRequest,
   HandlerNavigationRouteResponse,
+  HandlerPutDriverVehicleRequest,
   HandlerRideListResponse,
   HandlerRideStopProgressResponse,
   HandlerUpdateDriverRequest,
@@ -130,6 +132,14 @@ export const driverApi = {
       ...(expectedVersion === undefined ? {} : { expected_version: expectedVersion }),
     };
     return callApi(OPERATIONS.putDriverMeStatus, { body });
+  },
+  getDriverVehicle(): Promise<HandlerDriverVehicleResponse> {
+    return callApi(OPERATIONS.getDriverMeVehicle);
+  },
+  updateDriverVehicle(
+    body: HandlerPutDriverVehicleRequest,
+  ): Promise<HandlerDriverVehicleResponse> {
+    return callApi(OPERATIONS.putDriverMeVehicle, { body });
   },
   publishLocation(fix: PositionFix) {
     return callApi(OPERATIONS.putGeoDriverLocation, {
