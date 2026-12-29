@@ -328,15 +328,18 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen (gated by global `features.promotions.enabled`); wait for pre-booking promo API contract. |
-| `02_[cancel]_rider_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Rider cancellation options/fee-preview sheet, reason/note, conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
+| `[promotions]_rider_promotions.md` | promotions | landed rider promotions API; `api_plans/[promotions]_rider_promotions.md` | Cursor-paginated available-promotions list, apply/evaluate promo codes on an open ride/quote via `POST /promotions/apply` with integer cents and one idempotency key, feature gate `features.promotions.enabled`, loading/error/conflict states + selectors/tests; pre-booking promo API contract still pending. |
+| `02_[cancel]_rider_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Rider cancellation options/fee-preview sheet, explicit server reason_code + note (no detail/default other), conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
+| `[consistency]_optimistic_concurrency.md` | consistency | landed API version/expected_version contract | Send `expected_version` and track server `version` on rider profile/preferences/destination/ride-payment writes; handle stale 409 with refresh + explicit retry, no auto-loop; tests/selectors. |
+| `[cache]_conditional_requests.md` | cache | landed API HTTP cache semantics | Shared client/core conditional GET (ETag/If-None-Match/304) support plus rider profile/history/ratings/detail/receipt adoption; per-user cache isolation/clear, no caching of no-store realtime paths; tests. |
+| `[receipt]_breakdown_and_ledger_summary.md` | receipt | landed fare receipt breakdown + payment ledger summary | Render complete integer-minor tax/fee/discount/tip/subtotal/total line items and owner-rider `receipt.payment` ledger summary on rider receipt; selectors/Storybook/tests. |
 
 
 ## Decisions & invariants
 
 - The landed thin loop is the baseline; request-ride, history, profile, safety, feedback, receipt,
   rating, cancel, map markers and push are landed (see Landed); remaining app work is tracked in
-  the open plans table below (not considered implemented until that plan lands).
+  the open plans table above (not considered implemented until that plan lands).
 - No client-synthesized straight route on any error; `is_estimate` keeps API geometry behind a
   banner; a 5xx is retryable, never a user-facing "bad input".
 - `eta_seconds === 300` (or missing/non-positive) means unknown; never render a fake ETA.
@@ -360,8 +363,10 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 Remaining thin-loop non-goals: driver isochrone/heatmap, driver queue/rider stubs, iOS verification,
 store signing, and unspecified Flutter parity beyond the open plans above. Promotions UI, place
 geocode/details UI, social login, verify-email/phone UI and the rider account flow remain covered by
-open plans; request-ride, history, profile, safety, feedback, receipt, rating, cancel, map markers
-and push are landed. Re-verify against `internal/router/router.go` before loosening any row.
+open plans; optimistic concurrency, conditional GET, the expanded receipt breakdown/ledger summary
+and cancellation-fee UX are tracked in open plans above; request-ride, history, profile, safety,
+feedback, receipt, rating, cancel, map markers and push are landed. Re-verify against
+`internal/router/router.go` before loosening any row.
 
 ## Verification
 

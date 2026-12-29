@@ -9,8 +9,9 @@ status: open
 **Chain:** big picture [`api_plans/[cancel]_cancellation_big_picture.md`](../api_plans/[cancel]_cancellation_big_picture.md)
 → API [`api_plans/01_[cancel]_api_cancellation_fees.md`](../api_plans/01_[cancel]_api_cancellation_fees.md)
 → this rider plan. Do not start UI implementation until the API preview (and fee retry contract)
-in stage 01 lands; the existing cancel endpoint is already live and accepts
-`{reason_code, note}`.
+in stage 01 lands. The existing cancel endpoint is already live and requires an explicit
+`reason_code` (no default `other`, `detail` rejected; optional `note` only); the current minimal
+cancel action sends `reason_code: "other"` until this plan replaces it with the server sheet.
 
 ## Goal
 
@@ -48,7 +49,8 @@ history visibility of fee payment/retry — without ever predicting or fabricati
 ### Cancel sheet (`@poc/ui` shared role-agnostic primitives)
 
 - Token-only bottom sheet/radio rows: title “Cancel ride?”, server-provided reason options, optional
-  note input with 500-char counter (`note`/`detail` alias not exposed in UI), selected reason state.
+  `note` input with 500-char counter (`detail` is rejected by the API and must not be sent), selected
+  reason state.
 - Fee block from server preview: free copy when `chargeable=false` (map known waiver reasons to
   localized copy; unknown waiver reason falls back to “No cancellation fee”), exact formatted
   `fee_cents`/`currency` using shared API money formatting when chargeable; countdown from

@@ -151,7 +151,9 @@
   `internal/handler/{expected_version.go,ride.go,rider.go,driver.go,rider_services.go}`,
   `internal/router/router.go`, `cmd/server/main.go`; tests
   `internal/repository/consistency_integration_test.go`, `ride_repo_test.go`,
-  `tests/testutil/*`; OpenAPI/client/guide synced in `8700569`.
+  `tests/testutil/*`; OpenAPI/client/guide synced in `8700569`. App adoption plans open:
+  `rider_app_plans/[consistency]_optimistic_concurrency.md` and
+  `driver_app_plans/[consistency]_optimistic_concurrency.md`.
 
 ### [fare]
 - Region-scoped, versioned pricing engine (migration 019): `fare_regions` (currency + IANA
@@ -211,6 +213,9 @@
   `internal/service/fare.go`, `internal/service/ride.go`, `internal/handler/{responses.go,ride.go,tip.go}`,
   migrations `005`, `025`, `043`; tests `fare_money_test.go`, `fare_tax_fee_test.go`,
   `fare_tax_fee_integration_test.go`, `receipt_breakdown_test.go`, `tip_integration_test.go`.
+  App receipt-breakdown adoption plans open:
+  `rider_app_plans/[receipt]_breakdown_and_ledger_summary.md` and
+  `driver_app_plans/[receipt]_breakdown_lines.md`.
 - Legacy payment seams removed: `PaymentProviderAdapter` + payment-domain repository are the sole
   production path; `PaymentProcessor`/`ProviderAdapterProcessor` and nil-domain attempt-only
   fallback are gone; new obligations/tips create canonical ledger entries only (no `legacy:capture`
@@ -290,6 +295,8 @@
   `internal/handler/payment_domain.go`, `cmd/payrecon/main.go`; tests
   `tests/payment_domain_test.go`, `internal/repository/payment_domain_integration_test.go`,
   `internal/service/payment_provider_test.go`; Swagger/generated client synced (`api:check` green).
+  Owner-rider receipt ledger summary adoption is open in
+  `rider_app_plans/[receipt]_breakdown_and_ledger_summary.md`.
 - Rider-service persistence: rider-scoped payment-method metadata, opaque JSONB preferences
   (`GET/PUT /rider/me/preferences`, empty object on missing row), and accounting-only one-tip-per-
   ride records (opt-in gated) — migration `025_rider_services.up.sql`,
@@ -464,7 +471,9 @@
   exposes `ETag`/`Cache-Control`, allows `If-None-Match`, and mirrors expose headers on preflight
   — `internal/middleware/cache.go`, `internal/middleware/ratelimit.go`,
   `internal/router/router.go`; tests `internal/middleware/cache_test.go`,
-  `tests/http_cache_test.go`. Client-side conditional request opt-in remains an app follow-up.
+  `tests/http_cache_test.go`. Client-side conditional request opt-in is open in
+  `rider_app_plans/[cache]_conditional_requests.md` (shared client + rider) and
+  `driver_app_plans/01_[cache]_driver_conditional_requests.md`.
 - In-process immutable read caches: generic `atomic.Pointer` copy-on-write snapshots with per-key
   single-flight, injectable clock, declared 5-minute max-ages, effective-boundary expiry for active
   fare cards (future cards activate at `effective_from`, expired never served), log-once stale
@@ -618,10 +627,12 @@
   `internal/repository/feedback_repo.go:30`, `internal/service/push/provider.go:40,60`,
   `internal/service/push/service.go:43`, `internal/handler/platform.go:158,192`,
   `internal/router/router.go:313`.
-- Production delivery is **inert by design**: the wired default is the no-op `LogProvider`,
-  `WithPushProvider`/`MultiProvider` have no production caller, there are no FCM/APNs credentials in
-  this harness, and both apps ship `NoopPushTokenSource`. Canonical deferred plan:
-  `[push]_production_provider.md`.
+- Rider push device registration is landed (`apps/rider/src/services/push*.ts`, generated
+  canonical `/device-tokens`); driver device registration is open in
+  `driver_app_plans/[push]_device_registration.md`. Production delivery is **inert by design**:
+  the wired default is the no-op `LogProvider`, `WithPushProvider`/`MultiProvider` have no
+  production caller, and there are no FCM/APNs credentials in this harness. Canonical deferred
+  server plan: `[push]_production_provider.md`.
 
 ### [arrival]
 - Server-owned proximity arrival geofence gated by global-only

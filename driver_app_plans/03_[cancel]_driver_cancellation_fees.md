@@ -9,7 +9,9 @@ status: open
 **Chain:** big picture [`api_plans/[cancel]_cancellation_big_picture.md`](../api_plans/[cancel]_cancellation_big_picture.md)
 → API [`api_plans/01_[cancel]_api_cancellation_fees.md`](../api_plans/01_[cancel]_api_cancellation_fees.md)
 → this driver plan (parallel sibling: rider `02_`). Do not start UI implementation until stage 01
-preview contract lands.
+preview contract lands. The existing driver cancel endpoint already requires an explicit
+`reason_code` (no default `other`, `detail` rejected; optional `note` only); this plan replaces
+the current minimal path with server-derived applicable reasons/fault/fee disclosure.
 
 ## Goal
 
@@ -43,8 +45,9 @@ without ever exposing rider payment details.
 
 ### Driver cancel sheet (shared `@poc/ui` primitives)
 
-- Tokenized sheet with applicable driver reason radio list, optional note field with 500-char
-  counter, 48px targets, keyboard avoidance, 200% text wrapping, accessible radio/status labels.
+- Tokenized sheet with applicable driver reason radio list, optional `note` field with 500-char
+  counter (`detail` is rejected by the API), 48px targets, keyboard avoidance, 200% text wrapping,
+  accessible radio/status labels.
 - Fault/fee disclosure: show only server-provided preview copy:
   - `chargeable=false`/waiver → “No cancellation fee”/mapped waiver copy;
   - driver-fault `chargeable=true` → display server fee amount/currency and copy that it may be

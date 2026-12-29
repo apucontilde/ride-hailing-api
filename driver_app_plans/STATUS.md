@@ -254,7 +254,11 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `03_[cancel]_driver_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Driver cancellation sheet/reasons/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
+| `03_[cancel]_driver_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Driver cancellation sheet with explicit server reason_code/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
+| `[consistency]_optimistic_concurrency.md` | consistency | landed API version/expected_version contract | Track driver profile/status `version`, send `expected_version` on profile/online-status writes, refresh + explicit retry on stale 409, update ride version from responses without unsupported fields; tests. |
+| `01_[cache]_driver_conditional_requests.md` | cache | `../rider_app_plans/[cache]_conditional_requests.md`; landed API HTTP cache semantics | Driver conditional GET adoption for history/pages, profile, earnings, ride detail/receipt using shared ETag/304 support; preserve rows/receipt on 304, per-user isolation, no realtime caching; tests. |
+| `[receipt]_breakdown_lines.md` | receipt | landed fare receipt breakdown | Render complete driver-safe receipt breakdown lines (subtotal/tax/fees/discount/total/grand total) in integer minor units with no rider tip/payment leakage; selectors/Storybook/tests. |
+| `[push]_device_registration.md` | push | landed push pipeline + `/device-tokens` seam | Real expo push token acquisition + canonical `/device-tokens` register/unregister, permission/unsupported/failure/denied states, sign-out cleanup, no fake tokens or flow blocking; tests. |
 
 ## Decisions & invariants
 
@@ -283,10 +287,11 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 ## Skip list (thin-loop non-goals, not bugs)
 
-Vehicle documents/data writes, driver queue/rider stubs, HTTP decline fallback, real push delivery,
-social login, verify-email/phone, iOS verification, store signing/background-location declaration,
-and full parity with the retired Flutter screens. Re-verify against `internal/router/router.go`
-before loosening any row.
+Vehicle documents/data writes, driver queue/rider stubs, HTTP decline fallback, real push
+delivery, social login, verify-email/phone, iOS verification, store signing/background-location
+declaration, and full parity with the retired Flutter screens. Driver push token registration,
+optimistic concurrency, conditional GET and receipt breakdown lines are tracked in open plans
+above, not skipped. Re-verify against `internal/router/router.go` before loosening any row.
 
 ## Verification
 
