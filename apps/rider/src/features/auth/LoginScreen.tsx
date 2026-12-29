@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import {
   AppearanceControl,
   Button,
   ErrorRow,
+  MapValueChips,
   SectionHeader,
   TextField,
   Toast,
@@ -15,6 +16,7 @@ import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
 import MapView from '../map/MapView';
 import { ensurePermission, currentPosition } from '../../services/location';
+import { RIDER_LOGIN_MAP_CHIPS, RIDER_LOGIN_MAP_CHIPS_TEST_ID } from './loginChips';
 import { socialProviderLabel } from './social';
 
 export interface LoginScreenProps {
@@ -101,12 +103,24 @@ export default function LoginScreen({
       testID="rider-login"
       style={{ flexDirection: portrait ? 'column' : 'row' }}
     >
-      <View style={{ flex: 1, minHeight: portrait ? theme.size.touchMin * 6 : undefined }}>
+      <View
+        style={{
+          flex: 1,
+          minHeight: portrait ? theme.size.touchMin * 6 : undefined,
+          position: 'relative',
+        }}
+      >
         <MapView
           key={`rider-login-map-${mapKey}`}
           testID="rider-login-map"
           route={NO_ROUTE}
           rider={{ ...mapCenter, label: 'You' }}
+          riderMarkerTestID="rider-login-marker"
+        />
+        <MapValueChips
+          testID={RIDER_LOGIN_MAP_CHIPS_TEST_ID}
+          items={RIDER_LOGIN_MAP_CHIPS}
+          textScale={textScale}
         />
       </View>
       <ScrollView

@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react';
 import { SafeAreaView, Text, View, useWindowDimensions } from 'react-native';
-import { AppearanceControl, Button, SectionHeader, TextField, Toast, useTheme } from '@poc/ui';
+import {
+  AppearanceControl,
+  Button,
+  MapValueChips,
+  SectionHeader,
+  TextField,
+  Toast,
+  useTheme,
+} from '@poc/ui';
 import type { AppearancePreference } from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
 import { loginFailureMessage } from '@poc/core';
@@ -8,6 +16,7 @@ import { driverApi, session } from '../../api/client';
 import { currentPosition, ensurePermission } from '../../core/location';
 import type { PositionFix } from '../../core/model';
 import MapView from '../trip/MapView';
+import { DRIVER_LOGIN_MAP_CHIPS, DRIVER_LOGIN_MAP_CHIPS_TEST_ID } from './loginChips';
 
 interface LoginScreenProps {
   readonly onAuthenticated: (profile?: unknown) => void;
@@ -83,8 +92,19 @@ export function LoginScreen({ onAuthenticated, appearancePreference, onAppearanc
       testID="driver-login"
       style={{ flex: 1, backgroundColor: theme.color.bg, flexDirection: portrait ? 'column' : 'row' }}
     >
-      <View testID="driver-login-map" style={{ flex: 1, minHeight: portrait ? theme.size.touchMin * 6 : undefined }}>
+      <View
+        testID="driver-login-map"
+        style={{
+          flex: 1,
+          minHeight: portrait ? theme.size.touchMin * 6 : undefined,
+          position: 'relative',
+        }}
+      >
         <MapView key={`login-map-${mapKey}`} route={NO_ROUTE} driver={mapCenter} />
+        <MapValueChips
+          testID={DRIVER_LOGIN_MAP_CHIPS_TEST_ID}
+          items={DRIVER_LOGIN_MAP_CHIPS}
+        />
       </View>
       <View
         style={{

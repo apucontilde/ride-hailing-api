@@ -5,6 +5,7 @@ import { useTheme } from '../theme/TokenProvider';
 import { bodyText, metaText } from '../theme/style';
 import { AppearanceControl } from './AppearanceControl';
 import { Button } from './Button';
+import { MapValueChips } from './MapValueChips';
 import { SectionHeader } from './SectionHeader';
 import { TextField } from './TextField';
 import { Toast } from './Toast';
@@ -12,6 +13,12 @@ import {
   StoryMapCanvas,
   StoryScreenFrame,
 } from './RiderCompositionFixtures';
+
+const AUTH_MAP_CHIPS = [
+  'Upfront price estimate',
+  'Request in a few taps',
+  'Track every trip',
+] as const;
 
 interface RiderAuthStateProps {
   readonly error?: string;
@@ -40,12 +47,19 @@ function RiderAuthState({
       keyboardOpen={keyboardOpen}
     >
       <View style={{ flex: 1 }}>
-        <View style={{ flex: 1, minHeight: t.size.touchMin * 3 }}>
+        <View style={{ flex: 1, minHeight: t.size.touchMin * 3, position: 'relative' }}>
           <StoryMapCanvas
             testID="rider-login-map"
             routeState="ready"
             rider
+            riderTestID="rider-login-marker"
             showEstimateBanner={false}
+            textScale={textScale}
+          />
+          <MapValueChips
+            testID="rider-login-map-chips"
+            items={AUTH_MAP_CHIPS}
+            animate={false}
             textScale={textScale}
           />
         </View>

@@ -35,6 +35,10 @@ export { tripStateRailCopy, tripStateRailIndex } from './components/TripStateRai
 export type { TripStateRailStage } from './components/TripStateRailModel';
 export { MapOverlay } from './components/MapOverlay';
 export type { MapOverlayProps, MapOverlayTone } from './components/MapOverlay';
+export { MapValueChips } from './components/MapValueChips';
+export type { MapValueChipsProps } from './components/MapValueChips';
+export { useReducedMotion } from './a11y/useReducedMotion';
+export { MAP_VALUE_CHIPS_INTERVAL_MS } from './components/mapValueChipsModel';
 export { LocatorControl } from './components/LocatorControl';
 export type {
   LocatorControlCopy,
