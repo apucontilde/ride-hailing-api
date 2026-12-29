@@ -170,6 +170,8 @@ function DriverApp() {
   authenticatedRef.current = authenticated;
   const driverVersionRef = useRef<number | undefined>(undefined);
   const authGenerationRef = useRef(0);
+  const sessionExpiryRef = useRef(false);
+  const signOutInProgressRef = useRef(false);
   const onlineToggleGuardRef = useRef(createAttemptGuard());
   const rideStatusGuardRef = useRef(createAttemptGuard());
   const cancelGuardRef = useRef(createAttemptGuard());
@@ -1193,7 +1195,77 @@ function DriverApp() {
     setOfferAnnouncement(reset.offerAnnouncement);
   }, [applyStage, ride]);
 
+  const finishDriverAuthReset = useCallback((): void => {
+    authenticatedRef.current = false;
+    setAuthenticated(false);
+    setMenuOpen(false);
+    setSection('home');
+    setOnline(false);
+    driverVersionRef.current = undefined;
+    setConnection('idle');
+    backgroundActiveRef.current = false;
+    setBackgroundActive(false);
+    setBackgroundError(false);
+    setBackgroundPermissions(unsupportedBackgroundPermissions('web'));
+    applyStage('none');
+    rideIdRef.current = undefined;
+    offerIdRef.current = undefined;
+    restoredIdRef.current = undefined;
+    receiptRideIdRef.current = undefined;
+    paymentRideIdRef.current = undefined;
+    setRide(null);
+    setOffer(null);
+    setReceipt(null);
+    setEarnings(null);
+    setPaymentStatus(null);
+    setDriver(undefined);
+    setNearPickup(false);
+    setMessageEta(undefined);
+    setCompletionError(undefined);
+    setRatingError(undefined);
+    setBusy(false);
+    setRatingBusy(false);
+    setAppError(undefined);
+    setOfferAnnouncement('');
+    getPushController().reset();
+    conditionalCache.clear();
+  }, [applyStage, getPushController]);
+
+  /**
+   * Invalid/expired refresh or access token (or an external session clear):
+   * stop authenticated activity and return to the login screen. The session is
+   * already empty, so no server logout/unregister call is attempted.
+   */
+  const handleSessionExpired = useCallback((): void => {
+    if (signOutInProgressRef.current) return;
+    if (sessionExpiryRef.current) return;
+    if (session.current() !== null) return;
+    if (!authenticatedRef.current) return;
+    sessionExpiryRef.current = true;
+    try {
+      authGenerationRef.current += 1;
+      lifecycleRef.current = endDriverSessionLifecycle(lifecycleRef.current);
+      cancelPreviewRequestRef.current += 1;
+      dispatchCancel({ type: 'reset' });
+      setMenuOpen(false);
+      rideSocket.stop();
+      publisher().reset();
+      void backgroundLocation.disarm().catch(() => undefined);
+      finishDriverAuthReset();
+    } finally {
+      sessionExpiryRef.current = false;
+    }
+  }, [dispatchCancel, finishDriverAuthReset, publisher]);
+
+  useEffect(() => {
+    if (!session.subscribe) return undefined;
+    return session.subscribe(() => {
+      if (session.current() === null) handleSessionExpired();
+    });
+  }, [handleSessionExpired]);
+
   const handleSignOut = async (): Promise<void> => {
+    signOutInProgressRef.current = true;
     authGenerationRef.current += 1;
     lifecycleRef.current = endDriverSessionLifecycle(lifecycleRef.current);
     cancelPreviewRequestRef.current += 1;
@@ -1204,46 +1276,20 @@ function DriverApp() {
     void backgroundLocation.disarm().catch(() => undefined);
     let pushOutcome: PushSignOutOutcome = { hadToken: false, unregistered: false };
     try {
-      pushOutcome = await signOutPushAndClearSession(getPushController(), async () => {
-        await session.clear();
-        conditionalCache.clear();
-      });
+      pushOutcome = await driverApi.withoutRefresh(() =>
+        signOutPushAndClearSession(getPushController(), async () => {
+          await session.clear();
+          conditionalCache.clear();
+        }),
+      );
     } catch (cause) {
       console.error('Driver sign-out cleanup failed', cause);
     } finally {
       if (pushOutcome.hadToken && !pushOutcome.unregistered) {
         console.error('Driver push device unregister failed');
       }
-      setAuthenticated(false);
-      setMenuOpen(false);
-      setSection('home');
-      setOnline(false);
-      driverVersionRef.current = undefined;
-      setConnection('idle');
-      backgroundActiveRef.current = false;
-      setBackgroundActive(false);
-      setBackgroundError(false);
-      setBackgroundPermissions(unsupportedBackgroundPermissions('web'));
-      applyStage('none');
-      rideIdRef.current = undefined;
-      offerIdRef.current = undefined;
-      restoredIdRef.current = undefined;
-      receiptRideIdRef.current = undefined;
-      paymentRideIdRef.current = undefined;
-      setRide(null);
-      setOffer(null);
-      setReceipt(null);
-      setEarnings(null);
-      setPaymentStatus(null);
-      setDriver(undefined);
-      setNearPickup(false);
-      setMessageEta(undefined);
-      setCompletionError(undefined);
-      setRatingError(undefined);
-      setBusy(false);
-      setRatingBusy(false);
-      setAppError(undefined);
-      setOfferAnnouncement('');
+      finishDriverAuthReset();
+      signOutInProgressRef.current = false;
     }
   };
 

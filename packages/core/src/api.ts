@@ -298,7 +298,24 @@ export class CoreApiClient {
         throw error;
       }
 
-      return run();
+      const retryAccessToken = this.session?.accessToken();
+      try {
+        return await run();
+      } catch (retryError) {
+        const retryFailure = toApiFailure(retryError);
+        if (
+          retryFailure.status === 401
+          && this.session !== undefined
+          && retryAccessToken !== undefined
+          && this.session.accessToken() === retryAccessToken
+          && (accountBefore === null || this.currentConditionalScope() === accountBefore)
+        ) {
+          // The refresh succeeded but the retried request is still unauthorized:
+          // the stored session is invalid and callers must return to login.
+          await this.clearSession();
+        }
+        throw retryError;
+      }
     }
   }
 

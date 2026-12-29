@@ -255,10 +255,15 @@ export class RiderApi {
       if (!refreshed) throw failure;
       if (accountBefore !== null && this.currentConditionalScope() !== accountBefore) throw failure;
 
+      const retryAccessToken = this.sessionStore.accessToken();
       try {
         return await invoke(operation, args);
       } catch (retryError) {
-        throw toApiFailure(retryError);
+        const retryFailure = toApiFailure(retryError);
+        if (retryFailure.status === 401) {
+          await this.clearSessionIfStillCurrent(accountBefore, retryAccessToken);
+        }
+        throw retryFailure;
       }
     }
   }
@@ -301,10 +306,15 @@ export class RiderApi {
       if (!refreshed) throw failure;
       if (accountBefore !== null && this.currentConditionalScope() !== accountBefore) throw failure;
 
+      const retryAccessToken = this.sessionStore.accessToken();
       try {
         return await this.client.call(operation, args);
       } catch (retryError) {
-        throw toApiFailure(retryError);
+        const retryFailure = toApiFailure(retryError);
+        if (retryFailure.status === 401) {
+          await this.clearSessionIfStillCurrent(accountBefore, retryAccessToken);
+        }
+        throw retryFailure;
       }
     }
   }
@@ -381,6 +391,16 @@ export class RiderApi {
     } catch {
       // Best effort: storage failures must not hide the auth failure.
     }
+  }
+
+  private async clearSessionIfStillCurrent(
+    accountBefore: string | null,
+    accessToken: string | undefined,
+  ): Promise<void> {
+    if (accessToken === undefined) return;
+    if (this.sessionStore.accessToken() !== accessToken) return;
+    if (accountBefore !== null && this.currentConditionalScope() !== accountBefore) return;
+    await this.clearSession();
   }
 
   login(email: string, password: string): Promise<HandlerLoginResponse> {

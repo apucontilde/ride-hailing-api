@@ -1,11 +1,10 @@
 import {
-  buildConditionalCacheKey,
+  createCoreApiClient,
   createSessionConditionalCache,
   createSessionStore,
   toApiFailure,
 } from '@poc/core';
 import {
-  ApiClientBase,
   OPERATIONS,
   type CallArgs,
   type ConditionalResult,
@@ -28,11 +27,6 @@ export const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://127.
 
 export const session = createSessionStore();
 
-export const api = new ApiClientBase({
-  baseUrl: process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:8099',
-  token: session.tokenProvider(),
-});
-
 /**
  * In-memory validator/body store shared across driver per-user GETs. The
  * session subscription clears entries on sign-out and account switches, and
@@ -40,10 +34,22 @@ export const api = new ApiClientBase({
  */
 export const conditionalCache = createSessionConditionalCache({ session });
 
+/**
+ * Shared authenticated transport: one single-flight refresh rotation on 401
+ * (except login/refresh/logout), retries once with the rotated token, and
+ * clears the session on a failed refresh or a persistent 401 so the app can
+ * return to login.
+ */
+const coreApi = createCoreApiClient({
+  baseUrl: API_BASE_URL,
+  session,
+  conditionalCache,
+});
+
 /** All HTTP failures reach screens as the shared public error contract. */
 export async function callApi<T>(operation: OperationDescriptor<T>, args: CallArgs = {}): Promise<T> {
   try {
-    return await api.call(operation, args);
+    return await coreApi.call(operation, args);
   } catch (error) {
     throw toApiFailure(error);
   }
@@ -60,14 +66,7 @@ export async function callConditionalApi<T>(
   args: CallArgs = {},
 ): Promise<ConditionalResult<T>> {
   try {
-    return await api.callConditional(operation, {
-      ...args,
-      conditional: {
-        store: conditionalCache,
-        key: ({ operationId, url }) => conditionalCache.keyFor(operationId, url)
-          ?? buildConditionalCacheKey('signed-out', operationId, url),
-      },
-    });
+    return await coreApi.callConditional(operation, args);
   } catch (error) {
     throw toApiFailure(error);
   }
@@ -91,6 +90,9 @@ function driverHistoryQuery(args: DriverHistoryArgs): Record<string, string | nu
 }
 
 export const driverApi = {
+  withoutRefresh<T>(work: () => Promise<T>): Promise<T> {
+    return coreApi.withoutRefresh(work);
+  },
   getVersion() {
     return callApi(OPERATIONS.getVersion);
   },

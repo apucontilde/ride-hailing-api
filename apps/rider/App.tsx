@@ -105,6 +105,7 @@ import { rideSocket } from './src/services/socket';
 import type { RiderLocationStatus } from './src/features/home/HomeScreen';
 
 const NOT_A_RIDER = 'This account is not a rider.';
+const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
 const SOCIAL_PROVIDERS = parseSocialProviders(process.env.EXPO_PUBLIC_SOCIAL_PROVIDERS);
 
 type AuthScreen = 'login' | 'register' | 'forgot' | 'reset';
@@ -186,6 +187,8 @@ function RiderApp() {
   const destinationBusyRef = useRef(false);
   const destinationRequestRef = useRef(0);
   const authEpochRef = useRef(0);
+  const sessionExpiryRef = useRef(false);
+  const signOutInProgressRef = useRef(false);
   const [destinationError, setDestinationError] = useState<string | undefined>(undefined);
 
   const [searchMode, setSearchMode] = useState<PlaceSearchMode>('dropoff');
@@ -1358,6 +1361,13 @@ function RiderApp() {
     [dispatch],
   );
 
+  const handleCancelContinue = (): void => {
+    setCancelResult(undefined);
+    // Keep the previous pickup/dropoff and ordered stops so the rider can
+    // request again quickly, but require a fresh vehicle-tier choice.
+    setSelectedTier(undefined);
+  };
+
   const handleDone = (): void => {
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
@@ -1369,7 +1379,89 @@ function RiderApp() {
     dispatch({ type: 'rideDone' });
   };
 
+  const clearRiderAuthenticatedState = useCallback((notice?: string): void => {
+    setPushState({ status: 'idle' });
+    locationRequestRef.current += 1;
+    ratingBusyRef.current = false;
+    ratingSubmittedRef.current = false;
+    cancelBusyRef.current = false;
+    dispatch({ type: 'signOut' });
+    setSelectedTier(undefined);
+    setSelectedPaymentMethodId(undefined);
+    setAuthScreen('login');
+    setAuthError(undefined);
+    setAuthBusy(false);
+    setAuthNotice(notice);
+    setForgotSent(undefined);
+    setResetToken('');
+    setLoginError(undefined);
+    setLoginBusy(false);
+    setSocialError(undefined);
+    setSocialBusy(false);
+    socialBusyRef.current = false;
+    setRequestBusy(false);
+    setSearchMode('dropoff');
+    setDestinationError(undefined);
+    setPlaceQuery('');
+    setPlaceResults([]);
+    setPlaceError(undefined);
+    setPlaceLoading(false);
+    setPlaceVersion(0);
+    setPlaceDetail(initialPlaceDetailState());
+    setPlaceDetailTarget(undefined);
+    setPlaceDetailVersion(0);
+    locationGeocodeRef.current += 1;
+    setLocationAddressStatus('idle');
+    setLocationAddressError(undefined);
+    setReceiptVersion(0);
+    setCancelResult(undefined);
+    pickupRef.current = null;
+    setPickup(null);
+    dropoffRef.current = null;
+    setDropoff(null);
+    setIntermediateStops([]);
+    setLocationStatus('idle');
+  }, [dispatch]);
+
+  /**
+   * Session cleared by a failed token refresh, a persistent 401, or external
+   * invalidation: stop authenticated work and return to the login screen
+   * without calling server logout (the tokens are already unusable).
+   */
+  const handleSessionExpired = useCallback((): void => {
+    if (signOutInProgressRef.current) return;
+    if (sessionExpiryRef.current) return;
+    if (session.current() !== null) return;
+    if (lifecycleRef.current.stage === 'login') return;
+    sessionExpiryRef.current = true;
+    try {
+      setMenuOpen(false);
+      dispatch({ type: 'setMenuSection', section: null });
+      authEpochRef.current += 1;
+      restoreRequestRef.current += 1;
+      paymentRequestRef.current += 1;
+      destinationRequestRef.current += 1;
+      paymentBusyRef.current = false;
+      destinationBusyRef.current = false;
+      requestBusyRef.current = false;
+      rideSocket.stop();
+      pushGenerationRef.current += 1;
+      pushTokenRef.current = undefined;
+      clearRiderAuthenticatedState(SESSION_EXPIRED_NOTICE);
+    } finally {
+      sessionExpiryRef.current = false;
+    }
+  }, [clearRiderAuthenticatedState, dispatch]);
+
+  useEffect(() => {
+    if (!session.subscribe) return undefined;
+    return session.subscribe(() => {
+      if (session.current() === null) handleSessionExpired();
+    });
+  }, [handleSessionExpired]);
+
   const handleSignOut = async (): Promise<void> => {
+    signOutInProgressRef.current = true;
     setMenuOpen(false);
     dispatch({ type: 'setMenuSection', section: null });
     authEpochRef.current += 1;
@@ -1405,47 +1497,8 @@ function RiderApp() {
       } catch (cause) {
         console.error('Rider session clear failed', cause);
       }
-      setPushState({ status: 'idle' });
-      locationRequestRef.current += 1;
-      ratingBusyRef.current = false;
-      ratingSubmittedRef.current = false;
-      cancelBusyRef.current = false;
-      dispatch({ type: 'signOut' });
-      setSelectedTier(undefined);
-      setSelectedPaymentMethodId(undefined);
-      setAuthScreen('login');
-      setAuthError(undefined);
-      setAuthBusy(false);
-      setAuthNotice(undefined);
-      setForgotSent(undefined);
-      setResetToken('');
-      setLoginError(undefined);
-      setLoginBusy(false);
-      setSocialError(undefined);
-      setSocialBusy(false);
-      socialBusyRef.current = false;
-      setRequestBusy(false);
-      setSearchMode('dropoff');
-      setDestinationError(undefined);
-      setPlaceQuery('');
-      setPlaceResults([]);
-      setPlaceError(undefined);
-      setPlaceLoading(false);
-      setPlaceVersion(0);
-      setPlaceDetail(initialPlaceDetailState());
-      setPlaceDetailTarget(undefined);
-      setPlaceDetailVersion(0);
-      locationGeocodeRef.current += 1;
-      setLocationAddressStatus('idle');
-      setLocationAddressError(undefined);
-      setReceiptVersion(0);
-      setCancelResult(undefined);
-      pickupRef.current = null;
-      setPickup(null);
-      dropoffRef.current = null;
-      setDropoff(null);
-      setIntermediateStops([]);
-      setLocationStatus('idle');
+      clearRiderAuthenticatedState(undefined);
+      signOutInProgressRef.current = false;
     }
   };
 
@@ -1552,7 +1605,7 @@ function RiderApp() {
                 cancelSuccess={cancelResult ? (
                   <CancelRideSuccess
                     result={cancelResult}
-                    onDismiss={() => setCancelResult(undefined)}
+                    onDismiss={handleCancelContinue}
                   />
                 ) : undefined}
                 paymentMethods={paymentMethodList.methods}

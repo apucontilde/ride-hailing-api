@@ -216,6 +216,7 @@ describe('rider API refresh rotation', () => {
     await expect(api.me()).rejects.toMatchObject({ status: 401, code: 'UNAUTHORIZED' });
     expect(refreshCalls).toBe(1);
     expect(meCalls).toBe(2);
+    expect(session.current()).toBeNull();
   });
 
   it('clears the session when refresh fails and does not loop', async () => {
