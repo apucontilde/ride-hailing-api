@@ -5,6 +5,12 @@ env:
   LNG: "-74.006"
   DROP_LAT: "40.758"
   DROP_LNG: "-73.9855"
+  STOP1_LAT: "40.725"
+  STOP1_LNG: "-74.0"
+  STOP1_ADDR: "E2E Stop One"
+  STOP2_LAT: "40.735"
+  STOP2_LNG: "-73.995"
+  STOP2_ADDR: "E2E Stop Two"
 ---
 # Rider companion is created on the real server; the rider UI is covered by
 # rider-core.yaml. The driver UI below does the login → online → offer → trip work.
@@ -64,8 +70,6 @@ env:
     visible:
       id: driver-offer
     timeout: 45000
-- assertVisible:
-    id: driver-offer-countdown
 - assertNotVisible: "300"
 - tapOn:
     id: driver-offer-accept
@@ -90,8 +94,36 @@ env:
     id: driver-trip-start
 - extendedWaitUntil:
     visible:
-      text: ".*in progress.*"
+      id: driver-trip-stage-in-progress
     timeout: 45000
+- extendedWaitUntil:
+    visible:
+      id: driver-trip-stop-1
+    timeout: 30000
+- assertVisible:
+    id: driver-trip-stop-2
+- assertVisible:
+    id: driver-map-marker-stop-1
+- assertVisible:
+    id: driver-map-marker-stop-2
+- tapOn:
+    id: driver-trip-pass-stop
+- extendedWaitUntil:
+    notVisible:
+      id: driver-trip-stop-1
+    timeout: 30000
+- assertVisible:
+    id: driver-trip-stop-2
+- assertNotVisible:
+    id: driver-map-marker-stop-1
+- tapOn:
+    id: driver-trip-pass-stop
+- extendedWaitUntil:
+    notVisible:
+      id: driver-trip-stop-2
+    timeout: 30000
+- assertNotVisible:
+    id: driver-map-marker-stop-2
 - tapOn:
     id: driver-trip-complete
 

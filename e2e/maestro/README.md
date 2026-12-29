@@ -308,7 +308,8 @@ on-device residual check for the scripts above:
 4. Foreground the driver app on `emulator-5556`: log in, allow location, tap
    `driver-online-toggle` (map/testIDs from the contract). Foreground the rider app on
    `emulator-5554`: log in, search `E2E`, select `rider-place-result-e2e-destination-plaza`,
-   pick `rider-tier-sedan`, confirm `rider-request`.
+   pick `rider-tier-sedan`, open `rider-request`, review the confirmation sheet and submit
+   `rider-request-confirm-submit`.
 5. After the driver accepts the offer (`driver-trip` visible), run the host track loop
    from the repo root, keeping both apps foregrounded:
 

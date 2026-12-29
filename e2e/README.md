@@ -180,14 +180,19 @@ The core loops use real auth, places, rides, dispatch and WebSocket events from
 `cmd/e2eserver`. A UI spec never passes by mocking the whole API.
 
 Two honesty states are otherwise unreachable because the server's navigation mock has
-no 5xx switch and its offer builder has no `eta_seconds = 300` switch. For those two
-cases only, `installFixtureScenario()` uses the committed shapes from
-`packages/test-kit`:
+no 5xx switch, and the driver offer card consumes a contract-driven WS `ride.offer`
+snapshot. For those cases only, `installFixtureScenario()` uses committed shapes from
+`packages/test-kit` plus a deterministic offer snapshot:
 
 - `estimate`: API geometry with `is_estimate: true` → explicit banner, no Retry.
 - `outage`: API error message + Retry and **no polyline at all**.
-- `unknown-eta`: rewrites `eta_seconds` on the live `/ws` offer → `ETA unavailable`,
-  never `300`.
+- `unknown-eta`: injects the offer snapshot without route ETA fields → the offer ETA rows
+  hide (never `ETA unavailable` or `300`); legacy `ride.updated` still carries the 300
+  sentinel for route/trip honesty.
+- `offer-snapshot`: injects the full locked `ride.offer` snapshot (expiry, areas,
+  distances, ETAs, stops, server payout) for card rendering/privacy assertions.
+- `offer-missing`: strips all offer snapshot fields → absent rows collapse with no
+  unavailable placeholders.
 
 Every other request is passed through to the real server. The reason is documented at
 the top of each spec so a future reader does not mistake the fixture for a fake success.
@@ -207,7 +212,8 @@ the top of each spec so a future reader does not mistake the fixture for a fake 
 
 - `is_estimate: true` is a **success** state: API geometry under an explicit banner.
 - Any error/5xx shows the API message and Retry, and draws **no** geometry.
-- `eta_seconds === 300` renders `ETA unavailable`, never a number or countdown.
+- `eta_seconds === 300` renders `ETA unavailable` on route/trip honesty surfaces, never a number;
+  the driver offer card ignores legacy `eta_seconds` and hides absent/unknown ETA rows.
 - Money comes from the API's currency and units (major units for rides/estimates,
   integer minor units in `receipt.breakdown` for receipts, integer cents for driver
   earnings); no hardcoded `$` and no whole-dollar rounding.

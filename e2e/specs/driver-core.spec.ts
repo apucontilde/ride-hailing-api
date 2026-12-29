@@ -22,12 +22,13 @@ import { expect, test, type Browser, type BrowserContext, type Page, type Reques
 import {
   API_BASE_URL,
   DRIVER_URL,
+  OFFER_SNAPSHOT_FIXTURE,
   VIEWPORT,
   apiLogin,
   createAccount,
-  expectEtaUnavailable,
   expectMapAttribution,
   expectMoney,
+  expectOfferEtaHidden,
   fetchEarnings,
   fetchReceipt,
   installFixtureScenario,
@@ -97,7 +98,7 @@ test.describe('driver core loop — Expo web', () => {
       await requestRideViaApi(request, rider);
 
       await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
-      await expect(tid(page, 'driver-offer-countdown')).toBeVisible();
+      await expect(tid(page, 'driver-offer-accept')).toBeVisible();
       await tid(page, 'driver-offer-accept').click();
 
       await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
@@ -313,6 +314,117 @@ test.describe('driver core loop — Expo web', () => {
     }
   });
 
+  test('multi-stop trip shows pending stops on route and map and passing a stop removes it', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      const routeBodies: Array<Record<string, unknown>> = [];
+      page.on('request', (outgoing: Request) => {
+        if (outgoing.method() === 'POST' && outgoing.url().includes('/api/v1/navigation/route')) {
+          try {
+            routeBodies.push(outgoing.postDataJSON() as Record<string, unknown>);
+          } catch {
+            // Ignore non-JSON diagnostic requests.
+          }
+        }
+      });
+
+      await goOnlineThroughUi(page, context, driver, request);
+      const stops = [
+        { lat: 40.725, lng: -74.0, address: 'E2E Stop One' },
+        { lat: 40.735, lng: -73.995, address: 'E2E Stop Two' },
+      ];
+      await requestRideViaApi(request, rider, {
+        pickup: { lat: 40.7128, lng: -74.006 },
+        dropoff: { lat: 40.758, lng: -73.9855 },
+        stops,
+      });
+
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      // Wait for the post-accept detail (addresses + typed stops) to load while
+      // still enroute: stops must not be previewed before in_progress.
+      await expect(tid(page, 'driver-trip')).toContainText('E2E Pickup', { timeout: 45_000 });
+      await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip-stop-1')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-2')).toHaveCount(0);
+      await expect.poll(() => routeBodies.length).toBeGreaterThan(0);
+      expect(routeBodies.every((body) => !Array.isArray(body.stops) || body.stops.length === 0)).toBe(true);
+
+      await nudgeLocation(context, PICKUP_FIX);
+      await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
+      await expect(tid(page, 'driver-trip-start')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-trip-start').click();
+      await expect(tid(page, 'driver-trip-stage-in-progress')).toBeVisible({ timeout: 45_000 });
+
+      await expect(tid(page, 'driver-trip-stops')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'driver-trip-stop-1')).toContainText('Stop 1');
+      await expect(tid(page, 'driver-trip-stop-1')).toContainText('E2E Stop One');
+      await expect(tid(page, 'driver-trip-stop-1')).toContainText('Next stop');
+      await expect(tid(page, 'driver-trip-stop-2')).toContainText('Stop 2');
+      await expect(tid(page, 'driver-trip-stop-2')).toContainText('E2E Stop Two');
+      await expect(tid(page, 'driver-trip-stop-2')).not.toContainText('Next stop');
+      // Destination sentinel is never a stop row/marker; the destination marker renders once.
+      await expect(tid(page, 'driver-trip-stop-3')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-3')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
+      await expect(tid(page, 'driver-map-marker-stop-1')).toBeVisible();
+      await expect(tid(page, 'driver-map-marker-stop-2')).toBeVisible();
+      await expect.poll(() => routeBodies.some((body) => {
+        const bodyStops = body.stops as Array<{ lat?: number; lng?: number }> | undefined;
+        return Array.isArray(bodyStops)
+          && bodyStops.length === 2
+          && bodyStops[0]?.lat === 40.725
+          && bodyStops[1]?.lat === 40.735
+          && body.dropoff_lat === 40.758;
+      })).toBe(true);
+
+      const passButton = tid(page, 'driver-trip-pass-stop');
+      await expect(passButton).toBeVisible();
+      await expect(passButton).toBeEnabled();
+      const passResponsePromise = page.waitForResponse((response) =>
+        response.url().endsWith('/stops/1/pass')
+        && response.request().method() === 'POST',
+      );
+      await passButton.click();
+      const passResponse = await passResponsePromise;
+      expect(passResponse.status()).toBe(200);
+      expect(passResponse.request().headers()['idempotency-key']).toBeTruthy();
+      await expect(tid(page, 'driver-trip-stop-1')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip-stop-2')).toContainText('Next stop');
+      await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-2')).toBeVisible();
+      await expect.poll(() => routeBodies.some((body) => {
+        const bodyStops = body.stops as Array<{ lat?: number }> | undefined;
+        return Array.isArray(bodyStops) && bodyStops.length === 1 && bodyStops[0]?.lat === 40.735;
+      })).toBe(true);
+
+      const passSecondPromise = page.waitForResponse((response) =>
+        response.url().endsWith('/stops/2/pass')
+        && response.request().method() === 'POST',
+      );
+      await passButton.click();
+      const passSecondResponse = await passSecondPromise;
+      expect(passSecondResponse.status()).toBe(200);
+      expect(passSecondResponse.request().headers()['idempotency-key']).toBeTruthy();
+      await expect(tid(page, 'driver-trip-stop-2')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-2')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
+      await expect(passButton).toBeDisabled();
+
+      await tid(page, 'driver-trip-complete').click();
+      await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
+    } finally {
+      await context.close();
+    }
+  });
+
   test('driver cancellation uses server reasons and returns online with no payment leakage', async ({ browser, request }) => {
     test.slow();
     const rider = await createAccount(request, uniqueCredentials('rider'));
@@ -435,7 +547,90 @@ test.describe('driver core loop — Expo web', () => {
     }
   });
 
-  test('an unknown ETA renders ETA unavailable, never 300', async ({ browser, request }) => {
+  test('offer card renders the contract WS snapshot without leaking exact location', async ({ browser, request }) => {
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      const preAcceptRequests: string[] = [];
+      page.on('request', (outgoing: Request) => {
+        preAcceptRequests.push(outgoing.url());
+      });
+      await installFixtureScenario(page, 'offer-snapshot');
+      await goOnlineThroughUi(page, context, driver, request);
+
+      await requestRideViaApi(request, rider);
+      const offer = tid(page, 'driver-offer');
+      await expect(offer).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-offer-countdown')).toBeVisible();
+      await expect(tid(page, 'driver-offer-expiry')).toBeVisible();
+      await expect(tid(page, 'driver-offer-pickup-area')).toContainText(/Escazú area/);
+      await expect(tid(page, 'driver-offer-pickup-distance')).toContainText(/0\.8 km away/);
+      await expect(tid(page, 'driver-offer-pickup-eta')).toContainText(/Pickup ETA 3 min/);
+      await expect(tid(page, 'driver-offer-dropoff-area')).toContainText(/San José centro area/);
+      await expect(tid(page, 'driver-offer-trip-distance')).toContainText(/Trip 5\.4 km/);
+      await expect(tid(page, 'driver-offer-trip-eta')).toContainText(/Trip ETA 13 min/);
+      await expect(tid(page, 'driver-offer-stops')).toContainText(/1 stop/);
+      await expect(offer).toContainText('Estimated earnings');
+      await expectMoney(tid(page, 'driver-offer-payout'), {
+        minorUnits: OFFER_SNAPSHOT_FIXTURE.payout_amount_minor,
+        minorUnitExponent: OFFER_SNAPSHOT_FIXTURE.minor_unit_exponent,
+        currency: OFFER_SNAPSHOT_FIXTURE.currency,
+      });
+      await expect(tid(page, 'driver-eta-unavailable')).toHaveCount(0);
+      await expect(offer).not.toContainText(
+        /Offer expiry unavailable|Pickup details unavailable|Dropoff details unavailable|ETA unavailable|Amount unavailable/,
+      );
+      // Pre-accept privacy: no exact addresses/coordinates and no route preview.
+      await expect(offer).not.toContainText(/E2E Pickup|E2E Destination Plaza/);
+      await expect(tid(page, 'driver-route-banner')).toHaveCount(0);
+      await expect(tid(page, 'driver-route-retry')).toHaveCount(0);
+      expect(preAcceptRequests.some((url) => url.includes('/api/v1/navigation/route'))).toBe(false);
+      expect(preAcceptRequests.some((url) => /\/api\/v1\/driver\/rides\/(?!current(?:\?|$))[^/?]+/.test(url))).toBe(false);
+      expect(preAcceptRequests.some((url) => url.includes('/stops'))).toBe(false);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('offer card hides absent snapshot fields without unavailable copy', async ({ browser, request }) => {
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      await installFixtureScenario(page, 'offer-missing');
+      await goOnlineThroughUi(page, context, driver, request);
+
+      await requestRideViaApi(request, rider);
+      const offer = tid(page, 'driver-offer');
+      await expect(offer).toBeVisible({ timeout: 45_000 });
+      for (const id of [
+        'driver-offer-countdown',
+        'driver-offer-expiry',
+        'driver-offer-pickup-area',
+        'driver-offer-pickup-distance',
+        'driver-offer-pickup-eta',
+        'driver-offer-dropoff-area',
+        'driver-offer-trip-distance',
+        'driver-offer-trip-eta',
+        'driver-offer-stops',
+        'driver-offer-payout',
+      ]) {
+        await expect(tid(page, id), `unexpected ${id}`).toHaveCount(0);
+      }
+      await expect(offer).not.toContainText(
+        /Offer expiry unavailable|Pickup details unavailable|Dropoff details unavailable|ETA unavailable|Amount unavailable/,
+      );
+      await expect(tid(page, 'driver-offer-accept')).toBeVisible();
+      await expect(tid(page, 'driver-offer-pass')).toBeVisible();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('an unknown offer ETA hides the ETA rows, never 300', async ({ browser, request }) => {
     const rider = await createAccount(request, uniqueCredentials('rider'));
     const driver = await createAccount(request, uniqueCredentials('driver'));
     const context = await newDriverContext(browser);
@@ -445,9 +640,9 @@ test.describe('driver core loop — Expo web', () => {
       await goOnlineThroughUi(page, context, driver, request);
 
       await requestRideViaApi(request, rider);
-      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
-      await expectEtaUnavailable(page, 'driver');
+      await expectOfferEtaHidden(page);
       await expect(tid(page, 'driver-offer-countdown')).toBeVisible();
+      await expect(tid(page, 'driver-offer-payout')).toBeVisible();
     } finally {
       await context.close();
     }

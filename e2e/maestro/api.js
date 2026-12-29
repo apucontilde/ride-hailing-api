@@ -92,7 +92,7 @@ function driverOnline() {
 function createRide() {
   var session = login(output.riderEmail);
   requireOk(put('/api/v1/geo/rider/location', { lat: lat, lng: lng }, session.access_token), 'rider location');
-  var created = parsed(post('/api/v1/rides', {
+  var body = {
     pickup_lat: lat,
     pickup_lng: lng,
     dropoff_lat: dropLat,
@@ -100,7 +100,24 @@ function createRide() {
     pickup_address: 'E2E Pickup',
     dropoff_address: 'E2E Destination Plaza',
     vehicle_type: 'sedan'
-  }, session.access_token), 'create ride');
+  };
+  var stops = [];
+  if (typeof STOP1_LAT !== 'undefined') {
+    stops.push({
+      lat: Number(STOP1_LAT),
+      lng: Number(STOP1_LNG),
+      address: typeof STOP1_ADDR !== 'undefined' ? STOP1_ADDR : ''
+    });
+  }
+  if (typeof STOP2_LAT !== 'undefined') {
+    stops.push({
+      lat: Number(STOP2_LAT),
+      lng: Number(STOP2_LNG),
+      address: typeof STOP2_ADDR !== 'undefined' ? STOP2_ADDR : ''
+    });
+  }
+  if (stops.length > 0) body.stops = stops;
+  var created = parsed(post('/api/v1/rides', body, session.access_token), 'create ride');
   output.rideId = created.ride.id;
 }
 
@@ -141,10 +158,18 @@ function receipt() {
   output.receiptMinorUnitExponent = String(breakdown.minor_unit_exponent);
 }
 
+function assertNoCurrentRide() {
+  var rider = login(output.riderEmail);
+  var current = parsed(get('/api/v1/rides/current', rider.access_token), 'rider current ride');
+  if (current.ride) throw new Error('ride created before confirmation submit: ' + current.ride.id);
+  output.noCurrentRide = 'true';
+}
+
 if (action === 'create-user') createUser(role);
 else if (action === 'driver-online') driverOnline();
 else if (action === 'create-ride') createRide();
 else if (action === 'accept-current') acceptCurrent();
 else if (action === 'advance-current') advanceCurrent();
 else if (action === 'receipt') receipt();
+else if (action === 'assert-no-current-ride') assertNoCurrentRide();
 else throw new Error('unknown ACTION: ' + action);

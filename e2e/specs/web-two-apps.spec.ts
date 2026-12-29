@@ -92,7 +92,7 @@ test.describe('two live web apps — injected geolocation', () => {
 
         // Real dispatch offer arrives on the driver's UI and is accepted there.
         await expect(tid(driverPage, 'driver-offer')).toBeVisible({ timeout: 45_000 });
-        await expect(tid(driverPage, 'driver-offer-countdown')).toBeVisible();
+        await expect(tid(driverPage, 'driver-offer-accept')).toBeVisible();
         await tid(driverPage, 'driver-offer-accept').click();
 
         await expect(tid(driverPage, 'driver-trip')).toBeVisible({ timeout: 45_000 });

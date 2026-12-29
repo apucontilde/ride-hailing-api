@@ -221,7 +221,11 @@ export async function requestRideThroughUi(
     : tidPrefix(page, 'rider-tier-').first();
   await expect(tier).toBeVisible();
   await tier.click();
-  await tid(page, 'rider-request').click();
+  const review = tid(page, 'rider-request');
+  await expect(review).toBeEnabled();
+  await review.click();
+  await expect(tid(page, 'rider-request-confirm')).toBeVisible();
+  await tid(page, 'rider-request-confirm-submit').click();
 }
 
 /**
@@ -234,6 +238,7 @@ export async function requestRideViaApi(
   ride: {
     pickup: { lat: number; lng: number };
     dropoff: { lat: number; lng: number };
+    stops?: readonly { lat: number; lng: number; address?: string }[];
   } = {
     pickup: { lat: 40.7128, lng: -74.006 },
     dropoff: { lat: 40.758, lng: -73.9855 },
@@ -255,6 +260,15 @@ export async function requestRideViaApi(
       pickup_address: 'E2E Pickup',
       dropoff_address: 'E2E Destination Plaza',
       vehicle_type: 'sedan',
+      ...(ride.stops && ride.stops.length > 0
+        ? {
+          stops: ride.stops.map((stop) => ({
+            lat: stop.lat,
+            lng: stop.lng,
+            ...(stop.address === undefined ? {} : { address: stop.address }),
+          })),
+        }
+        : {}),
     },
   });
   if (!res.ok()) throw new Error(`ride create failed: ${res.status()} ${await res.text()}`);
@@ -550,11 +564,86 @@ export async function fetchEarnings(
 // Deterministic honesty fixtures (test-kit, scoped to one Page)
 // ---------------------------------------------------------------------------
 
-export type FixtureScenario = 'ready' | 'estimate' | 'outage' | 'unknown-eta';
+export type FixtureScenario =
+  | 'ready'
+  | 'estimate'
+  | 'outage'
+  | 'unknown-eta'
+  | 'offer-snapshot'
+  | 'offer-missing';
 
 /**
- * Override ONLY the route/price/ETA endpoints. Auth, places, rides, dispatch
- * and /ws still hit cmd/e2eserver, so a spec cannot pass on a mocked loop.
+ * Contract-driven `ride.offer` snapshot fixture. cmd/e2eserver may still send
+ * only `ride_id`; these values mirror the locked API payload so the driver
+ * offer card can be exercised deterministically before API integration lands.
+ */
+export const OFFER_SNAPSHOT_FIXTURE = {
+  offer_timeout_seconds: 30,
+  pickup_area_label: 'Escazú',
+  dropoff_area_label: 'San José centro',
+  pickup_distance_m: 820,
+  pickup_eta_seconds: 165,
+  trip_distance_m: 5400,
+  trip_eta_seconds: 780,
+  stops_count: 1,
+  payout_amount_minor: 1054,
+  currency: 'USD',
+  minor_unit_exponent: 2,
+} as const;
+
+const OFFER_PAYLOAD_KEYS = [
+  'expires_at',
+  'offer_timeout_seconds',
+  'pickup_area_label',
+  'dropoff_area_label',
+  'pickup_distance_m',
+  'pickup_eta_seconds',
+  'trip_distance_m',
+  'trip_eta_seconds',
+  'stops_count',
+  'payout_amount_minor',
+  'currency',
+  'minor_unit_exponent',
+  'eta_seconds',
+  'expires_in_seconds',
+  'countdown_seconds',
+  'pickup',
+  'dropoff',
+  'pickup_address',
+  'dropoff_address',
+  'pickup_lat',
+  'pickup_lng',
+  'dropoff_lat',
+  'dropoff_lng',
+  'fare',
+  'estimate',
+  'total_fare',
+  'fare_currency',
+] as const;
+
+function offerSnapshotFields(includeEta: boolean): Record<string, unknown> {
+  const nowMs = Date.now();
+  return {
+    expires_at: new Date(nowMs + OFFER_SNAPSHOT_FIXTURE.offer_timeout_seconds * 1000).toISOString(),
+    offer_timeout_seconds: OFFER_SNAPSHOT_FIXTURE.offer_timeout_seconds,
+    pickup_area_label: OFFER_SNAPSHOT_FIXTURE.pickup_area_label,
+    dropoff_area_label: OFFER_SNAPSHOT_FIXTURE.dropoff_area_label,
+    pickup_distance_m: OFFER_SNAPSHOT_FIXTURE.pickup_distance_m,
+    ...(includeEta ? { pickup_eta_seconds: OFFER_SNAPSHOT_FIXTURE.pickup_eta_seconds } : {}),
+    trip_distance_m: OFFER_SNAPSHOT_FIXTURE.trip_distance_m,
+    ...(includeEta ? { trip_eta_seconds: OFFER_SNAPSHOT_FIXTURE.trip_eta_seconds } : {}),
+    stops_count: OFFER_SNAPSHOT_FIXTURE.stops_count,
+    payout_amount_minor: OFFER_SNAPSHOT_FIXTURE.payout_amount_minor,
+    currency: OFFER_SNAPSHOT_FIXTURE.currency,
+    minor_unit_exponent: OFFER_SNAPSHOT_FIXTURE.minor_unit_exponent,
+  };
+}
+
+/**
+ * Override ONLY the route/price/ETA endpoints and, for offer contract scenarios,
+ * rewrite the live WS `ride.offer` payload. Auth, places, rides, dispatch and
+ * every other socket event still hit cmd/e2eserver, so a spec cannot pass on a
+ * mocked loop.
  */
 export async function installFixtureScenario(page: Page, scenario: FixtureScenario): Promise<void> {
   const routeBody = scenario === 'outage' ? routeOutageError
@@ -586,20 +675,28 @@ export async function installFixtureScenario(page: Page, scenario: FixtureScenar
     });
   });
 
-  // The offer's ETA rides on the WebSocket `ride.offer` payload, not on the
-  // REST ETA endpoint. Intercept the real socket and rewrite only that one
-  // additive field; dispatch, auth and every other event stay live.
-  if (scenario === 'unknown-eta') {
-    // Regex, not a glob: the app may append `?token=…` to /ws.
+  // Contract scenarios intercept the real socket and rewrite only ride.offer
+  // (plus legacy ride.updated eta_seconds for unknown-eta); dispatch, auth and
+  // every other event stay live. Regex, not a glob: the app may append `?token`.
+  if (scenario === 'unknown-eta' || scenario === 'offer-snapshot' || scenario === 'offer-missing') {
     await page.routeWebSocket(/\/ws(?:[?#]|$)/, (ws) => {
       const server = ws.connectToServer();
       server.onMessage((message) => {
         const raw = typeof message === 'string' ? message : message.toString();
         try {
           const payload = JSON.parse(raw) as Record<string, unknown>;
-          if (payload.type === 'ride.offer' || payload.type === 'ride.updated') {
+          if (payload.type === 'ride.offer') {
             // The hub wraps event fields in `data`; rewrite there, not on the
             // envelope, or the app's normalization drops the injected value.
+            const data = payload.data;
+            const target = typeof data === 'object' && data !== null
+              ? data as Record<string, unknown>
+              : payload;
+            for (const key of OFFER_PAYLOAD_KEYS) delete target[key];
+            if (scenario !== 'offer-missing') {
+              Object.assign(target, offerSnapshotFields(scenario !== 'unknown-eta'));
+            }
+          } else if (payload.type === 'ride.updated' && scenario === 'unknown-eta') {
             const data = payload.data;
             const target = typeof data === 'object' && data !== null
               ? data as Record<string, unknown>
@@ -671,6 +768,19 @@ export async function expectEtaUnavailable(page: Page, role: 'rider' | 'driver')
   await expect(eta).toBeVisible({ timeout: 30_000 });
   await expect(eta).toContainText(HONESTY_LABELS.etaUnavailable);
   await expect(eta).not.toContainText(/\b300\b/);
+}
+
+/**
+ * The offer card has no permanent ETA-unavailable state: an unknown/omitted
+ * server ETA hides the pickup/trip ETA rows and never shows the legacy sentinel.
+ */
+export async function expectOfferEtaHidden(page: Page): Promise<void> {
+  const offer = tid(page, 'driver-offer');
+  await expect(offer).toBeVisible({ timeout: 45_000 });
+  await expect(tid(page, 'driver-eta-unavailable')).toHaveCount(0);
+  await expect(tid(page, 'driver-offer-pickup-eta')).toHaveCount(0);
+  await expect(tid(page, 'driver-offer-trip-eta')).toHaveCount(0);
+  await expect(offer).not.toContainText(/\b300\b/);
 }
 
 function normalize(text: string): string {

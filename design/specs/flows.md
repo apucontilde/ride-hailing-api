@@ -48,6 +48,12 @@ per-screen literals.
   no whole-dollar rounding, no quoted-vs-charged comparison — the final charge replaces the quote.
 - `vehicle_type` is a price tier only (dispatch ignores it). Stops are the ordered array from
   `ride.stops`; the destination is the top-level dropoff, not a client-invented stop.
+- Driver routes use one `POST /api/v1/navigation/route` waypoint request per refresh: enroute/arrived
+  route driver → pickup with no intermediate stop preview; `in_progress` routes driver → pending
+  intermediate stops in sequence order → destination. The response `total_duration_s` is the
+  stop-aware route ETA (unknown/missing still renders `driver-eta-unavailable`); there is no partial
+  line and no client GPS progress. If post-accept stops fail to load, `in_progress` fails honestly
+  (no direct pickup → dropoff route, `driver-trip-stops-error` with retry).
 - Driver arrival is server-owned via the location hot path when the global `features.arrival_geofence.enabled` capability is on; there is no notify-arrival endpoint. When the capability is off, the driver app exposes an explicit manual `driver_arrived` status action and hides automatic-arrival/near-pickup copy.
 - Foreground POC uses WS as authoritative. Push is best-effort and out of the foreground flow.
 
@@ -65,25 +71,54 @@ plan domain.
 ## Rider loop
 
 1. **Login** — `rider-01-login`. `POST /api/v1/auth/login`, then `GET /api/v1/rider/me`; open `GET /ws`.
+   The live map centers on the default city immediately and shows the accent-green person marker
+   (`rider-login-marker`, `aria-label="You"`) in light and dark without waiting for location
+   permission; a real location fix recenters the map on the marker. The live map also carries a
+   decorative, non-interactive top-center value-chip overlay (rider copy, one chip at a time, 4 s
+   loop, static first chip under reduced motion); credentials stay in the form and every existing
+   login selector/behavior is unchanged.
 2. **Home + live quote** — `rider-02-home-quote`. `GET /api/v1/navigation/route`,
    `POST /api/v1/estimates/price`, `PUT /api/v1/geo/rider/location`. Tier rows show API totals.
+   Home's map shows the rider's own current-location person marker (`rider-home-marker`,
+   `aria-label="You"`) alongside — never replacing — the pickup ring, dropoff dot, stops, driver
+   vehicle marker and locator control; camera/framing keeps working with the rider prop. Matching
+   and active-trip maps stay unchanged (no person marker; pickup/dropoff/vehicle/locator semantics
+   preserved). Home's `rider-request` (Confirm ride) opens the final confirmation sheet (`rider-request-confirm`)
+   without writing anything; it restates the server-quoted total/breakdown, pickup/ordered
+   stops/dropoff (or No stops) + known route summary, selected price-tier caveat and selected
+   payment method (or No payment method). `Back`/dismiss closes with zero writes.
 3. **Place search** — `rider-03-place-search`. `GET /api/v1/places/autocomplete?q=…`; selecting a
    result returns coordinates to the home screen. No geocode/details UI in the POC.
-4. **Matching** — `rider-04-matching`. `POST /api/v1/rides` (with `Idempotency-Key`), rider location
+4. **Matching** — `rider-04-matching`. `POST /api/v1/rides` (with `Idempotency-Key`) is triggered
+   only by the confirmation sheet's explicit `rider-request-confirm-submit` (single-flight, no
+   auto-retry; stale/dismissed snapshots never submit); rider location
    ping; WS `ride.updated` `{pending}` → `{accepted}`; `eta_seconds=300` shows "ETA unavailable".
 5. **Active trip** — `rider-05-active-trip`. `GET /api/v1/rides/current`, WS `driver.location`,
    WS `ride.updated` (`driver_arrived`, `in_progress`); destination change = confirm →
    `PUT /api/v1/rides/:id/destination` → re-request `GET /api/v1/navigation/route`.
 6. **Completion + receipt** — `rider-06-completion-receipt`. WS `ride.updated` `{completed}` carries
    final fare and actuals; `GET /api/v1/rides/:id/receipt`; `POST /api/v1/rides/:id/rate`.
+   Done (`rider-receipt-done`) keeps the completed receipt intact until exited, then returns Home
+   with a cleared request draft: fresh auto-location pickup, empty dropoff/stops, and no completed
+   ride quote/tier/payment/error/cancellation-result state (normal missing-dropoff CTA rules apply).
+   Cancellation Continue still keeps previous endpoints/stops with tier cleared, and active-ride
+   restore still fills active endpoints.
 
 ## Driver loop
 
 1. **Login** — `driver-01-login`. `POST /api/v1/auth/login`, `GET /api/v1/driver/me`, `GET /ws`.
+   The live map carries a decorative, non-interactive top-center value-chip overlay (driver copy,
+   one chip at a time, 4 s loop, static first chip under reduced motion); credentials stay in the
+   form and every existing login selector/behavior is unchanged.
 2. **Online + offer sheet** — `driver-02-online-offer`. `PUT /api/v1/driver/me/status`, location
-   published with `PUT /api/v1/geo/driver/location`; WS `ride.offer` shows countdown + API estimate;
-   `ride.accept` / `ride.decline` (HTTP alternative `POST /api/v1/driver/rides/:id/accept`).
-   `GET /api/v1/driver/rides/current` restores state on reconnect.
+   published with `PUT /api/v1/geo/driver/location`; the WS `ride.offer` snapshot drives the card
+   (server `expires_at` + `offer_timeout_seconds` countdown/progress, coarse pickup/dropoff area
+   labels, pickup/trip distances + ETAs, intermediate stop count, and server-computed estimated
+   earnings in integer minor units) with no pre-accept exact address/coordinate/route preview and no
+   REST fallback for pending offers; absent fields hide their rows. `ride.accept` / `ride.decline`
+   (HTTP alternative `POST /api/v1/driver/rides/:id/accept`).
+   `GET /api/v1/driver/rides/current` restores state on reconnect; exact addresses/route come from
+   the accepted ride read after accept.
 3. **Enroute** — `driver-03-trip-enroute`. WS `ride.updated {accepted}`; continued location fixes;
    `near_pickup` on `driver.location` is advisory only and does not change status.
 4. **Driver arrived** — `driver-04-trip-arrived`. With the global arrival-geofence flag on,
@@ -92,7 +127,15 @@ plan domain.
    `PUT /api/v1/driver/rides/:id/status {driver_arrived}` explicitly.
 5. **In progress → complete** — `driver-05-trip-progress-complete`.
    `PUT /api/v1/driver/rides/:id/status {in_progress}` then `{completed}`; WS `ride.updated`;
-   `GET /api/v1/rides/:id/receipt` shows the final fare breakdown.
+   `GET /api/v1/rides/:id/receipt` shows the final fare breakdown. While `in_progress` the trip card
+   lists every pending intermediate stop in sequence order (`Stop N` + address when present; first
+   pending row marked `Next stop`) under `driver-trip-stops`, and the map shows one marker per pending
+   stop; the destination sentinel is never a stop row/marker. The explicit `Pass next stop` control
+   (`driver-trip-pass-stop`) calls `POST /api/v1/driver/rides/:id/stops/:sequence/pass` with an
+   `Idempotency-Key`, disabled while busy or when no pending stop remains, shows inline retryable
+   error, and reconciles from the response and `ride.stop_progress` WS frames (passed stops leave
+   the list, markers and route; client GPS never advances a stop). No stop rows/markers or stop
+   preview route appear before `in_progress`.
 6. **Earnings + rate rider** — `driver-06-earnings-rate-rider`.
    `GET /api/v1/driver/me/earnings` (integer cents → major units), `POST /api/v1/driver/rides/:id/rate`.
 
@@ -107,12 +150,12 @@ plan domain.
 | `rider-05-active-trip.excalidraw` | Active trip, stops, driver marker | `GET /rides/current`, `PUT /rides/:id/destination`, `GET /navigation/route` | `driver.location`, `ride.updated {driver_arrived,in_progress}` |
 | `rider-06-completion-receipt.excalidraw` | Completion + receipt | `GET /rides/:id/receipt`, `POST /rides/:id/rate` | `ride.updated {completed}` (fare + actuals) |
 | `driver-01-login.excalidraw` | Driver login | `POST /auth/login`, `GET /driver/me` | `GET /ws` after token |
-| `driver-02-online-offer.excalidraw` | Online home + offer sheet | `PUT /driver/me/status`, `PUT /geo/driver/location`, `GET /driver/rides/current`, `POST /driver/rides/:id/accept` | `ride.offer`, send `ride.accept`/`ride.decline` |
+| `driver-02-online-offer.excalidraw` | Online home + offer sheet | `PUT /driver/me/status`, `PUT /geo/driver/location`, `GET /driver/rides/current`, `POST /driver/rides/:id/accept` | `ride.offer` (privacy-safe snapshot: expiry, areas, distances, ETAs, stops, payout), send `ride.accept`/`ride.decline` |
 | `driver-03-trip-enroute.excalidraw` | Enroute to pickup | `PUT /geo/driver/location` | `ride.updated {accepted}`, `driver.location.near_pickup` |
 | `driver-04-trip-arrived.excalidraw` | Flag-aware `driver_arrived` | `PUT /driver/rides/:id/status {driver_arrived}` only when the global geofence flag is off | `ride.updated {driver_arrived}` (server geofence when enabled) |
-| `driver-05-trip-progress-complete.excalidraw` | In progress → complete + fare breakdown | `PUT /driver/rides/:id/status {in_progress,completed}`, `GET /rides/:id/receipt`, `GET /driver/me/earnings` | `ride.updated {in_progress,completed}` |
+| `driver-05-trip-progress-complete.excalidraw` | In progress → complete + fare breakdown | `PUT /driver/rides/:id/status {in_progress,completed}`, `POST /navigation/route` (ordered waypoints), `POST /driver/rides/:id/stops/:sequence/pass`, `GET /rides/:id/receipt`, `GET /driver/me/earnings` | `ride.updated {in_progress,completed}`, `ride.stop_progress` |
 | `driver-06-earnings-rate-rider.excalidraw` | Earnings + rate rider | `GET /driver/me/earnings`, `POST /driver/rides/:id/rate` | none |
-| `states-route-honesty.excalidraw` | Estimated / error / ETA-unknown states | `GET /navigation/route`, `POST /estimates/price` | `ride.updated`, `ride.offer` (`eta_seconds=300`) |
+| `states-route-honesty.excalidraw` | Estimated / error / ETA-unknown states | `GET /navigation/route`, `POST /estimates/price` | `ride.updated`; offer unknown ETA fields are omitted from `ride.offer` |
 
 All paths above are under `/api/v1`; `/ws` is the non-API socket path.
 

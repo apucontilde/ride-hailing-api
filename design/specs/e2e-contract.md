@@ -19,19 +19,22 @@
 | --- | --- | --- |
 | Login | `rider-login` | Login screen root |
 | Login | `rider-login-email`, `rider-login-password`, `rider-login-submit` | Credentials + submit |
-| Login | `rider-login-map`, `rider-login-error` | Live map on the sign-in screen + transient credential-failure toast |
+| Login | `rider-login-map`, `rider-login-map-chips`, `rider-login-error` | Live map on the sign-in screen + decorative, non-interactive top-center value-chip overlay (`rider-login-map-chips`; hidden from the accessibility tree, no press action) + transient credential-failure toast |
+| Login | `rider-login-marker` | Accent-green person marker (`aria-label="You"`) visibly centered on the sign-in map at the default city before any location permission and recentered after a real location fix |
 | Account | `rider-register`, `rider-register-email`, `rider-register-phone`, `rider-register-password`, `rider-register-submit` | Rider registration form |
 | Account | `rider-forgot-password`, `rider-forgot-email`, `rider-forgot-submit`, `rider-reset-token`, `rider-reset-password`, `rider-reset-submit` | Password reset request + reset form |
 | Account | `rider-social`, `rider-social-provider-<provider>`, `rider-social-token`, `rider-social-submit`, `rider-social-error` | Social provider token sign-in on login, rendered only for build-configured providers |
 | Verification | `rider-verify`, `rider-verify-email`, `rider-verify-phone`, `rider-verify-code`, `rider-verify-submit`, `rider-verify-error`, `rider-verify-success` | Email/phone code-entry verification in profile (no request/resend code endpoint) |
 | Home | `rider-home`, `rider-home-map` | Home screen + MapLibre host |
+| Home | `rider-home-marker` | Rider's own current-location person marker (`aria-label="You"`) on the Home map alongside pickup/dropoff/stop/driver markers and the locator, never replacing them |
 | Home | `rider-pickup`, `rider-dropoff`, `rider-quote` | Pickup/dropoff labels + quote sheet |
 | Home | `rider-current-location`, `rider-route-summary`, `rider-nearby-drivers` | Current-location action, route summary, nearby-driver context |
 | Location address | `rider-location-address-empty`, `rider-location-address-error`, `rider-location-address-retry` | Reverse-geocode loading/empty/error states for current-location pickup with explicit retry |
 | Notifications | `rider-notifications`, `rider-notifications-error` | Non-blocking push permission/registration status root and explicit permission or API failure message |
 | Map | `rider-map-locator` | Floating bottom-right locator; current-location focus then whole-trip fit |
 | Stops | `rider-stops`, `rider-stop-add`, `rider-stop-remove-<index>`, `rider-stop-reorder-<index>`, `rider-dropoff-clear` | Ordered intermediate stops, clear destination |
-| Quote | `rider-tier-<tierId>`, `rider-tier-detail-<tierId>`, `rider-request` | Tier row + breakdown + confirm request |
+| Quote | `rider-tier-<tierId>`, `rider-tier-detail-<tierId>`, `rider-request` | Tier row + breakdown + Home opener (`Confirm ride`) that opens the final confirmation sheet; never creates a ride directly |
+| Request confirmation | `rider-request-confirm`, `rider-request-confirm-pickup`, `rider-request-confirm-dropoff`, `rider-request-confirm-stops`, `rider-request-confirm-stop-<index>`, `rider-request-confirm-tier`, `rider-request-confirm-payment`, `rider-request-confirm-total`, `rider-request-confirm-submit`, `rider-request-confirm-dismiss`, `rider-request-confirm-error` | Always-shown final review sheet before `POST /rides`: API-quoted total/breakdown, pickup/ordered stops (or explicit No stops)/dropoff + known route summary, selected tier caveat, selected payment method or No payment method; explicit `rider-request-confirm-submit` is the only create trigger, `rider-request-confirm-dismiss` closes without POST, inline public error on failure |
 | Honesty | `rider-route-banner`, `rider-route-retry`, `rider-eta-unavailable` | Estimate caption, error Retry, unknown ETA |
 | Search | `rider-place-search`, `rider-place-query`, `rider-place-result-<placeId>` | Autocomplete screen and results |
 | Place map/details | `rider-place-map`, `rider-place-details-<placeId>`, `rider-place-detail`, `rider-place-detail-close`, `rider-place-detail-retry`, `rider-place-detail-select`, `rider-place-detail-error` | Map-backed search context, per-result details action, and explicit detail loading/empty/error/select states |
@@ -65,13 +68,15 @@
 | --- | --- | --- |
 | Login | `driver-login` | Login screen root |
 | Login | `driver-login-email`, `driver-login-password`, `driver-login-submit` | Credentials + submit |
-| Login | `driver-login-map`, `driver-login-error` | Live map on the sign-in screen + transient credential-failure toast |
+| Login | `driver-login-map`, `driver-login-map-chips`, `driver-login-error` | Live map on the sign-in screen + decorative, non-interactive top-center value-chip overlay (`driver-login-map-chips`; hidden from the accessibility tree, no press action) + transient credential-failure toast |
 | Online | `driver-online`, `driver-online-toggle`, `driver-map` | Home + online switch + map |
 | Map | `driver-map-locator` | Floating bottom-right locator; current-location focus then whole-trip fit |
-| Offer | `driver-offer`, `driver-offer-countdown`, `driver-offer-accept`, `driver-offer-pass`, `driver-offer-dismiss` | Offer sheet and explicit actions; dismiss appears only at expiry |
-| Honesty | `driver-route-banner`, `driver-route-retry`, `driver-eta-unavailable` | Same honesty rules as rider |
+| Offer | `driver-offer`, `driver-offer-countdown`, `driver-offer-expiry`, `driver-offer-pickup-area`, `driver-offer-pickup-distance`, `driver-offer-pickup-eta`, `driver-offer-dropoff-area`, `driver-offer-trip-distance`, `driver-offer-trip-eta`, `driver-offer-stops`, `driver-offer-payout`, `driver-offer-accept`, `driver-offer-pass`, `driver-offer-dismiss` | WS `ride.offer` snapshot card + explicit actions: countdown/progress (`driver-offer-expiry` wraps `driver-offer-countdown`) only when server expiry exists; coarse area labels, distances and pickup/trip ETAs; intermediate stops chip only when `stops_count > 0`; estimated earnings from server minor units; absent rows collapse (no unavailable placeholders); dismiss appears only at expiry. Pre-accept privacy: never exact addresses/coordinates, route preview, rider payment metadata or rider identity |
+| Honesty | `driver-route-banner`, `driver-route-retry`, `driver-eta-unavailable` | Same honesty rules as rider; `driver-eta-unavailable` is for route/trip honesty only — the offer card hides absent/unknown ETA rows instead |
 | Trip | `driver-trip`, `driver-trip-stage`, `driver-trip-stage-enroute`, `driver-trip-stage-arrived`, `driver-trip-stage-in-progress`, `driver-trip-stage-completed` | One state rail for accepted/enroute, at-pickup, in-progress, and completed |
 | Trip | `driver-trip-location-status`, `driver-trip-near-pickup`, `driver-trip-mark-arrived`, `driver-trip-start`, `driver-trip-complete`, `driver-trip-completed-action` | Primary location/arrival/start/complete actions and advisory near-pickup copy; arrival is server-owned via the geofence when enabled, with `driver-trip-mark-arrived` shown only as the explicit manual fallback when the global arrival-geofence capability is off |
+| Trip stops | `driver-trip-stops`, `driver-trip-stop-<sequence>`, `driver-trip-pass-stop`, `driver-trip-pass-stop-error`, `driver-trip-stops-error` | `in_progress` only: ordered pending intermediate stop rows (sequence order, row label `Stop N`, stop address when present, first pending row marked `Next stop`, destination sentinel excluded, passed stops removed). `driver-trip-pass-stop` is the explicit manual stop-pass control (disabled when busy or no next pending stop) with inline retryable error; `driver-trip-stops-error` is the honest stops-load failure state. No stop rows/markers exist before `in_progress` |
+| Map markers | `driver-map-marker-pickup`, `driver-map-marker-destination`, `driver-map-marker-stop-<sequence>` | One visible marker per pending intermediate stop (sequence-stable), pickup and single destination marker; pending stops are included in itinerary framing and removed when passed |
 | Cancellation | `driver-cancel-open`, `driver-cancel-sheet`, `driver-cancel-loading`, `driver-cancel-reason-<code>`, `driver-cancel-note`, `driver-cancel-fee`, `driver-cancel-confirm`, `driver-cancel-dismiss`, `driver-cancel-error`, `driver-cancel-success`, `driver-history-cancel-fee`, `driver-receipt-cancellation` | Server-authoritative driver cancellation sheet (applicable reasons, note, fault/fee disclosure), safe conflict convergence to online/available, and driver-safe cancellation visibility on history/receipt (never rider payment detail) |
 | Receipt | `driver-receipt`, `driver-receipt-total`, `driver-receipt-base`, `driver-receipt-distance`, `driver-receipt-time`, `driver-receipt-subtotal`, `driver-receipt-tax`, `driver-receipt-fees`, `driver-receipt-tax-<code>`, `driver-receipt-fee-<code>`, `driver-receipt-discount`, `driver-receipt-done` | One final-fare total + driver-safe integer-minor breakdown rows and itemized tax/fee lines (never a rider tip/payment summary); Done locally exits the completed trip back to online/offers |
 | Payment | `driver-receipt-payment-status`, `driver-receipt-payment-failed` | Read-only rider payment status; failure copy appears only when failed (mapped public code, never raw server/provider text) |
@@ -97,7 +102,13 @@
   they never navigate to a dead screen.
 - A screen rendered after an error keeps the same root `testID` and exposes a
   Retry control; it never falls back to a client-drawn line.
-- Countdown values are derived from the API offer expiry; when the API sends
-  `eta_seconds === 300`, show `*-eta-unavailable` instead of a number.
-- Money is formatted from the API currency with `formatMoney`/`formatCents`
-  from `@poc/api-client`.
+- Countdown values are derived from the WS `ride.offer` server expiry
+  (`expires_at` + `offer_timeout_seconds`); an absent expiry hides the offer
+  expiry row rather than showing an unavailable label. Legacy `eta_seconds` on
+  `ride.offer` is ignored: unknown/missing `pickup_eta_seconds` or
+  `trip_eta_seconds` hide those offer rows. On route/trip honesty surfaces,
+  `eta_seconds === 300` shows `*-eta-unavailable` instead of a number.
+- Money is formatted from the API currency with `formatMoney`/`formatCents`/
+  `formatMinor` from `@poc/api-client`; offer estimated earnings format
+  `payout_amount_minor` + `currency` + `minor_unit_exponent` with no client
+  commission math.
