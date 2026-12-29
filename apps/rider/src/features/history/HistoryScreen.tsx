@@ -30,6 +30,8 @@ import {
   historyRowFromRide,
   isCurrentHistoryRequest,
   parseHistoryPage,
+  resolveHistoryReceiptResult,
+  resolveHistoryResetResult,
   type RideHistoryRowView,
 } from './history';
 
@@ -118,6 +120,7 @@ function ReceiptDetail({
                   key={row.testID}
                   testID={row.testID}
                   label={row.label}
+                  detail={row.detail}
                   total={row.value}
                   variant="static"
                   density="compact"
@@ -155,30 +158,35 @@ export default function HistoryScreen() {
   const [receiptError, setReceiptError] = useState<string | undefined>(undefined);
   const [receiptVersion, setReceiptVersion] = useState(0);
   const requestStateRef = useRef(createHistoryRequestState());
+  const hasPageRef = useRef(false);
+  const receiptLoadedIdRef = useRef<string | undefined>(undefined);
 
   useEffect(() => {
     const requests = requestStateRef.current;
     const generation = beginHistoryReset(requests);
-    setLoading(true);
+    const hadPage = hasPageRef.current;
+    if (!hadPage) setLoading(true);
     setLoadingMore(false);
     setError(undefined);
     setLoadMoreError(undefined);
-    setRides([]);
-    setNextCursor(undefined);
-    setHasMore(false);
-    riderApi.rideHistory({ limit: HISTORY_PAGE_LIMIT })
-      .then((response) => {
+    riderApi.rideHistoryResult({ limit: HISTORY_PAGE_LIMIT })
+      .then((result) => {
         if (!isCurrentHistoryRequest(requests, generation)) return;
-        const page = parseHistoryPage(response);
-        setRides(page.rides);
-        setNextCursor(page.nextCursor);
-        setHasMore(page.hasMore);
+        // A 304 for the already-loaded current page preserves the existing
+        // rows, cursor metadata, scroll position and receipt selection.
+        const outcome = resolveHistoryResetResult(hadPage, result);
+        if (outcome.preserve) return;
+        setRides(outcome.page.rides);
+        setNextCursor(outcome.page.nextCursor);
+        setHasMore(outcome.page.hasMore);
+        hasPageRef.current = true;
       })
       .catch((cause: unknown) => {
         if (!isCurrentHistoryRequest(requests, generation)) return;
         setRides([]);
         setNextCursor(undefined);
         setHasMore(false);
+        hasPageRef.current = false;
         setError(apiFailureMessage(cause));
       })
       .finally(() => {
@@ -194,15 +202,30 @@ export default function HistoryScreen() {
       setReceipt(undefined);
       setReceiptError(undefined);
       setReceiptLoading(false);
+      receiptLoadedIdRef.current = undefined;
       return;
     }
     let alive = true;
-    setReceipt(undefined);
+    const hadReceipt = receiptLoadedIdRef.current === selectedId;
+    if (!hadReceipt) {
+      setReceipt(undefined);
+      setReceiptLoading(true);
+      receiptLoadedIdRef.current = undefined;
+    }
     setReceiptError(undefined);
-    setReceiptLoading(true);
-    riderApi.receipt(selectedId)
-      .then((response) => {
-        if (alive) setReceipt(response);
+    riderApi.receiptResult(selectedId)
+      .then((result) => {
+        if (!alive) return;
+        const application = resolveHistoryReceiptResult(hadReceipt, result);
+        if (application.preserve) {
+          // 304: keep the rendered receipt values/selection without flashing
+          // the loading state.
+          receiptLoadedIdRef.current = selectedId;
+          return;
+        }
+        // 200, or a cache-hit 304 on a fresh screen, materializes the data.
+        setReceipt(application.receipt);
+        receiptLoadedIdRef.current = selectedId;
       })
       .catch((cause: unknown) => {
         if (alive) setReceiptError(apiFailureMessage(cause));
@@ -230,12 +253,15 @@ export default function HistoryScreen() {
     setLoadingMore(true);
     setLoadMoreError(undefined);
     try {
-      const response = await riderApi.rideHistory({ cursor, limit: HISTORY_PAGE_LIMIT });
+      const result = await riderApi.rideHistoryResult({ cursor, limit: HISTORY_PAGE_LIMIT });
       if (!isCurrentHistoryRequest(requests, generation)) return;
-      const page = parseHistoryPage(response);
+      // On 304 the helper returns the cached page; appending is idempotent by
+      // ride id and preserves existing rows/cursor metadata.
+      const page = parseHistoryPage(result.data);
       setRides((current) => appendHistoryRides(current, page.rides));
       setNextCursor(page.nextCursor);
       setHasMore(page.hasMore);
+      hasPageRef.current = true;
     } catch (cause: unknown) {
       if (!isCurrentHistoryRequest(requests, generation)) return;
       setLoadMoreError(apiFailureMessage(cause));
@@ -249,6 +275,7 @@ export default function HistoryScreen() {
     setReceipt(undefined);
     setReceiptError(undefined);
     setReceiptVersion(0);
+    receiptLoadedIdRef.current = undefined;
   }, []);
 
   return (

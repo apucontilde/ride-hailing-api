@@ -5,10 +5,12 @@ import {
   type ModelRideStop,
   type RideUpdatedMessage,
 } from '@ride-hailing/api-client';
+import { parseEntityVersion } from '../consistency/version';
 import type { MapPoint } from '../map/types';
 import {
   mergeRidePaymentFields,
   paymentPatchFromRideMessage,
+  type RidePaymentPatch,
 } from '../payments/payments';
 import type { PlaceResult } from './places';
 
@@ -320,6 +322,7 @@ export interface RiderLifecycleState {
   readonly paymentErrorKind: 'change' | 'retry' | undefined;
   readonly paymentRetryNonRetryable: boolean;
   readonly paymentRequestId: number;
+  readonly paymentRetryChange: { readonly methodId: string | null } | undefined;
   readonly terminalRideId: string | undefined;
   readonly terminalStatus: RiderTerminalStatus | undefined;
 }
@@ -352,6 +355,7 @@ export function initialRiderLifecycleState(
     paymentErrorKind: undefined,
     paymentRetryNonRetryable: false,
     paymentRequestId: 0,
+    paymentRetryChange: undefined,
     terminalRideId: undefined,
     terminalStatus: undefined,
   };
@@ -411,12 +415,23 @@ export type RiderLifecycleAction =
       readonly kind: 'change' | 'retry';
       readonly message: string;
       readonly nonRetryable?: boolean;
+      readonly retryChange?: { readonly methodId: string | null };
     }
   | {
       readonly type: 'paymentSucceeded';
       readonly rideId: string;
       readonly requestId: number;
       readonly ride: ModelRide;
+    }
+  | {
+      readonly type: 'rideSynced';
+      readonly ride: ModelRide;
+      readonly stops?: readonly ModelRideStop[];
+      readonly paymentConflict?: {
+        readonly message: string;
+        readonly requestId: number;
+        readonly retryChange: { readonly methodId: string | null };
+      };
     }
   | { readonly type: 'rideDone' }
   | { readonly type: 'signOut' };
@@ -446,6 +461,7 @@ function clearRideLocalFields(state: RiderLifecycleState): RiderLifecycleState {
     paymentErrorKind: undefined,
     paymentRetryNonRetryable: false,
     paymentRequestId: 0,
+    paymentRetryChange: undefined,
   };
 }
 
@@ -460,6 +476,116 @@ function activeMenuSection(
     return null;
   }
   return menuSection;
+}
+
+function applyPaymentConflict(
+  state: RiderLifecycleState,
+  conflict: { readonly message: string; readonly requestId: number; readonly retryChange: { readonly methodId: string | null } } | undefined,
+): RiderLifecycleState {
+  if (conflict === undefined) return state;
+  if (state.paymentRequestId !== conflict.requestId) return state;
+  return {
+    ...state,
+    paymentBusy: false,
+    paymentError: conflict.message,
+    paymentErrorKind: 'change',
+    paymentRetryNonRetryable: false,
+    paymentRetryChange: conflict.retryChange,
+  };
+}
+
+function reduceRideSynced(
+  state: RiderLifecycleState,
+  action: Extract<RiderLifecycleAction, { type: 'rideSynced' }>,
+): RiderLifecycleState {
+  const incoming = action.ride;
+  // Never resurrect an exited/replaced ride from a late refresh response.
+  if (state.ride === null || state.ride.id !== incoming.id) return state;
+  const incomingStatus = incoming.status ?? state.rideStatus ?? state.ride.status;
+  const stopsPatch = action.stops !== undefined
+    ? { rideStops: pointsFromStops(action.stops) }
+    : {};
+  const existingStatus = state.rideStatus ?? state.ride.status;
+  if (
+    existingStatus === 'completed'
+    && incomingStatus !== 'completed'
+  ) {
+    return applyPaymentConflict(state, action.paymentConflict);
+  }
+  if (
+    existingStatus !== undefined
+    && incomingStatus !== undefined
+    && rideStatusRank(incomingStatus) < rideStatusRank(existingStatus)
+  ) {
+    // A late snapshot must not roll WS-advanced state backwards.
+    return applyPaymentConflict(state, action.paymentConflict);
+  }
+  if (
+    (existingStatus === 'cancelled' || existingStatus === 'no_driver_available')
+    && incomingStatus !== existingStatus
+  ) {
+    return applyPaymentConflict(state, action.paymentConflict);
+  }
+  const currentVersion = parseEntityVersion(state.ride.version);
+  const incomingVersion = parseEntityVersion(incoming.version);
+  if (
+    currentVersion !== undefined
+    && incomingVersion !== undefined
+    && incomingVersion < currentVersion
+  ) {
+    // A late refresh must not overwrite a newer confirmed edit/version.
+    return applyPaymentConflict(state, action.paymentConflict);
+  }
+
+  if (incomingStatus === 'cancelled' || incomingStatus === 'no_driver_available') {
+    return {
+      ...clearRideLocalFields(state),
+      stage: 'home',
+      menuSection: null,
+      terminalRideId: incoming.id,
+      terminalStatus: incomingStatus,
+    };
+  }
+
+  if (incomingStatus === 'completed') {
+    if (state.stage === 'receipt' || state.terminalStatus === 'completed') {
+      return applyPaymentConflict({
+        ...state,
+        ride: incoming,
+        ...stopsPatch,
+        rideStatus: 'completed',
+      }, action.paymentConflict);
+    }
+    return applyPaymentConflict({
+      ...state,
+      ride: incoming,
+      ...stopsPatch,
+      rideStatus: 'completed',
+      stage: 'receipt',
+      menuSection: null,
+      tripRouteError: undefined,
+      requestError: undefined,
+      pendingDestination: undefined,
+      cancelBusy: false,
+      cancelError: undefined,
+      receipt: undefined,
+      receiptError: undefined,
+      ratingOpen: false,
+      ratingBusy: false,
+      ratingError: undefined,
+      ratedScore: undefined,
+      terminalRideId: incoming.id,
+      terminalStatus: 'completed',
+    }, action.paymentConflict);
+  }
+
+  const next: RiderLifecycleState = {
+    ...state,
+    ride: incoming,
+    ...stopsPatch,
+    ...(incomingStatus !== undefined ? { rideStatus: incomingStatus } : {}),
+  };
+  return applyPaymentConflict(next, action.paymentConflict);
 }
 
 function reduceRideRestored(
@@ -503,6 +629,17 @@ function reduceRideRestored(
   const existingStatus = sameRide && state.ride !== null
     ? (state.rideStatus ?? state.ride.status)
     : undefined;
+  if (sameRide && state.ride !== null) {
+    const currentVersion = parseEntityVersion(state.ride.version);
+    const incomingVersion = parseEntityVersion(action.ride.version);
+    if (
+      currentVersion !== undefined
+      && incomingVersion !== undefined
+      && incomingVersion < currentVersion
+    ) {
+      return state;
+    }
+  }
   if (
     state.terminalStatus === 'completed'
     && state.terminalRideId === action.ride.id
@@ -613,6 +750,11 @@ function reduceRideCreated(
   };
 }
 
+function applyRidePaymentPatch(ride: ModelRide, patch: RidePaymentPatch | undefined): ModelRide {
+  if (patch === undefined) return ride;
+  return mergeRidePaymentFields(ride, { ...ride, ...patch } as ModelRide);
+}
+
 function reduceRideUpdated(
   state: RiderLifecycleState,
   message: RideUpdatedMessage,
@@ -622,6 +764,17 @@ function reduceRideUpdated(
   const paymentPatch = paymentPatchFromRideMessage(message);
 
   if (state.ride !== null) {
+    const messageVersion = parseEntityVersion((paymentPatch as { version?: unknown } | undefined)?.version);
+    const currentVersion = parseEntityVersion(state.ride.version);
+    if (
+      messageVersion !== undefined
+      && currentVersion !== undefined
+      && messageVersion < currentVersion
+    ) {
+      // A late WS frame carrying an older ride version must not roll back
+      // confirmed payment/status fields.
+      return state;
+    }
     // An event for a different active ride is stale and must never overwrite
     // the newer ride.
     if (messageRideId !== undefined && messageRideId !== state.ride.id) {
@@ -635,7 +788,7 @@ function reduceRideUpdated(
     ) {
       // A late non-terminal update must not regress a completed receipt.
       return paymentPatch !== undefined
-        ? { ...state, ride: { ...state.ride, ...paymentPatch } }
+        ? { ...state, ride: applyRidePaymentPatch(state.ride, paymentPatch) }
         : state;
     }
     if (status === undefined) {
@@ -649,7 +802,7 @@ function reduceRideUpdated(
         ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
         ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
         ...(paymentPatch !== undefined
-          ? { ride: { ...state.ride, ...paymentPatch } }
+          ? { ride: applyRidePaymentPatch(state.ride, paymentPatch) }
           : {}),
       };
     }
@@ -671,7 +824,7 @@ function reduceRideUpdated(
       if (state.terminalStatus === 'completed' && state.terminalRideId === rideId) return state;
       return {
         ...state,
-        ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
+        ...(paymentPatch !== undefined ? { ride: applyRidePaymentPatch(state.ride, paymentPatch) } : {}),
         rideStatus: 'completed',
         stage: 'receipt',
         menuSection: null,
@@ -696,7 +849,7 @@ function reduceRideUpdated(
     const nextStage = stageForStatus(status, state.stage);
     return {
       ...state,
-      ...(paymentPatch !== undefined ? { ride: { ...state.ride, ...paymentPatch } } : {}),
+      ...(paymentPatch !== undefined ? { ride: applyRidePaymentPatch(state.ride, paymentPatch) } : {}),
       rideStatus: status,
       stage: nextStage,
       ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
@@ -803,6 +956,8 @@ export function riderLifecycleReducer(
       return reduceRideCreated(state, action);
     case 'rideUpdated':
       return reduceRideUpdated(state, action.message);
+    case 'rideSynced':
+      return reduceRideSynced(state, action);
     case 'driverLocation':
       if (state.ride === null) return state;
       if (state.stage !== 'matching' && state.stage !== 'trip') return state;
@@ -874,6 +1029,7 @@ export function riderLifecycleReducer(
         paymentErrorKind: undefined,
         paymentRetryNonRetryable: false,
         paymentRequestId: action.requestId,
+        paymentRetryChange: undefined,
       };
     case 'paymentFailed':
       if (state.ride?.id !== action.rideId) return state;
@@ -884,6 +1040,7 @@ export function riderLifecycleReducer(
         paymentError: action.message,
         paymentErrorKind: action.kind,
         paymentRetryNonRetryable: action.kind === 'retry' && action.nonRetryable === true,
+        paymentRetryChange: action.kind === 'change' ? action.retryChange : undefined,
       };
     case 'paymentSucceeded': {
       if (state.ride?.id !== action.rideId) return state;
@@ -896,6 +1053,7 @@ export function riderLifecycleReducer(
         paymentError: undefined,
         paymentErrorKind: undefined,
         paymentRetryNonRetryable: false,
+        paymentRetryChange: undefined,
       };
     }
     case 'rideDone':

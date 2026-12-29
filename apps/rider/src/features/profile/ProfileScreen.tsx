@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
+import { toApiFailure } from '@poc/core';
 import {
   Button,
   ErrorRow,
@@ -17,10 +18,15 @@ import PreferencesSection from './PreferencesSection';
 import VerificationSection from './VerificationSection';
 import {
   PROFILE_NOT_PROVIDED,
-  mergeProfileUpdate,
+  isProfileStaleConflict,
   profileDisplay,
+  profileExpectedVersion,
   profileFromResponse,
+  profileNextVersion,
+  profileSaveApplication,
   profileUpdateRequest,
+  profileVersionFromResponse,
+  resolveProfileLoad,
   type RiderProfileView,
 } from './profile';
 
@@ -46,56 +52,119 @@ export default function ProfileScreen() {
   const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
-  const [version, setVersion] = useState(0);
+  const [reloadToken, setReloadToken] = useState(0);
+  const [profileVersion, setProfileVersion] = useState<number | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
+  const [saveConflict, setSaveConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   const savingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const requestRef = useRef(0);
+  const editGenerationRef = useRef(0);
+  const loadedRef = useRef(false);
 
   useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      requestRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    const requestId = requestRef.current + 1;
+    requestRef.current = requestId;
     let alive = true;
-    setLoading(true);
+    const hadLoadedProfile = loadedRef.current;
+    // Initial load shows the loading state; an explicit refresh revalidates
+    // conditionally and must keep the current profile visible (no spinner
+    // flicker) so a 304 preserves the rendered fields/version.
+    if (!hadLoadedProfile) setLoading(true);
     setLoadError(undefined);
-    riderApi.me()
-      .then((response) => {
-        if (!alive) return;
-        const next = profileFromResponse(response);
+    riderApi.meResult()
+      .then((result) => {
+        if (!alive || requestId !== requestRef.current) return;
+        const application = resolveProfileLoad(hadLoadedProfile, result);
+        loadedRef.current = true;
+        if (application.preserve) {
+          // 304: keep the current profile, draft fields and version untouched.
+          setSaveError(undefined);
+          setSaveConflict(false);
+          return;
+        }
+        const next = profileFromResponse(application.response);
         setProfile(next);
         setName(next.name);
         setPhone(next.phone);
+        setProfileVersion(profileVersionFromResponse(application.response));
+        setSaveError(undefined);
+        setSaveConflict(false);
+        setSaved(false);
       })
       .catch((cause: unknown) => {
-        if (alive) setLoadError(apiFailureMessage(cause));
+        if (alive && requestId === requestRef.current) {
+          setLoadError(apiFailureMessage(cause));
+        }
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (alive && requestId === requestRef.current) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [version]);
+  }, [reloadToken]);
+
+  const refreshProfile = useCallback((): void => {
+    setSaveConflict(false);
+    setSaveError(undefined);
+    setReloadToken((value) => value + 1);
+  }, []);
 
   const handleSave = useCallback(async (): Promise<void> => {
     if (savingRef.current) return;
+    const requestId = requestRef.current + 1;
+    requestRef.current = requestId;
+    const editGeneration = editGenerationRef.current;
     savingRef.current = true;
     setSaving(true);
     setSaveError(undefined);
+    setSaveConflict(false);
     setSaved(false);
     const request = profileUpdateRequest({ name, phone });
     try {
-      const response = await riderApi.updateProfile(request);
-      const next = mergeProfileUpdate(profile, response, request);
-      setProfile(next);
-      setName(next.name);
-      setPhone(next.phone);
-      setSaved(true);
+      const response = await riderApi.updateProfile(
+        request,
+        profileExpectedVersion(profileVersion),
+      );
+      if (!mountedRef.current || requestId !== requestRef.current) return;
+      setProfileVersion(profileNextVersion(profileVersion, response));
+      const applied = profileSaveApplication(
+        profile,
+        response,
+        request,
+        editGeneration === editGenerationRef.current,
+      );
+      setProfile(applied.profile);
+      if (applied.draft !== undefined) {
+        setName(applied.draft.name);
+        setPhone(applied.draft.phone);
+        setSaved(true);
+      } else {
+        // A newer draft edit landed while saving: keep it visible, but still
+        // apply the confirmed server version and non-editable profile fields.
+        setSaved(false);
+      }
     } catch (cause) {
-      setSaveError(apiFailureMessage(cause));
+      if (!mountedRef.current || requestId !== requestRef.current) return;
+      const failure = toApiFailure(cause);
+      setSaveError(failure.message);
+      setSaveConflict(isProfileStaleConflict(failure));
     } finally {
       savingRef.current = false;
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
-  }, [name, phone, profile]);
+  }, [name, phone, profile, profileVersion]);
 
   return (
     <ScreenFrame testID="rider-profile">
@@ -126,7 +195,7 @@ export default function ProfileScreen() {
               label="Retry"
               icon="refresh"
               variant="secondary"
-              onPress={() => setVersion((value) => value + 1)}
+              onPress={refreshProfile}
               textScale={textScale}
             />
           </View>
@@ -139,6 +208,7 @@ export default function ProfileScreen() {
               testID="rider-profile-name"
               value={name}
               onChangeText={(value) => {
+                editGenerationRef.current += 1;
                 setName(value);
                 setSaved(false);
               }}
@@ -178,6 +248,7 @@ export default function ProfileScreen() {
               testID="rider-profile-phone"
               value={phone}
               onChangeText={(value) => {
+                editGenerationRef.current += 1;
                 setPhone(value);
                 setSaved(false);
               }}
@@ -207,6 +278,17 @@ export default function ProfileScreen() {
 
             {saveError ? (
               <ErrorRow testID="rider-profile-error" message={saveError} />
+            ) : null}
+            {saveConflict ? (
+              <Button
+                testID="rider-profile-refresh"
+                label="Refresh profile"
+                icon="refresh"
+                variant="secondary"
+                density="compact"
+                onPress={refreshProfile}
+                textScale={textScale}
+              />
             ) : null}
             {saved ? (
               <Text

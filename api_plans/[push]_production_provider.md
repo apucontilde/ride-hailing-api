@@ -15,10 +15,10 @@ status: deferred
 **This is the ONE canonical plan file for push delivery.** The rider and driver halves are
 owned in their own domains and are **referenced here by path, not duplicated**:
 
-- Current client state — `rider_app_plans/STATUS.md` and `driver_app_plans/STATUS.md`: rider
-  device-token registration is landed; driver registration is open in
-  `driver_app_plans/[push]_device_registration.md`. Neither app has real provider delivery yet;
-  push remains a server-side seam with log-and-continue delivery only.
+- Current client state — `rider_app_plans/STATUS.md` and `driver_app_plans/STATUS.md`: both apps
+  have real device-token registration/unregistration landed via canonical `/device-tokens`.
+  Neither app has real provider delivery yet; push remains a server-side seam with
+  log-and-continue delivery only.
 - The former Flutter `rider_app/lib/core/push/` and `driver_app/lib/core/push/` paths below are
   historical references. That tree was hard-deleted 2026-11-28; git history is the archive.
 
@@ -41,10 +41,10 @@ half plus the cross-domain acceptance.
 - Device tokens are persisted for real: migration `018_push_pipeline.up.sql`,
   `internal/repository/device_token_repo.go:49,69,77`; handlers/repos
   `internal/handler/platform.go:164,198`.
-- Rider token registration is landed (`apps/rider/src/services/push*.ts` using
-  `expo-notifications` + canonical `/device-tokens`); driver registration is open in
-  `driver_app_plans/[push]_device_registration.md`. Delivery still has no provider credentials in
-  this harness, so registration does not produce real remote notifications yet.
+- Rider and driver token registration are landed (`apps/rider/src/services/push*.ts`,
+  `apps/driver/src/services/push*.ts`/`pushLifecycle.ts`, `expo-notifications` + canonical
+  `/device-tokens`). Delivery still has no provider credentials in this harness, so registration
+  does not produce real remote notifications yet.
 - **No delivery credentials in this harness**: no FCM service account and no APNs key; the Expo
   apps use `expo-notifications` for local notifications/token acquisition, not for a configured
   remote delivery provider. There is no way to verify real remote delivery here.
@@ -62,11 +62,11 @@ half plus the cross-domain acceptance.
    `PUSH_APNS_KEY`, …) parsed fail-closed like the elevation bools; absent credentials →
    `LogProvider` (current behaviour), present-but-broken → surface at boot, never per-send
    panics.
-3. **Token registration (cross-domain).** Rider registration is landed; finish driver registration
-   via `driver_app_plans/[push]_device_registration.md`. The registration/unregistration service
-   and endpoints already exist and are unchanged:
-   `POST /api/v1/device-tokens` / `DELETE /api/v1/device-tokens/{token}`
-   (`internal/router/router.go`, canonical routes only — no `/devices` alias).
+3. **Token registration (cross-domain).** Both apps' registration/unregistration is landed and
+   unchanged: `POST /api/v1/device-tokens` / `DELETE /api/v1/device-tokens/{token}`
+   (`internal/router/router.go`, canonical routes only — no `/devices` alias). Keep provider
+   token refresh/invalid-token cleanup aligned with the existing adapters when real delivery is
+   wired.
 4. **Delivery contract.** Keep `NotifyUser` best-effort/void; never let a send failure change
    a ride status. A token that the provider rejects (unregistered/invalid) should be
    unregistered best-effort, logged, and never fatal.

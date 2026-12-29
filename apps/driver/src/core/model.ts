@@ -24,6 +24,8 @@ export interface RideSnapshot {
   /** Ride JSON amounts are MAJOR currency units, not cents. */
   readonly fareMajor?: number;
   readonly etaSeconds?: number;
+  /** Additive optimistic-concurrency version returned by authoritative ride reads/writes. */
+  readonly version?: number;
   readonly stops: readonly LatLng[];
 }
 
@@ -52,6 +54,25 @@ export function optionalNumber(value: unknown): number | undefined {
 
 export function optionalString(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
+}
+
+/** Parse an additive API `version`; malformed, negative, or fractional values are ignored. */
+export function parseVersion(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * Apply an additive WS `version` to the matching active ride only. Version-less
+ * frames and frames for another ride leave the current snapshot untouched.
+ */
+export function applyRideVersion(
+  current: RideSnapshot | null,
+  rideId: string | undefined,
+  version: unknown,
+): RideSnapshot | null {
+  const parsed = parseVersion(version);
+  if (!current || !rideId || parsed === undefined || current.id !== rideId) return current;
+  return current.version === parsed ? current : { ...current, version: parsed };
 }
 
 function latLng(value: unknown): LatLng | undefined {
@@ -92,6 +113,7 @@ export function parseRideResponse(value: unknown): RideSnapshot | null {
     currency: optionalString(ride.fare_currency),
     fareMajor: optionalNumber(ride.total_fare),
     etaSeconds: optionalNumber(ride.eta_seconds),
+    version: parseVersion(ride.version),
     stops,
   };
 }

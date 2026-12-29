@@ -1,4 +1,11 @@
 import type { HandlerPreferencesResponse } from '@ride-hailing/api-client';
+import {
+  expectationFromVersion,
+  isConflictFailure,
+  nextEntityVersion,
+  parseEntityVersion,
+  type ConflictFailureLike,
+} from '../consistency/version';
 
 export const PREFERENCES_MAX_BYTES = 16 * 1024;
 
@@ -102,4 +109,58 @@ export function preferencesFromResponse(
     return { ok: false, error: 'Preferences must be 16 KiB or less' };
   }
   return { ok: true, value: raw, serialized };
+}
+
+export function preferencesVersionFromResponse(
+  response: HandlerPreferencesResponse | unknown,
+): number | undefined {
+  if (!isPlainJsonObject(response)) return undefined;
+  return parseEntityVersion(response.version);
+}
+
+export function preferencesExpectedVersion(version: number | undefined): number | undefined {
+  return expectationFromVersion(version);
+}
+
+export function preferencesNextVersion(
+  previous: number | undefined,
+  response: HandlerPreferencesResponse | unknown,
+): number | undefined {
+  if (!isPlainJsonObject(response)) return previous;
+  return nextEntityVersion(previous, response.version);
+}
+
+export function isPreferencesStaleConflict(failure: ConflictFailureLike | unknown): boolean {
+  return isConflictFailure(failure)
+    && /^preferences were modified; refresh and retry$/i.test(failure.message.trim());
+}
+
+export interface PreferencesSaveApplication {
+  readonly ok: boolean;
+  readonly error?: string;
+  readonly stored?: PreferencesObject;
+  readonly version?: number | undefined;
+  /** Replacement draft text only when the saved draft is still the latest edit. */
+  readonly draft?: string;
+  readonly saved: boolean;
+}
+
+/**
+ * Applies a confirmed preferences save: advances the confirmed version, and
+ * replaces the editor only while no newer draft edit landed mid-flight.
+ */
+export function preferencesSaveApplication(
+  previousVersion: number | undefined,
+  response: HandlerPreferencesResponse | unknown,
+  draftUnchanged: boolean,
+): PreferencesSaveApplication {
+  const parsed = preferencesFromResponse(response);
+  if (!parsed.ok) return { ok: false, error: parsed.error, saved: false };
+  return {
+    ok: true,
+    stored: parsed.value,
+    version: preferencesNextVersion(previousVersion, response),
+    ...(draftUnchanged ? { draft: formatPreferencesInput(parsed.value) } : {}),
+    saved: draftUnchanged,
+  };
 }

@@ -30,16 +30,37 @@ function DriverLedgerState({
         {state !== 'rating' ? (
           <Sheet title="Final fare" density="comfortable" mode="driver">
             <TierRow
+              testID="driver-receipt-total"
               label="Total"
-              total="$18.40"
+              total="$19.50"
               variant="static"
               density="comfortable"
               mode="driver"
-              accessibilityLabel="Final fare: $18.40"
+              accessibilityLabel="Final fare: $19.50"
             />
-            <TierRow label="Base fare" total="$12.00" variant="static" density="compact" mode="driver" />
-            <TierRow label="Distance" total="$4.40" variant="static" density="compact" mode="driver" />
-            <TierRow label="Time" total="$2.00" variant="static" density="compact" mode="driver" />
+            {[
+              ['driver-receipt-base', 'Base fare', '$12.00', undefined],
+              ['driver-receipt-distance', 'Distance', '$4.40', undefined],
+              ['driver-receipt-time', 'Time', '$2.00', undefined],
+              ['driver-receipt-subtotal', 'Subtotal', '$18.40', undefined],
+              ['driver-receipt-tax-vat', 'VAT', '$1.60', 'Added to total · CR'],
+              ['driver-receipt-fee-platform_fee', 'Platform fee', '$0.50', undefined],
+              ['driver-receipt-tax', 'Tax', '$1.60', 'Added $1.60 · Included $0.00'],
+              ['driver-receipt-fees', 'Fees', '$0.50', undefined],
+              ['driver-receipt-discount', 'Discount', '$1.00', undefined],
+            ].map(([testID, label, total, detail]) => (
+              <TierRow
+                key={testID}
+                testID={testID}
+                label={label ?? ''}
+                detail={detail}
+                total={total ?? ''}
+                variant="static"
+                density="compact"
+                mode="driver"
+                textScale={textScale}
+              />
+            ))}
           </Sheet>
         ) : null}
 

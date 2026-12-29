@@ -15,13 +15,47 @@ import {
   StoryTopBar,
 } from './RiderCompositionFixtures';
 
-type ReceiptView = 'receipt' | 'receiptError' | 'ratingOpen' | 'tipError';
+type ReceiptView = 'receipt' | 'receiptError' | 'ratingOpen' | 'tipError' | 'paymentRefunded';
 
 interface RiderReceiptStateProps {
   readonly view?: ReceiptView;
   readonly textScale?: number;
   readonly keyboardOpen?: boolean;
 }
+
+const RECEIPT_ROWS: ReadonlyArray<readonly [string, string, string, string?]> = [
+  ['rider-receipt-base', 'Base fare', 'USD 12.00'],
+  ['rider-receipt-distance', 'Distance fare', 'USD 4.40'],
+  ['rider-receipt-time', 'Time fare', 'USD 2.00'],
+  ['rider-receipt-conditions', 'Conditions', '1.00×'],
+  ['rider-receipt-subtotal', 'Subtotal', 'USD 18.40'],
+  ['rider-receipt-tax-vat', 'VAT', 'USD 1.60', 'Added to total · CR'],
+  ['rider-receipt-fee-platform_fee', 'Platform fee', 'USD 0.50'],
+  ['rider-receipt-tax', 'Tax', 'USD 1.60', 'Added USD 1.60 · Included USD 0.00'],
+  ['rider-receipt-fees', 'Fees', 'USD 0.50'],
+  ['rider-receipt-discount', 'Discount', 'USD 2.00'],
+  ['rider-receipt-tip', 'Tip', 'USD 3.00'],
+  ['rider-receipt-fare-total', 'Total', 'USD 18.50'],
+  ['rider-receipt-grand-total', 'Grand total', 'USD 21.50'],
+];
+
+const PAYMENT_ROWS: ReadonlyArray<readonly [string, string, string]> = [
+  ['rider-receipt-payment-amount', 'Amount', 'USD 21.50'],
+  ['rider-receipt-payment-captured', 'Captured', 'USD 21.50'],
+  ['rider-receipt-payment-refunded', 'Refunded', 'USD 0.00'],
+  ['rider-receipt-payment-chargeback', 'Chargeback', 'USD 0.00'],
+  ['rider-receipt-payment-adjustment', 'Adjustment', 'USD 0.00'],
+  ['rider-receipt-payment-net', 'Net', 'USD 21.50'],
+];
+
+const REFUNDED_PAYMENT_ROWS: ReadonlyArray<readonly [string, string, string]> = [
+  ['rider-receipt-payment-amount', 'Amount', 'USD 21.50'],
+  ['rider-receipt-payment-captured', 'Captured', 'USD 21.50'],
+  ['rider-receipt-payment-refunded', 'Refunded', 'USD 5.00'],
+  ['rider-receipt-payment-chargeback', 'Chargeback', 'USD 0.00'],
+  ['rider-receipt-payment-adjustment', 'Adjustment', 'USD 0.00'],
+  ['rider-receipt-payment-net', 'Net', 'USD 16.50'],
+];
 
 function RiderReceiptState({
   view = 'receipt',
@@ -31,6 +65,9 @@ function RiderReceiptState({
   const t = useTheme();
   const receiptError = view === 'receiptError';
   const ratingOpen = view === 'ratingOpen';
+  const paymentRefunded = view === 'paymentRefunded';
+  const paymentStatus = paymentRefunded ? 'Partially refunded' : 'Paid';
+  const paymentRows = paymentRefunded ? REFUNDED_PAYMENT_ROWS : PAYMENT_ROWS;
   return (
     <StoryScreenFrame
       testID="rider-receipt"
@@ -64,22 +101,18 @@ function RiderReceiptState({
                     ...numericText(t),
                   }}
                 >
-                  USD 18.40
+                  USD 21.50
                 </Text>
               </View>
             </View>
 
             <StoryCard>
-              {[
-                ['rider-receipt-base', 'Base fare', 'USD 12.00'],
-                ['rider-receipt-distance', 'Distance', 'USD 4.40'],
-                ['rider-receipt-time', 'Time', 'USD 2.00'],
-                ['rider-receipt-conditions', 'Conditions', '1.00×'],
-              ].map(([testID, label, total]) => (
+              {RECEIPT_ROWS.map(([testID, label, total, detail]) => (
                 <TierRow
                   key={testID}
                   testID={testID}
                   label={label}
+                  detail={detail}
                   total={total}
                   variant="static"
                   density="compact"
@@ -87,9 +120,34 @@ function RiderReceiptState({
                 />
               ))}
               <Text style={{ color: t.color.muted, ...metaText(t) }}>
-                Economy · Escazú region
+                Escazú region · USD
               </Text>
             </StoryCard>
+
+            {!receiptError ? (
+              <StoryCard testID="rider-receipt-payment-summary">
+                <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment summary</Text>
+                <TierRow
+                  testID="rider-receipt-payment-status"
+                  label="Status"
+                  total={paymentStatus}
+                  variant="static"
+                  density="compact"
+                  textScale={textScale}
+                />
+                {paymentRows.map(([testID, label, total]) => (
+                  <TierRow
+                    key={testID}
+                    testID={testID}
+                    label={label}
+                    total={total}
+                    variant="static"
+                    density="compact"
+                    textScale={textScale}
+                  />
+                ))}
+              </StoryCard>
+            ) : null}
 
             {receiptError ? (
               <View style={{ gap: t.space[2] }}>
@@ -244,6 +302,10 @@ export const RatingOpen: Story = {
 
 export const TipError: Story = {
   args: { view: 'tipError' },
+};
+
+export const PaymentRefunded: Story = {
+  args: { view: 'paymentRefunded' },
 };
 
 export const TextScale200: Story = {

@@ -1,8 +1,19 @@
-import { toApiFailure, type SessionStore } from '@poc/core';
+import {
+  buildConditionalCacheKey,
+  createSessionConditionalCache,
+  sessionAccountKey,
+  toApiFailure,
+  type SessionStore,
+} from '@poc/core';
 import {
   ApiClientBase,
   OPERATIONS,
   type CallArgs,
+  type ConditionalCacheStore,
+  type ConditionalCallArgs,
+  type ConditionalResult,
+  type HandlerApplyPromotionRequest,
+  type HandlerApplyPromotionResponse,
   type HandlerDeviceResponse,
   type HandlerEstimatesPriceResponse,
   type HandlerFavoriteListResponse,
@@ -20,6 +31,8 @@ import {
   type HandlerPaymentMethodResponse,
   type HandlerPlacesResponse,
   type HandlerPreferencesResponse,
+  type HandlerPromotionsResponse,
+  type HandlerRatingListResponse,
   type HandlerRegisterResponse,
   type HandlerRideListResponse,
   type HandlerRideReceiptResponse,
@@ -36,6 +49,7 @@ import {
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
 import type { RatingRequestBody } from '@poc/ui';
+import { expectationFromVersion } from '../features/consistency/version';
 import { stopsForApi } from '../features/ride/itinerary';
 import type { PushPlatform } from './pushCore';
 import { session } from './session';
@@ -48,12 +62,18 @@ export type ForgotPasswordResponse = HandlerMessageResponse & {
 
 export interface RiderApiClient {
   call<T>(operation: OperationDescriptor<T>, args?: CallArgs, init?: RequestInit): Promise<T>;
+  callConditional?<T>(
+    operation: OperationDescriptor<T>,
+    args: ConditionalCallArgs,
+    init?: RequestInit,
+  ): Promise<ConditionalResult<T>>;
 }
 
 export interface RiderApiOptions {
   readonly client?: RiderApiClient;
   readonly session?: SessionStore;
   readonly fetch?: typeof fetch;
+  readonly conditionalCache?: ConditionalCacheStore;
 }
 
 export interface ApiPoint {
@@ -83,6 +103,19 @@ export interface RideHistoryArgs {
   readonly limit?: number;
 }
 
+export interface RideRatingsArgs {
+  readonly cursor?: string;
+  readonly limit?: number;
+  readonly rideId?: string;
+}
+
+export interface PromotionListArgs {
+  readonly cursor?: string;
+  readonly limit?: number;
+  readonly regionId?: string;
+  readonly vehicleType?: string;
+}
+
 export function apiFailureMessage(error: unknown): string {
   return toApiFailure(error).message;
 }
@@ -97,8 +130,10 @@ export function apiFailureMessage(error: unknown): string {
 export class RiderApi {
   private readonly client: RiderApiClient;
   private readonly sessionStore: SessionStore;
+  private readonly conditionalCache: ConditionalCacheStore;
   private refreshInFlight: Promise<boolean> | null = null;
   private refreshSuspended = false;
+  private lastConditionalScope: string | null | undefined;
 
   constructor(options: RiderApiOptions = {}) {
     this.sessionStore = options.session ?? session;
@@ -107,6 +142,22 @@ export class RiderApi {
       token: this.sessionStore.tokenProvider(),
       fetch: options.fetch,
     });
+    this.conditionalCache = options.conditionalCache
+      ?? createSessionConditionalCache({ session: this.sessionStore });
+    if (this.sessionStore.subscribe) {
+      let observedScope = this.currentConditionalScope();
+      this.sessionStore.subscribe(() => {
+        const nextScope = this.currentConditionalScope();
+        if (nextScope === observedScope) return;
+        observedScope = nextScope;
+        this.lastConditionalScope = undefined;
+        try {
+          this.conditionalCache.clear();
+        } catch {
+          // Cache clearing is best effort.
+        }
+      });
+    }
   }
 
   async call<T>(operation: OperationDescriptor<T>, args: CallArgs = {}): Promise<T> {
@@ -117,11 +168,120 @@ export class RiderApi {
     }
   }
 
+  /**
+   * Opt-in conditional GET for the supported per-user read routes (profile,
+   * history, ratings, ride detail, receipt). Never use it for no-store routes
+   * such as `/rides/current`, auth, geo/ETA or realtime state.
+   *
+   * The cache is in-memory, partitioned by authenticated account + operation
+   * id + concrete URL/query, and automatically cleared on sign-out/account
+   * switch. A 401 refresh retry re-runs the same conditional request with the
+   * same key/validator so a post-retry 304 still resolves the cached body.
+   */
+  async callConditional<T>(
+    operation: OperationDescriptor<T>,
+    args: CallArgs = {},
+  ): Promise<ConditionalResult<T>> {
+    if (operation.method.toUpperCase() !== 'GET') {
+      throw new TypeError(`conditional requests require a GET operation (${operation.id} is ${operation.method})`);
+    }
+    const baseArgs: CallArgs = {
+      ...(args.body === undefined ? {} : { body: args.body }),
+      ...(args.path === undefined ? {} : { path: args.path }),
+      ...(args.query === undefined ? {} : { query: args.query }),
+      ...(args.headers === undefined ? {} : { headers: args.headers }),
+    };
+    const invoke = this.client.callConditional?.bind(this.client);
+    const scope = this.currentConditionalScope();
+    this.syncConditionalScope(scope);
+
+    if (!invoke || scope === null) {
+      try {
+        const data = await this.call(operation, baseArgs);
+        return { data, notModified: false, status: 200 };
+      } catch (error) {
+        throw toApiFailure(error);
+      }
+    }
+
+    // Pin the cache key for this logical call so a 401 refresh/retry keeps the
+    // exact same validator/cache partition even when tokens rotate.
+    let fixedKey: string | undefined;
+    const conditionalArgs: ConditionalCallArgs = {
+      ...baseArgs,
+      conditional: {
+        store: this.conditionalCache,
+        key: (context) => {
+          if (fixedKey === undefined) {
+            fixedKey = buildConditionalCacheKey(scope, context.operationId, context.url);
+          }
+          return fixedKey;
+        },
+      },
+    };
+    try {
+      return await this.callConditionalWithRefresh(operation, conditionalArgs, invoke);
+    } catch (error) {
+      throw toApiFailure(error);
+    }
+  }
+
+  private async callConditionalWithRefresh<T>(
+    operation: OperationDescriptor<T>,
+    args: ConditionalCallArgs,
+    invoke: (
+      operation: OperationDescriptor<T>,
+      args: ConditionalCallArgs,
+    ) => Promise<ConditionalResult<T>>,
+  ): Promise<ConditionalResult<T>> {
+    const tokenBefore = this.sessionStore.accessToken();
+    const accountBefore = this.currentConditionalScope();
+    try {
+      return await invoke(operation, args);
+    } catch (error) {
+      const failure = toApiFailure(error);
+      if (failure.status !== 401 || !this.shouldRefresh(operation)) throw failure;
+
+      const currentToken = this.sessionStore.accessToken();
+      const accountNow = this.currentConditionalScope();
+      if (accountBefore !== null && accountNow !== accountBefore) throw failure;
+      const rotatedByAnotherRequest = currentToken !== undefined
+        && currentToken !== tokenBefore
+        && accountNow === accountBefore;
+      const refreshed = rotatedByAnotherRequest ? true : await this.refreshSession();
+      if (!refreshed) throw failure;
+      if (accountBefore !== null && this.currentConditionalScope() !== accountBefore) throw failure;
+
+      try {
+        return await invoke(operation, args);
+      } catch (retryError) {
+        throw toApiFailure(retryError);
+      }
+    }
+  }
+
+  private currentConditionalScope(): string | null {
+    const key = this.sessionStore.accountKey?.()
+      ?? sessionAccountKey(this.sessionStore.accessToken());
+    return key && key.trim().length > 0 ? key.trim() : null;
+  }
+
+  private syncConditionalScope(scope: string | null): void {
+    if (scope === this.lastConditionalScope) return;
+    this.lastConditionalScope = scope;
+    try {
+      this.conditionalCache.clear();
+    } catch {
+      // Cache clearing is best effort; session-scoped caches also self-sync.
+    }
+  }
+
   private async callWithRefresh<T>(
     operation: OperationDescriptor<T>,
     args: CallArgs,
   ): Promise<T> {
     const tokenBefore = this.sessionStore.accessToken();
+    const accountBefore = this.currentConditionalScope();
     try {
       return await this.client.call(operation, args);
     } catch (error) {
@@ -129,10 +289,14 @@ export class RiderApi {
       if (failure.status !== 401 || !this.shouldRefresh(operation)) throw failure;
 
       const currentToken = this.sessionStore.accessToken();
-      const refreshed = currentToken !== undefined && currentToken !== tokenBefore
-        ? true
-        : await this.refreshSession();
+      const accountNow = this.currentConditionalScope();
+      if (accountBefore !== null && accountNow !== accountBefore) throw failure;
+      const rotatedByAnotherRequest = currentToken !== undefined
+        && currentToken !== tokenBefore
+        && accountNow === accountBefore;
+      const refreshed = rotatedByAnotherRequest ? true : await this.refreshSession();
       if (!refreshed) throw failure;
+      if (accountBefore !== null && this.currentConditionalScope() !== accountBefore) throw failure;
 
       try {
         return await this.client.call(operation, args);
@@ -172,27 +336,38 @@ export class RiderApi {
     return this.refreshInFlight;
   }
 
+  private sessionStillMatches(refreshToken: string, accountBefore: string | null): boolean {
+    if (this.sessionStore.refreshToken() !== refreshToken) return false;
+    return this.currentConditionalScope() === accountBefore;
+  }
+
   private async performRefresh(): Promise<boolean> {
     const refreshToken = this.sessionStore.refreshToken();
+    const accountBefore = this.currentConditionalScope();
     if (!refreshToken) {
-      await this.clearSession();
+      if (accountBefore !== null) await this.clearSession();
       return false;
     }
     try {
       const pair = await this.call(OPERATIONS.postAuthRefresh, {
         body: { refresh_token: refreshToken },
       });
+      if (!this.sessionStillMatches(refreshToken, accountBefore)) return false;
       if (!pair.access_token || !pair.refresh_token) {
         await this.clearSession();
         return false;
       }
-      await this.sessionStore.save({
+      const next = {
         accessToken: pair.access_token,
         refreshToken: pair.refresh_token,
-      });
+      };
+      if (this.sessionStore.replaceTokens) await this.sessionStore.replaceTokens(next);
+      else await this.sessionStore.save(next);
       return true;
     } catch {
-      await this.clearSession();
+      if (this.sessionStillMatches(refreshToken, accountBefore)) {
+        await this.clearSession();
+      }
       return false;
     }
   }
@@ -244,12 +419,23 @@ export class RiderApi {
     return this.call(OPERATIONS.postAuthSocial, { body: { provider, token } });
   }
 
-  me(): Promise<HandlerRiderProfileResponse> {
-    return this.call(OPERATIONS.getRiderMe);
+  meResult(): Promise<ConditionalResult<HandlerRiderProfileResponse>> {
+    return this.callConditional(OPERATIONS.getRiderMe);
   }
 
-  updateProfile(input: HandlerUpdateRiderRequest): Promise<HandlerRiderResponse> {
-    return this.call(OPERATIONS.putRiderMe, { body: input });
+  async me(): Promise<HandlerRiderProfileResponse> {
+    return (await this.meResult()).data;
+  }
+
+  updateProfile(
+    input: HandlerUpdateRiderRequest,
+    expectedVersion?: number,
+  ): Promise<HandlerRiderResponse> {
+    const expected = expectationFromVersion(expectedVersion);
+    const body = expected !== undefined
+      ? { ...input, expected_version: expected }
+      : input;
+    return this.call(OPERATIONS.putRiderMe, { body });
   }
 
   version(): Promise<HandlerVersionResponse> {
@@ -260,19 +446,43 @@ export class RiderApi {
     return this.call(OPERATIONS.getRiderMePreferences);
   }
 
-  updatePreferences(preferences: Record<string, unknown>): Promise<HandlerPreferencesResponse> {
-    return this.call(OPERATIONS.putRiderMePreferences, { body: preferences });
+  updatePreferences(
+    preferences: Record<string, unknown>,
+    expectedVersion?: number,
+  ): Promise<HandlerPreferencesResponse> {
+    const expected = expectationFromVersion(expectedVersion);
+    const args: CallArgs = { body: preferences };
+    if (expected !== undefined) {
+      args.headers = { 'X-Expected-Version': String(expected) };
+    }
+    return this.call(OPERATIONS.putRiderMePreferences, args);
   }
 
-  rideHistory(args: RideHistoryArgs = {}): Promise<HandlerRideListResponse> {
+  rideHistoryResult(args: RideHistoryArgs = {}): Promise<ConditionalResult<HandlerRideListResponse>> {
     const query: Record<string, string | number> = {};
     if (args.limit !== undefined) query.limit = args.limit;
     if (args.cursor !== undefined) query.cursor = args.cursor;
-    return this.call(OPERATIONS.getRidesHistory, { query });
+    return this.callConditional(OPERATIONS.getRidesHistory, { query });
+  }
+
+  async rideHistory(args: RideHistoryArgs = {}): Promise<HandlerRideListResponse> {
+    return (await this.rideHistoryResult(args)).data;
   }
 
   history(args: RideHistoryArgs = {}): Promise<HandlerRideListResponse> {
     return this.rideHistory(args);
+  }
+
+  ratingsResult(args: RideRatingsArgs = {}): Promise<ConditionalResult<HandlerRatingListResponse>> {
+    const query: Record<string, string | number> = {};
+    if (args.limit !== undefined) query.limit = args.limit;
+    if (args.cursor !== undefined) query.cursor = args.cursor;
+    if (args.rideId !== undefined) query.ride_id = args.rideId;
+    return this.callConditional(OPERATIONS.getRiderRatings, { query });
+  }
+
+  async ratings(args: RideRatingsArgs = {}): Promise<HandlerRatingListResponse> {
+    return (await this.ratingsResult(args)).data;
   }
 
   sos(point: ApiPoint): Promise<HandlerSOSResponse> {
@@ -407,9 +617,13 @@ export class RiderApi {
   updateRidePaymentMethod(
     rideId: string,
     paymentMethodId: string | null,
+    expectedVersion?: number,
   ): Promise<HandlerRideResponse> {
+    const expected = expectationFromVersion(expectedVersion);
+    const body: Record<string, unknown> = { payment_method_id: paymentMethodId };
+    if (expected !== undefined) body.expected_version = expected;
     return this.call(OPERATIONS.putRidesByIdPayment, {
-      body: { payment_method_id: paymentMethodId },
+      body,
       path: { id: rideId },
     });
   }
@@ -426,20 +640,35 @@ export class RiderApi {
     return this.call(OPERATIONS.getRidesCurrent);
   }
 
+  getRideResult(rideId: string): Promise<ConditionalResult<HandlerRideWithStopsResponse>> {
+    return this.callConditional(OPERATIONS.getRidesById, { path: { id: rideId } });
+  }
+
+  async getRide(rideId: string): Promise<HandlerRideWithStopsResponse> {
+    return (await this.getRideResult(rideId)).data;
+  }
+
   changeDestination(
     rideId: string,
     destination: ApiPoint,
+    expectedVersion?: number,
   ): Promise<HandlerRideWithStopsResponse> {
+    const expected = expectationFromVersion(expectedVersion);
     const body: Record<string, unknown> = { lat: destination.lat, lng: destination.lng };
     if (destination.label !== undefined) body.address = destination.label;
+    if (expected !== undefined) body.expected_version = expected;
     return this.call(OPERATIONS.putRidesByIdDestination, {
       body,
       path: { id: rideId },
     });
   }
 
-  receipt(rideId: string): Promise<HandlerRideReceiptResponse> {
-    return this.call(OPERATIONS.getRidesByIdReceipt, { path: { id: rideId } });
+  receiptResult(rideId: string): Promise<ConditionalResult<HandlerRideReceiptResponse>> {
+    return this.callConditional(OPERATIONS.getRidesByIdReceipt, { path: { id: rideId } });
+  }
+
+  async receipt(rideId: string): Promise<HandlerRideReceiptResponse> {
+    return (await this.receiptResult(rideId)).data;
   }
 
   cancelRide(rideId: string): Promise<HandlerRideResponse> {
@@ -469,6 +698,30 @@ export class RiderApi {
       args.headers = { 'Idempotency-Key': idempotencyKey };
     }
     return this.call(OPERATIONS.postRidesByIdTip, args);
+  }
+
+  promotions(args: PromotionListArgs = {}): Promise<HandlerPromotionsResponse> {
+    const query: Record<string, string | number> = {};
+    if (args.limit !== undefined) query.limit = args.limit;
+    if (args.cursor !== undefined) query.cursor = args.cursor;
+    if (args.regionId !== undefined && args.regionId.trim().length > 0) {
+      query.region_id = args.regionId.trim();
+    }
+    if (args.vehicleType !== undefined && args.vehicleType.trim().length > 0) {
+      query.vehicle_type = args.vehicleType.trim();
+    }
+    return this.call(OPERATIONS.getPromotions, { query });
+  }
+
+  applyPromotion(
+    body: HandlerApplyPromotionRequest,
+    idempotencyKey?: string,
+  ): Promise<HandlerApplyPromotionResponse> {
+    const args: CallArgs = { body };
+    if (idempotencyKey !== undefined && idempotencyKey.trim().length > 0) {
+      args.headers = { 'Idempotency-Key': idempotencyKey.trim() };
+    }
+    return this.call(OPERATIONS.postPromotionsApply, args);
   }
 }
 

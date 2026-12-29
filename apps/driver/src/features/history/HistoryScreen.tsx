@@ -5,7 +5,7 @@ import { driverApi } from '../../api/client';
 import { publicMessage } from '../../core/errors';
 import {
   HISTORY_PAGE_LIMIT,
-  appendHistoryRides,
+  applyHistoryPageState,
   beginHistoryLoadMore,
   beginHistoryReset,
   cancelHistoryRequests,
@@ -16,19 +16,24 @@ import {
   historyPaginationView,
   historyPageFrom,
   isCurrentHistoryRequest,
+  type HistoryPageState,
   type HistoryRide,
 } from '../../core/history';
 import { formatRideAmount, formatRideMinor } from '../../core/honesty';
 import { receiptFrom, type ReceiptSnapshot } from '../../core/receipt';
 
+const INITIAL_PAGE: HistoryPageState = {
+  rides: [],
+  nextCursor: undefined,
+  hasMore: false,
+  loaded: false,
+};
+
 export function HistoryScreen() {
   const theme = useTheme();
-  const [rides, setRides] = useState<readonly HistoryRide[]>([]);
-  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
-  const [hasMore, setHasMore] = useState(false);
+  const [page, setPage] = useState<HistoryPageState>(INITIAL_PAGE);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
   const [loadMoreError, setLoadMoreError] = useState<string | undefined>(undefined);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
@@ -38,30 +43,28 @@ export function HistoryScreen() {
   const requestStateRef = useRef(createHistoryRequestState());
   const receiptRequestRef = useRef(0);
   const mountedRef = useRef(true);
+  const selectedIdRef = useRef<string | undefined>(undefined);
+  const receiptRideIdRef = useRef<string | undefined>(undefined);
 
   const loadHistory = useCallback(async (): Promise<void> => {
     const requests = requestStateRef.current;
     const generation = beginHistoryReset(requests);
     setLoading(true);
     setLoadingMore(false);
-    setLoaded(false);
     setError(undefined);
     setLoadMoreError(undefined);
-    setRides([]);
-    setNextCursor(undefined);
-    setHasMore(false);
     try {
-      const response = await driverApi.getDriverHistory({ limit: HISTORY_PAGE_LIMIT });
+      const result = await driverApi.getDriverHistoryConditional({ limit: HISTORY_PAGE_LIMIT });
       if (!mountedRef.current || !isCurrentHistoryRequest(requests, generation)) return;
-      const page = historyPageFrom(response);
-      setRides(page.rides);
-      setNextCursor(page.nextCursor);
-      setHasMore(page.hasMore);
-      setLoaded(true);
+      const incoming = historyPageFrom(result.data);
+      setPage((current) => applyHistoryPageState(current, incoming, {
+        append: false,
+        notModified: result.notModified,
+      }));
     } catch (cause) {
       if (!mountedRef.current || !isCurrentHistoryRequest(requests, generation)) return;
       setError(publicMessage(cause));
-      setLoaded(true);
+      setPage((current) => (current.loaded ? current : { ...current, loaded: true }));
     } finally {
       if (mountedRef.current && isCurrentHistoryRequest(requests, generation)) setLoading(false);
     }
@@ -78,38 +81,46 @@ export function HistoryScreen() {
   }, [loadHistory]);
 
   const loadMore = useCallback(async (): Promise<void> => {
-    if (loading || !canLoadMoreHistory(hasMore, nextCursor) || nextCursor === undefined) return;
+    if (loading || !canLoadMoreHistory(page.hasMore, page.nextCursor) || page.nextCursor === undefined) return;
     const requests = requestStateRef.current;
     const generation = beginHistoryLoadMore(requests);
     if (generation === undefined) return;
-    const cursor = nextCursor;
+    const cursor = page.nextCursor;
     setLoadingMore(true);
     setLoadMoreError(undefined);
     try {
-      const response = await driverApi.getDriverHistory({ cursor, limit: HISTORY_PAGE_LIMIT });
+      const result = await driverApi.getDriverHistoryConditional({ cursor, limit: HISTORY_PAGE_LIMIT });
       if (!mountedRef.current || !isCurrentHistoryRequest(requests, generation)) return;
-      const page = historyPageFrom(response);
-      setRides((current) => appendHistoryRides(current, page.rides));
-      setNextCursor(page.nextCursor);
-      setHasMore(page.hasMore);
+      const incoming = historyPageFrom(result.data);
+      setPage((current) => applyHistoryPageState(current, incoming, {
+        append: true,
+        notModified: result.notModified,
+      }));
     } catch (cause) {
       if (!mountedRef.current || !isCurrentHistoryRequest(requests, generation)) return;
       setLoadMoreError(publicMessage(cause));
     } finally {
       if (mountedRef.current && endHistoryLoadMore(requests, generation)) setLoadingMore(false);
     }
-  }, [hasMore, loading, nextCursor]);
+  }, [loading, page.hasMore, page.nextCursor]);
 
   const openReceipt = async (ride: HistoryRide): Promise<void> => {
     const requestId = ++receiptRequestRef.current;
+    const switching = selectedIdRef.current !== ride.id;
+    selectedIdRef.current = ride.id;
     setSelectedId(ride.id);
-    setReceipt(null);
+    if (switching) {
+      receiptRideIdRef.current = undefined;
+      setReceipt(null);
+    }
     setReceiptError(undefined);
     setReceiptLoading(true);
     try {
-      const response = await driverApi.getReceipt(ride.id);
+      const result = await driverApi.getReceiptConditional(ride.id);
       if (!mountedRef.current || requestId !== receiptRequestRef.current) return;
-      setReceipt(receiptFrom(response));
+      if (result.notModified && receiptRideIdRef.current === ride.id) return;
+      setReceipt(receiptFrom(result.data));
+      receiptRideIdRef.current = ride.id;
     } catch (cause) {
       if (!mountedRef.current || requestId !== receiptRequestRef.current) return;
       setReceiptError(publicMessage(cause));
@@ -118,9 +129,14 @@ export function HistoryScreen() {
     }
   };
 
-  const selectedRide = rides.find((ride) => ride.id === selectedId);
-  const showEmpty = loaded && !loading && error === undefined && rides.length === 0;
-  const pagination = historyPaginationView({ hasMore, nextCursor, loadingMore, loadMoreError });
+  const selectedRide = page.rides.find((ride) => ride.id === selectedId);
+  const showEmpty = page.loaded && !loading && error === undefined && page.rides.length === 0;
+  const pagination = historyPaginationView({
+    hasMore: page.hasMore,
+    nextCursor: page.nextCursor,
+    loadingMore,
+    loadMoreError,
+  });
 
   return (
     <SafeAreaView testID="driver-history" style={{ flex: 1, backgroundColor: theme.color.bg }}>
@@ -131,7 +147,7 @@ export function HistoryScreen() {
       >
         <SectionHeader title="Trip history" eyebrow="HISTORY" density="comfortable" />
 
-        {loading && !loaded ? (
+        {loading && !page.loaded ? (
           <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Loading…</Text>
         ) : null}
 
@@ -161,11 +177,11 @@ export function HistoryScreen() {
           </View>
         ) : null}
 
-        {!error && rides.length > 0 ? (
+        {!error && page.rides.length > 0 ? (
           <Sheet title="Past trips" density="comfortable">
             <View style={{ gap: theme.space[2] }}>
               <View>
-                {rides.map((ride) => {
+                {page.rides.map((ride) => {
                   const fare = formatRideAmount(ride.fareMajor, ride.currency);
                   const date = formatHistoryDate(ride.date);
                   const selected = ride.id === selectedId;
@@ -257,7 +273,7 @@ export function HistoryScreen() {
 
         {selectedRide ? (
           <Sheet title="Fare breakdown" density="comfortable" variant="flat">
-            {receiptLoading ? (
+            {receiptLoading && receipt === null ? (
               <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Loading receipt…</Text>
             ) : receiptError ? (
               <View style={{ gap: theme.space[2] }}>

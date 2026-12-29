@@ -2,6 +2,7 @@ import { formatMinor, type HandlerRideReceiptResponse } from '@ride-hailing/api-
 
 type ReceiptPayload = NonNullable<HandlerRideReceiptResponse['receipt']>;
 type ReceiptBreakdownPayload = NonNullable<ReceiptPayload['breakdown']>;
+type ReceiptPaymentPayload = NonNullable<ReceiptPayload['payment']>;
 const VALID_CURRENCY = /^[A-Za-z]{3}$/;
 
 export type ReceiptRowTestID =
@@ -9,18 +10,49 @@ export type ReceiptRowTestID =
   | 'rider-receipt-distance'
   | 'rider-receipt-time'
   | 'rider-receipt-conditions'
-  | 'rider-receipt-uplift';
+  | 'rider-receipt-uplift'
+  | 'rider-receipt-subtotal'
+  | 'rider-receipt-tax'
+  | 'rider-receipt-fees'
+  | 'rider-receipt-discount'
+  | 'rider-receipt-tip'
+  | 'rider-receipt-fare-total'
+  | 'rider-receipt-grand-total'
+  | `rider-receipt-tax-${string}`
+  | `rider-receipt-fee-${string}`;
+
+export type ReceiptPaymentRowTestID =
+  | 'rider-receipt-payment-amount'
+  | 'rider-receipt-payment-captured'
+  | 'rider-receipt-payment-refunded'
+  | 'rider-receipt-payment-chargeback'
+  | 'rider-receipt-payment-adjustment'
+  | 'rider-receipt-payment-net';
 
 export interface ReceiptRow {
   readonly testID: ReceiptRowTestID;
   readonly label: string;
+  readonly detail?: string;
   readonly value: string;
+}
+
+export interface ReceiptPaymentRow {
+  readonly testID: ReceiptPaymentRowTestID;
+  readonly label: string;
+  readonly value: string;
+}
+
+export interface ReceiptPaymentSummary {
+  readonly statusKey: string;
+  readonly statusLabel: string;
+  readonly rows: readonly ReceiptPaymentRow[];
 }
 
 export interface ReceiptBreakdown {
   readonly total: string;
   readonly rows: readonly ReceiptRow[];
   readonly context: string | undefined;
+  readonly payment: ReceiptPaymentSummary | undefined;
 }
 
 function isFiniteNumber(value: number | undefined): value is number {
@@ -61,11 +93,13 @@ function moneyRow(
   label: string,
   value: number | undefined,
   breakdown: ReceiptBreakdownPayload | undefined,
+  detail?: string,
 ): ReceiptRow | undefined {
   if (!isFiniteNumber(value)) return undefined;
   return {
     testID,
     label,
+    ...(detail !== undefined && detail.length > 0 ? { detail } : {}),
     value: formatReceiptMinor(value, breakdown?.currency, breakdown?.minor_unit_exponent),
   };
 }
@@ -83,6 +117,147 @@ export function formatUpliftPct(value: number | undefined): string | undefined {
   return `+${Number((value * 100).toFixed(2))}%`;
 }
 
+function taxSummaryDetail(breakdown: ReceiptBreakdownPayload | undefined): string | undefined {
+  if (breakdown === undefined) return undefined;
+  const parts: string[] = [];
+  if (isFiniteNumber(breakdown.tax_added_minor)) {
+    parts.push(
+      `Added ${formatReceiptMinor(breakdown.tax_added_minor, breakdown.currency, breakdown.minor_unit_exponent)}`,
+    );
+  }
+  if (isFiniteNumber(breakdown.tax_included_minor)) {
+    parts.push(
+      `Included ${formatReceiptMinor(breakdown.tax_included_minor, breakdown.currency, breakdown.minor_unit_exponent)}`,
+    );
+  }
+  return parts.length > 0 ? parts.join(' · ') : undefined;
+}
+
+function chargeLineRows(
+  lines: ReceiptBreakdownPayload['lines'] | undefined,
+  breakdown: ReceiptBreakdownPayload | undefined,
+): ReceiptRow[] {
+  if (!Array.isArray(lines)) return [];
+  const rows: ReceiptRow[] = [];
+  const counts = new Map<string, number>();
+  for (const [index, candidate] of lines.entries()) {
+    if (typeof candidate !== 'object' || candidate === null) continue;
+    const line = candidate as ReceiptBreakdownPayload['lines'][number];
+    const kind = line.kind === 'tax' ? 'tax' : 'fee';
+    const code = typeof line.code === 'string' ? line.code.trim() : '';
+    const baseTestID = `${kind === 'tax' ? 'rider-receipt-tax' : 'rider-receipt-fee'}-${code || `line-${index + 1}`}`;
+    const seen = counts.get(baseTestID) ?? 0;
+    counts.set(baseTestID, seen + 1);
+    const testID = (seen === 0 ? baseTestID : `${baseTestID}-${seen + 1}`) as ReceiptRowTestID;
+
+    const name = typeof line.name === 'string' && line.name.trim().length > 0
+      ? line.name.trim()
+      : undefined;
+    const label = name ?? (code || (kind === 'tax' ? 'Tax' : 'Fee'));
+    const detailParts: string[] = [];
+    if (kind === 'tax') {
+      const exempt = (line as Record<string, unknown>).exempt === true
+        || /exempt/i.test(`${code} ${name ?? ''}`);
+      if (exempt) {
+        detailParts.push('Exempt');
+      } else {
+        detailParts.push(line.inclusive === true ? 'Included in subtotal' : 'Added to total');
+      }
+    }
+    if (typeof line.jurisdiction === 'string' && line.jurisdiction.trim().length > 0) {
+      detailParts.push(line.jurisdiction.trim());
+    }
+    const detail = detailParts.length > 0 ? detailParts.join(' · ') : undefined;
+    const amount = typeof line.amount_minor === 'number' ? line.amount_minor : undefined;
+    if (!isFiniteNumber(amount)) continue;
+    rows.push({
+      testID,
+      label,
+      ...(detail !== undefined ? { detail } : {}),
+      value: formatReceiptMinor(amount, breakdown?.currency, breakdown?.minor_unit_exponent),
+    });
+  }
+  return rows;
+}
+
+const PAYMENT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  pending: 'Payment pending',
+  processing: 'Payment processing',
+  authorized: 'Payment authorized',
+  paid: 'Paid',
+  failed: 'Payment failed',
+  partially_refunded: 'Partially refunded',
+  refunded: 'Refunded',
+  disputed: 'Payment disputed',
+  chargeback: 'Chargeback',
+  cancelled: 'Payment cancelled',
+};
+
+const UNKNOWN_PAYMENT_STATUS_LABEL = 'Not reported';
+
+export interface ReceiptPaymentStatusCopy {
+  readonly key: string;
+  readonly label: string;
+}
+
+/** Maps known ledger statuses to honest copy; anything else stays explicitly unreported. */
+export function receiptPaymentStatusCopy(status: string | undefined): ReceiptPaymentStatusCopy {
+  if (typeof status !== 'string') {
+    return { key: 'unknown', label: UNKNOWN_PAYMENT_STATUS_LABEL };
+  }
+  const normalized = status.trim().toLowerCase();
+  const label = PAYMENT_STATUS_LABELS[normalized];
+  if (label === undefined) {
+    return { key: 'unknown', label: UNKNOWN_PAYMENT_STATUS_LABEL };
+  }
+  return { key: normalized, label };
+}
+
+function paymentMoneyRow(
+  testID: ReceiptPaymentRowTestID,
+  label: string,
+  minor: number | undefined,
+  currency: string | undefined,
+  exponent: number | undefined,
+): ReceiptPaymentRow | undefined {
+  if (typeof minor !== 'number' || !Number.isFinite(minor)) return undefined;
+  return {
+    testID,
+    label,
+    value: formatReceiptMinor(minor, currency, exponent),
+  };
+}
+
+/**
+ * Additive owner-rider receipt.payment ledger summary. Absent/malformed
+ * payment data is omitted; every ledger total is formatted directly from the
+ * API's integer value with the receipt currency/exponent and never summed.
+ */
+export function receiptPaymentSummary(
+  payment: ReceiptPaymentPayload | undefined,
+  breakdown: ReceiptBreakdownPayload | undefined,
+): ReceiptPaymentSummary | undefined {
+  if (typeof payment !== 'object' || payment === null || Array.isArray(payment)) return undefined;
+  const currency = usableCurrency(breakdown?.currency) ?? usableCurrency(payment.currency);
+  const exponent = breakdown?.minor_unit_exponent;
+  const status = receiptPaymentStatusCopy(payment.status);
+  const rows: ReceiptPaymentRow[] = [];
+  const add = (candidate: ReceiptPaymentRow | undefined): void => {
+    if (candidate !== undefined) rows.push(candidate);
+  };
+  add(paymentMoneyRow('rider-receipt-payment-amount', 'Amount', payment.amount_cents, currency, exponent));
+  add(paymentMoneyRow('rider-receipt-payment-captured', 'Captured', payment.captured_cents, currency, exponent));
+  add(paymentMoneyRow('rider-receipt-payment-refunded', 'Refunded', payment.refunded_cents, currency, exponent));
+  add(paymentMoneyRow('rider-receipt-payment-chargeback', 'Chargeback', payment.chargeback_cents, currency, exponent));
+  add(paymentMoneyRow('rider-receipt-payment-adjustment', 'Adjustment', payment.adjustment_cents, currency, exponent));
+  add(paymentMoneyRow('rider-receipt-payment-net', 'Net', payment.net_cents, currency, exponent));
+  return {
+    statusKey: status.key,
+    statusLabel: status.label,
+    rows,
+  };
+}
+
 /**
  * Maps the API receipt to row data only. All receipt money comes from the
  * integer-minor-unit `receipt.breakdown` with its declared currency/exponent;
@@ -91,7 +266,10 @@ export function formatUpliftPct(value: number | undefined): string | undefined {
  */
 export function receiptBreakdown(receipt: ReceiptPayload | undefined): ReceiptBreakdown {
   const payload = receipt ?? {};
-  const breakdown = payload.breakdown;
+  const rawBreakdown = payload.breakdown;
+  const breakdown = typeof rawBreakdown === 'object' && rawBreakdown !== null
+    ? rawBreakdown
+    : undefined;
   const currency = breakdown?.currency;
 
   const rows: ReceiptRow[] = [];
@@ -121,6 +299,33 @@ export function receiptBreakdown(receipt: ReceiptPayload | undefined): ReceiptBr
     });
   }
 
+  row(moneyRow('rider-receipt-subtotal', 'Subtotal', breakdown?.subtotal_minor, breakdown));
+  for (const lineRow of chargeLineRows(breakdown?.lines, breakdown)) {
+    rows.push(lineRow);
+  }
+  row(moneyRow(
+    'rider-receipt-tax',
+    'Tax',
+    breakdown?.tax_minor,
+    breakdown,
+    taxSummaryDetail(breakdown),
+  ));
+  row(moneyRow('rider-receipt-fees', 'Fees', breakdown?.fees_minor, breakdown));
+  row(moneyRow('rider-receipt-discount', 'Discount', breakdown?.discount_minor, breakdown));
+  row(moneyRow('rider-receipt-tip', 'Tip', breakdown?.tip_minor, breakdown));
+  row(moneyRow(
+    'rider-receipt-fare-total',
+    'Total',
+    breakdown?.total_minor,
+    breakdown,
+  ));
+  row(moneyRow(
+    'rider-receipt-grand-total',
+    'Grand total',
+    breakdown?.grand_total_minor,
+    breakdown,
+  ));
+
   const contextParts: string[] = [];
   const region = payload.region_id?.trim();
   if (region) contextParts.push(`Region ${region}`);
@@ -135,5 +340,6 @@ export function receiptBreakdown(receipt: ReceiptPayload | undefined): ReceiptBr
     ),
     rows,
     context: contextParts.length > 0 ? contextParts.join(' · ') : undefined,
+    payment: receiptPaymentSummary(payload.payment, breakdown),
   };
 }

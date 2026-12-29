@@ -10,7 +10,7 @@ import type { PositionFix } from '../../core/model';
 import MapView from '../trip/MapView';
 
 interface LoginScreenProps {
-  readonly onAuthenticated: () => void;
+  readonly onAuthenticated: (profile?: unknown) => void;
   readonly appearancePreference: AppearancePreference;
   readonly onAppearanceChange: (preference: AppearancePreference) => void;
 }
@@ -69,8 +69,8 @@ export function LoginScreen({ onAuthenticated, appearancePreference, onAppearanc
         throw new Error('The service returned an incomplete session.');
       }
       await session.save({ accessToken: tokens.access_token, refreshToken: tokens.refresh_token });
-      await driverApi.getDriverMe();
-      onAuthenticated();
+      const profile = await driverApi.getDriverMe();
+      onAuthenticated(profile);
     } catch (failure) {
       setError(loginFailureMessage(failure));
     } finally {

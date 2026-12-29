@@ -6,17 +6,30 @@ import type {
   RideOfferMessage,
   RideUpdatedMessage,
 } from '@ride-hailing/api-client';
-import { getDefaultStorage, type ConnectionStatus } from '@poc/core';
+import { getDefaultStorage, sessionAccountKey, type ConnectionStatus } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, useTheme } from '@poc/ui';
-import { driverApi, session } from './src/api/client';
+import { conditionalCache, driverApi, session } from './src/api/client';
+import { pushAdapter } from './src/services/push';
+import {
+  activateDriverPush,
+  createPushRegistrationController,
+  refreshDriverPushOnForeground,
+  signOutPushAndClearSession,
+  type PushRegistrationController,
+  type PushSignOutOutcome,
+} from './src/services/pushLifecycle';
 import { rideSocket } from './src/api/socket';
+import { createAttemptGuard } from './src/core/attemptGuard';
+import { retainOnNotModified } from './src/core/conditional';
 import { publicMessage } from './src/core/errors';
-import { asRecord, optionalNumber, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
+import { applyRideVersion, asRecord, optionalNumber, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
 import { offerFromMessage, secondsRemaining } from './src/core/offer';
+import { driverAvailabilityFrom } from './src/core/profile';
 import { resolveArrivalGeofenceCapability } from './src/core/features';
 import {
   canMarkArrivedManually,
+  shouldApplyDriverRestoreSnapshot,
   stageAfterLocation,
   stageAfterRideUpdated,
   stageForStatus,
@@ -56,15 +69,21 @@ import { EarningsScreen } from './src/features/earnings/EarningsScreen';
 import { HistoryScreen } from './src/features/history/HistoryScreen';
 import { DriverAppMenu, DriverTopBar, type DriverSection } from './src/features/menu/AppMenu';
 import { OnlineScreen } from './src/features/online/OnlineScreen';
+import { shouldRunBackgroundTracking, toggleDriverOnline } from './src/features/online/onlineFlow';
 import { OfferSheet } from './src/features/offer/OfferSheet';
 import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
 import { ProfileScreen } from './src/features/profile/ProfileScreen';
 import { FeedbackScreen } from './src/features/support/FeedbackScreen';
 import { TripScreen } from './src/features/trip/TripScreen';
 import { routeEndpointsForStage } from './src/features/trip/routeTargets';
+import { submitRideStatusTransition, type DriverRideStatus } from './src/features/trip/rideStatusFlow';
 import { useDriverRoute } from './src/features/trip/useDriverRoute';
 
 const LOCATION_POLL_MS = 2_500;
+
+function activeAccountKey(): string | null {
+  return session.accountKey?.() ?? sessionAccountKey(session.accessToken());
+}
 
 function DriverApp() {
   const theme = useTheme();
@@ -100,6 +119,8 @@ function DriverApp() {
 
   const rideIdRef = useRef<string | undefined>(undefined);
   const offerIdRef = useRef<string | undefined>(undefined);
+  const rideRef = useRef<RideSnapshot | null>(null);
+  rideRef.current = ride;
   const stageRef = useRef<DriverStage>('none');
   const restoredIdRef = useRef<string | undefined>(undefined);
   const lifecycleRef = useRef<RideLifecycle>(initialRideLifecycle());
@@ -110,6 +131,28 @@ function DriverApp() {
   onlineRef.current = online;
   const authenticatedRef = useRef(authenticated);
   authenticatedRef.current = authenticated;
+  const driverVersionRef = useRef<number | undefined>(undefined);
+  const authGenerationRef = useRef(0);
+  const onlineToggleGuardRef = useRef(createAttemptGuard());
+  const rideStatusGuardRef = useRef(createAttemptGuard());
+  const receiptRideIdRef = useRef<string | undefined>(undefined);
+  const paymentRideIdRef = useRef<string | undefined>(undefined);
+  const pushControllerRef = useRef<PushRegistrationController | null>(null);
+
+  const getPushController = useCallback((): PushRegistrationController => {
+    if (!pushControllerRef.current) {
+      pushControllerRef.current = createPushRegistrationController({
+        adapter: pushAdapter,
+        api: driverApi,
+        onStateChange: (state) => {
+          if (state.status === 'failed') {
+            console.warn('Driver push registration failed:', state.message);
+          }
+        },
+      });
+    }
+    return pushControllerRef.current;
+  }, []);
 
   const publisher = useCallback((): LocationPublishController => {
     if (!publisherRef.current) {
@@ -177,24 +220,46 @@ function DriverApp() {
       isCurrentRideGeneration(lifecycleRef.current, generation) && rideIdRef.current === rideId;
     setCompletionError(undefined);
     setRatingError(undefined);
-    setPaymentStatus(null);
+    if (paymentRideIdRef.current !== rideId) {
+      paymentRideIdRef.current = undefined;
+      setPaymentStatus(null);
+    }
     // Read-only payment status is additive: a slow or failed ride-detail read must
     // never delay or block fare/earnings/rating.
-    void driverApi.getRideById(rideId)
-      .then((response) => {
-        if (isCurrent()) setPaymentStatus(paymentStatusFromRide(response));
+    void driverApi.getRideByIdConditional(rideId)
+      .then((result) => {
+        if (!isCurrent()) return;
+        if (!(result.notModified && paymentRideIdRef.current === rideId)) {
+          setPaymentStatus(paymentStatusFromRide(result.data));
+          paymentRideIdRef.current = rideId;
+        }
+        const parsed = parseRideResponse(result.data);
+        if (parsed && parsed.id === rideId) {
+          setRide((current) => {
+            if (result.notModified && current && current.id === rideId) return current;
+            if (!current) return parsed;
+            return applyRideVersion(current, rideId, parsed.version);
+          });
+        }
       })
       .catch(() => {
-        if (isCurrent()) setPaymentStatus(null);
+        if (isCurrent()) {
+          paymentRideIdRef.current = undefined;
+          setPaymentStatus(null);
+        }
       });
     try {
-      const [receiptResponse, earningsResponse] = await Promise.all([
-        driverApi.getReceipt(rideId),
-        driverApi.getEarnings(),
+      const [receiptResult, earningsResult] = await Promise.all([
+        driverApi.getReceiptConditional(rideId),
+        driverApi.getEarningsConditional(),
       ]);
       if (!isCurrent()) return;
-      setReceipt(receiptFrom(receiptResponse));
-      setEarnings(earningsFrom(earningsResponse));
+      if (!(receiptResult.notModified && receiptRideIdRef.current === rideId)) {
+        setReceipt(receiptFrom(receiptResult.data));
+        receiptRideIdRef.current = rideId;
+      }
+      const incomingEarnings = earningsFrom(earningsResult.data);
+      setEarnings((current) => retainOnNotModified(current, incomingEarnings, earningsResult.notModified));
     } catch (cause) {
       if (!isCurrent()) return;
       setCompletionError(publicMessage(cause));
@@ -218,11 +283,21 @@ function DriverApp() {
         return;
       }
       if (isExitedRide(lifecycleRef.current, parsed.id)) return;
-      if (restoredIdRef.current === parsed.id && rideIdRef.current === parsed.id) return;
+      if (restoredIdRef.current === parsed.id && rideIdRef.current === parsed.id) {
+        // Same active ride: converge only when the GET is not older than the
+        // confirmed WS/HTTP state (a stale reconnect must not roll back).
+        if (!shouldApplyDriverRestoreSnapshot(rideRef.current, stageRef.current, parsed)) return;
+        rideRef.current = parsed;
+        setRide(parsed);
+        applyStage(stageForStatus(parsed.status));
+        if (parsed.status === 'completed') void loadCompletion(parsed.id);
+        return;
+      }
       restoredIdRef.current = parsed.id;
       rideIdRef.current = parsed.id;
       offerIdRef.current = undefined;
       setOffer(null);
+      rideRef.current = parsed;
       setRide(parsed);
       applyStage(stageForStatus(parsed.status));
       if (parsed.status === 'completed') void loadCompletion(parsed.id);
@@ -232,32 +307,20 @@ function DriverApp() {
     }
   }, [applyStage, loadCompletion]);
 
-  /**
-   * Re-read the authoritative active ride after a manual status error/race.
-   * Generation and ride-id guards prevent stale responses from resurrecting an
-   * exited or replaced ride, and an unreadable refresh never guesses a stage.
-   */
-  const convergeRideFromServer = useCallback(async (rideId: string, generation: number) => {
-    const isCurrent = (): boolean =>
-      isCurrentRideGeneration(lifecycleRef.current, generation)
-      && rideIdRef.current === rideId
-      && !isExitedRide(lifecycleRef.current, rideId);
-    try {
-      const parsed = parseRideResponse(await driverApi.getCurrentRide());
-      if (!isCurrent()) return;
-      if (!parsed) {
-        restoredIdRef.current = undefined;
-        rideIdRef.current = undefined;
-        setRide(null);
-        applyStage('none');
-        return;
-      }
-      if (parsed.id !== rideId) return;
-      setRide(parsed);
-      applyStage(stageForStatus(parsed.status));
-      if (parsed.status === 'completed') void loadCompletion(parsed.id);
-    } catch {
-      // Keep the current screen and error; never synthesize a stage.
+  const applyRideStatusOutcome = useCallback((
+    result: Awaited<ReturnType<typeof submitRideStatusTransition>>,
+  ): void => {
+    if (result.kind === 'ignored') return;
+    if ('message' in result && result.message) setAppError(result.message);
+    if (result.kind === 'ride') {
+      setRide(result.ride);
+      applyStage(stageForStatus(result.ride.status));
+      if (result.ride.status === 'completed') void loadCompletion(result.ride.id);
+    } else if (result.kind === 'cleared') {
+      restoredIdRef.current = undefined;
+      rideIdRef.current = undefined;
+      setRide(null);
+      applyStage('none');
     }
   }, [applyStage, loadCompletion]);
 
@@ -331,6 +394,10 @@ function DriverApp() {
       if (message.ride_id) rideIdRef.current = message.ride_id;
       const eta = optionalNumber(asRecord(message)?.eta_seconds);
       if (eta !== undefined) setMessageEta(eta);
+      const version = asRecord(message)?.version;
+      const versioned = applyRideVersion(rideRef.current, message.ride_id, version);
+      rideRef.current = versioned;
+      setRide((current) => applyRideVersion(current, message.ride_id, version));
       applyStage(stageAfterRideUpdated(stageRef.current, message as RideUpdatedLike, rideIdRef.current));
       if (message.status === 'completed' && message.ride_id) void loadCompletion(message.ride_id);
     });
@@ -363,6 +430,16 @@ function DriverApp() {
     };
   }, [authenticated, applyStage, loadCompletion, restoreCurrentRide]);
 
+  // Account partition changes clear local push token state without touching
+  // online/location/ride flows; registration is always best-effort.
+  useEffect(() => {
+    const syncAccount = (): void => {
+      getPushController().setAccount(activeAccountKey());
+    };
+    syncAccount();
+    return session.subscribe?.(syncAccount);
+  }, [getPushController]);
+
   useEffect(() => {
     let alive = true;
     void session.ready
@@ -372,11 +449,15 @@ function DriverApp() {
           try {
             const profile = await driverApi.getDriverMe();
             if (!alive) return;
-            setOnline(profile.driver?.status === 'online');
+            const availability = driverAvailabilityFrom(profile);
+            setOnline(availability.online === true);
+            driverVersionRef.current = availability.version;
             setAuthenticated(true);
+            void activateDriverPush(getPushController(), activeAccountKey());
           } catch {
             if (!alive) return;
             await session.clear();
+            conditionalCache.clear();
           }
         }
         if (alive) setBooted(true);
@@ -390,7 +471,7 @@ function DriverApp() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [getPushController]);
 
   useEffect(() => {
     if (!offer?.expiresAtMs) return undefined;
@@ -417,7 +498,7 @@ function DriverApp() {
     : undefined;
 
   const syncBackgroundTracking = useCallback(async (requestPermissions: boolean): Promise<void> => {
-    if (!authenticatedRef.current || !onlineRef.current) {
+    if (!shouldRunBackgroundTracking(authenticatedRef.current, onlineRef.current)) {
       await backgroundLocation.disarm().catch(() => undefined);
       return;
     }
@@ -426,14 +507,14 @@ function DriverApp() {
         requestPermissions,
         lastFix: publisher().lastFix(),
       });
-      if (!authenticatedRef.current || !onlineRef.current) {
+      if (!shouldRunBackgroundTracking(authenticatedRef.current, onlineRef.current)) {
         await backgroundLocation.disarm().catch(() => undefined);
         return;
       }
       applyBackgroundResult(result, false);
     } catch {
       const permissions = await backgroundLocation.getPermissions().catch(() => undefined);
-      if (!authenticatedRef.current || !onlineRef.current) return;
+      if (!shouldRunBackgroundTracking(authenticatedRef.current, onlineRef.current)) return;
       if (permissions) setBackgroundPermissions(permissions);
       backgroundActiveRef.current = false;
       setBackgroundActive(false);
@@ -494,7 +575,7 @@ function DriverApp() {
   // authenticated driver is online and is stopped (and its pending fix state
   // cleared) on offline/sign-out.
   useEffect(() => {
-    if (authenticated && online) return undefined;
+    if (shouldRunBackgroundTracking(authenticated, online)) return undefined;
     backgroundActiveRef.current = false;
     setBackgroundActive(false);
     setBackgroundError(false);
@@ -506,7 +587,11 @@ function DriverApp() {
   // re-checks permissions granted from the settings deep-link without prompting.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
-      if (nextState !== 'active' || !authenticatedRef.current || !onlineRef.current) return;
+      if (nextState !== 'active') return;
+      if (authenticatedRef.current) {
+        void refreshDriverPushOnForeground(getPushController());
+      }
+      if (!authenticatedRef.current || !onlineRef.current) return;
       void (async () => {
         const persisted = await backgroundLocation.getLastFix().catch(() => undefined);
         const lastFix = persisted ?? publisher().lastFix();
@@ -521,7 +606,7 @@ function DriverApp() {
       })();
     });
     return () => subscription.remove();
-  }, [publishOnlineFix, publisher, syncBackgroundTracking]);
+  }, [getPushController, publishOnlineFix, publisher, syncBackgroundTracking]);
 
   const handleBackgroundNoticeAction = (): void => {
     if (!actionableBackgroundNotice) return;
@@ -535,23 +620,62 @@ function DriverApp() {
     })();
   };
 
-  const onAuthenticated = (): void => {
+  const onAuthenticated = (profile?: unknown): void => {
+    if (profile !== undefined) {
+      const availability = driverAvailabilityFrom(profile);
+      setOnline(availability.online === true);
+      driverVersionRef.current = availability.version;
+    }
     setAuthenticated(true);
-    void driverApi.getDriverMe()
-      .then((profile) => setOnline(profile.driver?.status === 'online'))
-      .catch((cause) => setAppError(publicMessage(cause)));
+    void activateDriverPush(getPushController(), activeAccountKey());
+    if (profile === undefined) {
+      void driverApi.getDriverMe()
+        .then((fetched) => {
+          const availability = driverAvailabilityFrom(fetched);
+          setOnline(availability.online === true);
+          driverVersionRef.current = availability.version;
+        })
+        .catch((cause) => setAppError(publicMessage(cause)));
+    }
   };
 
+  const handleDriverVersionChange = useCallback((version: number | undefined): void => {
+    if (version !== undefined) driverVersionRef.current = version;
+  }, []);
+
   const toggleOnline = async (): Promise<void> => {
+    if (!onlineToggleGuardRef.current.begin()) return;
+    const generation = authGenerationRef.current;
     setBusy(true);
     setAppError(undefined);
     try {
-      const next = !online;
-      await driverApi.setOnline(next ? 'online' : 'offline');
-      setOnline(next);
-    } catch (cause) {
-      setAppError(publicMessage(cause));
+      let currentOnline = onlineRef.current;
+      let currentVersion = driverVersionRef.current;
+      if (currentVersion === undefined) {
+        // Never send an unguarded last-write-wins status write while the
+        // post-login profile/version read is still pending.
+        const profile = await driverApi.getDriverMe();
+        if (!authenticatedRef.current || authGenerationRef.current !== generation) return;
+        const availability = driverAvailabilityFrom(profile);
+        currentOnline = availability.online === true;
+        currentVersion = availability.version;
+        setOnline(currentOnline);
+        driverVersionRef.current = currentVersion;
+      }
+      const outcome = await toggleDriverOnline({
+        setOnline: (status, expectedVersion) => driverApi.setOnline(status, expectedVersion),
+        getDriverMe: () => driverApi.getDriverMe(),
+        isCurrent: () => authenticatedRef.current && authGenerationRef.current === generation,
+      }, {
+        online: currentOnline,
+        version: currentVersion,
+      });
+      if (outcome.kind === 'ignored') return;
+      setOnline(outcome.online);
+      if (outcome.version !== undefined) driverVersionRef.current = outcome.version;
+      if (outcome.kind !== 'confirmed') setAppError(outcome.message);
     } finally {
+      onlineToggleGuardRef.current.end();
       setBusy(false);
     }
   };
@@ -576,7 +700,7 @@ function DriverApp() {
       setOffer(null);
       rideIdRef.current = current.rideId;
       restoredIdRef.current = current.rideId;
-      setRide({
+      const acceptedSnapshot: RideSnapshot = {
         id: current.rideId,
         status: 'accepted',
         pickup: current.pickup,
@@ -587,12 +711,23 @@ function DriverApp() {
         fareMajor: current.estimateMajor,
         etaSeconds: current.etaSeconds,
         stops: [],
-      });
+      };
+      rideRef.current = acceptedSnapshot;
+      setRide(acceptedSnapshot);
       applyStage('enroute');
       void driverApi.getRideById(current.rideId)
         .then((response) => {
           const parsed = parseRideResponse(response);
-          if (parsed && rideIdRef.current === current.rideId) setRide(parsed);
+          if (
+            !parsed
+            || rideIdRef.current !== current.rideId
+            || rideRef.current?.id !== current.rideId
+            || !shouldApplyDriverRestoreSnapshot(rideRef.current, stageRef.current, parsed)
+          ) {
+            return;
+          }
+          rideRef.current = parsed;
+          setRide(parsed);
         })
         .catch(() => undefined);
     } catch (cause) {
@@ -618,10 +753,8 @@ function DriverApp() {
     setOffer(null);
   };
 
-  const markArrived = async (): Promise<void> => {
-    if (!ride || arrivalGeofenceEnabled) return;
-    if (!canMarkArrivedManually(stageRef.current, arrivalGeofenceEnabled)) return;
-    const rideId = ride.id;
+  const transitionRideStatus = async (rideId: string, status: DriverRideStatus): Promise<void> => {
+    if (!rideStatusGuardRef.current.begin()) return;
     const generation = lifecycleRef.current.generation;
     const isCurrent = (): boolean =>
       isCurrentRideGeneration(lifecycleRef.current, generation)
@@ -630,52 +763,31 @@ function DriverApp() {
     setBusy(true);
     setAppError(undefined);
     try {
-      const response = await driverApi.setRideStatus(rideId, 'driver_arrived');
-      if (!isCurrent()) return;
-      const parsed = parseRideResponse(response);
-      if (parsed && parsed.id === rideId && parsed.status !== 'unknown') {
-        setRide(parsed);
-        applyStage(stageForStatus(parsed.status));
-        if (parsed.status === 'completed') void loadCompletion(parsed.id);
-      } else {
-        await convergeRideFromServer(rideId, generation);
-      }
-    } catch (cause) {
-      if (!isCurrent()) return;
-      setAppError(publicMessage(cause));
-      await convergeRideFromServer(rideId, generation);
+      const result = await submitRideStatusTransition({
+        setRideStatus: (id, next) => driverApi.setRideStatus(id, next),
+        getCurrentRide: () => driverApi.getCurrentRide(),
+      }, { rideId, status, isCurrent });
+      applyRideStatusOutcome(result);
     } finally {
+      rideStatusGuardRef.current.end();
       setBusy(false);
     }
+  };
+
+  const markArrived = async (): Promise<void> => {
+    if (!ride || arrivalGeofenceEnabled) return;
+    if (!canMarkArrivedManually(stageRef.current, arrivalGeofenceEnabled)) return;
+    await transitionRideStatus(ride.id, 'driver_arrived');
   };
 
   const startTrip = async (): Promise<void> => {
     if (!ride) return;
-    setBusy(true);
-    setAppError(undefined);
-    try {
-      await driverApi.setRideStatus(ride.id, 'in_progress');
-      applyStage('in_progress');
-    } catch (cause) {
-      setAppError(publicMessage(cause));
-    } finally {
-      setBusy(false);
-    }
+    await transitionRideStatus(ride.id, 'in_progress');
   };
 
   const completeTrip = async (): Promise<void> => {
     if (!ride) return;
-    setBusy(true);
-    setAppError(undefined);
-    try {
-      await driverApi.setRideStatus(ride.id, 'completed');
-      applyStage('completed');
-      await loadCompletion(ride.id);
-    } catch (cause) {
-      setAppError(publicMessage(cause));
-    } finally {
-      setBusy(false);
-    }
+    await transitionRideStatus(ride.id, 'completed');
   };
 
   const submitRating = async (score: number, comment?: string): Promise<boolean> => {
@@ -706,6 +818,8 @@ function DriverApp() {
     const reset = completedTripResetState();
     rideIdRef.current = undefined;
     restoredIdRef.current = undefined;
+    receiptRideIdRef.current = undefined;
+    paymentRideIdRef.current = undefined;
     applyStage(reset.stage);
     setSection(reset.section);
     setMenuOpen(reset.menuOpen);
@@ -724,39 +838,55 @@ function DriverApp() {
   }, [applyStage, ride]);
 
   const handleSignOut = async (): Promise<void> => {
+    authGenerationRef.current += 1;
     lifecycleRef.current = endDriverSessionLifecycle(lifecycleRef.current);
     setMenuOpen(false);
     rideSocket.stop();
     publisher().reset();
     void backgroundLocation.disarm().catch(() => undefined);
-    await session.clear();
-    setAuthenticated(false);
-    setMenuOpen(false);
-    setSection('home');
-    setOnline(false);
-    setConnection('idle');
-    backgroundActiveRef.current = false;
-    setBackgroundActive(false);
-    setBackgroundError(false);
-    setBackgroundPermissions(unsupportedBackgroundPermissions('web'));
-    applyStage('none');
-    rideIdRef.current = undefined;
-    offerIdRef.current = undefined;
-    restoredIdRef.current = undefined;
-    setRide(null);
-    setOffer(null);
-    setReceipt(null);
-    setEarnings(null);
-    setPaymentStatus(null);
-    setDriver(undefined);
-    setNearPickup(false);
-    setMessageEta(undefined);
-    setCompletionError(undefined);
-    setRatingError(undefined);
-    setBusy(false);
-    setRatingBusy(false);
-    setAppError(undefined);
-    setOfferAnnouncement('');
+    let pushOutcome: PushSignOutOutcome = { hadToken: false, unregistered: false };
+    try {
+      pushOutcome = await signOutPushAndClearSession(getPushController(), async () => {
+        await session.clear();
+        conditionalCache.clear();
+      });
+    } catch (cause) {
+      console.error('Driver sign-out cleanup failed', cause);
+    } finally {
+      if (pushOutcome.hadToken && !pushOutcome.unregistered) {
+        console.error('Driver push device unregister failed');
+      }
+      setAuthenticated(false);
+      setMenuOpen(false);
+      setSection('home');
+      setOnline(false);
+      driverVersionRef.current = undefined;
+      setConnection('idle');
+      backgroundActiveRef.current = false;
+      setBackgroundActive(false);
+      setBackgroundError(false);
+      setBackgroundPermissions(unsupportedBackgroundPermissions('web'));
+      applyStage('none');
+      rideIdRef.current = undefined;
+      offerIdRef.current = undefined;
+      restoredIdRef.current = undefined;
+      receiptRideIdRef.current = undefined;
+      paymentRideIdRef.current = undefined;
+      setRide(null);
+      setOffer(null);
+      setReceipt(null);
+      setEarnings(null);
+      setPaymentStatus(null);
+      setDriver(undefined);
+      setNearPickup(false);
+      setMessageEta(undefined);
+      setCompletionError(undefined);
+      setRatingError(undefined);
+      setBusy(false);
+      setRatingBusy(false);
+      setAppError(undefined);
+      setOfferAnnouncement('');
+    }
   };
 
   return (
@@ -853,7 +983,9 @@ function DriverApp() {
             ) : null}
             {section === 'earnings' ? <EarningsScreen /> : null}
             {section === 'history' ? <HistoryScreen /> : null}
-            {section === 'profile' ? <ProfileScreen /> : null}
+            {section === 'profile' ? (
+              <ProfileScreen onDriverVersionChange={handleDriverVersionChange} />
+            ) : null}
             {section === 'feedback' ? <FeedbackScreen rideId={ride?.id} /> : null}
             {offer && stage === 'none' ? (
               <OfferSheet

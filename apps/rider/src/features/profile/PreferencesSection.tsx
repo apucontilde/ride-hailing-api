@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
+import { toApiFailure } from '@poc/core';
 import {
   Button,
   ErrorRow,
@@ -13,8 +14,12 @@ import { apiFailureMessage, riderApi } from '../../services/api';
 import { useTextScale } from '../a11y/textScale';
 import {
   formatPreferencesInput,
+  isPreferencesStaleConflict,
   parsePreferencesInput,
+  preferencesExpectedVersion,
   preferencesFromResponse,
+  preferencesSaveApplication,
+  preferencesVersionFromResponse,
   type PreferencesObject,
 } from './preferences';
 
@@ -31,11 +36,15 @@ export default function PreferencesSection() {
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [stored, setStored] = useState<PreferencesObject | undefined>(undefined);
   const [draft, setDraft] = useState('');
+  const [preferencesVersion, setPreferencesVersion] = useState<number | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
+  const [saveConflict, setSaveConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
   const loadRequestRef = useRef(0);
+  const saveRequestRef = useRef(0);
+  const editGenerationRef = useRef(0);
   const savingRef = useRef(false);
   const mountedRef = useRef(true);
 
@@ -43,6 +52,8 @@ export default function PreferencesSection() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      loadRequestRef.current += 1;
+      saveRequestRef.current += 1;
     };
   }, []);
 
@@ -53,9 +64,11 @@ export default function PreferencesSection() {
     setLoading(true);
     setLoadError(undefined);
     setSaveError(undefined);
+    setSaveConflict(false);
     setSaved(false);
     setStored(undefined);
     setDraft('');
+    setPreferencesVersion(undefined);
     riderApi.preferences()
       .then((response) => {
         if (!alive || requestId !== loadRequestRef.current) return;
@@ -66,6 +79,7 @@ export default function PreferencesSection() {
         }
         setStored(parsed.value);
         setDraft(formatPreferencesInput(parsed.value));
+        setPreferencesVersion(preferencesVersionFromResponse(response));
       })
       .catch((cause: unknown) => {
         if (!alive || requestId !== loadRequestRef.current) return;
@@ -79,15 +93,24 @@ export default function PreferencesSection() {
     };
   }, [reloadToken]);
 
+  const reloadPreferences = useCallback((): void => {
+    setSaveConflict(false);
+    setSaveError(undefined);
+    setReloadToken((value) => value + 1);
+  }, []);
+
   const handleDraftChange = useCallback((value: string): void => {
+    editGenerationRef.current += 1;
     setDraft(value);
     setSaved(false);
     setSaveError(undefined);
+    setSaveConflict(false);
   }, []);
 
   const handleSave = useCallback(async (): Promise<void> => {
     if (savingRef.current) return;
     setSaveError(undefined);
+    setSaveConflict(false);
     setSaved(false);
     const parsed = parsePreferencesInput(draft);
     if (!parsed.ok) {
@@ -95,27 +118,52 @@ export default function PreferencesSection() {
       return;
     }
     const loadRequest = loadRequestRef.current;
+    const saveId = saveRequestRef.current + 1;
+    saveRequestRef.current = saveId;
+    const editGeneration = editGenerationRef.current;
     savingRef.current = true;
     setSaving(true);
     try {
-      const response = await riderApi.updatePreferences(parsed.value);
-      if (!mountedRef.current || loadRequest !== loadRequestRef.current) return;
-      const storedResult = preferencesFromResponse(response);
-      if (!storedResult.ok) {
-        setSaveError(storedResult.error);
+      const response = await riderApi.updatePreferences(
+        parsed.value,
+        preferencesExpectedVersion(preferencesVersion),
+      );
+      if (
+        !mountedRef.current
+        || loadRequest !== loadRequestRef.current
+        || saveId !== saveRequestRef.current
+      ) {
         return;
       }
-      setStored(storedResult.value);
-      setDraft(formatPreferencesInput(storedResult.value));
-      setSaved(true);
+      const applied = preferencesSaveApplication(
+        preferencesVersion,
+        response,
+        editGeneration === editGenerationRef.current,
+      );
+      if (!applied.ok) {
+        setSaveError(applied.error ?? 'The server did not return preferences.');
+        return;
+      }
+      if (applied.stored !== undefined) setStored(applied.stored);
+      setPreferencesVersion(applied.version);
+      if (applied.draft !== undefined) setDraft(applied.draft);
+      setSaved(applied.saved);
     } catch (cause) {
-      if (!mountedRef.current || loadRequest !== loadRequestRef.current) return;
-      setSaveError(apiFailureMessage(cause));
+      if (
+        !mountedRef.current
+        || loadRequest !== loadRequestRef.current
+        || saveId !== saveRequestRef.current
+      ) {
+        return;
+      }
+      const failure = toApiFailure(cause);
+      setSaveError(failure.message);
+      setSaveConflict(isPreferencesStaleConflict(failure));
     } finally {
       savingRef.current = false;
       if (mountedRef.current) setSaving(false);
     }
-  }, [draft]);
+  }, [draft, preferencesVersion]);
 
   const isEmpty = stored !== undefined && Object.keys(stored).length === 0;
 
@@ -162,6 +210,17 @@ export default function PreferencesSection() {
 
           {saveError !== undefined ? (
             <ErrorRow testID="rider-preferences-error" message={saveError} />
+          ) : null}
+          {saveConflict ? (
+            <Button
+              testID="rider-preferences-reload"
+              label="Reload preferences"
+              icon="refresh"
+              variant="secondary"
+              density="compact"
+              onPress={reloadPreferences}
+              textScale={textScale}
+            />
           ) : null}
           {saved ? (
             <Text

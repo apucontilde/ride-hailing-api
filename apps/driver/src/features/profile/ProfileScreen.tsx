@@ -2,15 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorRow, SectionHeader, Sheet, TextField, useTheme } from '@poc/ui';
 import { driverApi } from '../../api/client';
-import { publicMessage } from '../../core/errors';
+import { createAttemptGuard } from '../../core/attemptGuard';
 import {
   NOT_PROVIDED,
-  driverProfileUpdateFromName,
   profileFrom,
   type DriverProfile,
 } from '../../core/profile';
+import { loadDriverProfile, saveDriverProfile, shouldApplyDriverProfile } from './profileFlow';
 
-export function ProfileScreen() {
+interface ProfileScreenProps {
+  /** Keeps the app-level driver version in sync after profile reads/writes. */
+  readonly onDriverVersionChange?: (version: number | undefined) => void;
+}
+
+export function ProfileScreen({ onDriverVersionChange }: ProfileScreenProps = {}) {
   const theme = useTheme();
   const [profile, setProfile] = useState<DriverProfile | null>(null);
   const [name, setName] = useState('');
@@ -19,34 +24,58 @@ export function ProfileScreen() {
   const [loadError, setLoadError] = useState<string | undefined>(undefined);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | undefined>(undefined);
+  const [staleConflict, setStaleConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   const requestRef = useRef(0);
   const mountedRef = useRef(true);
+  const profileRef = useRef<DriverProfile | null>(null);
+  const editGenerationRef = useRef(0);
+  const saveGuardRef = useRef(createAttemptGuard());
 
-  const applyProfile = useCallback((next: DriverProfile, previous?: DriverProfile | null): void => {
+  const applyProfile = useCallback((
+    next: DriverProfile,
+    previous: DriverProfile | null | undefined,
+    keepDraft: boolean,
+  ): void => {
     const merged: DriverProfile = {
       ...previous,
       ...next,
       email: next.email ?? previous?.email,
       phone: next.phone ?? previous?.phone,
       photoUrl: next.photoUrl ?? previous?.photoUrl,
+      version: next.version ?? previous?.version,
     };
+    profileRef.current = merged;
     setProfile(merged);
-    setName(merged.name ?? '');
+    if (!keepDraft) setName(merged.name ?? '');
     setEmail(merged.email ?? '');
-  }, []);
+    onDriverVersionChange?.(merged.version);
+  }, [onDriverVersionChange]);
 
-  const loadProfile = useCallback(async (): Promise<void> => {
+  const loadProfile = useCallback(async (options: {
+    readonly keepDraft?: boolean;
+    readonly clearSaveError?: boolean;
+  } = {}): Promise<void> => {
     const requestId = ++requestRef.current;
     setLoading(true);
     setLoadError(undefined);
     try {
-      const response = await driverApi.getDriverMe();
-      if (!mountedRef.current || requestId !== requestRef.current) return;
-      applyProfile(profileFrom(response));
-    } catch (cause) {
-      if (!mountedRef.current || requestId !== requestRef.current) return;
-      setLoadError(publicMessage(cause));
+      const outcome = await loadDriverProfile({
+        getDriverMe: () => driverApi.getDriverMeConditional(),
+        isCurrent: () => mountedRef.current && requestId === requestRef.current,
+      });
+      if (outcome.kind === 'ignored') return;
+      if (outcome.kind === 'loaded') {
+        if (shouldApplyDriverProfile(outcome.notModified, profileRef.current !== null)) {
+          applyProfile(profileFrom(outcome.response), profileRef.current, options.keepDraft === true);
+        }
+        if (options.clearSaveError) {
+          setSaveError(undefined);
+          setStaleConflict(false);
+        }
+      } else {
+        setLoadError(outcome.message);
+      }
     } finally {
       if (mountedRef.current && requestId === requestRef.current) setLoading(false);
     }
@@ -62,31 +91,49 @@ export function ProfileScreen() {
   }, [loadProfile]);
 
   const saveProfile = async (): Promise<void> => {
-    if (saving) return;
+    if (!saveGuardRef.current.begin()) return;
     const requestId = ++requestRef.current;
+    const editGeneration = editGenerationRef.current;
     setSaving(true);
     setSaveError(undefined);
+    setStaleConflict(false);
     setSaved(false);
     try {
-      const response = await driverApi.updateDriverProfile(
-        driverProfileUpdateFromName(name, profile?.photoUrl),
-      );
-      if (!mountedRef.current || requestId !== requestRef.current) return;
-      applyProfile(profileFrom(response), profile);
-      setSaved(true);
-    } catch (cause) {
-      if (!mountedRef.current || requestId !== requestRef.current) return;
-      setSaveError(publicMessage(cause));
+      const outcome = await saveDriverProfile({
+        updateDriverProfile: (body, expectedVersion) =>
+          driverApi.updateDriverProfile(body, expectedVersion),
+        isCurrent: () => mountedRef.current && requestId === requestRef.current,
+      }, {
+        name,
+        photoUrl: profileRef.current?.photoUrl,
+        expectedVersion: profileRef.current?.version,
+      });
+      if (outcome.kind === 'ignored') return;
+      if (outcome.kind === 'saved') {
+        const editedDuringSave = editGenerationRef.current !== editGeneration;
+        applyProfile(profileFrom(outcome.response), profileRef.current, editedDuringSave);
+        setSaved(true);
+      } else if (outcome.kind === 'stale') {
+        // Keep the draft visible; the server message is shown verbatim and
+        // only an explicit Refresh re-reads profile + version.
+        setSaveError(outcome.message);
+        setStaleConflict(true);
+      } else {
+        setSaveError(outcome.message);
+      }
     } finally {
-      if (mountedRef.current && requestId === requestRef.current) setSaving(false);
+      saveGuardRef.current.end();
+      if (mountedRef.current) setSaving(false);
     }
   };
 
   const error = loadError ?? saveError;
   const changeName = (value: string): void => {
+    editGenerationRef.current += 1;
     setName(value);
     setSaved(false);
     setSaveError(undefined);
+    setStaleConflict(false);
   };
 
   return (
@@ -166,8 +213,14 @@ export function ProfileScreen() {
           <ErrorRow
             testID="driver-profile-error"
             message={error}
-            onRetry={loadError ? () => void loadProfile() : () => void saveProfile()}
-            retryLabel="Retry"
+            onRetry={
+              staleConflict
+                ? () => void loadProfile({ keepDraft: true, clearSaveError: true })
+                : loadError
+                  ? () => void loadProfile()
+                  : () => void saveProfile()
+            }
+            retryLabel={staleConflict ? 'Refresh' : 'Retry'}
             variant="banner"
             density="comfortable"
           />

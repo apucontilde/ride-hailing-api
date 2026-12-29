@@ -1,3 +1,4 @@
+import React from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import type { HandlerRideReceiptResponse } from '@ride-hailing/api-client';
 import {
@@ -5,6 +6,7 @@ import {
   ErrorRow,
   RatingSheet,
   TierRow,
+  metaText,
   numericText,
   useTheme,
 } from '@poc/ui';
@@ -94,6 +96,7 @@ export default function ReceiptScreen({
                     key={row.testID}
                     testID={row.testID}
                     label={row.label}
+                    detail={row.detail}
                     total={row.value}
                     variant="static"
                     density="compact"
@@ -107,6 +110,48 @@ export default function ReceiptScreen({
                 {breakdown.context}
               </Text>
             ) : null}
+          </View>
+        ) : null}
+        {breakdown.payment ? (
+          <View
+            testID="rider-receipt-payment-summary"
+            style={{
+              backgroundColor: theme.color.surface,
+              borderColor: theme.color.line,
+              borderWidth: theme.border.width,
+              borderRadius: theme.radius.md,
+              paddingTop: theme.space[2],
+            }}
+          >
+            <Text
+              style={{
+                color: theme.color.muted,
+                ...metaText(theme),
+                fontSize: theme.font.meta * textScale,
+                paddingHorizontal: theme.space[2],
+              }}
+            >
+              Payment summary
+            </Text>
+            <TierRow
+              testID="rider-receipt-payment-status"
+              label="Status"
+              total={breakdown.payment.statusLabel}
+              variant="static"
+              density="compact"
+              textScale={textScale}
+            />
+            {breakdown.payment.rows.map((row) => (
+              <TierRow
+                key={row.testID}
+                testID={row.testID}
+                label={row.label}
+                total={row.value}
+                variant="static"
+                density="compact"
+                textScale={textScale}
+              />
+            ))}
           </View>
         ) : null}
         {payment ? <RidePaymentSection {...payment} /> : null}

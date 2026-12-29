@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
 import type { RouteRenderState } from '@poc/mapkit';
 import {
@@ -32,6 +33,7 @@ export interface TripScreenProps {
   readonly onChangeDestination: () => void;
   readonly onRetryRoute: () => void;
   readonly payment?: RidePaymentSectionProps;
+  readonly promo?: ReactNode;
 }
 
 export default function TripScreen({
@@ -49,6 +51,7 @@ export default function TripScreen({
   onChangeDestination,
   onRetryRoute,
   payment,
+  promo,
 }: TripScreenProps) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -126,6 +129,7 @@ export default function TripScreen({
             </View>
           ) : null}
           {payment ? <RidePaymentSection {...payment} /> : null}
+          {promo}
           <CancelRideControl
             status={status}
             busy={cancelBusy}

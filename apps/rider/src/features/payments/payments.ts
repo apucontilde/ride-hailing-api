@@ -3,6 +3,12 @@ import type {
   ModelRide,
   RideUpdatedMessage,
 } from '@ride-hailing/api-client';
+import {
+  expectationFromVersion,
+  isConflictFailure,
+  parseEntityVersion,
+  type ConflictFailureLike,
+} from '../consistency/version';
 
 /** Only non-sensitive display metadata is ever kept or rendered. */
 export interface RiderPaymentMethodView {
@@ -264,11 +270,32 @@ export type RidePaymentPatch = Partial<Pick<
   | 'payment_paid_at'
   | 'payment_failed_at'
   | 'payment_failure_reason'
+  | 'version'
 >>;
+
+export function ridePaymentExpectedVersion(ride: ModelRide | null | undefined): number | undefined {
+  return expectationFromVersion(parseEntityVersion(ride?.version));
+}
+
+export function ridePaymentVersion(ride: ModelRide | null | undefined): number | undefined {
+  return parseEntityVersion(ride?.version);
+}
+
+/**
+ * A 409 on the ride payment-method endpoint is either a stale ride version or
+ * a locked/closed ride. Both are the operation's conflict (refresh + explicit
+ * retry); unrelated 409 codes/messages stay ordinary errors.
+ */
+export function isRidePaymentConflict(failure: ConflictFailureLike | unknown): boolean {
+  return isConflictFailure(failure)
+    && /(?:ride )?payment method (?:can no longer be changed|was modified)/i.test(failure.message.trim());
+}
 
 function paymentPatchFromRecord(record: Record<string, unknown>): RidePaymentPatch {
   const patch: RidePaymentPatch = {};
   if (validPaymentStatus(record.payment_status)) patch.payment_status = record.payment_status;
+  const version = parseEntityVersion(record.version);
+  if (version !== undefined) patch.version = version;
   const method = record.payment_method_id;
   if (typeof method === 'string' || method === null) patch.payment_method_id = method;
   if (typeof record.payment_paid_at === 'string' || record.payment_paid_at === null) {
@@ -310,6 +337,15 @@ export function mergeRidePaymentFields(current: ModelRide, response: ModelRide):
   ) {
     return current;
   }
+  const currentVersion = parseEntityVersion(current.version);
+  const responseVersion = parseEntityVersion(response.version);
+  if (
+    currentVersion !== undefined
+    && responseVersion !== undefined
+    && responseVersion < currentVersion
+  ) {
+    return current;
+  }
   const next: ModelRide = { ...current };
   if ('payment_method_id' in response) next.payment_method_id = response.payment_method_id;
   if (validPaymentStatus(response.payment_status)) next.payment_status = response.payment_status;
@@ -318,5 +354,7 @@ export function mergeRidePaymentFields(current: ModelRide, response: ModelRide):
   if ('payment_failure_reason' in response) {
     next.payment_failure_reason = response.payment_failure_reason;
   }
+  const version = parseEntityVersion(response.version);
+  if (version !== undefined) next.version = version;
   return next;
 }

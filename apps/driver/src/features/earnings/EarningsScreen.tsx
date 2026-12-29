@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorRow, SectionHeader, Sheet, TierRow, useTheme } from '@poc/ui';
 import { driverApi } from '../../api/client';
+import { retainOnNotModified } from '../../core/conditional';
 import { publicMessage } from '../../core/errors';
 import { formatEarningAmount } from '../../core/honesty';
 import { earningsFrom, type EarningsSnapshot } from '../../core/receipt';
@@ -25,9 +26,10 @@ export function EarningsScreen() {
     setLoading(true);
     setError(undefined);
     try {
-      const response = await driverApi.getEarnings();
+      const result = await driverApi.getEarningsConditional();
       if (!mountedRef.current || requestId !== requestRef.current) return;
-      setEarnings(earningsFrom(response));
+      const incoming = earningsFrom(result.data);
+      setEarnings((current) => retainOnNotModified(current, incoming, result.notModified));
     } catch (cause) {
       if (!mountedRef.current || requestId !== requestRef.current) return;
       setError(publicMessage(cause));

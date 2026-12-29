@@ -5,11 +5,15 @@ import {
   formatMultiplier,
   formatUpliftPct,
   receiptBreakdown,
+  receiptPaymentStatusCopy,
+  receiptPaymentSummary,
 } from '../src/features/ride/receiptBreakdown';
 import { loadReceipt } from '../src/features/ride/receiptFlow';
 
 type ReceiptPayload = NonNullable<HandlerRideReceiptResponse['receipt']>;
 type BreakdownPayload = NonNullable<ReceiptPayload['breakdown']>;
+type ChargeLinePayload = BreakdownPayload['lines'][number];
+type PaymentPayload = NonNullable<ReceiptPayload['payment']>;
 
 function breakdown(overrides: Partial<BreakdownPayload> = {}): BreakdownPayload {
   return {
@@ -28,6 +32,39 @@ function breakdown(overrides: Partial<BreakdownPayload> = {}): BreakdownPayload 
     tip_minor: 0,
     grand_total_minor: 200,
     lines: [],
+    ...overrides,
+  };
+}
+
+function chargeLine(overrides: Partial<ChargeLinePayload> = {}): ChargeLinePayload {
+  return {
+    code: 'vat',
+    name: 'VAT',
+    kind: 'tax',
+    jurisdiction: 'CR',
+    currency: 'USD',
+    rate_type: 'percentage_bps',
+    rate_bps: 1000,
+    fixed_minor: 0,
+    taxable_base: 'subtotal',
+    inclusive: false,
+    rounding_mode: 'half_up',
+    amount_minor: 71,
+    ...overrides,
+  };
+}
+
+function payment(overrides: Partial<PaymentPayload> = {}): PaymentPayload {
+  return {
+    payment_id: 'payment-1',
+    status: 'paid',
+    amount_cents: 807,
+    captured_cents: 807,
+    refunded_cents: 0,
+    chargeback_cents: 0,
+    adjustment_cents: 0,
+    net_cents: 807,
+    currency: 'USD',
     ...overrides,
   };
 }
@@ -58,8 +95,86 @@ describe('receipt breakdown mapping', () => {
       { testID: 'rider-receipt-time', label: 'Time fare', value: '€1.80' },
       { testID: 'rider-receipt-conditions', label: 'Conditions', value: '1.25×' },
       { testID: 'rider-receipt-uplift', label: 'Grade uplift', value: '+12%' },
+      { testID: 'rider-receipt-subtotal', label: 'Subtotal', value: '€10.70' },
+      {
+        testID: 'rider-receipt-tax',
+        label: 'Tax',
+        detail: 'Added €1.46 · Included €0.00',
+        value: '€1.46',
+      },
+      { testID: 'rider-receipt-fees', label: 'Fees', value: '€0.00' },
+      { testID: 'rider-receipt-discount', label: 'Discount', value: '€0.00' },
+      { testID: 'rider-receipt-tip', label: 'Tip', value: '€0.00' },
+      { testID: 'rider-receipt-fare-total', label: 'Total', value: '€12.16' },
+      { testID: 'rider-receipt-grand-total', label: 'Grand total', value: '€12.16' },
     ]);
     expect(result.context).toBe('Region cr-san-jose · EUR');
+    expect(result.payment).toBeUndefined();
+  });
+
+  it('maps complete tax/fee lines, discount, tip, total and grand total from the server values', () => {
+    const result = receiptBreakdown({
+      breakdown: breakdown({
+        base_fare_minor: 500,
+        distance_fare_minor: 750,
+        time_fare_minor: 378,
+        subtotal_minor: 1628,
+        tax_minor: 265,
+        tax_added_minor: 163,
+        tax_included_minor: 102,
+        fees_minor: 50,
+        discount_minor: 125,
+        total_minor: 1716,
+        tip_minor: 250,
+        grand_total_minor: 1966,
+        lines: [
+          chargeLine({ code: 'vat', name: 'VAT', kind: 'tax', inclusive: false, amount_minor: 163 }),
+          chargeLine({
+            code: 'sales_tax',
+            name: 'Sales tax',
+            kind: 'tax',
+            inclusive: true,
+            amount_minor: 102,
+          }),
+          chargeLine({
+            code: 'platform_fee',
+            name: 'Platform fee',
+            kind: 'fee',
+            rate_type: 'fixed_minor',
+            rate_bps: 0,
+            fixed_minor: 50,
+            amount_minor: 50,
+          }),
+        ],
+      }),
+    });
+
+    expect(result.rows).toEqual(expect.arrayContaining([
+      { testID: 'rider-receipt-subtotal', label: 'Subtotal', value: '$16.28' },
+      {
+        testID: 'rider-receipt-tax-vat',
+        label: 'VAT',
+        detail: 'Added to total · CR',
+        value: '$1.63',
+      },
+      {
+        testID: 'rider-receipt-tax-sales_tax',
+        label: 'Sales tax',
+        detail: 'Included in subtotal · CR',
+        value: '$1.02',
+      },
+      {
+        testID: 'rider-receipt-fee-platform_fee',
+        label: 'Platform fee',
+        detail: 'CR',
+        value: '$0.50',
+      },
+      { testID: 'rider-receipt-discount', label: 'Discount', value: '$1.25' },
+      { testID: 'rider-receipt-tip', label: 'Tip', value: '$2.50' },
+      { testID: 'rider-receipt-fare-total', label: 'Total', value: '$17.16' },
+      { testID: 'rider-receipt-grand-total', label: 'Grand total', value: '$19.66' },
+    ]));
+    expect(result.total).toBe('$19.66');
   });
 
   it('uses the breakdown grand_total as the final charge and honors minor_unit_exponent', () => {
@@ -79,6 +194,7 @@ describe('receipt breakdown mapping', () => {
 
     expect(result.total).toContain('1,728');
     expect(result.rows[0]?.value).toContain('500');
+    expect(result.rows.find((row) => row.testID === 'rider-receipt-grand-total')?.value).toContain('1,728');
     expect(result.context).toBe('JPY');
   });
 
@@ -88,8 +204,11 @@ describe('receipt breakdown mapping', () => {
     });
 
     expect(result.total).toBe('$8.00');
-    expect(result.rows).toEqual([]);
+    expect(result.rows).toEqual([
+      { testID: 'rider-receipt-grand-total', label: 'Grand total', value: '$8.00' },
+    ]);
     expect(result.context).toBe('USD');
+    expect(result.payment).toBeUndefined();
   });
 
   it('omits zero or absent upgrade/conditions values', () => {
@@ -103,6 +222,13 @@ describe('receipt breakdown mapping', () => {
       'rider-receipt-base',
       'rider-receipt-distance',
       'rider-receipt-time',
+      'rider-receipt-subtotal',
+      'rider-receipt-tax',
+      'rider-receipt-fees',
+      'rider-receipt-discount',
+      'rider-receipt-tip',
+      'rider-receipt-fare-total',
+      'rider-receipt-grand-total',
     ]);
     expect(result.context).toBe('USD');
   });
@@ -130,12 +256,125 @@ describe('receipt breakdown mapping', () => {
     expect(result.rows[0]?.value).toBe('Price unavailable');
   });
 
+  it('ignores removed legacy float receipt fields', () => {
+    const legacy = {
+      breakdown: breakdown({ base_fare_minor: 250, subtotal_minor: 250, total_minor: 250, grand_total_minor: 250 }),
+      base_fare: 999,
+      total: 1.25,
+      tip_amount: 5,
+    } as unknown as ReceiptPayload;
+    const result = receiptBreakdown(legacy);
+
+    expect(result.total).toBe('$2.50');
+    expect(result.rows[0]).toEqual({
+      testID: 'rider-receipt-base',
+      label: 'Base fare',
+      value: '$2.50',
+    });
+  });
+
+  it('skips malformed charge lines and malformed payment sections safely', () => {
+    const result = receiptBreakdown({
+      breakdown: breakdown({
+        lines: [
+          null as never,
+          'nope' as never,
+          chargeLine({ code: 'vat', amount_minor: 71 }),
+          chargeLine({ code: 'missing_amount', amount_minor: undefined as never }),
+        ],
+      }),
+      payment: 'nope' as never,
+    });
+
+    expect(result.rows.some((row) => row.testID === 'rider-receipt-tax-vat')).toBe(true);
+    expect(result.rows.some((row) => row.testID === 'rider-receipt-tax-missing_amount')).toBe(false);
+    expect(result.payment).toBeUndefined();
+  });
+
   it('handles an undefined receipt payload', () => {
     expect(receiptBreakdown(undefined)).toEqual({
       total: 'Price unavailable',
       rows: [],
       context: undefined,
+      payment: undefined,
     });
+  });
+});
+
+describe('receipt payment summary mapping', () => {
+  it('maps every known ledger status to honest copy and never infers paid', () => {
+    const expected: ReadonlyArray<readonly [string, string]> = [
+      ['pending', 'Payment pending'],
+      ['processing', 'Payment processing'],
+      ['authorized', 'Payment authorized'],
+      ['paid', 'Paid'],
+      ['failed', 'Payment failed'],
+      ['partially_refunded', 'Partially refunded'],
+      ['refunded', 'Refunded'],
+      ['disputed', 'Payment disputed'],
+      ['chargeback', 'Chargeback'],
+      ['cancelled', 'Payment cancelled'],
+    ];
+    for (const [status, label] of expected) {
+      expect(receiptPaymentStatusCopy(status)).toEqual({ key: status, label });
+    }
+    expect(receiptPaymentStatusCopy('settled')).toEqual({ key: 'unknown', label: 'Not reported' });
+    expect(receiptPaymentStatusCopy(undefined)).toEqual({ key: 'unknown', label: 'Not reported' });
+  });
+
+  it('formats owner-rider ledger totals with the receipt currency/exponent and API values only', () => {
+    const result = receiptBreakdown({
+      breakdown: breakdown({
+        currency: 'JPY',
+        minor_unit_exponent: 0,
+        base_fare_minor: 500,
+        subtotal_minor: 500,
+        total_minor: 500,
+        grand_total_minor: 500,
+      }),
+      payment: payment({
+        status: 'partially_refunded',
+        amount_cents: 500,
+        captured_cents: 500,
+        refunded_cents: 125,
+        chargeback_cents: 0,
+        adjustment_cents: 0,
+        net_cents: 375,
+        currency: 'JPY',
+      }),
+    });
+
+    expect(result.payment).toEqual({
+      statusKey: 'partially_refunded',
+      statusLabel: 'Partially refunded',
+      rows: [
+        { testID: 'rider-receipt-payment-amount', label: 'Amount', value: '¥500' },
+        { testID: 'rider-receipt-payment-captured', label: 'Captured', value: '¥500' },
+        { testID: 'rider-receipt-payment-refunded', label: 'Refunded', value: '¥125' },
+        { testID: 'rider-receipt-payment-chargeback', label: 'Chargeback', value: '¥0' },
+        { testID: 'rider-receipt-payment-adjustment', label: 'Adjustment', value: '¥0' },
+        { testID: 'rider-receipt-payment-net', label: 'Net', value: '¥375' },
+      ],
+    });
+  });
+
+  it('omits missing payment fields instead of inventing zeros', () => {
+    const summary = receiptPaymentSummary(
+      { status: 'pending', captured_cents: 250 } as PaymentPayload,
+      breakdown({ currency: 'USD', minor_unit_exponent: 2 }),
+    );
+    expect(summary).toEqual({
+      statusKey: 'pending',
+      statusLabel: 'Payment pending',
+      rows: [{ testID: 'rider-receipt-payment-captured', label: 'Captured', value: '$2.50' }],
+    });
+  });
+
+  it('omits the payment section when absent (driver-safe projection)', () => {
+    const driverSafe = receiptBreakdown({
+      breakdown: breakdown({ tip_minor: 0, grand_total_minor: 200 }),
+    });
+    expect(driverSafe.payment).toBeUndefined();
   });
 });
 

@@ -32,6 +32,7 @@ export const riderProfileResponse: HandlerRiderProfileResponse = {
     last_name: 'Rider',
     photo_url: '',
     status: 'active',
+    version: 1,
     created_at: TIME.createdAt,
     updated_at: TIME.createdAt,
   },

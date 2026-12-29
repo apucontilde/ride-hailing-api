@@ -1,18 +1,27 @@
-import { createSessionStore, toApiFailure } from '@poc/core';
+import {
+  buildConditionalCacheKey,
+  createSessionConditionalCache,
+  createSessionStore,
+  toApiFailure,
+} from '@poc/core';
 import {
   ApiClientBase,
   OPERATIONS,
   type CallArgs,
+  type ConditionalResult,
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
 import type {
+  HandlerDeviceResponse,
   HandlerEstimatesETAResponse,
   HandlerFeedbackRequest,
   HandlerNavigationRouteResponse,
   HandlerRideListResponse,
   HandlerUpdateDriverRequest,
+  HandlerUpdateStatusRequest,
 } from '@ride-hailing/api-client';
 import type { LatLng, PositionFix } from '../core/model';
+import type { PushPlatform } from '../services/pushCore';
 
 export const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? 'http://127.0.0.1:8099';
 
@@ -23,10 +32,41 @@ export const api = new ApiClientBase({
   token: session.tokenProvider(),
 });
 
+/**
+ * In-memory validator/body store shared across driver per-user GETs. The
+ * session subscription clears entries on sign-out and account switches, and
+ * keys include the active account partition + operation + concrete URL/query.
+ */
+export const conditionalCache = createSessionConditionalCache({ session });
+
 /** All HTTP failures reach screens as the shared public error contract. */
 export async function callApi<T>(operation: OperationDescriptor<T>, args: CallArgs = {}): Promise<T> {
   try {
     return await api.call(operation, args);
+  } catch (error) {
+    throw toApiFailure(error);
+  }
+}
+
+/**
+ * Opt-in conditional GET through the shared transport/session cache. A 304
+ * resolves the validated cached representation with `notModified: true`; it is
+ * never an error. No-store routes (current ride, geo/ETA, version) and all
+ * mutations must stay on `callApi`.
+ */
+export async function callConditionalApi<T>(
+  operation: OperationDescriptor<T>,
+  args: CallArgs = {},
+): Promise<ConditionalResult<T>> {
+  try {
+    return await api.callConditional(operation, {
+      ...args,
+      conditional: {
+        store: conditionalCache,
+        key: ({ operationId, url }) => conditionalCache.keyFor(operationId, url)
+          ?? buildConditionalCacheKey('signed-out', operationId, url),
+      },
+    });
   } catch (error) {
     throw toApiFailure(error);
   }
@@ -42,6 +82,13 @@ export interface DriverHistoryArgs {
   readonly limit?: number;
 }
 
+function driverHistoryQuery(args: DriverHistoryArgs): Record<string, string | number> {
+  const query: Record<string, string | number> = {};
+  if (args.limit !== undefined) query.limit = args.limit;
+  if (args.cursor !== undefined) query.cursor = args.cursor;
+  return query;
+}
+
 export const driverApi = {
   getVersion() {
     return callApi(OPERATIONS.getVersion);
@@ -50,13 +97,30 @@ export const driverApi = {
     return callApi(OPERATIONS.postAuthLogin, { body: { email, password } });
   },
   getDriverMe() {
-    return callApi(OPERATIONS.getDriverMe);
+    return callConditionalApi(OPERATIONS.getDriverMe).then((result) => result.data);
   },
-  updateDriverProfile(body: HandlerUpdateDriverRequest) {
-    return callApi(OPERATIONS.putDriverMe, { body });
+  getDriverMeConditional() {
+    return callConditionalApi(OPERATIONS.getDriverMe);
   },
-  setOnline(status: 'online' | 'offline') {
-    return callApi(OPERATIONS.putDriverMeStatus, { body: { status } });
+  registerDevice(platform: PushPlatform, token: string): Promise<HandlerDeviceResponse> {
+    return callApi(OPERATIONS.postDeviceTokens, { body: { platform, token } });
+  },
+  async unregisterDevice(token: string): Promise<void> {
+    await callApi(OPERATIONS.deleteDeviceTokensById, { path: { token } });
+  },
+  updateDriverProfile(body: HandlerUpdateDriverRequest, expectedVersion?: number) {
+    const payload: HandlerUpdateDriverRequest = {
+      ...body,
+      ...(expectedVersion === undefined ? {} : { expected_version: expectedVersion }),
+    };
+    return callApi(OPERATIONS.putDriverMe, { body: payload });
+  },
+  setOnline(status: 'online' | 'offline', expectedVersion?: number) {
+    const body: HandlerUpdateStatusRequest = {
+      status,
+      ...(expectedVersion === undefined ? {} : { expected_version: expectedVersion }),
+    };
+    return callApi(OPERATIONS.putDriverMeStatus, { body });
   },
   publishLocation(fix: PositionFix) {
     return callApi(OPERATIONS.putGeoDriverLocation, {
@@ -82,13 +146,18 @@ export const driverApi = {
     return callApi(OPERATIONS.getDriverRidesCurrent);
   },
   getDriverHistory(args: DriverHistoryArgs = {}): Promise<HandlerRideListResponse> {
-    const query: Record<string, string | number> = {};
-    if (args.limit !== undefined) query.limit = args.limit;
-    if (args.cursor !== undefined) query.cursor = args.cursor;
-    return callApi(OPERATIONS.getDriverRidesHistory, { query });
+    return callConditionalApi(OPERATIONS.getDriverRidesHistory, { query: driverHistoryQuery(args) })
+      .then((result) => result.data);
+  },
+  getDriverHistoryConditional(args: DriverHistoryArgs = {}) {
+    return callConditionalApi(OPERATIONS.getDriverRidesHistory, { query: driverHistoryQuery(args) });
   },
   getRideById(id: string) {
-    return callApi(OPERATIONS.getDriverRidesById, { path: { id } });
+    return callConditionalApi(OPERATIONS.getDriverRidesById, { path: { id } })
+      .then((result) => result.data);
+  },
+  getRideByIdConditional(id: string) {
+    return callConditionalApi(OPERATIONS.getDriverRidesById, { path: { id } });
   },
   acceptRide(id: string) {
     return callApi(OPERATIONS.postDriverRidesByIdAccept, { path: { id } });
@@ -104,10 +173,17 @@ export const driverApi = {
     });
   },
   getReceipt(id: string) {
-    return callApi(OPERATIONS.getRidesByIdReceipt, { path: { id } });
+    return callConditionalApi(OPERATIONS.getRidesByIdReceipt, { path: { id } })
+      .then((result) => result.data);
+  },
+  getReceiptConditional(id: string) {
+    return callConditionalApi(OPERATIONS.getRidesByIdReceipt, { path: { id } });
   },
   getEarnings() {
-    return callApi(OPERATIONS.getDriverMeEarnings);
+    return callConditionalApi(OPERATIONS.getDriverMeEarnings).then((result) => result.data);
+  },
+  getEarningsConditional() {
+    return callConditionalApi(OPERATIONS.getDriverMeEarnings);
   },
   withdrawEarnings(amountCents: number, idempotencyKey: string) {
     return callApi(OPERATIONS.postDriverEarningsWithdraw, {

@@ -46,6 +46,7 @@ import tripMeta, {
   TextScale200 as TripTextScale200,
 } from '../src/components/RiderActiveTripStates.stories';
 import receiptMeta, {
+  PaymentRefunded,
   RatingOpen,
   Receipt,
   ReceiptError,
@@ -531,6 +532,7 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'receipt/error', meta: receiptMeta, story: ReceiptError },
   { id: 'receipt/rating-open', meta: receiptMeta, story: RatingOpen },
   { id: 'receipt/tip-error', meta: receiptMeta, story: TipError },
+  { id: 'receipt/payment-refunded', meta: receiptMeta, story: PaymentRefunded },
   { id: 'receipt/text-scale-200', meta: receiptMeta, story: ReceiptTextScale200 },
   { id: 'account/profile', meta: accountMeta, story: Profile },
   { id: 'account/preferences', meta: accountMeta, story: Preferences },
@@ -698,6 +700,20 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
       'rider-receipt-distance',
       'rider-receipt-time',
       'rider-receipt-conditions',
+      'rider-receipt-subtotal',
+      'rider-receipt-tax',
+      'rider-receipt-tax-vat',
+      'rider-receipt-fees',
+      'rider-receipt-fee-platform_fee',
+      'rider-receipt-discount',
+      'rider-receipt-tip',
+      'rider-receipt-fare-total',
+      'rider-receipt-grand-total',
+      'rider-receipt-payment-summary',
+      'rider-receipt-payment-status',
+      'rider-receipt-payment-amount',
+      'rider-receipt-payment-captured',
+      'rider-receipt-payment-net',
       'rider-ride-payment-status',
       'rider-ride-payment-retry',
       'rider-tip',
@@ -709,8 +725,15 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
       'rider-receipt-rate',
       'rider-receipt-done',
     ]);
+    expect(receipt).toContain('USD 18.50');
+    expect(receipt).toContain('USD 21.50');
     expectNoTestID(receipt, 'rider-receipt-error');
     expectNoTestID(receipt, 'rider-rating');
+
+    const refunded = renderStory(receiptMeta, PaymentRefunded);
+    expectTestIDs(refunded, ['rider-receipt-payment-summary', 'rider-receipt-payment-refunded']);
+    expect(refunded).toContain('Partially refunded');
+    expect(refunded).toContain('USD 16.50');
 
     const receiptError = renderStory(receiptMeta, ReceiptError);
     expectTestIDs(receiptError, ['rider-receipt-error', 'rider-receipt-retry', 'rider-receipt-done']);

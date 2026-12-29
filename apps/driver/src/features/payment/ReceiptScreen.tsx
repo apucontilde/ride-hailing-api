@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, PixelRatio, Platform, SafeAreaView, ScrollView, T
 import { Button, ErrorRow, Sheet, TierRow, TripStateRail, useTheme } from '@poc/ui';
 import type { EarningsSnapshot, ReceiptSnapshot, RidePaymentSnapshot } from '../../core/receipt';
 import { paymentStatusCopy } from '../../core/receipt';
-import { formatEarningAmount, formatRideMinor } from '../../core/honesty';
+import { driverReceiptRows, formatEarningAmount, formatRideMinor } from '../../core/honesty';
 import { isCompletedTripExitDisabled } from '../../core/tripExit';
 import { DriverRating } from './DriverRating';
 import {
@@ -47,6 +47,7 @@ export function ReceiptScreen({
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
   const currency = receipt?.currency ?? earnings?.currency;
   const total = formatRideMinor(receipt?.totalMinor, currency, receipt?.minorUnitExponent);
+  const breakdownRows = driverReceiptRows(receipt, earnings?.currency);
   const today = earnings?.todayCents !== undefined
     ? formatEarningAmount(earnings.todayCents, earnings.currency)
     : 'Not reported';
@@ -98,27 +99,18 @@ export function ReceiptScreen({
               accessibilityLabel={`Final fare: ${total}`}
               textScale={textScale}
             />
-            <TierRow
-              label="Base fare"
-              total={formatRideMinor(receipt?.baseMinor, currency, receipt?.minorUnitExponent)}
-              variant="static"
-              density="compact"
-              textScale={textScale}
-            />
-            <TierRow
-              label="Distance"
-              total={formatRideMinor(receipt?.distanceMinor, currency, receipt?.minorUnitExponent)}
-              variant="static"
-              density="compact"
-              textScale={textScale}
-            />
-            <TierRow
-              label="Time"
-              total={formatRideMinor(receipt?.timeMinor, currency, receipt?.minorUnitExponent)}
-              variant="static"
-              density="compact"
-              textScale={textScale}
-            />
+            {breakdownRows.map((row) => (
+              <TierRow
+                key={row.testID}
+                testID={row.testID}
+                label={row.label}
+                detail={row.detail}
+                total={row.value}
+                variant="static"
+                density="compact"
+                textScale={textScale}
+              />
+            ))}
           </View>
         </Sheet>
 

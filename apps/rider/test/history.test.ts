@@ -15,6 +15,8 @@ import {
   isCurrentHistoryRequest,
   parseHistoryPage,
   parseHistoryRides,
+  resolveHistoryReceiptResult,
+  resolveHistoryResetResult,
 } from '../src/features/history/history';
 
 describe('ride history parsing', () => {
@@ -149,6 +151,45 @@ describe('ride history parsing', () => {
     cancelHistoryRequests(state);
     expect(isCurrentHistoryRequest(state, refreshed)).toBe(false);
     expect(endHistoryLoadMore(state, refreshed)).toBe(false);
+  });
+
+  it('preserves the current page on a 304 and replaces it on a 200', () => {
+    const page = { rides: [{ id: 'ride-9', status: 'completed' }], next_cursor: undefined };
+    const revalidated = resolveHistoryResetResult(true, { notModified: true, data: page });
+    expect(revalidated).toEqual({ preserve: true });
+
+    const fresh = resolveHistoryResetResult(true, {
+      notModified: false,
+      data: {
+        rides: [{ id: 'ride-10', status: 'cancelled' }],
+        next_cursor: 'opaque-2',
+        has_more: true,
+      },
+    });
+    expect(fresh).toMatchObject({
+      preserve: false,
+      page: { rides: [{ id: 'ride-10' }], nextCursor: 'opaque-2', hasMore: true },
+    });
+
+    // A first load receiving 304 still has to materialize the cached page body.
+    const firstLoad = resolveHistoryResetResult(false, { notModified: true, data: page });
+    expect(firstLoad).toMatchObject({
+      preserve: false,
+      page: { rides: [{ id: 'ride-9' }], nextCursor: undefined, hasMore: false },
+    });
+  });
+
+  it('preserves a rendered receipt on 304 and materializes cached data on a fresh view', () => {
+    const data = { receipt: { region_id: 'cr-sj', currency: 'USD' } };
+    expect(resolveHistoryReceiptResult(true, { notModified: true, data })).toEqual({ preserve: true });
+    expect(resolveHistoryReceiptResult(false, { notModified: true, data })).toEqual({
+      preserve: false,
+      receipt: data,
+    });
+    expect(resolveHistoryReceiptResult(true, { notModified: false, data })).toEqual({
+      preserve: false,
+      receipt: data,
+    });
   });
 
   it('maps a row with API currency and pickup/dropoff labels', () => {

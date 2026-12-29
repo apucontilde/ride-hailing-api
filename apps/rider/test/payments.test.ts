@@ -8,6 +8,7 @@ import {
 import {
   canChangeRidePayment,
   canRetryRidePayment,
+  isRidePaymentConflict,
   mergeRidePaymentFields,
   paymentMethodDetail,
   paymentMethodFromApi,
@@ -20,6 +21,8 @@ import {
   publicPaymentFailureCode,
   resolveSelectedPaymentMethodId,
   ridePaymentCopy,
+  ridePaymentExpectedVersion,
+  ridePaymentVersion,
 } from '../src/features/payments/payments';
 import { RiderApi } from '../src/services/api';
 
@@ -230,6 +233,59 @@ describe('ride payment status mapping', () => {
       payment_status: 'pending',
     });
     expect(mergeRidePaymentFields(current, { id: 'r2', payment_status: 'paid' } as ModelRide)).toBe(current);
+
+    const versioned = mergeRidePaymentFields(
+      { ...current, version: 2 } as ModelRide,
+      { id: 'r1', payment_status: 'paid', version: 3 } as ModelRide,
+    );
+    expect(versioned.version).toBe(3);
+    const staleResponse = mergeRidePaymentFields(
+      { ...current, version: 5, payment_status: 'paid', payment_method_id: 'pm-new' } as ModelRide,
+      { id: 'r1', payment_status: 'failed', payment_method_id: 'pm-old', version: 4 } as ModelRide,
+    );
+    expect(staleResponse).toMatchObject({
+      version: 5,
+      payment_status: 'paid',
+      payment_method_id: 'pm-new',
+    });
+    const malformedVersion = mergeRidePaymentFields(
+      { ...current, version: 2 } as ModelRide,
+      { id: 'r1', version: 'four' } as never,
+    );
+    expect(malformedVersion.version).toBe(2);
+    expect(paymentPatchFromRideMessage({
+      type: 'ride.updated',
+      ride_id: 'r1',
+      version: 5,
+    })).toEqual({ version: 5 });
+  });
+
+  it('tracks ride payment versions and classifies only the payment-method conflict wording', () => {
+    const ride = { id: 'r1', version: 4 } as ModelRide;
+    expect(ridePaymentVersion(ride)).toBe(4);
+    expect(ridePaymentExpectedVersion(ride)).toBe(4);
+    expect(ridePaymentExpectedVersion({ id: 'r1', version: 0 } as ModelRide)).toBeUndefined();
+    expect(ridePaymentExpectedVersion({ id: 'r1', version: -1 } as ModelRide)).toBeUndefined();
+    expect(isRidePaymentConflict({
+      status: 409,
+      code: 'CONFLICT',
+      message: 'payment method can no longer be changed',
+    })).toBe(true);
+    expect(isRidePaymentConflict({
+      status: 409,
+      code: 'CONFLICT',
+      message: 'ride payment method was modified; refresh and retry',
+    })).toBe(true);
+    expect(isRidePaymentConflict({
+      status: 409,
+      code: 'CONFLICT',
+      message: 'payment cannot be retried',
+    })).toBe(false);
+    expect(isRidePaymentConflict({
+      status: 409,
+      code: 'IDEMPOTENCY_KEY_REUSED',
+      message: 'payment method can no longer be changed',
+    })).toBe(false);
   });
 });
 
@@ -251,6 +307,7 @@ describe('rider payment API facade and idempotency', () => {
     await api.deletePaymentMethod('pm-1');
     await api.updateRidePaymentMethod('ride-1', 'pm-1');
     await api.updateRidePaymentMethod('ride-1', null);
+    await api.updateRidePaymentMethod('ride-1', 'pm-1', 3);
     await api.retryRidePayment('ride-1', 'retry-key');
     await api.requestRide({ pickup, dropoff, paymentMethodId: 'pm-1' }, 'request-key');
     await api.requestRide({ pickup, dropoff }, 'request-key-2');
@@ -259,6 +316,7 @@ describe('rider payment API facade and idempotency', () => {
       'getRiderPaymentMethods',
       'postRiderPaymentMethods',
       'deleteRiderPaymentMethodsById',
+      'putRidesByIdPayment',
       'putRidesByIdPayment',
       'putRidesByIdPayment',
       'postRidesByIdPaymentAttempts',
@@ -279,15 +337,21 @@ describe('rider payment API facade and idempotency', () => {
       path: { id: 'ride-1' },
     });
     expect(api.calls[5]?.args).toEqual({
+      body: { payment_method_id: 'pm-1', expected_version: 3 },
+      path: { id: 'ride-1' },
+    });
+    expect(api.calls[6]?.args).toEqual({
       path: { id: 'ride-1' },
       headers: { 'Idempotency-Key': 'retry-key' },
     });
-    const linkedBody = api.calls[6]?.args.body as Record<string, unknown>;
+    const linkedBody = api.calls[7]?.args.body as Record<string, unknown>;
     expect(linkedBody.payment_method_id).toBe('pm-1');
-    expect(api.calls[6]?.args.headers).toEqual({ 'Idempotency-Key': 'request-key' });
-    const unlinkedBody = api.calls[7]?.args.body as Record<string, unknown>;
+    expect(api.calls[7]?.args.headers).toEqual({ 'Idempotency-Key': 'request-key' });
+    const unlinkedBody = api.calls[8]?.args.body as Record<string, unknown>;
     expect('payment_method_id' in unlinkedBody).toBe(false);
-    expect(api.calls[7]?.args.headers).toEqual({ 'Idempotency-Key': 'request-key-2' });
+    expect(api.calls[8]?.args.headers).toEqual({ 'Idempotency-Key': 'request-key-2' });
+    // Attempts never invent expected_version.
+    expect(api.calls[6]?.args.body).toBeUndefined();
   });
 });
 
@@ -477,6 +541,128 @@ describe('rider lifecycle payment recovery state', () => {
     });
     expect(paid.ride?.payment_status).toBe('paid');
     expect(paymentStatusFromRide(paid.ride).status).toBe('paid');
+  });
+
+  it('tracks confirmed ride versions on payment success and conflict retry state', () => {
+    let state = activeState('ride-1', 'accepted', { payment_status: 'pending', version: 2 });
+    state = riderLifecycleReducer(state, { type: 'paymentStarted', rideId: 'ride-1', requestId: 1 });
+    state = riderLifecycleReducer(state, {
+      type: 'paymentSucceeded',
+      rideId: 'ride-1',
+      requestId: 1,
+      ride: makeRide('ride-1', 'accepted', {
+        payment_method_id: 'pm-2',
+        payment_status: 'pending',
+        version: 3,
+      }),
+    });
+    expect(state.ride?.version).toBe(3);
+
+    let conflict = riderLifecycleReducer(state, {
+      type: 'paymentStarted', rideId: 'ride-1', requestId: 2,
+    });
+    conflict = riderLifecycleReducer(conflict, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'accepted', {
+        payment_method_id: 'pm-1',
+        payment_status: 'pending',
+        version: 4,
+      }),
+      paymentConflict: {
+        message: 'payment method can no longer be changed',
+        requestId: 2,
+        retryChange: { methodId: 'pm-2' },
+      },
+    });
+    expect(conflict).toMatchObject({
+      ride: { id: 'ride-1', version: 4 },
+      paymentBusy: false,
+      paymentError: 'payment method can no longer be changed',
+      paymentErrorKind: 'change',
+      paymentRetryChange: { methodId: 'pm-2' },
+    });
+    const retryStarted = riderLifecycleReducer(conflict, {
+      type: 'paymentStarted', rideId: 'ride-1', requestId: 3,
+    });
+    expect(retryStarted.paymentRetryChange).toBeUndefined();
+    const retryDone = riderLifecycleReducer(retryStarted, {
+      type: 'paymentSucceeded',
+      rideId: 'ride-1',
+      requestId: 3,
+      ride: makeRide('ride-1', 'accepted', {
+        payment_method_id: 'pm-2',
+        payment_status: 'pending',
+        version: 5,
+      }),
+    });
+    expect(retryDone.ride?.version).toBe(5);
+    expect(retryDone.paymentRetryChange).toBeUndefined();
+  });
+
+  it('converges a refreshed ride without resurrecting an exited ride or clobbering a newer request', () => {
+    let state = activeState('ride-1', 'in_progress', { version: 4 });
+    state = riderLifecycleReducer(state, {
+      type: 'setPendingDestination',
+      destination: { id: 'p1', name: 'Plaza', lat: 1, lng: 2 },
+    });
+    const synced = riderLifecycleReducer(state, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'in_progress', {
+        dropoff_lat: 10,
+        dropoff_lng: 20,
+        dropoff_address: 'Authoritative',
+        version: 5,
+      }),
+      stops: [{ id: 's1', lat: 1, lng: 2, address: 'Stop' }] as never,
+    });
+    expect(synced.ride?.version).toBe(5);
+    expect(synced.ride?.dropoff_address).toBe('Authoritative');
+    expect(synced.rideStops).toEqual([{ lat: 1, lng: 2, label: 'Stop' }]);
+    // A destination conflict refresh keeps the explicit selection for retry.
+    expect(synced.pendingDestination).toEqual({ id: 'p1', name: 'Plaza', lat: 1, lng: 2 });
+
+    // A stale conflict applies only to the current request.
+    const staleConflict = riderLifecycleReducer(
+      riderLifecycleReducer(synced, { type: 'paymentStarted', rideId: 'ride-1', requestId: 9 }),
+      {
+        type: 'rideSynced',
+        ride: makeRide('ride-1', 'in_progress', { version: 6 }),
+        paymentConflict: {
+          message: 'old conflict',
+          requestId: 8,
+          retryChange: { methodId: 'pm-1' },
+        },
+      },
+    );
+    expect(staleConflict.paymentError).toBeUndefined();
+    expect(staleConflict.paymentRetryChange).toBeUndefined();
+
+    const cancelled = riderLifecycleReducer(synced, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'cancelled', { version: 6 }),
+    });
+    expect(cancelled).toMatchObject({
+      stage: 'home',
+      ride: null,
+      terminalRideId: 'ride-1',
+      terminalStatus: 'cancelled',
+    });
+    // A late sync response for the exited ride is ignored.
+    expect(riderLifecycleReducer(cancelled, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'accepted', { version: 7 }),
+    })).toBe(cancelled);
+
+    const completed = riderLifecycleReducer(synced, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'completed', { version: 6 }),
+    });
+    expect(completed).toMatchObject({
+      stage: 'receipt',
+      rideStatus: 'completed',
+      terminalRideId: 'ride-1',
+      terminalStatus: 'completed',
+    });
   });
 
   it('clears payment busy/error state on ride done, cancel, restore, and sign out', () => {

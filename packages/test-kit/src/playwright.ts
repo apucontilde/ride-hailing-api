@@ -26,9 +26,10 @@ export async function installMockApi(page: Page, options: MockOptions = {}): Pro
     }, state, options);
     await route.fulfill({
       status: result.status,
-      contentType: 'application/json',
-      body: result.body === undefined ? '' : JSON.stringify(result.body),
       headers: result.headers,
+      ...(result.body === undefined
+        ? {}
+        : { contentType: 'application/json', body: JSON.stringify(result.body) }),
     });
   };
   await page.route('**/api/v1/**', respond);

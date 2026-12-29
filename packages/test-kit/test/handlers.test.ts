@@ -112,8 +112,22 @@ describe('MSW core loop', () => {
             distance_fare_minor: number;
             time_fare_minor: number;
             subtotal_minor: number;
+            tax_minor: number;
+            tax_added_minor: number;
+            tax_included_minor: number;
+            fees_minor: number;
+            discount_minor: number;
             total_minor: number;
+            tip_minor: number;
             grand_total_minor: number;
+            lines: Array<{ kind: string; amount_minor: number; code: string }>;
+          };
+          payment?: {
+            status: string;
+            amount_cents: number;
+            captured_cents: number;
+            net_cents: number;
+            currency: string;
           };
         };
       };
@@ -122,11 +136,60 @@ describe('MSW core loop', () => {
       expect(breakdown.minor_unit_exponent).toBe(2);
       expect(breakdown.base_fare_minor + breakdown.distance_fare_minor + breakdown.time_fare_minor)
         .toBe(breakdown.subtotal_minor);
-      expect(breakdown.subtotal_minor).toBe(breakdown.total_minor);
-      expect(breakdown.grand_total_minor).toBe(breakdown.total_minor);
+      expect(breakdown.tax_minor).toBe(breakdown.tax_added_minor + breakdown.tax_included_minor);
+      expect(
+        breakdown.subtotal_minor + breakdown.tax_added_minor + breakdown.fees_minor - breakdown.discount_minor,
+      ).toBe(breakdown.total_minor);
+      expect(breakdown.total_minor + breakdown.tip_minor).toBe(breakdown.grand_total_minor);
+      expect(breakdown.lines.map((line) => line.code)).toEqual(['vat', 'platform_fee']);
+      expect(breakdown.lines.filter((line) => line.kind === 'tax').reduce((sum, line) => sum + line.amount_minor, 0))
+        .toBe(breakdown.tax_minor);
+      expect(breakdown.lines.filter((line) => line.kind === 'fee').reduce((sum, line) => sum + line.amount_minor, 0))
+        .toBe(breakdown.fees_minor);
+      expect(body.receipt.payment).toMatchObject({
+        status: 'paid',
+        amount_cents: breakdown.total_minor,
+        captured_cents: breakdown.total_minor,
+        net_cents: breakdown.total_minor,
+        currency: 'USD',
+      });
       for (const legacy of ['base_fare', 'distance_fare', 'time_fare', 'total', 'tip_amount']) {
         expect(body.receipt).not.toHaveProperty(legacy);
       }
+    });
+  });
+
+  it('serves the driver profile version and honors status/version changes', async () => {
+    await withMocks({}, async () => {
+      const read = await call('/api/v1/driver/me');
+      expect(await read.json()).toMatchObject({
+        driver: { status: 'online', version: 1 },
+      });
+
+      const profileWrite = await call('/api/v1/driver/me', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ first_name: 'Fixture', last_name: 'Driver', expected_version: 1 }),
+      });
+      expect(profileWrite.status).toBe(200);
+      expect(await profileWrite.json()).toMatchObject({ driver: { version: 2 } });
+
+      const offline = await call('/api/v1/driver/me/status', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'offline', expected_version: 2 }),
+      });
+      expect(offline.status).toBe(200);
+      expect(await offline.json()).toMatchObject({
+        driver: { status: 'offline', version: 3 },
+      });
+
+      const stale = await call('/api/v1/driver/me/status', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'online', expected_version: 2 }),
+      });
+      expect(stale.status).toBe(409);
     });
   });
 
@@ -180,6 +243,75 @@ describe('MSW core loop', () => {
         expect(body.next_cursor).toBeUndefined();
         for (const legacy of legacyFields) expect(body).not.toHaveProperty(legacy);
       }
+    });
+  });
+
+  it('serves ETag/304 for supported per-user GETs and keeps /rides/current no-store', async () => {
+    await withMocks({}, async () => {
+      const profile = await call('/api/v1/rider/me');
+      expect(profile.status).toBe(200);
+      const etag = profile.headers.get('etag');
+      expect(etag).toMatch(/^".+"$/);
+      expect(profile.headers.get('cache-control')).toBe('private, no-cache');
+
+      for (const validator of [etag!, `W/${etag!}`, `"other", ${etag!}`, '*']) {
+        const revalidated = await call('/api/v1/rider/me', {
+          headers: { 'If-None-Match': validator },
+        });
+        expect(revalidated.status).toBe(304);
+        expect(await revalidated.text()).toBe('');
+        expect(revalidated.headers.get('etag')).toBe(etag);
+      }
+
+      const missing = await call('/api/v1/rides/ride-does-not-exist');
+      expect(missing.status).toBe(404);
+      expect(missing.headers.get('etag')).toBeNull();
+      expect(missing.headers.get('cache-control')).toBe('no-store');
+
+      const current = await call('/api/v1/rides/current');
+      expect(current.status).toBe(200);
+      expect(current.headers.get('etag')).toBeNull();
+    });
+  });
+
+  it('provides promotion fixtures with server integer-cent apply responses', async () => {
+    await withMocks({ promotionsEnabled: true }, async () => {
+      const versionResponse = await (await call('/api/v1/version')).json() as {
+        features?: { promotions?: { enabled?: boolean } };
+      };
+      expect(versionResponse.features?.promotions?.enabled).toBe(true);
+
+      const list = await (await call('/api/v1/promotions?limit=20')).json() as {
+        promotions: Array<{ code: string; discount_cents: number }>;
+      };
+      expect(list.promotions[0]).toMatchObject({ code: 'WELCOME10', discount_cents: 100 });
+
+      const evaluated = await call('/api/v1/promotions/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: 'WELCOME10',
+          region_id: 'cr-sj',
+          currency: 'USD',
+          vehicle_type: 'sedan',
+          fare_cents: 711,
+        }),
+      });
+      expect(evaluated.status).toBe(200);
+      expect(await evaluated.json()).toMatchObject({
+        redeemed: false,
+        base_fare_cents: 711,
+        discount_cents: 100,
+        final_fare_cents: 611,
+        currency: 'USD',
+      });
+
+      const conflict = await call('/api/v1/promotions/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ code: 'UNKNOWN', fare_cents: 711 }),
+      });
+      expect(conflict.status).toBe(404);
     });
   });
 

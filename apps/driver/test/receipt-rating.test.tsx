@@ -6,6 +6,7 @@ import {
   ratingScoreTestID,
   resolveRatingTestIDs,
 } from '@poc/ui';
+import { receiptFrom } from '../src/core/receipt';
 import { DriverRating } from '../src/features/payment/DriverRating';
 import { ReceiptScreen } from '../src/features/payment/ReceiptScreen';
 import {
@@ -192,6 +193,99 @@ describe('driver receipt rating wiring', () => {
     expect(isDriverRatingEntryDisabled(false, true)).toBe(true);
     expect(driverRatingEntryHint(false)).toBe('Opens a 1 to 5 star rating');
     expect(driverRatingEntryHint(true)).toBe('The rider rating was submitted');
+  });
+
+  it('renders the expanded driver-safe breakdown with one final Total rule and no payment summary', () => {
+    const snapshot = receiptFrom({
+      receipt: {
+        breakdown: {
+          currency: 'USD',
+          minor_unit_exponent: 2,
+          base_fare_minor: 1200,
+          distance_fare_minor: 440,
+          time_fare_minor: 200,
+          subtotal_minor: 1840,
+          tax_minor: 160,
+          tax_added_minor: 160,
+          tax_included_minor: 0,
+          fees_minor: 50,
+          discount_minor: 100,
+          total_minor: 1950,
+          tip_minor: 0,
+          grand_total_minor: 1950,
+          lines: [
+            {
+              code: 'vat',
+              name: 'VAT',
+              kind: 'tax',
+              jurisdiction: 'CR',
+              currency: 'USD',
+              rate_type: 'percentage_bps',
+              rate_bps: 1000,
+              fixed_minor: 0,
+              taxable_base: 'subtotal',
+              inclusive: false,
+              rounding_mode: 'half_up',
+              amount_minor: 160,
+            },
+            {
+              code: 'platform_fee',
+              kind: 'fee',
+              currency: 'USD',
+              rate_type: 'fixed_minor',
+              rate_bps: 0,
+              fixed_minor: 50,
+              taxable_base: 'subtotal',
+              inclusive: false,
+              rounding_mode: 'half_up',
+              amount_minor: 50,
+            },
+          ],
+        },
+        payment: {
+          payment_id: 'payment-secret',
+          status: 'paid',
+          amount_cents: 1950,
+          captured_cents: 1950,
+          net_cents: 1950,
+          currency: 'USD',
+        },
+      },
+    });
+    const html = renderToStaticMarkup(
+      <ReceiptScreen
+        receipt={snapshot}
+        earnings={null}
+        paymentStatus={null}
+        busy={false}
+        ratingBusy={false}
+        onRetry={() => undefined}
+        onSubmitRating={() => Promise.resolve(true)}
+        onDone={() => undefined}
+      />,
+    );
+    for (const testID of [
+      'driver-receipt-base',
+      'driver-receipt-distance',
+      'driver-receipt-time',
+      'driver-receipt-subtotal',
+      'driver-receipt-tax',
+      'driver-receipt-tax-vat',
+      'driver-receipt-fees',
+      'driver-receipt-fee-platform_fee',
+      'driver-receipt-discount',
+    ]) {
+      expect(html, `missing ${testID}`).toContain(`data-testid="${testID}"`);
+    }
+    expect(html).not.toContain('data-testid="driver-receipt-tip"');
+    expect(html).not.toContain('data-testid="driver-receipt-payment-summary"');
+    expect(html).not.toContain('payment-secret');
+    expect(html).not.toContain('Payment summary');
+    expect(html.match(/data-testid="driver-receipt-total"/g)).toHaveLength(1);
+    expect(html).toContain('$19.50');
+    expect(html).toContain('$18.40');
+    expect(html).toContain('$1.60');
+    expect(html).toContain('$1.00');
   });
 
   it('keeps Done available and completion errors separate from a failed rating', () => {

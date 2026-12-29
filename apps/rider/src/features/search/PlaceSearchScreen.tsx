@@ -45,6 +45,8 @@ export interface PlaceSearchScreenProps {
   /** Destination change is confirm-then-PUT; ordinary dropoff selection is immediate. */
   readonly onConfirm?: () => void;
   readonly confirmLabel?: string;
+  /** Destination-change conflict message (selection stays visible for explicit retry). */
+  readonly confirmError?: string | undefined;
   /** Current endpoint for this picker mode, saveable as a persisted favorite. */
   readonly favoriteSavePoint?: FavoritePoint | null;
   readonly favoriteSaveLabel?: string;
@@ -68,6 +70,7 @@ export default function PlaceSearchScreen({
   onCloseDetail,
   onConfirm,
   confirmLabel = 'Confirm destination',
+  confirmError,
   favoriteSavePoint = null,
   favoriteSaveLabel = 'Save current place',
 }: PlaceSearchScreenProps) {
@@ -310,13 +313,34 @@ export default function PlaceSearchScreen({
           ))}
         </ScrollView>
         {onConfirm ? (
-          <Button
-            testID="rider-confirm-destination"
-            label={confirmLabel}
-            icon="check"
-            onPress={onConfirm}
-            textScale={textScale}
-          />
+          <View style={{ gap: theme.space[2] }}>
+            {confirmError ? (
+              <View style={{ gap: theme.space[2] }}>
+                <ErrorRow
+                  testID="rider-destination-error"
+                  message={confirmError}
+                  variant="banner"
+                  density="compact"
+                />
+                <Button
+                  testID="rider-destination-retry"
+                  label="Retry destination change"
+                  icon="refresh"
+                  variant="secondary"
+                  density="compact"
+                  onPress={onConfirm}
+                  textScale={textScale}
+                />
+              </View>
+            ) : null}
+            <Button
+              testID="rider-confirm-destination"
+              label={confirmLabel}
+              icon="check"
+              onPress={onConfirm}
+              textScale={textScale}
+            />
+          </View>
         ) : null}
       </View>
     </ScreenFrame>

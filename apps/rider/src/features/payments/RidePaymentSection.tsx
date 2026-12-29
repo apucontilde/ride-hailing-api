@@ -34,6 +34,7 @@ export interface RidePaymentSectionProps {
   readonly retryNonRetryable: boolean;
   readonly onChangePaymentMethod: (paymentMethodId: string | null) => void;
   readonly onRetryPayment: () => void;
+  readonly onRetryChangePaymentMethod?: (() => void) | undefined;
 }
 
 /**
@@ -53,6 +54,7 @@ export function RidePaymentSection({
   retryNonRetryable,
   onChangePaymentMethod,
   onRetryPayment,
+  onRetryChangePaymentMethod,
 }: RidePaymentSectionProps) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -146,6 +148,18 @@ export function RidePaymentSection({
         >
           Retrying is not available.
         </Text>
+      ) : null}
+      {errorKind === 'change' && onRetryChangePaymentMethod ? (
+        <Button
+          testID="rider-ride-payment-change-retry"
+          label={busy ? 'Saving…' : 'Retry payment method change'}
+          icon="refresh"
+          variant="secondary"
+          density="compact"
+          onPress={onRetryChangePaymentMethod}
+          disabled={busy}
+          textScale={textScale}
+        />
       ) : null}
 
       {canChange ? (

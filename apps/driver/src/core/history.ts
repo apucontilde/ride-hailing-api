@@ -66,6 +66,44 @@ export function historyFrom(value: unknown): readonly HistoryRide[] {
   return historyPageFrom(value).rides;
 }
 
+export interface HistoryPageState {
+  readonly rides: readonly HistoryRide[];
+  readonly nextCursor: string | undefined;
+  readonly hasMore: boolean;
+  readonly loaded: boolean;
+}
+
+/**
+ * Apply a history page response. A 304 on the first-page revalidation keeps
+ * every currently loaded page/cursor (and the separately held receipt
+ * selection); a 304 with no loaded page yet populates from the validated cache.
+ * Load-more appends are idempotent and dedupe by ride id, so a cached 304 page
+ * can still advance pagination without dropping earlier rows.
+ */
+export function applyHistoryPageState(
+  current: HistoryPageState,
+  incoming: HistoryPage,
+  options: { readonly append: boolean; readonly notModified: boolean },
+): HistoryPageState {
+  if (options.notModified && !options.append && current.loaded) {
+    return current;
+  }
+  if (options.append) {
+    return {
+      rides: appendHistoryRides(current.rides, incoming.rides),
+      nextCursor: incoming.nextCursor,
+      hasMore: incoming.hasMore,
+      loaded: true,
+    };
+  }
+  return {
+    rides: incoming.rides,
+    nextCursor: incoming.nextCursor,
+    hasMore: incoming.hasMore,
+    loaded: true,
+  };
+}
+
 /** Append pages in server order and drop duplicate ride ids defensively. */
 export function appendHistoryRides(
   current: readonly HistoryRide[],

@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import type { HandlerEstimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
@@ -78,6 +79,7 @@ export interface HomeScreenProps {
   readonly selectedPaymentMethodId?: string | undefined;
   readonly onSelectPaymentMethod?: (paymentMethodId: string | undefined) => void;
   readonly onRetryPaymentMethods?: (() => void) | undefined;
+  readonly promo?: ReactNode;
 }
 
 const NO_NEARBY_DRIVERS: NearbyDriversState = {
@@ -125,6 +127,7 @@ export default function HomeScreen({
   selectedPaymentMethodId,
   onSelectPaymentMethod,
   onRetryPaymentMethods,
+  promo,
 }: HomeScreenProps) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -618,6 +621,8 @@ export default function HomeScreen({
               ) : null}
             </View>
           ) : null}
+
+          {promo}
         </ScrollView>
 
         <View style={{ paddingTop: theme.space[2], paddingBottom: theme.space[3] }}>

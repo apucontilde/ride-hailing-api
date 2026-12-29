@@ -18,6 +18,7 @@ export const driver: ModelDriver = {
   status: 'online',
   onboarding_status: 'complete',
   rating_summary: '4.8',
+  version: 1,
   created_at: TIME.createdAt,
   updated_at: TIME.createdAt,
 };

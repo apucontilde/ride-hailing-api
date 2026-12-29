@@ -1,14 +1,43 @@
+import type { HandlerRideReceiptChargeLine } from '@ride-hailing/api-client';
 import { asRecord } from './model';
 
 /** Receipt amounts are INTEGER MINOR UNITS (with currency exponent); earnings are INTEGER CENTS. */
 
+type GeneratedChargeLine = HandlerRideReceiptChargeLine;
+
+/** Driver-safe receipt charge line; fields come only from the API response. */
+export interface ReceiptChargeLineSnapshot {
+  readonly ruleId?: GeneratedChargeLine['rule_id'];
+  readonly code?: GeneratedChargeLine['code'];
+  readonly name?: GeneratedChargeLine['name'];
+  readonly kind?: GeneratedChargeLine['kind'];
+  readonly jurisdiction?: GeneratedChargeLine['jurisdiction'];
+  readonly currency?: GeneratedChargeLine['currency'];
+  readonly rateType?: GeneratedChargeLine['rate_type'];
+  readonly rateBps?: GeneratedChargeLine['rate_bps'];
+  readonly fixedMinor?: GeneratedChargeLine['fixed_minor'];
+  readonly taxableBase?: GeneratedChargeLine['taxable_base'];
+  readonly inclusive?: GeneratedChargeLine['inclusive'];
+  readonly roundingMode?: GeneratedChargeLine['rounding_mode'];
+  readonly amountMinor?: GeneratedChargeLine['amount_minor'];
+}
+
 export interface ReceiptSnapshot {
   readonly currency?: string;
   readonly minorUnitExponent?: number;
+  /** Driver-safe final total: grand_total_minor (equals total_minor with no rider tip). */
   readonly totalMinor?: number;
+  readonly subtotalMinor?: number;
   readonly baseMinor?: number;
   readonly distanceMinor?: number;
   readonly timeMinor?: number;
+  readonly taxMinor?: number;
+  readonly taxAddedMinor?: number;
+  readonly taxIncludedMinor?: number;
+  readonly feesMinor?: number;
+  readonly discountMinor?: number;
+  readonly totalBeforeTipMinor?: number;
+  readonly lines?: readonly ReceiptChargeLineSnapshot[];
   readonly surgeMultiplier?: number;
   readonly gradeUpliftPct?: number;
 }
@@ -34,6 +63,42 @@ function integerField(value: unknown): number | undefined {
   return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
 }
 
+function booleanField(value: unknown): boolean | undefined {
+  return typeof value === 'boolean' ? value : undefined;
+}
+
+function chargeLineFrom(value: unknown): ReceiptChargeLineSnapshot | undefined {
+  const line = asRecord(value);
+  if (!line) return undefined;
+  const snapshot: ReceiptChargeLineSnapshot = {
+    ruleId: stringField(line.rule_id),
+    code: stringField(line.code),
+    name: stringField(line.name),
+    kind: stringField(line.kind),
+    jurisdiction: stringField(line.jurisdiction),
+    currency: stringField(line.currency),
+    rateType: stringField(line.rate_type),
+    rateBps: integerField(line.rate_bps),
+    fixedMinor: integerField(line.fixed_minor),
+    taxableBase: stringField(line.taxable_base),
+    inclusive: booleanField(line.inclusive),
+    roundingMode: stringField(line.rounding_mode),
+    amountMinor: integerField(line.amount_minor),
+  };
+  const hasAnyValue = Object.values(snapshot).some((entry) => entry !== undefined);
+  return hasAnyValue ? snapshot : undefined;
+}
+
+function chargeLinesFrom(value: unknown): readonly ReceiptChargeLineSnapshot[] {
+  if (!Array.isArray(value)) return [];
+  const lines: ReceiptChargeLineSnapshot[] = [];
+  for (const item of value) {
+    const line = chargeLineFrom(item);
+    if (line !== undefined) lines.push(line);
+  }
+  return lines;
+}
+
 export function receiptFrom(value: unknown): ReceiptSnapshot {
   const root = typeof value === 'object' && value !== null
     ? (value as Record<string, unknown>)
@@ -44,13 +109,29 @@ export function receiptFrom(value: unknown): ReceiptSnapshot {
   const breakdown = typeof receipt.breakdown === 'object' && receipt.breakdown !== null
     ? (receipt.breakdown as Record<string, unknown>)
     : {};
+  const totalBeforeTipMinor = integerField(breakdown.total_minor);
+  const incomingTipMinor = integerField(breakdown.tip_minor);
+  // Driver-safe receipts never include a rider tip. The API guarantees
+  // tip_minor=0 and grand_total_minor==total_minor; defensively ignore any
+  // unexpected nonzero tip and use the pre-tip total instead.
+  const totalMinor = incomingTipMinor !== undefined && incomingTipMinor > 0
+    ? totalBeforeTipMinor
+    : integerField(breakdown.grand_total_minor);
   return {
     currency: stringField(breakdown.currency),
     minorUnitExponent: integerField(breakdown.minor_unit_exponent),
-    totalMinor: integerField(breakdown.grand_total_minor),
+    totalMinor,
+    subtotalMinor: integerField(breakdown.subtotal_minor),
     baseMinor: integerField(breakdown.base_fare_minor),
     distanceMinor: integerField(breakdown.distance_fare_minor),
     timeMinor: integerField(breakdown.time_fare_minor),
+    taxMinor: integerField(breakdown.tax_minor),
+    taxAddedMinor: integerField(breakdown.tax_added_minor),
+    taxIncludedMinor: integerField(breakdown.tax_included_minor),
+    feesMinor: integerField(breakdown.fees_minor),
+    discountMinor: integerField(breakdown.discount_minor),
+    totalBeforeTipMinor,
+    lines: chargeLinesFrom(breakdown.lines),
     surgeMultiplier: numberField(receipt.surge_multiplier),
     gradeUpliftPct: numberField(receipt.grade_uplift_pct),
   };

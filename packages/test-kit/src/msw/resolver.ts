@@ -10,8 +10,8 @@ import {
   acceptedRide,
   deviceResponse,
   driverLocation,
-  driverResponse,
-  driverRiderInfoResponse,
+  driver,
+  driverResponse,  driverRiderInfoResponse,
   earningsSummary,
   errorEnvelope,
   estimateOutageError,
@@ -25,6 +25,7 @@ import {
   pendingRide,
   placesResponse,
   priceResponse,
+  promotionApplyResponse,
   promotionsResponse,
   queueResponse,
   ratingListResponse,
@@ -46,7 +47,7 @@ import {
   validationError,
   withdrawalResponse,
 } from '../fixtures/index.js';
-import { API_ORIGIN } from '../fixtures/index.js';
+import { API_ORIGIN, FARE_CURRENCY } from '../fixtures/index.js';
 
 export type ScenarioName =
   | 'happy'
@@ -69,12 +70,16 @@ export interface MockOptions {
   /** Return 500 for every route not implemented below (default: true). */
   strict?: boolean;
   latencyMs?: number;
+  /** Expose features.promotions.enabled=true from GET /api/v1/version. */
+  promotionsEnabled?: boolean;
 }
 
 export interface MockState {
   ride: ModelRide | null;
   driverLocation: { lat: number; lng: number };
   driverOnline: boolean;
+  driverStatus: 'online' | 'offline';
+  driverVersion: number;
   requestCount: number;
 }
 
@@ -100,6 +105,8 @@ export function createMockState(scenario: ScenarioName = 'happy'): MockState {
     ride: null,
     driverLocation: { lat: COORDS.pickup.lat, lng: COORDS.pickup.lng },
     driverOnline: false,
+    driverStatus: 'online',
+    driverVersion: 1,
     requestCount: 0,
   };
 }
@@ -155,15 +162,81 @@ const PUBLIC = new Set([
 const ok = (body: unknown, status = 200): MockResponse => ({ status, body });
 
 function advance(state: MockState, status: string, extra: Partial<ModelRide> = {}): void {
+  const current = state.ride ?? pendingRide;
   state.ride = {
-    ...(state.ride ?? pendingRide),
+    ...current,
     status,
+    version: (current.version ?? 1) + 1,
     updated_at: TIME.completedAt,
     ...extra,
   };
 }
 
+function conditionalEtag(body: unknown): string {
+  const text = JSON.stringify(body) ?? '';
+  let hash = 2166136261;
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `"mock-${text.length}-${(hash >>> 0).toString(16)}"`;
+}
+
+function matchesIfNoneMatch(header: string, etag: string): boolean {
+  const normalize = (value: string): string => value.trim().replace(/^W\//i, '');
+  const target = normalize(etag);
+  return header.split(',').some((candidate) => {
+    const token = candidate.trim();
+    return token === '*' || normalize(token) === target;
+  });
+}
+
+function isConditionalGetRoute(method: string, path: string): boolean {
+  if (method !== 'GET') return false;
+  return [
+    /^\/api\/v1\/rider\/me$/,
+    /^\/api\/v1\/driver\/me$/,
+    /^\/api\/v1\/driver\/me\/earnings$/,
+    /^\/api\/v1\/rider\/ratings$/,
+    /^\/api\/v1\/driver\/ratings$/,
+    /^\/api\/v1\/rides\/history$/,
+    /^\/api\/v1\/driver\/rides\/history$/,
+    /^\/api\/v1\/rides\/[^/]+$/,
+    /^\/api\/v1\/rides\/[^/]+\/receipt$/,
+    /^\/api\/v1\/driver\/rides\/(?!current$|history$|queue$)[^/]+$/,
+  ].some((pattern) => pattern.test(path)) && !/^\/api\/v1\/rides\/current$/.test(path);
+}
+
 export function resolveApiRequest(request: MockRequest, state: MockState, options: MockOptions = {}): MockResponse {
+  const method = request.method.toUpperCase();
+  const url = new URL(request.url, API_ORIGIN);
+  const path = url.pathname.replace(/\/+$/, '') || '/';
+  const response = resolveApiRequestBase(request, state, options);
+  if (!isConditionalGetRoute(method, path)) return response;
+
+  if (response.status === 200 && response.body !== undefined) {
+    const etag = conditionalEtag(response.body);
+    const headers = {
+      ...(response.headers ?? {}),
+      ETag: etag,
+      'Cache-Control': 'private, no-cache',
+    };
+    const ifNoneMatch = headerValue(request.headers, 'If-None-Match');
+    if (ifNoneMatch && matchesIfNoneMatch(ifNoneMatch, etag)) {
+      return { status: 304, body: undefined, headers };
+    }
+    return { ...response, headers };
+  }
+  if (response.status >= 400) {
+    return {
+      ...response,
+      headers: { ...(response.headers ?? {}), 'Cache-Control': 'no-store' },
+    };
+  }
+  return response;
+}
+
+function resolveApiRequestBase(request: MockRequest, state: MockState, options: MockOptions = {}): MockResponse {
   const scenario = options.scenario ?? 'happy';
   const url = new URL(request.url, API_ORIGIN);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -181,7 +254,15 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   // Public + platform -------------------------------------------------------
   if (match('GET /health')) return ok({ status: 'ok' });
   if (match('GET /health/ready')) return ok({ status: 'ready', checks: { database: 'ok', redis: 'not_configured' } });
-  if (match('GET /api/v1/version')) return ok({ version: 'poc-fixture', commit: 'fixture' });
+  if (match('GET /api/v1/version')) {
+    return ok({
+      version: 'poc-fixture',
+      commit: 'fixture',
+      ...(options.promotionsEnabled === true
+        ? { features: { promotions: { enabled: true } } }
+        : {}),
+    });
+  }
 
   // Auth --------------------------------------------------------------------
   if (match('POST /api/v1/auth/register')) return ok(registerResponse, 201);
@@ -194,6 +275,12 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   // Rider core loop ---------------------------------------------------------
   if (match('GET /api/v1/rider/me')) return ok(riderProfileResponse);
   if (match('PUT /api/v1/rider/me') || match('PUT /api/v1/rider/me/status')) return ok(riderResponse);
+  if (match('GET /api/v1/rider/me/preferences')) {
+    return ok({ preferences: { language: 'en' }, version: 1 });
+  }
+  if (match('PUT /api/v1/rider/me/preferences')) {
+    return ok({ preferences: body, version: 2 });
+  }
   if (match('DELETE /api/v1/rider/me')) return ok(stubMessage);
   if (match('GET /api/v1/rider/ratings')) return ok(ratingListResponse);
 
@@ -214,6 +301,14 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
     });
     return ok(rideWithStops(state.ride));
   }
+  if (match('PUT /api/v1/rides/:id/payment')) {
+    if (!state.ride) return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    advance(state, state.ride.status ?? 'pending', {
+      payment_method_id: typeof body.payment_method_id === 'string' ? body.payment_method_id : null,
+      payment_status: 'pending',
+    });
+    return ok({ ride: state.ride });
+  }
   if (match('POST /api/v1/rides/:id/cancel')) {
     if (!state.ride) return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
     if ('detail' in body) return ok(errorEnvelope('VALIDATION_ERROR', 'Invalid detail'), 422);
@@ -233,9 +328,35 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   }
 
   // Driver core loop --------------------------------------------------------
+  const driverProfileResponse = () => ({
+    driver: {
+      ...driver,
+      status: state.driverStatus,
+      version: state.driverVersion,
+    },
+  });
   if (match('POST /api/v1/driver/register')) return ok(driverResponse, 201);
-  if (match('GET /api/v1/driver/me')) return ok(driverResponse);
-  if (match('PUT /api/v1/driver/me') || match('PUT /api/v1/driver/me/status')) return ok(driverResponse);
+  if (match('GET /api/v1/driver/me')) return ok(driverProfileResponse());
+  if (match('PUT /api/v1/driver/me')) {
+    const expected = typeof body.expected_version === 'number' ? body.expected_version : undefined;
+    if (expected !== undefined && expected !== state.driverVersion) {
+      return ok(errorEnvelope('CONFLICT', 'driver profile was modified; refresh and retry'), 409);
+    }
+    state.driverVersion += 1;
+    return ok(driverProfileResponse());
+  }
+  if (match('PUT /api/v1/driver/me/status')) {
+    const expected = typeof body.expected_version === 'number' ? body.expected_version : undefined;
+    if (expected !== undefined && expected !== state.driverVersion) {
+      return ok(errorEnvelope('CONFLICT', 'driver profile was modified; refresh and retry'), 409);
+    }
+    if (body.status === 'online' || body.status === 'offline') {
+      state.driverStatus = body.status;
+      state.driverOnline = body.status === 'online';
+    }
+    state.driverVersion += 1;
+    return ok(driverProfileResponse());
+  }
   if (match('GET /api/v1/driver/me/earnings')) return ok(earningsSummary);
   if (match('GET /api/v1/driver/ratings')) return ok(ratingListResponse);
   if (match('POST /api/v1/driver/earnings/withdraw')) {
@@ -305,7 +426,40 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
     || match('DELETE /api/v1/rider/payment-methods/:id')) return ok(stubResponse);
   if (match('POST /api/v1/rides/:id/tip')) return ok(stubResponse);
   if (match('GET /api/v1/promotions')) return ok(promotionsResponse);
-  if (match('POST /api/v1/promotions/apply')) return ok(stubMessage);
+  if (match('POST /api/v1/promotions/apply')) {
+    const code = typeof body.code === 'string' ? body.code.trim() : '';
+    if (code.length === 0) return ok(errorEnvelope('VALIDATION_ERROR', 'Code is required'), 422);
+    if (code.toUpperCase() !== 'WELCOME10') {
+      return ok(errorEnvelope('NOT_FOUND', 'promotion not found'), 404);
+    }
+    const rideId = typeof body.ride_id === 'string' && body.ride_id.trim().length > 0
+      ? body.ride_id.trim()
+      : undefined;
+    if (rideId !== undefined) {
+      if (!state.ride || state.ride.id !== rideId) {
+        return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+      }
+      if (!['pending', 'accepted', 'driver_arrived', 'in_progress'].includes(state.ride.status ?? '')) {
+        return ok(errorEnvelope('CONFLICT', 'promotion can no longer be applied to this ride'), 409);
+      }
+    }
+    const fareCents = typeof body.fare_cents === 'number' && Number.isInteger(body.fare_cents)
+      && body.fare_cents > 0
+      ? body.fare_cents
+      : 711;
+    const response = promotionApplyResponse({
+      redeemed: rideId !== undefined,
+      baseFareCents: fareCents,
+      discountCents: 100,
+      currency: typeof body.currency === 'string' && body.currency.trim().length > 0
+        ? body.currency.trim().toUpperCase()
+        : FARE_CURRENCY,
+    });
+    if (rideId !== undefined) {
+      advance(state, state.ride?.status ?? 'pending');
+    }
+    return ok(response);
+  }
   if (match('GET /api/v1/places/geocode')) return ok(geocodeResponse);
   if (match('GET /api/v1/places/details')) return ok(placesResponse);
   if (match('GET /api/v1/geo/isochrone')) return ok(stubResponse);
@@ -315,6 +469,13 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   if (match('POST /api/v1/device-tokens')) return ok(deviceResponse);
   if (match('DELETE /api/v1/device-tokens/:token')) return ok(stubMessage);
   if (match('GET /api/v1/driver/rides/queue')) return ok(queueResponse);
+  if (match('GET /api/v1/driver/rides/:id')) {
+    const params = match('GET /api/v1/driver/rides/:id');
+    if (!state.ride || (params?.id && params.id !== RIDE_ID && params.id !== state.ride.id)) {
+      return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    }
+    return ok(rideWithStops(state.ride));
+  }
   if (match('GET /api/v1/driver/rides/:id/rider')) return ok(driverRiderInfoResponse);
 
   if (match('POST /api/v1/sos')) return ok(stubMessage);

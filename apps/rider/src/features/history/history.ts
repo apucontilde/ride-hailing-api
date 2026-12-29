@@ -1,4 +1,4 @@
-import type { ModelRide } from '@ride-hailing/api-client';
+import type { HandlerRideReceiptResponse, ModelRide } from '@ride-hailing/api-client';
 import { formatApiMoney } from '../ride/format';
 import { riderStatusCopy } from '../ride/state';
 
@@ -49,8 +49,38 @@ export function parseHistoryPage(response: unknown): HistoryPage {
   return { rides, nextCursor, hasMore };
 }
 
+export type HistoryReceiptResultApplication =
+  | { readonly preserve: true; readonly receipt?: undefined }
+  | { readonly preserve: false; readonly receipt: HandlerRideReceiptResponse };
+
+/** Preserve a rendered receipt on 304; materialize cached data on fresh mounts. */
+export function resolveHistoryReceiptResult(
+  hadReceipt: boolean,
+  result: { readonly notModified: boolean; readonly data: HandlerRideReceiptResponse },
+): HistoryReceiptResultApplication {
+  if (result.notModified && hadReceipt) return { preserve: true };
+  return { preserve: false, receipt: result.data };
+}
+
 export function parseHistoryRides(response: unknown): ModelRide[] {
   return [...parseHistoryPage(response).rides];
+}
+
+export type HistoryResetOutcome =
+  | { readonly preserve: true; readonly page?: undefined }
+  | { readonly preserve: false; readonly page: HistoryPage };
+
+/**
+ * Maps a conditional history-page result to the screen state change: a 304
+ * for an already-loaded current page preserves rows/cursor/selection, while a
+ * 200 (or a first load) replaces the page from the response body.
+ */
+export function resolveHistoryResetResult(
+  hadLoadedPage: boolean,
+  result: { readonly notModified: boolean; readonly data: unknown },
+): HistoryResetOutcome {
+  if (result.notModified && hadLoadedPage) return { preserve: true };
+  return { preserve: false, page: parseHistoryPage(result.data) };
 }
 
 /** Append pages in server order and drop duplicate ride ids defensively. */

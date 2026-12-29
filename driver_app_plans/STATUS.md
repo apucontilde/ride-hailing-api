@@ -122,6 +122,39 @@
   `apps/driver/src/api/client.ts`, `design/specs/e2e-contract.md`,
   `apps/driver/test/history.test.ts`.
 
+### [cache]
+
+- **Conditional GET / ETag adoption:** shared `ApiClientBase.callConditional` + per-account
+  in-memory ETag store power driver profile, history pages, earnings, ride detail and receipt
+  revalidation; 304 preserves current data/rows/receipt selection without loading flicker or
+  cross-user cache reuse, `no-store` realtime routes/errors remain uncached, and sign-out/account
+  switch clears retained payloads — `apps/driver/src/api/client.ts`,
+  `apps/driver/src/core/conditional.ts`, `features/{profile,history,earnings}/*`,
+  `apps/driver/App.tsx`, `apps/driver/test/{conditional-requests,conditional-flows}.test.ts`.
+
+### [consistency]
+
+- **Optimistic concurrency (versions):** profile and online/offline writes send loaded
+  `expected_version`, apply confirmed returned versions, never flip online optimistically, and
+  resolve stale `409` with authoritative profile refresh + explicit retry; login applies the
+  profile/version before entering authenticated UI, and reconnect/WS/accept snapshots reject
+  older version/stage regressions. Ride status transitions never send unsupported
+  `expected_version`, converge via `GET /rides/current` on 400/409, and keep terminal/exited-ride
+  guards — `apps/driver/src/core/{profile,stage}.ts`,
+  `features/{profile,online,trip}/*.ts`, `apps/driver/App.tsx`,
+  `apps/driver/test/optimistic-concurrency.test.ts`.
+
+### [push]
+
+- **Driver push device registration:** real `expo-notifications` token adapter + explicit web
+  unsupported adapter register/unregister through canonical generated `/device-tokens`, with
+  single-flight account-partitioned lifecycle, denied/unsupported/failure handled without fake
+  tokens, best-effort sign-out unregister bounded by timeout + guaranteed local clear (including
+  acquired token when sign-out races an in-flight POST), foreground refresh, and no blocking of
+  login/online/location/ride/offer flows — `apps/driver/src/services/push*.ts`,
+  `apps/driver/src/api/client.ts`, `apps/driver/App.tsx`,
+  `apps/driver/test/{push,push-adapters}.test.ts`.
+
 ### [features]
 
 - **Global arrival-geofence capability + manual fallback:** driver reads only global
@@ -149,11 +182,13 @@
 
 ### [payments]
 
-- **Receipt money in integer minor units:** driver receipt parses only `receipt.breakdown` integer
-  components (`total_minor`/`base_fare_minor`/`distance_fare_minor`/`time_fare_minor`) and formats
-  with API currency + `minor_unit_exponent`; legacy receipt float fields are rejected/ignored —
+- **Driver-safe receipt breakdown (integer minor units):** driver receipt renders complete
+  driver-safe breakdown rows (base/distance/time/subtotal, itemized tax/fee lines, tax/fees/
+  discount, single final Total using driver-safe grand total) with API currency +
+  `minor_unit_exponent`; legacy float fields and unexpected rider tip/payment data are ignored
+  defensively (nonzero tip never rendered; pre-tip total fallback), with no client arithmetic —
   `apps/driver/src/core/receipt.ts`, `apps/driver/src/core/honesty.ts`,
-  `apps/driver/src/features/payment/ReceiptScreen.tsx`,
+  `apps/driver/src/features/payment/ReceiptScreen.tsx`, `DriverLedgerStates.stories.tsx`,
   `apps/driver/test/{receipt-rating.test.tsx,honesty.test.ts}`.
 - **Shared rating UI on completed receipt:** driver rating now uses the shared `@poc/ui`
   `RatingSheet` via `DriverRating`/`rating.ts` with no default score, explicit `driver-rate-*`
@@ -255,10 +290,6 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `03_[cancel]_driver_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Driver cancellation sheet with explicit server reason_code/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
-| `[consistency]_optimistic_concurrency.md` | consistency | landed API version/expected_version contract | Track driver profile/status `version`, send `expected_version` on profile/online-status writes, refresh + explicit retry on stale 409, update ride version from responses without unsupported fields; tests. |
-| `01_[cache]_driver_conditional_requests.md` | cache | `../rider_app_plans/[cache]_conditional_requests.md`; landed API HTTP cache semantics | Driver conditional GET adoption for history/pages, profile, earnings, ride detail/receipt using shared ETag/304 support; preserve rows/receipt on 304, per-user isolation, no realtime caching; tests. |
-| `[receipt]_breakdown_lines.md` | receipt | landed fare receipt breakdown | Render complete driver-safe receipt breakdown lines (subtotal/tax/fees/discount/total/grand total) in integer minor units with no rider tip/payment leakage; selectors/Storybook/tests. |
-| `[push]_device_registration.md` | push | landed push pipeline + `/device-tokens` seam | Real expo push token acquisition + canonical `/device-tokens` register/unregister, permission/unsupported/failure/denied states, sign-out cleanup, no fake tokens or flow blocking; tests. |
 
 ## Decisions & invariants
 
@@ -290,8 +321,9 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 Vehicle documents/data writes, driver queue/rider stubs, HTTP decline fallback, real push
 delivery, social login, verify-email/phone, iOS verification, store signing/background-location
 declaration, and full parity with the retired Flutter screens. Driver push token registration,
-optimistic concurrency, conditional GET and receipt breakdown lines are tracked in open plans
-above, not skipped. Re-verify against `internal/router/router.go` before loosening any row.
+optimistic concurrency, conditional GET and receipt breakdown lines are landed above; only the
+cancellation-fee sheet remains open in this domain. Re-verify against
+`internal/router/router.go` before loosening any row.
 
 ## Verification
 

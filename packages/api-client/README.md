@@ -38,6 +38,26 @@ Never hand-edit `src/generated/**`; `api:check` compares byte-for-byte.
   `isRetryable` (5xx/429, except `503 PAYMENT_UNAVAILABLE` which is a
   non-retryable configuration gap). `message` is rendered verbatim; never
   replace it with an exception string.
+- Conditional GET support (opt-in, never automatic): `ApiClientBase.callConditional`
+  (also `call` with `args.conditional`) accepts a `ConditionalCacheStore` and a
+  caller-derived key, sends `If-None-Match` from a validated cached entry,
+  stores validated `200` payloads with their `ETag`/`Cache-Control` unless
+  `no-store`/error, and maps a bodyless `304` to the cached parsed payload
+  (`ConditionalResult` has `data`, `notModified`, `status`, `etag`,
+  `cacheControl`). A valid 304 never throws `ApiError`; a 304 with no usable
+  cached representation first retries unconditionally once for a normal 200,
+  then fails closed with `ConditionalResponseError`. `createMemoryConditionalCache`
+  is a small in-memory store for standalone callers; generated descriptors are
+  unchanged.
+  ```ts
+  const store = createMemoryConditionalCache();
+  const { data, notModified, etag } = await client.callConditional(
+    OPERATIONS.getRiderMe,
+    { conditional: { store, key: (request) => `rider-me|${request.url}` } },
+  );
+  ```
+  The session-scoped store (account/operation/URL keying, automatic sign-out and
+  account-switch clearing, 401 refresh handling) lives in `@poc/core`.
 - `src/money.ts` — rides/estimates are **major units**; receipt.breakdown,
   tips, cancellation fees and payment amounts are **integer minor units**
   scaled by the declared currency exponent; driver earnings/withdrawals are

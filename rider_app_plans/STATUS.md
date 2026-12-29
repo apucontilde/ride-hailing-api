@@ -143,6 +143,41 @@
   `apps/rider/src/services/api.ts`, `design/specs/e2e-contract.md`,
   `apps/rider/test/{history.test.ts,sections-api.test.ts}`.
 
+### [cache]
+
+- **Conditional GET / ETag adoption:** shared `ApiClientBase.callConditional` + per-account
+  in-memory ETag store (never persisted, cleared on sign-out/account switch) power rider profile,
+  history/ratings, ride detail and receipt revalidation; matching `If-None-Match` returns bodyless
+  304 and preserves current data/rows/selection without loading flicker, fresh-mount 304
+  materializes the cached body, `no-store` realtime routes/errors are never cached, and 401
+  refresh retry keeps the pinned cache key/validator without replaying under another account —
+  `packages/api-client/src/client.ts`, `packages/core/src/conditionalCache.ts`,
+  `apps/rider/src/services/api.ts`, `features/{profile,history,ride}/*`,
+  `apps/rider/test/{conditional,profile,history,receipt}.test.ts`.
+
+### [consistency]
+
+- **Optimistic concurrency (versions):** rider profile, preferences, destination changes and
+  ride payment-method changes send loaded server `expected_version` (body or
+  `X-Expected-Version`), apply confirmed returned versions, and on stale `409` preserve drafts/
+  selection with explicit refresh/retry (no auto-loop); lifecycle reducer rejects stale
+  terminal/version snapshots and merges payment fields/WS versions monotonically without
+  resurrecting exited rides — `apps/rider/src/features/consistency/version.ts`,
+  `features/{profile,payments,ride}/*`, `apps/rider/App.tsx`,
+  `apps/rider/test/{optimistic-concurrency,profile,preferences,payments}.test.ts`.
+
+### [promotions]
+
+- **Promotions list + apply/evaluate (partial — pre-booking API contract pending):**
+  capability-gated (`features.promotions.enabled === true`, fail closed) cursor-paginated
+  available-promotions list with Load more/error/retry, open-ride apply via
+  `POST /promotions/apply` with integer cents and one `Idempotency-Key` per logical request
+  (server messages verbatim, authoritative ride re-read, no fake applied state), and clearly
+  labelled non-mutating quote evaluation invalidated on quote-context changes; no client-side
+  discount math and no pre-booking discounted quote fabrication — selectors in
+  `design/specs/e2e-contract.md`; `apps/rider/src/features/promotions/*`,
+  `apps/rider/test/promotions.test.ts`.
+
 ### [features]
 
 - **Global arrival-geofence capability:** rider reads only global
@@ -181,14 +216,17 @@
 
 ### [receipt] / [rating]
 
-- **Receipt breakdown (integer minor units):** final-charge receipt renders API `breakdown` rows
-  using currency + `minor_unit_exponent` via shared `formatMinor`, with no legacy float money
-  fields and no client arithmetic; completion receipt error has an explicit Retry through guarded
-  `loadReceipt` with stale-request protection and verbatim public messages —
+- **Receipt breakdown + owner-rider ledger summary (integer minor units):** final-charge receipt
+  renders the complete API `breakdown` (base/distance/time/subtotal, itemized tax/fee lines with
+  inclusive/exclusive context, tax/fees/discount/tip/total/grand total) using currency +
+  `minor_unit_exponent` via shared `formatMinor`, plus the additive owner-rider
+  `receipt.payment` ledger status/totals when present (omitted when absent); no legacy float
+  fields, no client arithmetic or fabricated paid state, and guarded completion receipt Retry —
   `apps/rider/src/features/ride/{ReceiptScreen.tsx,receiptBreakdown.ts,receiptFlow.ts}`,
   `apps/rider/src/features/tips/{tips.ts,TipSection.tsx}`, `packages/api-client/src/money.ts`,
-  `apps/rider/test/{receipt.test.ts,tips.test.ts}`, `design/specs/e2e-contract.md`
-  (`rider-receipt-error`, `rider-receipt-retry`).
+  `apps/rider/test/{receipt.test.ts,receipt-screen.test.tsx,tips.test.ts}`,
+  `packages/ui/src/components/RiderReceiptStates.stories.tsx`, `design/specs/e2e-contract.md`
+  (`rider-receipt-error`, `rider-receipt-retry`, breakdown/payment-summary selectors).
 - **Rate driver / shared rating UI:** both rider and driver receipts use the role-agnostic
   `@poc/ui` `RatingSheet` primitive with explicit no-default 1–5 score selection, optional comment,
   in-surface error row, single-flight submit, submitted live region, and shared helpers;
@@ -328,11 +366,8 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[promotions]_rider_promotions.md` | promotions | landed rider promotions API; `api_plans/[promotions]_rider_promotions.md` | Cursor-paginated available-promotions list, apply/evaluate promo codes on an open ride/quote via `POST /promotions/apply` with integer cents and one idempotency key, feature gate `features.promotions.enabled`, loading/error/conflict states + selectors/tests; pre-booking promo API contract still pending. |
+| `[promotions]_rider_promotions.md` | promotions | `api_plans/[promotions]_rider_promotions.md` | **Remainder only:** wire pre-booking promo-code entry into estimate/ride creation once the API adds a reservation/expiry contract; until then keep list + open-ride apply + non-mutating quote evaluation as landed. |
 | `02_[cancel]_rider_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Rider cancellation options/fee-preview sheet, explicit server reason_code + note (no detail/default other), conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
-| `[consistency]_optimistic_concurrency.md` | consistency | landed API version/expected_version contract | Send `expected_version` and track server `version` on rider profile/preferences/destination/ride-payment writes; handle stale 409 with refresh + explicit retry, no auto-loop; tests/selectors. |
-| `[cache]_conditional_requests.md` | cache | landed API HTTP cache semantics | Shared client/core conditional GET (ETag/If-None-Match/304) support plus rider profile/history/ratings/detail/receipt adoption; per-user cache isolation/clear, no caching of no-store realtime paths; tests. |
-| `[receipt]_breakdown_and_ledger_summary.md` | receipt | landed fare receipt breakdown + payment ledger summary | Render complete integer-minor tax/fee/discount/tip/subtotal/total line items and owner-rider `receipt.payment` ledger summary on rider receipt; selectors/Storybook/tests. |
 
 
 ## Decisions & invariants
@@ -361,12 +396,12 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 ## Skip list (remaining non-goals, not bugs)
 
 Remaining thin-loop non-goals: driver isochrone/heatmap, driver queue/rider stubs, iOS verification,
-store signing, and unspecified Flutter parity beyond the open plans above. Promotions UI, place
+store signing, and unspecified Flutter parity beyond the open plans above. Promotions list/apply/
+quote evaluation, optimistic concurrency, conditional GET and the expanded receipt breakdown/ledger
+summary are landed; only pre-booking promo code wiring and cancellation-fee UX remain open. Place
 geocode/details UI, social login, verify-email/phone UI and the rider account flow remain covered by
-open plans; optimistic concurrency, conditional GET, the expanded receipt breakdown/ledger summary
-and cancellation-fee UX are tracked in open plans above; request-ride, history, profile, safety,
-feedback, receipt, rating, cancel, map markers and push are landed. Re-verify against
-`internal/router/router.go` before loosening any row.
+open plans; request-ride, history, profile, safety, feedback, receipt, rating, cancel, map markers
+and push are landed. Re-verify against `internal/router/router.go` before loosening any row.
 
 ## Verification
 

@@ -3,6 +3,13 @@ import type {
   HandlerRiderResponse,
   HandlerUpdateRiderRequest,
 } from '@ride-hailing/api-client';
+import {
+  expectationFromVersion,
+  isConflictFailure,
+  nextEntityVersion,
+  parseEntityVersion,
+  type ConflictFailureLike,
+} from '../consistency/version';
 
 export const PROFILE_NOT_PROVIDED = 'Not provided';
 
@@ -73,12 +80,59 @@ export function profileFromResponse(
   };
 }
 
+export type ProfileLoadApplication =
+  | { readonly preserve: true; readonly response?: undefined }
+  | { readonly preserve: false; readonly response: HandlerRiderProfileResponse };
+
+/**
+ * A 304 keeps the already-loaded profile/draft/version; a cache-hit 304 on a
+ * fresh screen (or any 200) still materializes the validated cached/body data.
+ */
+export function resolveProfileLoad(
+  hadLoadedProfile: boolean,
+  result: { readonly notModified: boolean; readonly data: HandlerRiderProfileResponse },
+): ProfileLoadApplication {
+  if (result.notModified && hadLoadedProfile) return { preserve: true };
+  return { preserve: false, response: result.data };
+}
+
+export function profileVersionFromResponse(
+  response: HandlerRiderProfileResponse | HandlerRiderResponse | undefined,
+): number | undefined {
+  return parseEntityVersion(response?.rider?.version);
+}
+
+export function profileExpectedVersion(version: number | undefined): number | undefined {
+  return expectationFromVersion(version);
+}
+
+export function profileNextVersion(
+  previous: number | undefined,
+  response: HandlerRiderProfileResponse | HandlerRiderResponse | undefined,
+): number | undefined {
+  return nextEntityVersion(previous, response?.rider?.version);
+}
+
+/**
+ * A 409 is contextual on the API: only the profile stale-version wording is a
+ * profile refresh conflict; other 409s (e.g. idempotency reuse) are unrelated.
+ */
+export function isProfileStaleConflict(failure: ConflictFailureLike | unknown): boolean {
+  return isConflictFailure(failure)
+    && /^(?:rider|user) profile was modified; refresh and retry$/i.test(failure.message.trim());
+}
+
 /** PUT /rider/me accepts only these account fields; email/role stay API-owned. */
-export function profileUpdateRequest(draft: ProfileUpdateDraft): HandlerUpdateRiderRequest {
+export function profileUpdateRequest(
+  draft: ProfileUpdateDraft,
+  expectedVersion?: number | undefined,
+): HandlerUpdateRiderRequest {
   const { firstName, lastName } = splitProfileName(draft.name);
   const phone = draft.phone.trim();
   const body: HandlerUpdateRiderRequest = { first_name: firstName, last_name: lastName };
   if (phone.length > 0) body.phone = phone;
+  const expected = expectationFromVersion(expectedVersion);
+  if (expected !== undefined) body.expected_version = expected;
   return body;
 }
 
@@ -96,5 +150,40 @@ export function mergeProfileUpdate(
     lastName,
     name: joinProfileName(firstName, lastName),
     phone,
+  };
+}
+
+export interface ProfileSaveApplication {
+  readonly profile: RiderProfileView;
+  /** Present only when the saved draft is still the latest edit. */
+  readonly draft?: ProfileUpdateDraft;
+}
+
+/**
+ * Applies a confirmed profile save. A newer draft edit that landed while the
+ * request was in flight stays untouched, while confirmed non-editable fields
+ * still converge to the response.
+ */
+export function profileSaveApplication(
+  current: RiderProfileView,
+  response: HandlerRiderResponse | undefined,
+  request: HandlerUpdateRiderRequest,
+  draftUnchanged: boolean,
+): ProfileSaveApplication {
+  const merged = mergeProfileUpdate(current, response, request);
+  if (draftUnchanged) {
+    return { profile: merged, draft: { name: merged.name, phone: merged.phone } };
+  }
+  return {
+    profile: {
+      ...current,
+      firstName: merged.firstName,
+      lastName: merged.lastName,
+      email: merged.email,
+      role: merged.role,
+      photoUrl: merged.photoUrl,
+      ...(merged.emailVerified !== undefined ? { emailVerified: merged.emailVerified } : {}),
+      ...(merged.phoneVerified !== undefined ? { phoneVerified: merged.phoneVerified } : {}),
+    },
   };
 }
