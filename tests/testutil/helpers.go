@@ -50,6 +50,9 @@ type TestServer struct {
 	// FareRepo is the in-memory fare card/breakdown store used when tests seed
 	// rides directly (receipts require a stored integer breakdown).
 	FareRepo *MockFareRepo
+	// DriverVehicleRepo is the in-memory driver self-service vehicle store
+	// behind GET/PUT /api/v1/driver/me/vehicle.
+	DriverVehicleRepo *MockDriverVehicleRepo
 }
 
 type TestResponse struct {
@@ -115,6 +118,7 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 	promotionsRepo := NewMockPromotionRepo()
 	cancellationRepo := NewMockCancellationRepo(rideRepo)
 	fareRepo := NewMockFareRepo()
+	driverVehicleRepo := NewMockDriverVehicleRepo()
 
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
 		router.WithDeviceTokenRepository(deviceRepo),
@@ -123,22 +127,24 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 		router.WithEarningsRepository(earningsRepo),
 		router.WithPromotionRepository(promotionsRepo),
 		router.WithCancellationRepository(cancellationRepo),
+		router.WithDriverVehicleRepository(driverVehicleRepo),
 	)
 
 	return &TestServer{
-		Server:           httptest.NewServer(r),
-		Config:           cfg,
-		AuthTokens:       make(map[string]string),
-		UserRepo:         userRepo,
-		RideRepo:         rideRepo,
-		GeoRepo:          geoRepo,
-		PlacesRepo:       placesRepo,
-		DeviceRepo:       deviceRepo,
-		FeedbackRepo:     feedbackRepo,
-		EarningsRepo:     earningsRepo,
-		PromotionsRepo:   promotionsRepo,
-		CancellationRepo: cancellationRepo,
-		FareRepo:         fareRepo,
+		Server:            httptest.NewServer(r),
+		Config:            cfg,
+		AuthTokens:        make(map[string]string),
+		UserRepo:          userRepo,
+		RideRepo:          rideRepo,
+		GeoRepo:           geoRepo,
+		PlacesRepo:        placesRepo,
+		DeviceRepo:        deviceRepo,
+		FeedbackRepo:      feedbackRepo,
+		EarningsRepo:      earningsRepo,
+		PromotionsRepo:    promotionsRepo,
+		CancellationRepo:  cancellationRepo,
+		FareRepo:          fareRepo,
+		DriverVehicleRepo: driverVehicleRepo,
 	}, nil
 }
 

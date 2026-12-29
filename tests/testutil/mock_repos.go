@@ -679,6 +679,8 @@ func (m *MockRideRepo) CreateRide(ride *model.Ride) error {
 	for i := range ride.Stops {
 		ride.Stops[i].ID = newID()
 		ride.Stops[i].RideID = id
+		ride.Stops[i].Status = model.RideStopStatusPending
+		ride.Stops[i].PassedAt = nil
 		ride.Stops[i].CreatedAt = now
 		ride.Stops[i].UpdatedAt = now
 	}
@@ -787,6 +789,8 @@ func (m *MockRideRepo) ReplaceDestinationIfVersion(_ context.Context, rideID str
 			stops[i].Lng = dest.Lng
 			stops[i].Address = dest.Address
 			stops[i].UpdatedAt = now
+			// Destination stays pending and intermediate stop statuses are
+			// preserved; only coordinates/address move.
 			found = true
 		}
 	}
@@ -803,12 +807,71 @@ func (m *MockRideRepo) ReplaceDestinationIfVersion(_ context.Context, rideID str
 			Lat:       dest.Lat,
 			Lng:       dest.Lng,
 			Address:   dest.Address,
+			Status:    model.RideStopStatusPending,
 			CreatedAt: now,
 			UpdatedAt: now,
 		})
 	}
 	m.stops[rideID] = stops
 	return cloneRideForMock(r), nil
+}
+
+// PassRideStop mirrors the real repository's locked/CAS stop progression: only
+// the next pending intermediate stop of an in_progress ride may pass, repeat on
+// an already-passed stop is idempotent (changed=false), and rides.version is
+// untouched.
+func (m *MockRideRepo) PassRideStop(rideID string, sequence int) (*model.RideStop, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, false, err
+	}
+	r, ok := m.rides[rideID]
+	if !ok {
+		return nil, false, fmt.Errorf("pass ride stop: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	if r.Status != "in_progress" {
+		return nil, false, fmt.Errorf("pass ride stop: %w: status=%s", repository.ErrConflict, r.Status)
+	}
+	stops := m.stops[rideID]
+	target := -1
+	for i := range stops {
+		if stops[i].Sequence == sequence {
+			target = i
+			break
+		}
+	}
+	if target < 0 {
+		return nil, false, fmt.Errorf("pass ride stop: %w: sequence=%d", repository.ErrConflict, sequence)
+	}
+	if stops[target].Kind != model.StopKind {
+		return nil, false, fmt.Errorf("pass ride stop: %w: destination sentinel", repository.ErrConflict)
+	}
+	if stops[target].Status == model.RideStopStatusPassed {
+		cp := cloneRideStopForMock(stops[target])
+		return &cp, false, nil
+	}
+	for _, s := range stops {
+		if s.Kind == model.StopKind && s.Status != model.RideStopStatusPassed && s.Sequence < sequence {
+			return nil, false, fmt.Errorf("pass ride stop: %w: sequence=%d is out of order", repository.ErrConflict, sequence)
+		}
+	}
+	now := time.Now()
+	stops[target].Status = model.RideStopStatusPassed
+	stops[target].PassedAt = &now
+	stops[target].UpdatedAt = now
+	m.stops[rideID] = stops
+	cp := cloneRideStopForMock(stops[target])
+	return &cp, true, nil
+}
+
+func cloneRideStopForMock(stop model.RideStop) model.RideStop {
+	cp := stop
+	if stop.PassedAt != nil {
+		t := *stop.PassedAt
+		cp.PassedAt = &t
+	}
+	return cp
 }
 
 func (m *MockRideRepo) FindCurrentRideByRider(riderID string) (*model.Ride, error) {
@@ -1461,11 +1524,90 @@ func (m *MockRideRepo) FindVehicleByDriverID(driverID string) (*model.DriverVehi
 			IsActive:    true,
 			CreatedAt:   time.Now(),
 			UpdatedAt:   time.Now(),
+			Version:     1,
 		}
 		cp := *m.vehicles[driverID]
 		return &cp, nil
 	}
 	cp := *v
+	return &cp, nil
+}
+
+// --- MockDriverVehicleRepo ---
+
+// MockDriverVehicleRepo is the in-memory DriverVehicleRepository for db-less
+// handler tests. It mirrors the real repository's active-row upsert and CAS
+// semantics closely enough to exercise first-create/update/stale flows.
+type MockDriverVehicleRepo struct {
+	mu       sync.Mutex
+	vehicles map[string]*model.DriverVehicle
+	FailNext error
+}
+
+var _ repository.DriverVehicleRepository = (*MockDriverVehicleRepo)(nil)
+
+func NewMockDriverVehicleRepo() *MockDriverVehicleRepo {
+	return &MockDriverVehicleRepo{vehicles: make(map[string]*model.DriverVehicle)}
+}
+
+func (m *MockDriverVehicleRepo) SetFailNext(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.FailNext = err
+}
+
+func (m *MockDriverVehicleRepo) FindActiveByDriverID(driverID string) (*model.DriverVehicle, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	v, ok := m.vehicles[driverID]
+	if !ok || !v.IsActive {
+		return nil, fmt.Errorf("load active driver vehicle: %w", repository.ErrNotFound)
+	}
+	cp := *v
+	return &cp, nil
+}
+
+func (m *MockDriverVehicleRepo) UpsertActive(driverID string, input model.DriverVehicle, expectedVersion *int64) (*model.DriverVehicle, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	if existing, ok := m.vehicles[driverID]; ok && existing.IsActive {
+		if expectedVersion != nil && *expectedVersion != existing.Version {
+			return nil, fmt.Errorf("update driver vehicle: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+		}
+		existing.Make = input.Make
+		existing.Model = input.Model
+		existing.Color = input.Color
+		existing.Year = input.Year
+		existing.PlateNumber = input.PlateNumber
+		existing.VehicleType = input.VehicleType
+		existing.UpdatedAt = now
+		existing.Version++
+		cp := *existing
+		return &cp, nil
+	}
+	created := &model.DriverVehicle{
+		ID:          newID(),
+		DriverID:    driverID,
+		Make:        input.Make,
+		Model:       input.Model,
+		Color:       input.Color,
+		Year:        input.Year,
+		PlateNumber: input.PlateNumber,
+		VehicleType: input.VehicleType,
+		IsActive:    true,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		Version:     1,
+	}
+	m.vehicles[driverID] = created
+	cp := *created
 	return &cp, nil
 }
 
