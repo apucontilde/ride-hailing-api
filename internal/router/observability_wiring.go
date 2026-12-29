@@ -146,6 +146,13 @@ func routeOutcomeObserverFor(rt *observability.Runtime) func(outcome string) {
 	}
 }
 
+func itineraryOutcomeObserverFor(rt *observability.Runtime) func(outcome string) {
+	return func(outcome string) {
+		rt.Metrics().Counter("routing_itinerary_outcomes_total", "Routing GetItineraryRoute outcomes (route/estimate/error/empty)", "outcome").
+			Inc(map[string]string{"outcome": outcome})
+	}
+}
+
 func presenceGaugeFor(rt *observability.Runtime) func(role string, delta int) {
 	gauge := rt.Metrics().Gauge("ws_connections", "Active local WebSocket connections by role", "role")
 	return func(role string, delta int) {

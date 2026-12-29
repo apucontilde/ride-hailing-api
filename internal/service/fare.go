@@ -172,7 +172,7 @@ func (s *FareService) CalculateEstimate(pickupLat, pickupLng, dropoffLat, dropof
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate route for fare: %w", err)
 	}
-	return s.priceRoute(route, pickupLat, pickupLng, vehicleType)
+	return s.PriceRoute(route, pickupLat, pickupLng, vehicleType)
 }
 
 // CalculateItineraryEstimate prices the ordered itinerary
@@ -199,16 +199,21 @@ func (s *FareService) CalculateItineraryEstimate(pickupLat, pickupLng float64, s
 	if err != nil {
 		return nil, fmt.Errorf("failed to calculate route for fare: %w", err)
 	}
-	return s.priceRoute(route, pickupLat, pickupLng, vehicleType)
+	return s.PriceRoute(route, pickupLat, pickupLng, vehicleType)
 }
 
-// priceRoute runs the landed pricing formula once over a (summed) route. It is
-// the shared core of CalculateEstimate and CalculateItineraryEstimate, so the
-// zero-stop path and the itinerary path can never drift. It also builds the
-// additive per-leg breakdown: each leg's distance fare carries the SAME
-// trip-level grade uplift, so Σ legs.DistanceFare == DistanceFare and
-// Σ legs.TimeFare == TimeFare (within floating-point epsilon).
-func (s *FareService) priceRoute(route *RouteInfo, pickupLat, pickupLng float64, vehicleType string) (*FareEstimate, error) {
+// PriceRoute prices an already-composed RouteInfo for one vehicle class. The
+// route endpoint composes the itinerary ONCE and then prices every requested
+// class from the same RouteInfo, so a multi-class estimate never recomputes the
+// itinerary per vehicle type. It is the shared core of CalculateEstimate and
+// CalculateItineraryEstimate, so zero-stop and itinerary pricing can never
+// drift. It also builds the additive per-leg breakdown: each leg's distance
+// fare carries the SAME trip-level grade uplift, so Σ legs.DistanceFare ==
+// DistanceFare and Σ legs.TimeFare == TimeFare (within floating-point epsilon).
+func (s *FareService) PriceRoute(route *RouteInfo, pickupLat, pickupLng float64, vehicleType string) (*FareEstimate, error) {
+	if route == nil {
+		return nil, fmt.Errorf("price route: route is nil")
+	}
 	if s.currencyErr != nil {
 		return nil, s.currencyErr
 	}

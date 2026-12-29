@@ -12,6 +12,7 @@ import (
 type legSpec struct {
 	distance       int
 	ascent         float64
+	descent        float64
 	elevationAware bool
 }
 
@@ -29,7 +30,7 @@ func legNav(specs ...legSpec) *NavigationService {
 			i++
 			return []repository.RouteResult{
 				{NodeID: 1, AggCost: 0},
-				{NodeID: 2, AggCost: float64(spec.distance), AscentM: spec.ascent, ElevationAware: spec.elevationAware},
+				{NodeID: 2, AggCost: float64(spec.distance), AscentM: spec.ascent, DescentM: spec.descent, ElevationAware: spec.elevationAware},
 			}, nil
 		},
 	})
@@ -369,5 +370,66 @@ func TestCalculateItineraryEstimateSharedUpliftOnSummedAscent(t *testing.T) {
 	// 200 m over 10 km = 20 m/km * 0.1 = 2.0, capped at 0.5.
 	if est.GradeUpliftPct != 0.5 {
 		t.Errorf("uplift = %v, want the shared capped 0.5", est.GradeUpliftPct)
+	}
+}
+
+// The route endpoint composes GetItineraryRoute ONCE and prices every vehicle
+// class from that same RouteInfo. PriceRoute must therefore be bit-identical to
+// CalculateItineraryEstimate for every class, and it must not re-fetch routes.
+func TestPriceRouteMatchesCalculateItineraryEstimateForAllClasses(t *testing.T) {
+	stops := []model.LatLng{{Lat: 9.935, Lng: -84.077}}
+	waypoints := []model.LatLng{
+		{Lat: 9.93, Lng: -84.08},
+		stops[0],
+		{Lat: 9.94, Lng: -84.07},
+	}
+	for _, vt := range []string{"sedan", "suv", "luxury"} {
+		t.Run(vt, func(t *testing.T) {
+			routeRepo := newFakeFareRepo()
+			nav := legNav(legSpec{distance: 5000}, legSpec{distance: 3000})
+			svc := NewFareService(fixedRouteGeo(10), nav, routeRepo, testFareConfig())
+
+			route, err := nav.GetItineraryRoute(waypoints)
+			if err != nil {
+				t.Fatalf("GetItineraryRoute: %v", err)
+			}
+			fromRoute, err := svc.PriceRoute(route, 9.93, -84.08, vt)
+			if err != nil {
+				t.Fatalf("PriceRoute: %v", err)
+			}
+			// Fresh nav service because legNav's specs are consumed in order.
+			directSvc := NewFareService(fixedRouteGeo(10), legNav(legSpec{distance: 5000}, legSpec{distance: 3000}), routeRepo, testFareConfig())
+			direct, err := directSvc.CalculateItineraryEstimate(9.93, -84.08, stops, 9.94, -84.07, vt)
+			if err != nil {
+				t.Fatalf("CalculateItineraryEstimate: %v", err)
+			}
+			if fromRoute.Total != direct.Total || fromRoute.DistanceFare != direct.DistanceFare ||
+				fromRoute.TimeFare != direct.TimeFare || fromRoute.BaseFare != direct.BaseFare ||
+				fromRoute.SurgeMultiplier != direct.SurgeMultiplier ||
+				fromRoute.GradeUpliftPct != direct.GradeUpliftPct ||
+				fromRoute.IsEstimate != direct.IsEstimate || fromRoute.RegionID != direct.RegionID ||
+				fromRoute.Currency != direct.Currency || fromRoute.RateID != direct.RateID {
+				t.Fatalf("PriceRoute differs from CalculateItineraryEstimate:\n fromRoute=%+v\n direct=%+v", fromRoute, direct)
+			}
+			if len(fromRoute.Legs) != len(direct.Legs) {
+				t.Fatalf("legs = %d/%d", len(fromRoute.Legs), len(direct.Legs))
+			}
+			for i := range fromRoute.Legs {
+				if fromRoute.Legs[i] != direct.Legs[i] {
+					t.Errorf("leg %d = %+v, want %+v", i, fromRoute.Legs[i], direct.Legs[i])
+				}
+			}
+			if fromRoute.Breakdown.TotalMinor != direct.Breakdown.TotalMinor {
+				t.Errorf("breakdown total = %d/%d", fromRoute.Breakdown.TotalMinor, direct.Breakdown.TotalMinor)
+			}
+		})
+	}
+}
+
+// A nil RouteInfo is a programming error, never a panic.
+func TestPriceRouteRejectsNilRoute(t *testing.T) {
+	svc := NewFareService(fixedRouteGeo(10), legacyNav(), newFakeFareRepo(), testFareConfig())
+	if _, err := svc.PriceRoute(nil, 9.93, -84.08, "sedan"); err == nil {
+		t.Fatal("PriceRoute(nil) must error")
 	}
 }

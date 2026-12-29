@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -84,6 +85,10 @@ type NavigationService struct {
 	// routeObserver is the optional observability hook receiving the outcome
 	// of each GetRoute call ("route", "estimate" or "error").
 	routeObserver func(outcome string)
+	// itineraryObserver receives ONE outcome per GetItineraryRoute call
+	// ("route", "estimate", "error" or "empty"); per-leg route outcomes still
+	// flow through routeObserver.
+	itineraryObserver func(outcome string)
 }
 
 // SetRouteObserver wires the routing outcome metrics hook.
@@ -96,6 +101,33 @@ func (s *NavigationService) SetRouteObserver(observer func(outcome string)) {
 func (s *NavigationService) observeRoute(outcome string) {
 	if s != nil && s.routeObserver != nil {
 		s.routeObserver(outcome)
+	}
+}
+
+// SetItineraryObserver wires the itinerary outcome metrics hook: one call per
+// GetItineraryRoute invocation, in addition to the per-leg GetRoute outcomes.
+func (s *NavigationService) SetItineraryObserver(observer func(outcome string)) {
+	if s != nil {
+		s.itineraryObserver = observer
+	}
+}
+
+func (s *NavigationService) observeItinerary(outcome string) {
+	if s != nil && s.itineraryObserver != nil {
+		s.itineraryObserver(outcome)
+	}
+}
+
+func routeOutcomeOf(info *RouteInfo, err error) string {
+	switch {
+	case err != nil:
+		return "error"
+	case info != nil && info.IsEstimate:
+		return "estimate"
+	case info == nil:
+		return "empty"
+	default:
+		return "route"
 	}
 }
 
@@ -135,25 +167,33 @@ func NewNavigationService(navRepo repository.NavigationRepository) *NavigationSe
 // and a datasource that is down degrades this ONE trip to an estimate instead of
 // failing the request (see ErrDatasourceUnavailable).
 //
-// Every coverage answer ends in an estimate, never in an error: an uncovered pin
-// is decided here, by the resolver, and a coverage decision a repository makes
-// later (a pin the radius gate measures differently) is a DATA gap too — see
-// routingDataGap. That is what pins the guarantee "a pin this method accepted
-// through Snap can never 500".
-func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (info *RouteInfo, err error) {
+// Coverage/data-gap answers degrade to an estimate: an uncovered pin, a
+// cross-region pair, a datasource outage, or a radius-band disagreement never
+// becomes a 500. A pin this method accepted through Snap is routed from that
+// exact snapped vertex (single-source snapping), so a self-loop-only or
+// dangling vertex can no longer turn a covered pin into ErrNoRoute. A genuine
+// disconnected graph (two routable components with no path between them) still
+// surfaces routing.ErrNoRoute as an honest routing failure — it is NOT
+// flattened to a straight-line estimate.
+func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (*RouteInfo, error) {
+	return s.GetRouteContext(context.Background(), fromLat, fromLng, toLat, toLng)
+}
+
+// GetRouteContext is GetRoute with a caller context. The context is checked
+// before routing and before the repository call so a canceled request or an
+// expired timeout stops immediately instead of doing graph work for a response
+// nobody can consume.
+func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLng, toLat, toLng float64) (info *RouteInfo, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	defer func() {
-		outcome := "route"
-		switch {
-		case err != nil:
-			outcome = "error"
-		case info != nil && info.IsEstimate:
-			outcome = "estimate"
-		case info == nil:
-			outcome = "empty"
-		}
-		s.observeRoute(outcome)
+		s.observeRoute(routeOutcomeOf(info, err))
 	}()
-	fromRegion, _, err := s.resolveRegion(fromLat, fromLng)
+	if cerr := ctx.Err(); cerr != nil {
+		return nil, fmt.Errorf("route context canceled: %w", cerr)
+	}
+	fromRegion, fromSnap, err := s.resolveRegion(fromLat, fromLng)
 	if err != nil {
 		// The registry itself is unreadable (e.g. a database whose migrations
 		// predate the region schema). Fail closed as an internal error rather
@@ -165,7 +205,7 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 		return estimateRoute(fromLat, fromLng, toLat, toLng), nil
 	}
 
-	toRegion, _, err := s.resolveRegion(toLat, toLng)
+	toRegion, toSnap, err := s.resolveRegion(toLat, toLng)
 	if err != nil {
 		return nil, fmt.Errorf("resolve dropoff region: %w", err)
 	}
@@ -176,7 +216,16 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 		return estimateRoute(fromLat, fromLng, toLat, toLng), nil
 	}
 
-	nodes, rerr := s.navRepo.RouteInRegion(fromRegion.RegionID, fromRegion.Datasource, fromLat, fromLng, toLat, toLng)
+	if cerr := ctx.Err(); cerr != nil {
+		return nil, fmt.Errorf("route context canceled: %w", cerr)
+	}
+	var nodes []repository.RouteResult
+	var rerr error
+	if vr, ok := s.navRepo.(repository.VertexNavigationRepository); ok {
+		nodes, rerr = vr.RouteInRegionVertices(fromRegion.RegionID, fromRegion.Datasource, fromSnap.VertexID, toSnap.VertexID)
+	} else {
+		nodes, rerr = s.navRepo.RouteInRegion(fromRegion.RegionID, fromRegion.Datasource, fromLat, fromLng, toLat, toLng)
+	}
 	if rerr != nil {
 		if routingDataGap(rerr) {
 			if errors.Is(rerr, repository.ErrDatasourceUnavailable) {
@@ -186,15 +235,18 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 				// HTTP 200, is_estimate, no other region affected.
 				log.Printf("[navigation] routing datasource unavailable for region %q, serving an estimate: %v", fromRegion.RegionID, rerr)
 			} else {
-				// The resolver covered both pins through Snap, so a coverage
-				// error from here is the ~0.5% disagreement between PostGIS
-				// geography and another measurement near the radius boundary.
-				// The resolver's answer stands; this one must not become a 500.
+				// A coverage error from the region path is a DATA gap; never a 500.
 				log.Printf("[navigation] pin beyond the snap radius in region %q, serving an estimate: %v", fromRegion.RegionID, rerr)
 			}
 			return estimateRoute(fromLat, fromLng, toLat, toLng), nil
 		}
-		return nil, rerr
+		return nil, fmt.Errorf(
+			"route in region %q datasource=%q from=(%.6f,%.6f) vertex=%d dist=%.1fm to=(%.6f,%.6f) vertex=%d dist=%.1fm: %w",
+			fromRegion.RegionID, fromRegion.Datasource,
+			fromLat, fromLng, fromSnap.VertexID, fromSnap.DistanceM,
+			toLat, toLng, toSnap.VertexID, toSnap.DistanceM,
+			rerr,
+		)
 	}
 	info, err = routeInfo(fromLat, fromLng, toLat, toLng, nodes)
 	if err != nil {
@@ -234,11 +286,26 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 // byte-for-byte identical; Legs is left nil and the fare layer synthesizes the
 // one leg from the aggregate.
 func (s *NavigationService) GetItineraryRoute(waypoints []model.LatLng) (*RouteInfo, error) {
+	return s.GetItineraryRouteContext(context.Background(), waypoints)
+}
+
+// GetItineraryRouteContext is GetItineraryRoute with a caller context: the
+// context is propagated through every leg call so a canceled request or an
+// expired timeout stops between legs instead of continuing the itinerary. It
+// also emits exactly one itinerary outcome observation (route/estimate/error/
+// empty) per call, in addition to the existing per-leg GetRoute observations.
+func (s *NavigationService) GetItineraryRouteContext(ctx context.Context, waypoints []model.LatLng) (info *RouteInfo, err error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	defer func() {
+		s.observeItinerary(routeOutcomeOf(info, err))
+	}()
 	if len(waypoints) < 2 {
 		return nil, fmt.Errorf("itinerary needs at least two waypoints")
 	}
 	if len(waypoints) == 2 {
-		return s.GetRoute(waypoints[0].Lat, waypoints[0].Lng, waypoints[1].Lat, waypoints[1].Lng)
+		return s.GetRouteContext(ctx, waypoints[0].Lat, waypoints[0].Lng, waypoints[1].Lat, waypoints[1].Lng)
 	}
 
 	legs := make([]RouteLeg, 0, len(waypoints)-1)
@@ -251,9 +318,14 @@ func (s *NavigationService) GetItineraryRoute(waypoints []model.LatLng) (*RouteI
 
 	for i := 0; i+1 < len(waypoints); i++ {
 		from, to := waypoints[i], waypoints[i+1]
-		leg, err := s.GetRoute(from.Lat, from.Lng, to.Lat, to.Lng)
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("itinerary leg %d/%d context canceled: %w",
+				i+1, len(waypoints)-1, cerr)
+		}
+		leg, err := s.GetRouteContext(ctx, from.Lat, from.Lng, to.Lat, to.Lng)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("itinerary leg %d/%d from=(%.6f,%.6f) to=(%.6f,%.6f): %w",
+				i+1, len(waypoints)-1, from.Lat, from.Lng, to.Lat, to.Lng, err)
 		}
 		legs = append(legs, RouteLeg{
 			DistanceMeters: leg.DistanceMeters,
@@ -388,10 +460,21 @@ func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, m
 
 	candidates := s.orderedRegionsByProximity(regions, lat, lng)
 	attempted := make(map[string]bool, len(candidates))
+	snapRegion := func(ref model.RegionRef) (model.SnapResult, bool, error) {
+		if detailed, ok := s.navRepo.(repository.SnapWithErrorRepository); ok {
+			return detailed.SnapWithError(lat, lng, ref.Datasource, ref.RegionID)
+		}
+		snap, snapped := s.navRepo.Snap(lat, lng, ref.Datasource, ref.RegionID)
+		return snap, snapped, nil
+	}
 	for i := range candidates {
 		ref := candidates[i]
 		attempted[ref.RegionID] = true
-		if snap, snapped := s.navRepo.Snap(lat, lng, ref.Datasource, ref.RegionID); snapped {
+		snap, snapped, serr := snapRegion(ref)
+		if serr != nil {
+			return nil, model.SnapResult{}, fmt.Errorf("snap in region %q: %w", ref.RegionID, serr)
+		}
+		if snapped {
 			return &ref, snap, nil
 		}
 	}
@@ -399,7 +482,11 @@ func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, m
 	// No candidate covered the pin: give the default region its own attempt.
 	fallback, ok := s.defaultRegion(candidates)
 	if ok && !attempted[fallback.RegionID] {
-		if snap, snapped := s.navRepo.Snap(lat, lng, fallback.Datasource, fallback.RegionID); snapped {
+		snap, snapped, serr := snapRegion(fallback)
+		if serr != nil {
+			return nil, model.SnapResult{}, fmt.Errorf("snap in region %q: %w", fallback.RegionID, serr)
+		}
+		if snapped {
 			return &fallback, snap, nil
 		}
 	}

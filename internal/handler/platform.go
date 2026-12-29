@@ -3,9 +3,9 @@ package handler
 import (
 	"errors"
 	"fmt"
-	"log"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/features"
@@ -457,41 +457,40 @@ func (h *PlatformHandler) EstimatesPrice(c *gin.Context) {
 		}
 	}
 
-	// Build the itinerary exactly like CreateRide: one shared cap, one kind
-	// rule, one range rule. It returns the top-level dropoff as the final
-	// kind='destination' row, which is dropped before pricing (the pickup and
-	// dropoff travel as explicit arguments).
-	inputs, invalidMsg := stopInputs(req.Stops)
-	if invalidMsg != "" {
-		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", invalidMsg, nil)
+	// Build the ordered itinerary once: same shared cap, kind rule and range
+	// rule as CreateRide, producing [pickup, ...stops, dropoff]. The route is
+	// composed ONCE per request and every requested vehicle class is priced
+	// from that same RouteInfo (no per-class itinerary recomputation).
+	waypoints, ok := h.itineraryWaypoints(c, req.PickupLat, req.PickupLng, req.DropoffLat, req.DropoffLng,
+		req.Stops, "failed to compute estimate")
+	if !ok {
 		return
 	}
-	stops, err := service.BuildItinerary(inputs, *req.DropoffLat, *req.DropoffLng, "", h.maxStops)
+	intermediateStops := waypoints[1 : len(waypoints)-1]
+
+	route, err := h.navSvc.GetItineraryRouteContext(c.Request.Context(), waypoints)
 	if err != nil {
-		var verr *service.ValidationError
-		if errors.As(err, &verr) {
-			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", verr.Message, err)
-			return
+		for _, vt := range vehicleTypes {
+			observability.Counter(c.Request.Context(), "fare_estimate_outcomes_total", "Fare estimate outcomes by vehicle type", "vehicle_type", "outcome").
+				Inc(map[string]string{"vehicle_type": vt, "outcome": "error"})
 		}
-		log.Printf("[estimates] unexpected itinerary error: %v", err)
-		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to compute estimate", err)
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to compute estimate",
+			fmt.Errorf("[estimates] price failed pickup=(%.5f,%.5f) dropoff=(%.5f,%.5f) stops=%d [%s]: %w",
+				*req.PickupLat, *req.PickupLng, *req.DropoffLat, *req.DropoffLng,
+				len(intermediateStops), formatStopsForLog(intermediateStops), err))
 		return
-	}
-	waypoints := make([]model.LatLng, 0, len(stops)-1)
-	for i := 0; i < len(stops)-1; i++ {
-		waypoints = append(waypoints, model.LatLng{Lat: stops[i].Lat, Lng: stops[i].Lng})
 	}
 
 	estimates := make([]Estimate, 0, len(vehicleTypes))
 	for _, vt := range vehicleTypes {
-		est, err := h.fareSvc.CalculateItineraryEstimate(*req.PickupLat, *req.PickupLng, waypoints,
-			*req.DropoffLat, *req.DropoffLng, vt)
+		est, err := h.fareSvc.PriceRoute(route, *req.PickupLat, *req.PickupLng, vt)
 		if err != nil {
 			observability.Counter(c.Request.Context(), "fare_estimate_outcomes_total", "Fare estimate outcomes by vehicle type", "vehicle_type", "outcome").
 				Inc(map[string]string{"vehicle_type": vt, "outcome": "error"})
 			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to compute estimate",
-				fmt.Errorf("[estimates] price failed vt=%s pickup=(%.5f,%.5f) dropoff=(%.5f,%.5f): %w",
-					vt, *req.PickupLat, *req.PickupLng, *req.DropoffLat, *req.DropoffLng, err))
+				fmt.Errorf("[estimates] price failed vt=%s pickup=(%.5f,%.5f) dropoff=(%.5f,%.5f) stops=%d [%s]: %w",
+					vt, *req.PickupLat, *req.PickupLng, *req.DropoffLat, *req.DropoffLng,
+					len(intermediateStops), formatStopsForLog(intermediateStops), err))
 			return
 		}
 		outcome := "priced"
@@ -522,18 +521,77 @@ func (h *PlatformHandler) EstimatesPrice(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"estimates": estimates})
 }
 
+// itineraryWaypoints validates the shared pickup/dropoff + ordered-stops body
+// and returns the full ordered waypoint list [pickup, ...stops, dropoff]. The
+// BuildItinerary destination sentinel row is dropped: the top-level dropoff is
+// appended explicitly, so every consumer sees exactly one destination waypoint.
+// On failure it has already written the standard 422/500 error envelope.
+func (h *PlatformHandler) itineraryWaypoints(
+	c *gin.Context,
+	pickupLat, pickupLng, dropoffLat, dropoffLng *float64,
+	reqStops []stopRequest,
+	internalMessage string,
+) ([]model.LatLng, bool) {
+	if msg, cause := validateCoordinatePair(pickupLat, pickupLng, "Pickup"); cause != nil {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", msg, cause)
+		return nil, false
+	}
+	if msg, cause := validateCoordinatePair(dropoffLat, dropoffLng, "Drop-off"); cause != nil {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", msg, cause)
+		return nil, false
+	}
+	inputs, invalidMsg := stopInputs(reqStops)
+	if invalidMsg != "" {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", invalidMsg, nil)
+		return nil, false
+	}
+	stops, err := service.BuildItinerary(inputs, *dropoffLat, *dropoffLng, "", h.maxStops)
+	if err != nil {
+		var verr *service.ValidationError
+		if errors.As(err, &verr) {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", verr.Message, err)
+			return nil, false
+		}
+		fail(c, http.StatusInternalServerError, "INTERNAL", internalMessage, err)
+		return nil, false
+	}
+	waypoints := make([]model.LatLng, 0, len(stops)+1)
+	waypoints = append(waypoints, model.LatLng{Lat: *pickupLat, Lng: *pickupLng})
+	// The final BuildItinerary row is the kind='destination' sentinel carrying
+	// the top-level dropoff; drop it and append the top-level dropoff once.
+	for i := 0; i < len(stops)-1; i++ {
+		waypoints = append(waypoints, model.LatLng{Lat: stops[i].Lat, Lng: stops[i].Lng})
+	}
+	waypoints = append(waypoints, model.LatLng{Lat: *dropoffLat, Lng: *dropoffLng})
+	return waypoints, true
+}
+
 // validateCoordinatePair range-checks one (lat, lng) pointer pair. Presence is
 // guaranteed by `binding:"required"`; this covers the range, which `required`
 // cannot, and names the label ("Pickup"/"Drop-off") in the message.
 func validateCoordinatePair(lat, lng *float64, label string) (string, error) {
 	if lat == nil || lng == nil {
-		return fmt.Sprintf("Invalid %s", label), fmt.Errorf("[estimates] %s coordinate missing", label)
+		return fmt.Sprintf("Invalid %s", label), fmt.Errorf("%s coordinate missing", label)
 	}
 	if dim := service.CoordinateOutOfRange(*lat, *lng); dim != "" {
 		return fmt.Sprintf("%s %s out of range", label, dim),
-			fmt.Errorf("[estimates] %s %s out of range (lat=%v lng=%v)", label, dim, *lat, *lng)
+			fmt.Errorf("%s %s out of range (lat=%v lng=%v)", label, dim, *lat, *lng)
 	}
 	return "", nil
+}
+
+// formatStopsForLog renders the validated intermediate stops (max bounded by
+// RIDE_MAX_STOPS) into one line for the server error/audit log. Never used for
+// the public response.
+func formatStopsForLog(stops []model.LatLng) string {
+	if len(stops) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(stops))
+	for _, stop := range stops {
+		parts = append(parts, fmt.Sprintf("(%.5f,%.5f)", stop.Lat, stop.Lng))
+	}
+	return strings.Join(parts, ",")
 }
 
 // estimateLegs maps the service's per-leg breakdown onto the wire shape. The
@@ -614,6 +672,65 @@ func (h *PlatformHandler) NavigationRoute(c *gin.Context) {
 		return
 	}
 
+	writeNavigationRoute(c, route)
+}
+
+// waypointRouteRequest is the POST body of /api/v1/navigation/route. It
+// embeds the shared coordinate/ordered-stops shape so its JSON tags cannot
+// drift from POST /rides and POST /estimates/price (api_plans/[routing]_waypoint_route_contract.md).
+type waypointRouteRequest struct {
+	coordinateStopsRequest
+}
+
+// NavigationWaypointRoute godoc
+//
+//	@Summary		Get a route through ordered waypoints
+//	@Description	Composes one road-following route through pickup → ordered stops → dropoff and returns the same route shape as the GET two-point endpoint. Read-only live computation (Cache-Control: no-store). Whole-itinerary estimate semantics: any estimated leg or mixed-region itinerary collapses to one straight-line is_estimate response, never partial geometry.
+//	@Tags			navigation
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			body	body		waypointRouteRequest	true	"Ordered waypoint route request"
+//	@Success		200		{object}	NavigationRouteResponse
+//	@Failure		400		{object}	ErrorResponse	"Malformed request body"
+//	@Failure		422		{object}	ErrorResponse	"Invalid parameters"
+//	@Failure		500		{object}	ErrorResponse	"Routing failed"
+//	@Router			/api/v1/navigation/route [post]
+func (h *PlatformHandler) NavigationWaypointRoute(c *gin.Context) {
+	// Read-only computation over the live graph: never cache the response.
+	c.Header("Cache-Control", "no-store")
+
+	var req waypointRouteRequest
+	if !bindJSON(c, &req, "") {
+		return
+	}
+
+	waypoints, ok := h.itineraryWaypoints(c, req.PickupLat, req.PickupLng, req.DropoffLat, req.DropoffLng,
+		req.Stops, "failed to calculate route")
+	if !ok {
+		return
+	}
+	intermediateStops := waypoints[1 : len(waypoints)-1]
+
+	route, err := h.navSvc.GetItineraryRouteContext(c.Request.Context(), waypoints)
+	if err != nil {
+		// The public message stays generic; leg index, region/datasource and
+		// snapped vertex IDs/distances are already wrapped into the cause by
+		// GetItineraryRoute/GetRoute and stay in the server log only.
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to calculate route",
+			fmt.Errorf("[navigation] waypoint route failed pickup=(%.5f,%.5f) dropoff=(%.5f,%.5f) stops=%d [%s]: %w",
+				*req.PickupLat, *req.PickupLng, *req.DropoffLat, *req.DropoffLng,
+				len(intermediateStops), formatStopsForLog(intermediateStops), err))
+		return
+	}
+
+	writeNavigationRoute(c, route)
+}
+
+// writeNavigationRoute writes the stable route response shape shared by the GET
+// two-point endpoint and POST waypoint endpoint. Existing fields only — no
+// legs[] on the route wire contract.
+func writeNavigationRoute(c *gin.Context, route *service.RouteInfo) {
 	var coords []gin.H
 	for _, p := range route.Polyline {
 		coords = append(coords, gin.H{"lat": p.Lat, "lng": p.Lng})

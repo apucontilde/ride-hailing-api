@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"ride-hailing-api/internal/model"
@@ -171,11 +173,108 @@ func TestGetItineraryRouteHardLegErrorPropagates(t *testing.T) {
 	if !errors.Is(err, routing.ErrNoRoute) {
 		t.Fatalf("got %v, want ErrNoRoute", err)
 	}
+	if !strings.Contains(err.Error(), "itinerary leg 1/2") || !strings.Contains(err.Error(), "vertex=1") {
+		t.Fatalf("err = %v, want failing leg and snapped-vertex context", err)
+	}
 }
 
 // Fewer than two waypoints is a programming error, not a route.
 func TestGetItineraryRouteNeedsTwoWaypoints(t *testing.T) {
 	if _, err := (&NavigationService{}).GetItineraryRoute([]model.LatLng{{Lat: 1, Lng: 2}}); err == nil {
 		t.Fatal("a one-waypoint itinerary must error")
+	}
+}
+
+// getItineraryContextPropagatesCancellation stops before routing when the
+// caller context is already canceled, wrapping context.Canceled.
+func TestGetItineraryRouteContextPropagatesCancellation(t *testing.T) {
+	called := false
+	svc := NewNavigationService(&mockNavRepo{
+		pathFunc: func(_, _, _, _ float64) ([]repository.RouteResult, error) {
+			called = true
+			return nil, nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := svc.GetItineraryRouteContext(ctx, []model.LatLng{
+		{Lat: 9.93, Lng: -84.08},
+		{Lat: 9.935, Lng: -84.077},
+		{Lat: 9.94, Lng: -84.07},
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if called {
+		t.Fatal("canceled itinerary must not call the router")
+	}
+}
+
+// An itinerary observes exactly one itinerary outcome plus the existing
+// per-leg route outcomes (2 legs -> 2 route observations, 1 itinerary).
+func TestGetItineraryRouteObservesItineraryAndLegs(t *testing.T) {
+	svc := legNav(legSpec{distance: 5000}, legSpec{distance: 3000})
+	var itineraryOutcomes []string
+	var legOutcomes []string
+	svc.SetItineraryObserver(func(outcome string) { itineraryOutcomes = append(itineraryOutcomes, outcome) })
+	svc.SetRouteObserver(func(outcome string) { legOutcomes = append(legOutcomes, outcome) })
+
+	if _, err := svc.GetItineraryRoute([]model.LatLng{
+		{Lat: 9.93, Lng: -84.08},
+		{Lat: 9.935, Lng: -84.077},
+		{Lat: 9.94, Lng: -84.07},
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(itineraryOutcomes) != 1 || itineraryOutcomes[0] != "route" {
+		t.Fatalf("itinerary outcomes = %v, want one route", itineraryOutcomes)
+	}
+	if len(legOutcomes) != 2 || legOutcomes[0] != "route" || legOutcomes[1] != "route" {
+		t.Fatalf("leg outcomes = %v, want two route observations", legOutcomes)
+	}
+}
+
+// Elevation totals sum across routed legs and ElevationAware stays true only
+// when every leg is elevation-aware; a partial-coverage itinerary fails flat.
+func TestGetItineraryRouteAggregatesElevation(t *testing.T) {
+	svc := legNav(
+		legSpec{distance: 5000, ascent: 100, descent: 20, elevationAware: true},
+		legSpec{distance: 3000, ascent: 50, descent: 10, elevationAware: true},
+	)
+	got, err := svc.GetItineraryRoute([]model.LatLng{
+		{Lat: 9.93, Lng: -84.08},
+		{Lat: 9.935, Lng: -84.077},
+		{Lat: 9.94, Lng: -84.07},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got.ElevationAware || got.AscentM != 150 || got.DescentM != 30 {
+		t.Fatalf("elevation = aware %v ascent %v descent %v, want true/150/30",
+			got.ElevationAware, got.AscentM, got.DescentM)
+	}
+	if len(got.Legs) != 2 || got.Legs[0].AscentM != 100 || got.Legs[1].DescentM != 10 {
+		t.Fatalf("per-leg elevation = %+v, want summed/original per-leg values", got.Legs)
+	}
+}
+
+// A single flat leg in an otherwise elevated itinerary fails the WHOLE
+// itinerary flat (no ascent/descent, elevation_aware=false).
+func TestGetItineraryRoutePartialElevationFailsFlat(t *testing.T) {
+	svc := legNav(
+		legSpec{distance: 5000, ascent: 100, descent: 20, elevationAware: true},
+		legSpec{distance: 3000, ascent: 0, descent: 0, elevationAware: false},
+	)
+	got, err := svc.GetItineraryRoute([]model.LatLng{
+		{Lat: 9.93, Lng: -84.08},
+		{Lat: 9.935, Lng: -84.077},
+		{Lat: 9.94, Lng: -84.07},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got.ElevationAware || got.AscentM != 0 || got.DescentM != 0 {
+		t.Fatalf("elevation = aware %v ascent %v descent %v, want flat 0/0/false",
+			got.ElevationAware, got.AscentM, got.DescentM)
 	}
 }
