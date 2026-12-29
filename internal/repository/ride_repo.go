@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 	"github.com/lib/pq"
 
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/model"
 )
 
@@ -21,8 +23,13 @@ type RideRepository interface {
 	ReplaceDestination(rideID string, dest model.RideStop) error
 	FindCurrentRideByRider(riderID string) (*model.Ride, error)
 	FindCurrentRideByDriver(driverID string) (*model.Ride, error)
-	FindRidesByRider(riderID string, limit, offset int) ([]model.Ride, int, error)
-	FindRidesByDriver(driverID string, limit, offset int) ([]model.Ride, int, error)
+	// FindRidesByRider and FindRidesByDriver return one cursor-paginated page
+	// of history ordered (created_at DESC, id DESC). key is the decoded
+	// position of the last row of the previous page (nil for the first page).
+	// The boolean result reports whether another page exists; no COUNT/OFFSET
+	// query is performed.
+	FindRidesByRider(riderID string, limit int, key *cursor.Key) ([]model.Ride, bool, error)
+	FindRidesByDriver(driverID string, limit int, key *cursor.Key) ([]model.Ride, bool, error)
 	// UpdateRideStatusFrom is the conditional status transition
 	// (api_plans/api_plans/STATUS.md [rides]): it updates only when the ride
 	// is still in one of expectedFrom and reports whether this caller won. A
@@ -57,7 +64,10 @@ type RideRepository interface {
 	AssignDriver(rideID, driverID string) error
 	CreateEvent(event *model.RideEvent) error
 	CreateRating(rating *model.Rating) error
-	FindRatingsByRater(raterID, raterRole, rideID string, limit, offset int) ([]model.Rating, int, error)
+	// FindRatingsByRater returns one cursor-paginated page of a rater's
+	// submitted ratings ordered (created_at DESC, id DESC). key is nil on the
+	// first page; the boolean result reports whether another page exists.
+	FindRatingsByRater(raterID, raterRole, rideID string, limit int, key *cursor.Key) ([]model.Rating, bool, error)
 	FindVehicleByDriverID(driverID string) (*model.DriverVehicle, error)
 }
 
@@ -348,36 +358,50 @@ func (r *RideRepo) FindCurrentRideByDriver(driverID string) (*model.Ride, error)
 	return ride, nil
 }
 
-func (r *RideRepo) FindRidesByRider(riderID string, limit, offset int) ([]model.Ride, int, error) {
-	var total int
-	if err := r.db.Get(&total, "SELECT COUNT(*) FROM rides WHERE rider_id = $1", riderID); err != nil {
-		return nil, 0, wrapDB("load rides by rider", err)
+func normalizeHistoryLimit(limit int) int {
+	if limit <= 0 {
+		return cursor.DefaultLimit
 	}
-
-	var rides []model.Ride
-	err := r.db.Select(&rides, `
-		SELECT * FROM rides WHERE rider_id = $1
-		ORDER BY created_at DESC LIMIT $2 OFFSET $3`, riderID, limit, offset)
-	if err != nil {
-		return nil, 0, wrapDB("load rides by rider", err)
+	if limit > cursor.MaxLimit {
+		return cursor.MaxLimit
 	}
-	return rides, total, nil
+	return limit
 }
 
-func (r *RideRepo) FindRidesByDriver(driverID string, limit, offset int) ([]model.Ride, int, error) {
-	var total int
-	if err := r.db.Get(&total, "SELECT COUNT(*) FROM rides WHERE driver_id = $1", driverID); err != nil {
-		return nil, 0, wrapDB("load rides by driver", err)
+// findRidesByOwner runs the shared keyset query for rider or driver history.
+// ownerColumn is one of the two fixed literals below, never request input.
+func (r *RideRepo) findRidesByOwner(ownerColumn, ownerID, op string, limit int, key *cursor.Key) ([]model.Ride, bool, error) {
+	limit = normalizeHistoryLimit(limit)
+	args := []any{ownerID}
+	filter := ""
+	if key != nil {
+		if err := cursor.ValidateUUIDID(key.ID); err != nil {
+			return nil, false, err
+		}
+		args = append(args, key.CreatedAt.UTC(), strings.TrimSpace(key.ID))
+		filter = fmt.Sprintf(" AND (created_at, id) < ($%d, $%d::uuid)", len(args)-1, len(args))
 	}
+	args = append(args, limit+1)
+	query := fmt.Sprintf(`SELECT * FROM rides WHERE %s = $1%s ORDER BY created_at DESC, id DESC LIMIT $%d`,
+		ownerColumn, filter, len(args))
 
-	var rides []model.Ride
-	err := r.db.Select(&rides, `
-		SELECT * FROM rides WHERE driver_id = $1
-		ORDER BY created_at DESC LIMIT $2 OFFSET $3`, driverID, limit, offset)
-	if err != nil {
-		return nil, 0, wrapDB("load rides by driver", err)
+	rides := []model.Ride{}
+	if err := r.db.Select(&rides, query, args...); err != nil {
+		return nil, false, wrapDB(op, err)
 	}
-	return rides, total, nil
+	hasMore := len(rides) > limit
+	if hasMore {
+		rides = rides[:limit]
+	}
+	return rides, hasMore, nil
+}
+
+func (r *RideRepo) FindRidesByRider(riderID string, limit int, key *cursor.Key) ([]model.Ride, bool, error) {
+	return r.findRidesByOwner("rider_id", riderID, "load rides by rider", limit, key)
+}
+
+func (r *RideRepo) FindRidesByDriver(driverID string, limit int, key *cursor.Key) ([]model.Ride, bool, error) {
+	return r.findRidesByOwner("driver_id", driverID, "load rides by driver", limit, key)
 }
 
 // rideStatusTimestampColumn maps a ride status to the rides column that records
@@ -908,9 +932,11 @@ func (r *RideRepo) CreateRating(rating *model.Rating) error {
 	return wrapDB("create rating", err)
 }
 
-// FindRatingsByRater returns the ratings a single actor submitted (rater_role
-// disambiguates the UNIQUE(ride_id, rater_role) row pair), newest first, with
-// the total row count for pagination. Backed by idx_ratings_rater (015).
+// FindRatingsByRater returns one cursor-paginated page of the ratings a
+// single actor submitted (rater_role disambiguates the UNIQUE(ride_id,
+// rater_role) row pair) ordered (created_at DESC, id DESC). Backed by
+// idx_ratings_rater (015). No COUNT/OFFSET query is performed; the page
+// fetches limit+1 rows to report hasMore.
 //
 // rideID is an optional per-ride existence filter: when non-empty the query is
 // further scoped to that ride, so a caller asking "did this rater rate this
@@ -918,29 +944,31 @@ func (r *RideRepo) CreateRating(rating *model.Rating) error {
 // appended, not substituted, so the existing rater-scoped index path is
 // unchanged. The handler validates ride_id to the canonical UUID form, so the
 // bare column comparison can never receive a value Postgres would reject.
-func (r *RideRepo) FindRatingsByRater(raterID, raterRole, rideID string, limit, offset int) ([]model.Rating, int, error) {
-	filter := ""
+func (r *RideRepo) FindRatingsByRater(raterID, raterRole, rideID string, limit int, key *cursor.Key) ([]model.Rating, bool, error) {
+	limit = normalizeHistoryLimit(limit)
 	args := []any{raterID, raterRole}
+	query := `SELECT * FROM ratings WHERE rater_id = $1 AND rater_role = $2`
 	if rideID != "" {
-		filter = " AND ride_id = $3"
 		args = append(args, rideID)
+		query += fmt.Sprintf(" AND ride_id = $%d", len(args))
 	}
+	if key != nil {
+		if err := cursor.ValidateUUIDID(key.ID); err != nil {
+			return nil, false, err
+		}
+		args = append(args, key.CreatedAt.UTC(), strings.TrimSpace(key.ID))
+		query += fmt.Sprintf(" AND (created_at, id) < ($%d, $%d::uuid)", len(args)-1, len(args))
+	}
+	args = append(args, limit+1)
+	query += fmt.Sprintf(" ORDER BY created_at DESC, id DESC LIMIT $%d", len(args))
 
-	var total int
-	if err := r.db.Get(&total,
-		"SELECT COUNT(*) FROM ratings WHERE rater_id = $1 AND rater_role = $2"+filter,
-		args...); err != nil {
-		return nil, 0, wrapDB("load ratings by rater", err)
+	ratings := []model.Rating{}
+	if err := r.db.Select(&ratings, query, args...); err != nil {
+		return nil, false, wrapDB("load ratings by rater", err)
 	}
-
-	var ratings []model.Rating
-	limitIdx := len(args) + 1
-	err := r.db.Select(&ratings, fmt.Sprintf(`
-		SELECT * FROM ratings WHERE rater_id = $1 AND rater_role = $2%s
-		ORDER BY created_at DESC LIMIT $%d OFFSET $%d`, filter, limitIdx, limitIdx+1),
-		append(args, limit, offset)...)
-	if err != nil {
-		return nil, 0, wrapDB("load ratings by rater", err)
+	hasMore := len(ratings) > limit
+	if hasMore {
+		ratings = ratings[:limit]
 	}
-	return ratings, total, nil
+	return ratings, hasMore, nil
 }

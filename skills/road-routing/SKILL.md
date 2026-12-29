@@ -9,10 +9,11 @@ description: Use when working on API routing or the road network — the /api/v1
 
 - **Engine**: `internal/routing/routing.go` — A* with a haversine heuristic. Edge `cost` must
   be **meters** (that is what `total_distance_m` uses).
-- **Repo**: `internal/repository/navigation_repo.go` — `GetShortestPath` loads the graph once
-  and caches it (`roadGraph`, guarded by a mutex). `GetShortestPath` is in the interface used
-  by `service.NavigationService` and by `tests/testutil/mock_navigation_repo.go`, so keep its
-  signature.
+- **Repo**: `internal/repository/navigation_repo.go` — routing is region-scoped and the
+  `NavigationRepository` contract is `RegisteredRegions` + `Snap` + `RouteInRegion` (no unscoped
+  `GetShortestPath` path). The native engine lazily loads and caches one graph per region
+  (`regionGraph`, guarded by a mutex; lazily evictable), and `tests/testutil/mock_navigation_repo.go`
+  implements the same region-scoped contract.
 - **Service**: `internal/service/navigation.go` — `GetRoute` prepends the exact pickup point
   and appends the exact dropoff point to the polyline (deduped by `appendPoint`), so the drawn
   line connects to the map pins; distance = last `AggCost`, duration = distance / 11 m/s.

@@ -1,7 +1,0 @@
--- 032_region_features.down.sql
---
--- Documentation only: the migration runner executes *.up.sql exclusively
--- (internal/database/migrate.go; api_plans/STATUS.md Invariants — migrations
--- are append-only). To drop the table by hand:
---
--- DROP TABLE IF EXISTS region_features;

@@ -150,7 +150,7 @@ func (r *FareRepo) GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown
 	var row rideBreakdownRow
 	err := r.db.Get(&row, `
 		SELECT fare_total_minor IS NOT NULL AS has_breakdown,
-		       COALESCE(NULLIF(btrim(fare_currency), ''), 'USD') AS currency,
+		       COALESCE(btrim(fare_currency), '') AS currency,
 		       COALESCE(fare_minor_unit_exponent, 0) AS exponent,
 		       COALESCE(fare_base_minor, 0) AS base_minor,
 		       COALESCE(fare_distance_minor, 0) AS distance_minor,

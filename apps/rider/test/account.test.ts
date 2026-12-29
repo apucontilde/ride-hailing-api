@@ -287,7 +287,7 @@ describe('rider API refresh rotation', () => {
           error: { code: 'UNAUTHORIZED', message: 'token expired' },
         });
       }
-      if (call.url.includes('/api/v1/devices/')) {
+      if (call.url.includes('/api/v1/device-tokens/')) {
         return jsonResponse(401, {
           error: { code: 'UNAUTHORIZED', message: 'token expired' },
         });
@@ -307,7 +307,7 @@ describe('rider API refresh rotation', () => {
       await expect(api.unregisterDevice('device-token')).rejects.toMatchObject({ status: 401 });
     });
     expect(fetchMock.calls).toHaveLength(2);
-    expect(fetchMock.calls[1]?.url).toContain('/api/v1/devices/device-token');
+    expect(fetchMock.calls[1]?.url).toContain('/api/v1/device-tokens/device-token');
     expect(session.current()).toEqual({
       accessToken: 'old-access',
       refreshToken: 'old-refresh',

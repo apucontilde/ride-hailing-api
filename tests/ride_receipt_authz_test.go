@@ -35,6 +35,7 @@ func seedAuthzRideWithDriver(t *testing.T, srv *testutil.TestServer, riderID, dr
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	if status != "pending" {
 		if err := srv.RideRepo.UpdateRideStatus(ride.ID, status, nil); err != nil {
 			t.Fatalf("set ride status %q: %v", status, err)
@@ -54,7 +55,7 @@ func TestRideAndReceiptObjectAuthorization(t *testing.T) {
 	ride := seedAuthzRideWithDriver(t, srv.TestServer, ownerID, assignedDriverID, pmID, "completed")
 
 	// Put a tip on the ride to prove the receipt projects it only to the owner.
-	tip := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", ownerToken, map[string]any{"amount": 7.5})
+	tip := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", ownerToken, map[string]any{"amount_cents": 750})
 	tip.AssertStatus(t, http.StatusCreated)
 
 	// Owner rider can read both the ride and its receipt, including tip and
@@ -66,7 +67,8 @@ func TestRideAndReceiptObjectAuthorization(t *testing.T) {
 
 	ownerReceipt := srv.DoRequest("GET", "/api/v1/rides/"+ride.ID+"/receipt", ownerToken, nil)
 	ownerReceipt.AssertStatus(t, http.StatusOK)
-	ownerReceipt.AssertJSONHas(t, "receipt.tip_amount", 7.5)
+	ownerReceipt.AssertJSONHas(t, "receipt.breakdown.tip_minor", float64(750))
+	ownerReceipt.AssertJSONMissing(t, "receipt.tip_amount")
 
 	// Assigned driver can read the ride and fare receipt, but gets the
 	// driver-safe projection (no payment-method id, no rider tip amount).
@@ -80,7 +82,8 @@ func TestRideAndReceiptObjectAuthorization(t *testing.T) {
 
 	driverReceipt := srv.DoRequest("GET", "/api/v1/rides/"+ride.ID+"/receipt", assignedDriverToken, nil)
 	driverReceipt.AssertStatus(t, http.StatusOK)
-	driverReceipt.AssertJSONHas(t, "receipt.total", 12.5)
+	driverReceipt.AssertJSONHas(t, "receipt.breakdown.total_minor", float64(1250))
+	driverReceipt.AssertJSONHas(t, "receipt.breakdown.tip_minor", float64(0))
 	driverReceipt.AssertJSONMissing(t, "receipt.tip_amount")
 
 	// Foreign actors get 404 (no existence oracle) and no leaked payment/tip

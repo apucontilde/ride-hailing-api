@@ -2,7 +2,7 @@
   "name": "ride-hailing-monorepo",
   "version": "0.1.0",
   "private": true,
-  "description": "npm workspace root for the Expo POC (apps/* + packages/*). The Go API is unchanged; docs/swagger.json is the sole client-generation input.",
+  "description": "npm workspace root for the Expo POC (apps/* + packages/*). The Go API is unchanged; docs/openapi.json is the sole client-generation input.",
   "workspaces": [
     "apps/*",
     "packages/*"

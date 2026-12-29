@@ -8,6 +8,7 @@ import {
   etaSecondsWithFallback,
   formatEarningAmount,
   formatRideAmount,
+  formatRideMinor,
   isUnknownEta,
   routeState,
 } from '../src/core/honesty';
@@ -29,17 +30,63 @@ describe('money units', () => {
     expect(formatEarningAmount(1255, 'USD', 'en-US')).toBe('$12.55');
   });
 
-  it('formats ride/receipt amounts already in major units', () => {
+  it('formats ride/estimate amounts already in major units', () => {
     expect(formatRideAmount(7.11, 'USD', 'en-US')).toBe('$7.11');
+  });
+
+  it('formats receipt integer minor units with the declared currency exponent', () => {
+    expect(formatRideMinor(711, 'USD', 2, 'en-US')).toBe('$7.11');
+    expect(formatRideMinor(1628, 'JPY', 0, 'en-US')).toContain('1,628');
+    expect(formatRideMinor(12345, 'KWD', 3, 'en-US')).toContain('12.345');
   });
 
   it('keeps missing totals operational and never exposes unit internals', () => {
     expect(formatRideAmount(undefined, 'USD', 'en-US')).toBe('Amount unavailable');
+    expect(formatRideMinor(undefined, 'USD', 2, 'en-US')).toBe('Amount unavailable');
+    expect(formatRideMinor(711, 'USD', undefined, 'en-US')).toBe('Amount unavailable');
+    expect(formatRideMinor(711.5, 'USD', 2, 'en-US')).toBe('Amount unavailable');
     expect(formatEarningAmount(undefined, 'USD', 'en-US')).toBe('Amount unavailable');
   });
 
-  it('keeps receipt and earnings fields in separate API units', () => {
-    expect(receiptFrom({ receipt: { total: 18.4, currency: 'USD' } }).totalMajor).toBe(18.4);
+  it('parses receipt breakdown minor units and ignores removed legacy float fields', () => {
+    const snapshot = receiptFrom({
+      receipt: {
+        currency: 'USD',
+        surge_multiplier: 1.1,
+        grade_uplift_pct: 0.05,
+        breakdown: {
+          currency: 'USD',
+          minor_unit_exponent: 2,
+          base_fare_minor: 500,
+          distance_fare_minor: 750,
+          time_fare_minor: 378,
+          grand_total_minor: 1840,
+        },
+      },
+    });
+    expect(snapshot).toEqual({
+      currency: 'USD',
+      minorUnitExponent: 2,
+      totalMinor: 1840,
+      baseMinor: 500,
+      distanceMinor: 750,
+      timeMinor: 378,
+      surgeMultiplier: 1.1,
+      gradeUpliftPct: 0.05,
+    });
+
+    const legacy = receiptFrom({
+      receipt: { total: 18.4, base_fare: 5, distance_fare: 7.5, time_fare: 3.78, currency: 'USD' },
+    });
+    expect(legacy.currency).toBeUndefined();
+    expect(legacy.totalMinor).toBeUndefined();
+    expect(legacy.baseMinor).toBeUndefined();
+  });
+
+  it('keeps receipt integer minor units and earnings integer cents separate', () => {
+    expect(receiptFrom({
+      receipt: { breakdown: { currency: 'USD', minor_unit_exponent: 2, grand_total_minor: 1840 } },
+    }).totalMinor).toBe(1840);
     expect(earningsFrom({
       earnings: {
         today_cents: 1255,

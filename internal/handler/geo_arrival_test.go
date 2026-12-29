@@ -48,6 +48,10 @@ type geoRig struct {
 }
 
 func newGeoRig(t *testing.T) *geoRig {
+	return newGeoRigWithGeofence(t, true)
+}
+
+func newGeoRigWithGeofence(t *testing.T, geofenceEnabled bool) *geoRig {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 
@@ -72,7 +76,7 @@ func newGeoRig(t *testing.T) *geoRig {
 	}
 
 	rideSvc := service.NewRideService(rideRepo, nil, hub, nil)
-	rideSvc.SetArrivalGeofence(config.Load().Arrival)
+	rideSvc.SetArrivalGeofence(config.Load().Arrival, geofenceEnabled)
 	h := handler.NewGeoHandler(geoRepo, rideRepo, hub, rideSvc)
 
 	inject := func(userID, role string) gin.HandlerFunc {
@@ -241,6 +245,37 @@ func TestGeoFarFixCarriesDistanceNoNear(t *testing.T) {
 	}
 	if _, ok := data["distance_to_pickup_m"].(float64); !ok {
 		t.Errorf("distance_to_pickup_m missing on an accepted ride: %+v", data)
+	}
+}
+
+// TestGeoDisabledGeofenceKeepsLegacyShapeAndDoesNotAdvance: with the global
+// arrival_geofence feature flag off, an inside-gate fix answers 204, keeps the
+// ride accepted (no automatic accepted->driver_arrived), and emits the legacy
+// driver.location shape with no proximity fields.
+func TestGeoDisabledGeofenceKeepsLegacyShapeAndDoesNotAdvance(t *testing.T) {
+	rig := newGeoRigWithGeofence(t, false)
+	defer rig.close()
+	conn := rig.dialRider(t)
+	defer func() { _ = conn.Close() }()
+
+	lat, lng := geoFixAt(55)
+	if code := rig.put(t, "/api/v1/geo/driver/location", map[string]float64{"lat": lat, "lng": lng}); code != http.StatusNoContent {
+		t.Fatalf("status = %d, want 204", code)
+	}
+
+	msg := testutil.ReadWSMessage(t, conn)
+	if msg["type"] != "driver.location" {
+		t.Fatalf("message type = %v, want driver.location (no ride.updated)", msg["type"])
+	}
+	data := msg["data"].(map[string]interface{})
+	if _, ok := data["near_pickup"]; ok {
+		t.Errorf("near_pickup present (%v) with geofence flag off, want omitted", data["near_pickup"])
+	}
+	if _, ok := data["distance_to_pickup_m"]; ok {
+		t.Errorf("distance_to_pickup_m present (%v) with geofence flag off, want omitted", data["distance_to_pickup_m"])
+	}
+	if got := rig.status(t); got != "accepted" {
+		t.Fatalf("status = %q, want accepted (no automatic arrival when flag is off)", got)
 	}
 }
 

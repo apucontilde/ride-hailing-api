@@ -103,6 +103,7 @@ via the redaction policy. Core metrics:
 - **Store outages:** page `rate_limit_store_failures_total` /
   `state_events_total{outcome="store_error"}` increase or
   `rate_limit_fail_closed_total` > 0 (503s). Check `STATE_BACKEND=postgres`
+  (only `memory`/`postgres` are accepted; retired aliases fail startup)
   database health; `RATE_LIMIT_FAIL_OPEN` policy is deliberate and observable.
 - **Rate limiting:** warn sustained `rate_limit_limited_total` spike per route.
 - **Dispatch:** page `dispatch_offer_outcomes_total{outcome="search_failed"}` or
@@ -168,7 +169,7 @@ pagination on `(created_at, id)`), `limit` (default 50, max 200).
 Malformed filters/cursor → 422 `VALIDATION_ERROR`; repository failure → 500
 without leaking the DB cause.
 
-**Contract sync:** Swagger annotations/DTOs, `docs/swagger.{json,yaml}`, the
+**Contract sync:** Swagger annotations/DTOs, `docs/openapi.{json,yaml}`, the
 generated `packages/api-client`, and `RIDER_API_GUIDE.md` are synced for the
 `GET /api/v1/admin/audit-logs` query API (`AuditLogListResponse`, query params,
 401/403/422/500); `npm run api:check` is the gate.

@@ -248,8 +248,12 @@ test.describe('rider core loop — Expo web', () => {
       });
 
       await expect(tid(page, 'rider-receipt')).toBeVisible({ timeout: 45_000 });
-      const { total, currency } = await fetchReceipt(request, rider);
-      await expectMoney(tid(page, 'rider-receipt-total'), { majorUnits: total, currency });
+      const { totalMinor, currency, minorUnitExponent } = await fetchReceipt(request, rider);
+      await expectMoney(tid(page, 'rider-receipt-total'), {
+        minorUnits: totalMinor,
+        minorUnitExponent,
+        currency,
+      });
 
       await tid(page, 'rider-receipt-rate').click();
       await tid(page, 'rider-receipt-done').click();

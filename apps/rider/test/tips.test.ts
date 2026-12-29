@@ -60,12 +60,12 @@ function fakeFetch(
   return fn;
 }
 
-function tipBody(amount = 5, currency = 'USD'): Record<string, unknown> {
+function tipBody(amountCents = 500, currency = 'USD'): Record<string, unknown> {
   return {
     tip: {
       id: 'tip-1',
       ride_id: 'ride-1',
-      amount,
+      amount_cents: amountCents,
       currency,
       created_at: '2026-12-28T00:00:00Z',
     },
@@ -119,43 +119,49 @@ describe('tips capability gating', () => {
 });
 
 describe('tip presets and custom validation', () => {
-  it('derives percentage presets in cents and labels from the API total and currency', () => {
-    const presets = tipPresetAmounts(12.34, 'usd');
+  it('derives percentage presets in minor units and labels from breakdown total/currency/exponent', () => {
+    const presets = tipPresetAmounts(1234, 'usd', 2);
     expect(presets).toEqual([
-      { percent: 10, cents: 123, amountMajor: 1.23, label: '10% · $1.23' },
-      { percent: 15, cents: 185, amountMajor: 1.85, label: '15% · $1.85' },
-      { percent: 20, cents: 247, amountMajor: 2.47, label: '20% · $2.47' },
+      { percent: 10, cents: 123, label: '10% · $1.23' },
+      { percent: 15, cents: 185, label: '15% · $1.85' },
+      { percent: 20, cents: 247, label: '20% · $2.47' },
     ]);
   });
 
-  it('never fabricates presets for missing, malformed, or non-positive totals/currency', () => {
-    expect(tipPresetAmounts(undefined, 'USD')).toEqual([]);
-    expect(tipPresetAmounts(10, undefined)).toEqual([]);
-    expect(tipPresetAmounts(10, '')).toEqual([]);
-    expect(tipPresetAmounts(10, 'US')).toEqual([]);
-    expect(tipPresetAmounts(0, 'USD')).toEqual([]);
-    expect(tipPresetAmounts(-5, 'USD')).toEqual([]);
-    expect(tipPresetAmounts(Number.NaN, 'USD')).toEqual([]);
-    expect(tipPresetAmounts(Number.POSITIVE_INFINITY, 'USD')).toEqual([]);
-    expect(tipPresetAmounts(0.01, 'USD')).toEqual([]);
+  it('never fabricates presets for missing, malformed, or non-positive totals/currency/exponent', () => {
+    expect(tipPresetAmounts(undefined, 'USD', 2)).toEqual([]);
+    expect(tipPresetAmounts(1000, undefined, 2)).toEqual([]);
+    expect(tipPresetAmounts(1000, '', 2)).toEqual([]);
+    expect(tipPresetAmounts(1000, 'US', 2)).toEqual([]);
+    expect(tipPresetAmounts(1000, 'USD', -1)).toEqual([]);
+    expect(tipPresetAmounts(1000, 'USD', 1.5)).toEqual([]);
+    expect(tipPresetAmounts(0, 'USD', 2)).toEqual([]);
+    expect(tipPresetAmounts(-5, 'USD', 2)).toEqual([]);
+    expect(tipPresetAmounts(Number.NaN, 'USD', 2)).toEqual([]);
+    expect(tipPresetAmounts(Number.POSITIVE_INFINITY, 'USD', 2)).toEqual([]);
+    expect(tipPresetAmounts(12.34, 'USD', 2)).toEqual([]);
+    expect(tipPresetAmounts(1, 'USD', 2)).toEqual([]);
   });
 
   it('dedupes presets and omits amounts above the backend cap instead of clamping', () => {
-    const tiny = tipPresetAmounts(0.02, 'USD');
+    const tiny = tipPresetAmounts(2, 'USD', 2);
     expect(tiny).toEqual([]);
 
-    const huge = tipPresetAmounts(200_000, 'USD');
+    const huge = tipPresetAmounts(20_000_000, 'USD', 2);
     expect(huge).toEqual([]);
-    const nearCap = tipPresetAmounts(60_000, 'USD');
+    const nearCap = tipPresetAmounts(6_000_000, 'USD', 2);
     expect(nearCap.every((preset) => preset.cents <= 1_000_000)).toBe(true);
     expect(nearCap.map((preset) => preset.percent)).toEqual([10, 15]);
   });
 
   it('validates a positive custom money amount up to 10000', () => {
-    expect(parseTipAmountInput('5')).toEqual({ ok: true, cents: 500, amountMajor: 5 });
-    expect(parseTipAmountInput(' 5.50 ')).toEqual({ ok: true, cents: 550, amountMajor: 5.5 });
-    expect(parseTipAmountInput('.5')).toEqual({ ok: true, cents: 50, amountMajor: 0.5 });
-    expect(parseTipAmountInput('10000')).toEqual({ ok: true, cents: 1_000_000, amountMajor: 10_000 });
+    expect(parseTipAmountInput('5')).toEqual({ ok: true, cents: 500 });
+    expect(parseTipAmountInput(' 5.50 ')).toEqual({ ok: true, cents: 550 });
+    expect(parseTipAmountInput('.5')).toEqual({ ok: true, cents: 50 });
+    expect(parseTipAmountInput('10000')).toEqual({ ok: true, cents: 1_000_000 });
+    expect(parseTipAmountInput('500', 0)).toEqual({ ok: true, cents: 500 });
+    expect(parseTipAmountInput('5.5', 0)).toMatchObject({ ok: false });
+    expect(parseTipAmountInput('5.555', 3)).toEqual({ ok: true, cents: 5555 });
 
     expect(parseTipAmountInput('')).toMatchObject({ ok: false });
     expect(parseTipAmountInput('   ')).toMatchObject({ ok: false });
@@ -171,9 +177,9 @@ describe('tip presets and custom validation', () => {
     });
   });
 
-  it('builds the API body in major units from validated cents', () => {
-    expect(tipRequestBodyForCents(550)).toEqual({ amount: 5.5 });
-    expect(tipRequestBodyForCents(1)).toEqual({ amount: 0.01 });
+  it('builds the API body in integer amount_cents from validated minor units', () => {
+    expect(tipRequestBodyForCents(550)).toEqual({ amount_cents: 550 });
+    expect(tipRequestBodyForCents(1)).toEqual({ amount_cents: 1 });
   });
 });
 
@@ -199,23 +205,33 @@ describe('tip idempotency and honesty helpers', () => {
     gate.release();
   });
 
-  it('derives the sent state only from API-confirmed tip data', () => {
+  it('derives the sent state only from API-confirmed integer amount_cents data', () => {
     expect(storedTipFromResponse(undefined)).toBeUndefined();
     expect(storedTipFromResponse({} as never)).toBeUndefined();
-    expect(storedTipFromResponse({ tip: { amount: 0, currency: 'USD' } } as never)).toBeUndefined();
-    expect(storedTipFromResponse({ tip: { amount: 5, currency: 'US' } } as never)).toBeUndefined();
-    expect(storedTipFromResponse(tipBody(5, 'USD') as never)).toEqual({
-      amount: 5,
+    expect(storedTipFromResponse({ tip: { amount_cents: 0, currency: 'USD' } } as never)).toBeUndefined();
+    expect(storedTipFromResponse({ tip: { amount_cents: 5, currency: 'US' } } as never)).toBeUndefined();
+    expect(storedTipFromResponse({ tip: { amount: 5, currency: 'USD' } } as never)).toBeUndefined();
+    expect(storedTipFromResponse(tipBody(500, 'USD') as never)).toEqual({
+      amountCents: 500,
       currency: 'USD',
       label: '$5.00',
     });
 
     expect(storedTipFromReceipt(undefined)).toBeUndefined();
-    expect(storedTipFromReceipt({ currency: 'USD', tip_amount: null })).toBeUndefined();
-    expect(storedTipFromReceipt({ currency: 'USD', tip_amount: 0 })).toBeUndefined();
-    expect(storedTipFromReceipt({ currency: '', tip_amount: 5 })).toBeUndefined();
-    expect(storedTipFromReceipt({ currency: 'EUR', tip_amount: 3.5 })).toEqual({
-      amount: 3.5,
+    expect(storedTipFromReceipt({} as never)).toBeUndefined();
+    expect(storedTipFromReceipt({
+      breakdown: { currency: 'USD', minor_unit_exponent: 2, tip_minor: 0 },
+    })).toBeUndefined();
+    expect(storedTipFromReceipt({
+      breakdown: { currency: '', minor_unit_exponent: 2, tip_minor: 500 },
+    })).toBeUndefined();
+    expect(storedTipFromReceipt({
+      breakdown: { currency: 'USD', minor_unit_exponent: -1, tip_minor: 500 },
+    })).toBeUndefined();
+    expect(storedTipFromReceipt({
+      breakdown: { currency: 'EUR', minor_unit_exponent: 2, tip_minor: 350 },
+    })).toEqual({
+      amountCents: 350,
       currency: 'EUR',
       label: '€3.50',
     });
@@ -234,7 +250,7 @@ describe('tips API facade', () => {
     const api = new RecordingApi();
 
     await api.version();
-    await api.tip('ride-1', { amount: 5 }, 'tip-key-1');
+    await api.tip('ride-1', { amount_cents: 500 }, 'tip-key-1');
     await api.preferences();
     await api.updatePreferences({ theme: 'dark' });
 
@@ -246,7 +262,7 @@ describe('tips API facade', () => {
     ]);
     expect(api.calls[0]?.args).toEqual({});
     expect(api.calls[1]?.args).toEqual({
-      body: { amount: 5 },
+      body: { amount_cents: 500 },
       path: { id: 'ride-1' },
       headers: { 'Idempotency-Key': 'tip-key-1' },
     });
@@ -262,17 +278,25 @@ describe('tips API facade', () => {
       expect(call.url).toContain('/api/v1/rides/ride-1/tip');
       expect(call.method).toBe('POST');
       expect(call.idempotencyKey).toBe('tip-key-1');
-      expect(call.body).toEqual({ amount: 5 });
+      expect(call.body).toEqual({ amount_cents: 500 });
       attempts += 1;
       return attempts === 1 ? jsonResponse(201, tipBody()) : jsonResponse(200, tipBody());
     });
     const api = new RiderApi({ session, fetch: fetchMock });
 
-    const created = await api.tip('ride-1', { amount: 5 }, 'tip-key-1');
-    const replayed = await api.tip('ride-1', { amount: 5 }, 'tip-key-1');
+    const created = await api.tip('ride-1', { amount_cents: 500 }, 'tip-key-1');
+    const replayed = await api.tip('ride-1', { amount_cents: 500 }, 'tip-key-1');
 
-    expect(storedTipFromResponse(created)).toEqual({ amount: 5, currency: 'USD', label: '$5.00' });
-    expect(storedTipFromResponse(replayed)).toEqual({ amount: 5, currency: 'USD', label: '$5.00' });
+    expect(storedTipFromResponse(created)).toEqual({
+      amountCents: 500,
+      currency: 'USD',
+      label: '$5.00',
+    });
+    expect(storedTipFromResponse(replayed)).toEqual({
+      amountCents: 500,
+      currency: 'USD',
+      label: '$5.00',
+    });
     expect(attempts).toBe(2);
   });
 
@@ -286,7 +310,7 @@ describe('tips API facade', () => {
 
     let caught: unknown;
     try {
-      await api.tip('ride-1', { amount: 5 }, 'tip-key-1');
+      await api.tip('ride-1', { amount_cents: 500 }, 'tip-key-1');
     } catch (error) {
       caught = error;
     }

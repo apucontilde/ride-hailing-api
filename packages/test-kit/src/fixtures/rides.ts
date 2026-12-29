@@ -1,5 +1,6 @@
 import type {
   HandlerErrorResponse,
+  HandlerRatingListResponse,
   HandlerRideListResponse,
   HandlerRideReceiptResponse,
   HandlerRideWithStopsResponse,
@@ -82,21 +83,36 @@ export function rideWithStops(ride: ModelRide = pendingRide): HandlerRideWithSto
 
 export const rideListResponse: HandlerRideListResponse = {
   rides: [completedRide],
-  total: 1,
-  page: 1,
-  per_page: 20,
-  total_pages: 1,
   stops: { [RIDE_ID]: stops },
+  has_more: false,
 };
 
-/** Receipt amounts are also MAJOR currency units. */
+export const ratingListResponse: HandlerRatingListResponse = {
+  ratings: [],
+  has_more: false,
+};
+
+/** Receipt money is INTEGER MINOR UNITS via `receipt.breakdown` (currency + exponent). */
 export const receiptResponse: HandlerRideReceiptResponse = {
   receipt: {
-    base_fare: money.base_fare,
-    distance_fare: money.distance_fare,
-    time_fare: money.time_fare,
+    breakdown: {
+      currency: FARE_CURRENCY,
+      minor_unit_exponent: 2,
+      base_fare_minor: 250,
+      distance_fare_minor: 371,
+      time_fare_minor: 90,
+      subtotal_minor: 711,
+      tax_minor: 0,
+      tax_added_minor: 0,
+      tax_included_minor: 0,
+      fees_minor: 0,
+      discount_minor: 0,
+      total_minor: 711,
+      tip_minor: 0,
+      grand_total_minor: 711,
+      lines: [],
+    },
     surge_multiplier: money.surge_multiplier,
-    total: money.total_fare,
     region_id: REGION_ID,
     currency: FARE_CURRENCY,
     grade_uplift_pct: 0,

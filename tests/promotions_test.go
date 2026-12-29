@@ -55,6 +55,7 @@ func seedPromotionRide(t *testing.T, srv *testutil.TestServer, riderID, status s
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	if status != "" && status != "pending" {
 		if err := srv.RideRepo.UpdateRideStatus(ride.ID, status, nil); err != nil {
 			t.Fatalf("set ride status: %v", err)
@@ -373,9 +374,6 @@ func TestPromotedRideDiscountReconcilesThroughCompletionAndReceipt(t *testing.T)
 	if before.Breakdown.TotalMinor != applied.FinalFareCents {
 		t.Fatalf("receipt total_minor = %d, want applied final %d", before.Breakdown.TotalMinor, applied.FinalFareCents)
 	}
-	if before.Total != float64(applied.FinalFareCents)/100.0 {
-		t.Fatalf("legacy receipt total = %v, want discounted %v", before.Total, float64(applied.FinalFareCents)/100.0)
-	}
 
 	for _, status := range []string{"driver_arrived", "in_progress", "completed"} {
 		ts.DoRequest("PUT", "/api/v1/driver/rides/"+rideID+"/status", driverToken,
@@ -389,17 +387,13 @@ func TestPromotedRideDiscountReconcilesThroughCompletionAndReceipt(t *testing.T)
 	if after.Breakdown.SubtotalMinor+after.Breakdown.TaxAddedMinor+after.Breakdown.FeesMinor-after.Breakdown.DiscountMinor != after.Breakdown.TotalMinor {
 		t.Fatalf("completed receipt does not reconcile: %+v", after.Breakdown)
 	}
-	if after.Total != float64(after.Breakdown.TotalMinor)/100.0 {
-		t.Fatalf("completed legacy total = %v, breakdown total = %d", after.Total, after.Breakdown.TotalMinor)
-	}
 	rideResp := ts.DoRequest("GET", "/api/v1/rides/"+rideID, riderToken, nil)
 	rideResp.AssertStatus(t, http.StatusOK)
-	rideResp.AssertJSONHas(t, "ride.total_fare", after.Total)
+	rideResp.AssertJSONHas(t, "ride.total_fare", float64(after.Breakdown.TotalMinor)/100.0)
 	rideResp.AssertJSONHas(t, "ride.status", "completed")
 }
 
 type RideReceiptJSON struct {
-	Total     float64 `json:"total"`
 	Breakdown struct {
 		Currency          string `json:"currency"`
 		BaseFareMinor     int64  `json:"base_fare_minor"`

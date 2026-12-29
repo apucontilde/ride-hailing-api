@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"ride-hailing-api/internal/model"
+	"ride-hailing-api/internal/repository"
 )
 
 func promotionDiscountBreakdown(t *testing.T, discount int64) model.FareBreakdown {
@@ -133,7 +134,7 @@ func TestRecomputeActualFarePreservesBookedPromotionDiscount(t *testing.T) {
 	}
 }
 
-func TestPersistFallbackRideDiscountDerivesLegacyBreakdown(t *testing.T) {
+func TestPersistFallbackRideDiscountFailsClosedWithoutStoredBreakdown(t *testing.T) {
 	fares := newFakeFareRepo()
 	svc := NewPromotionService(nil, fares)
 	ride := &model.Ride{
@@ -144,6 +145,28 @@ func TestPersistFallbackRideDiscountDerivesLegacyBreakdown(t *testing.T) {
 		TimeFare:        2.5,
 		SurgeMultiplier: 1,
 	}
+	if _, err := svc.persistFallbackRideDiscount(context.Background(), ride, "USD", 500); !errors.Is(err, model.ErrFareBreakdownMismatch) {
+		t.Fatalf("persistFallbackRideDiscount error = %v, want ErrFareBreakdownMismatch (no zero-tax/fee synthesis)", err)
+	}
+	if _, err := fares.GetRideFareBreakdown(ride.ID); !errors.Is(err, repository.ErrNotFound) {
+		t.Fatalf("unexpected persisted breakdown for legacy ride: %v", err)
+	}
+}
+
+func TestPersistFallbackRideDiscountAppliesToStoredBreakdown(t *testing.T) {
+	fares := newFakeFareRepo()
+	svc := NewPromotionService(nil, fares)
+	fares.breakdowns["promo-ride"] = &model.RideFareBreakdown{
+		RideID: "promo-ride",
+		Breakdown: model.FareBreakdown{
+			Currency: "USD", MinorUnitExponent: 2,
+			BaseFareMinor: 500, DistanceFareMinor: 500, TimeFareMinor: 250,
+			SubtotalMinor: 1250, TotalMinor: 1250, GrandTotalMinor: 1250,
+			Lines: []model.FareChargeLine{},
+		},
+		Rules: []model.FareTaxFeeRule{},
+	}
+	ride := &model.Ride{ID: "promo-ride", TotalFare: 12.5}
 	applied, err := svc.persistFallbackRideDiscount(context.Background(), ride, "USD", 500)
 	if err != nil {
 		t.Fatalf("persistFallbackRideDiscount: %v", err)

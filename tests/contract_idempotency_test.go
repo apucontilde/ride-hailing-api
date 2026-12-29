@@ -49,9 +49,9 @@ func TestContractRequiredIdempotencyKeyEnforcedOnMoneyStateMutations(t *testing.
 		body   string
 	}{
 		{"ride create", http.MethodPost, "/api/v1/rides", `{"pickup_lat":1,"pickup_lng":2,"dropoff_lat":3,"dropoff_lng":4}`},
-		{"ride cancel", http.MethodPost, "/api/v1/rides/" + rideID + "/cancel", `{}`},
+		{"ride cancel", http.MethodPost, "/api/v1/rides/" + rideID + "/cancel", `{"reason_code":"other"}`},
 		{"destination", http.MethodPut, "/api/v1/rides/" + rideID + "/destination", `{"dropoff_lat":3,"dropoff_lng":4}`},
-		{"tip", http.MethodPost, "/api/v1/rides/" + rideID + "/tip", `{"amount":5}`},
+		{"tip", http.MethodPost, "/api/v1/rides/" + rideID + "/tip", `{"amount_cents":500}`},
 		{"payment method create", http.MethodPost, "/api/v1/rider/payment-methods", `{"method_type":"card","brand":"visa","last4":"4242","exp_month":12,"exp_year":2030}`},
 		{"payment method delete", http.MethodDelete, "/api/v1/rider/payment-methods/11111111-1111-1111-1111-111111111111", ``},
 	} {
@@ -76,7 +76,7 @@ func TestContractRequiredIdempotencyKeyEnforcedOnMoneyStateMutations(t *testing.
 	}
 
 	for _, bad := range []string{"has space", strings.Repeat("a", 256)} {
-		status, raw := rawContractRequest(t, srv, http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", token, `{}`,
+		status, raw := rawContractRequest(t, srv, http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", token, `{"reason_code":"other"}`,
 			map[string]string{"Idempotency-Key": bad})
 		if status != http.StatusUnprocessableEntity {
 			t.Fatalf("malformed key %q status = %d, want 422 (body=%s)", bad, status, raw)
@@ -88,7 +88,7 @@ func TestContractRequiredIdempotencyKeyEnforcedOnMoneyStateMutations(t *testing.
 
 	// Valid key lets the mutation run; a non-required route is unaffected until
 	// its own handler validation runs (malformed body -> 400, not key error).
-	status, raw := rawContractRequest(t, srv, http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", token, `{}`,
+	status, raw := rawContractRequest(t, srv, http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", token, `{"reason_code":"other"}`,
 		map[string]string{"Idempotency-Key": "contract-cancel-1"})
 	if status != http.StatusOK {
 		t.Fatalf("valid key cancel status = %d, want 200 (body=%s)", status, raw)

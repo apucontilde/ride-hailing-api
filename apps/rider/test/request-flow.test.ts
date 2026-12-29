@@ -317,9 +317,11 @@ describe('missing-local-ride WS recovery and terminal convergence', () => {
     const withReceipt = riderLifecycleReducer(completed, {
       type: 'receiptLoaded',
       rideId: 'ride-11',
-      receipt: { receipt: { total: 12 } } as never,
+      receipt: { receipt: { currency: 'USD', breakdown: { currency: 'USD', minor_unit_exponent: 2 } } } as never,
     });
-    expect(withReceipt.receipt).toEqual({ receipt: { total: 12 } });
+    expect(withReceipt.receipt).toEqual({
+      receipt: { currency: 'USD', breakdown: { currency: 'USD', minor_unit_exponent: 2 } },
+    });
     const duplicate = riderLifecycleReducer(withReceipt, {
       type: 'rideUpdated',
       message: { type: 'ride.updated', ride_id: 'ride-11', status: 'completed' },

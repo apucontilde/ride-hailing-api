@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"ride-hailing-api/internal/config"
+	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/router"
 	"ride-hailing-api/tests/testutil"
@@ -24,7 +25,20 @@ type largeNavigationRepo struct {
 	points []repository.RouteResult
 }
 
-func (m largeNavigationRepo) GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
+func (m largeNavigationRepo) RegisteredRegions() ([]model.RegionRef, error) {
+	return []model.RegionRef{{
+		RegionID: "cr-sj",
+		Level:    "state",
+		Default:  true,
+		BBox:     [4]float64{-180, -90, 180, 90},
+	}}, nil
+}
+
+func (m largeNavigationRepo) Snap(lat, lng float64, _, _ string) (model.SnapResult, bool) {
+	return model.SnapResult{VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng}, true
+}
+
+func (m largeNavigationRepo) RouteInRegion(_, _ string, _, _, _, _ float64) ([]repository.RouteResult, error) {
 	return m.points, nil
 }
 

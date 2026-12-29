@@ -17,8 +17,9 @@ in the monorepo (`tokens → nothing`).
 | `scripts/check-parity.mjs` | One-primitive-truth gate. |
 
 Every source leaf is a Style Dictionary v5 DTCG token: `{ "$value": ..., "$type": ... }`
-(group-level `$type` is inherited). Plain primitives and legacy `value`/`type` leaves are
-rejected by `check:parity`, not silently skipped by the build.
+(group-level `$type` is inherited). Plain primitives and legacy `value`/`type` leaves fail
+closed: `tokens:build` rejects them before Style Dictionary can skip them, and both gates
+(`check:parity`, `check:contrast`) reject them too.
 
 Build output (generated, do not edit):
 

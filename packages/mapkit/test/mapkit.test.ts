@@ -15,11 +15,10 @@ describe('shared map contract', () => {
     expect(contract.attribution.visible).toBe(true);
     expect(contract.attribution.notice).toBe(MAP_ATTRIBUTION);
     expect(contract.colors.background).toBe(riderTokens.color.mapBg);
-    expect(markerColors(riderTokens).driver).toBe(riderTokens.color.route);
+    expect(markerColors(riderTokens).vehicle).toBe(riderTokens.color.route);
     expect(markerColors(riderTokens).pickup).toBe(riderTokens.color.action);
-    expect(markerColors(riderTokens).dropoff).toBe(riderTokens.color.fg);
     expect(markerColors(riderTokens).destination).toBe(riderTokens.color.fg);
-    expect(markerColors(riderTokens).dropoff).not.toBe(markerColors(riderTokens).pickup);
+    expect(markerColors(riderTokens).destination).not.toBe(markerColors(riderTokens).pickup);
   });
 
   it('never draws a line on error', () => {

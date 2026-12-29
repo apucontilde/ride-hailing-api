@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/websocket"
@@ -36,11 +37,11 @@ func (s *stubRideRepo) FindCurrentRideByRider(string) (*model.Ride, error) {
 func (s *stubRideRepo) FindCurrentRideByDriver(string) (*model.Ride, error) {
 	return nil, repository.ErrNotFound
 }
-func (s *stubRideRepo) FindRidesByRider(string, int, int) ([]model.Ride, int, error) {
-	return nil, 0, nil
+func (s *stubRideRepo) FindRidesByRider(string, int, *cursor.Key) ([]model.Ride, bool, error) {
+	return nil, false, nil
 }
-func (s *stubRideRepo) FindRidesByDriver(string, int, int) ([]model.Ride, int, error) {
-	return nil, 0, nil
+func (s *stubRideRepo) FindRidesByDriver(string, int, *cursor.Key) ([]model.Ride, bool, error) {
+	return nil, false, nil
 }
 func (s *stubRideRepo) UpdateRideStatus(string, string, *time.Time) error { return nil }
 func (s *stubRideRepo) UpdateRideStatusFrom(_ string, expectedFrom []string, status string, timestamp *time.Time) (bool, error) {
@@ -99,8 +100,8 @@ func (s *stubRideRepo) UpdateRidePaymentStatus(string, string, string, time.Time
 func (s *stubRideRepo) AssignDriver(string, string) error  { return nil }
 func (s *stubRideRepo) CreateEvent(*model.RideEvent) error { return nil }
 func (s *stubRideRepo) CreateRating(*model.Rating) error   { return nil }
-func (s *stubRideRepo) FindRatingsByRater(string, string, string, int, int) ([]model.Rating, int, error) {
-	return nil, 0, nil
+func (s *stubRideRepo) FindRatingsByRater(string, string, string, int, *cursor.Key) ([]model.Rating, bool, error) {
+	return nil, false, nil
 }
 func (s *stubRideRepo) FindVehicleByDriverID(string) (*model.DriverVehicle, error) {
 	return nil, repository.ErrNotFound

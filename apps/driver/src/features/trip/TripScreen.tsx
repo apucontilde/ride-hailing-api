@@ -1,3 +1,4 @@
+import React from 'react';
 import { SafeAreaView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import {
   Button,
@@ -10,6 +11,7 @@ import {
 } from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
 import type { DriverStage, LatLng, RideSnapshot } from '../../core/model';
+import { canMarkArrivedManually } from '../../core/stage';
 import MapView from './MapView';
 import { RouteHonesty } from './RouteHonesty';
 
@@ -22,14 +24,22 @@ interface TripScreenProps {
   readonly etaSeconds?: number;
   readonly driver?: LatLng;
   readonly nearPickup: boolean;
+  /** Global GET /api/v1/version features.arrival_geofence.enabled capability. */
+  readonly arrivalGeofenceEnabled: boolean;
   readonly busy: boolean;
   readonly onStart: () => void;
   readonly onComplete: () => void;
+  readonly onMarkArrived: () => void;
   readonly onLocationStatus: () => void;
   readonly onRetryRoute: () => void;
 }
 
-/** Glanceable trip card; arrival is never a button — the server geofence owns it. */
+/**
+ * Glanceable trip card. Arrival is server-owned: when the global geofence
+ * capability is on, only server `driver_arrived` advances the stage. When it
+ * is off, the explicit manual arrival action calls the server status endpoint
+ * (no optimistic stage jump).
+ */
 export function TripScreen({
   stage,
   ride,
@@ -39,9 +49,11 @@ export function TripScreen({
   etaSeconds,
   driver,
   nearPickup,
+  arrivalGeofenceEnabled,
   busy,
   onStart,
   onComplete,
+  onMarkArrived,
   onLocationStatus,
   onRetryRoute,
 }: TripScreenProps) {
@@ -93,7 +105,7 @@ export function TripScreen({
             <View testID="driver-trip-stage">
               <TripStateRail stage={railStage} testID={stageTestID} mode="driver" />
             </View>
-            {nearPickup && (stage === 'enroute' || stage === 'arrived') ? (
+            {arrivalGeofenceEnabled && nearPickup && (stage === 'enroute' || stage === 'arrived') ? (
               <Text
                 testID="driver-trip-near-pickup"
                 style={{ color: theme.color.muted, ...bodyText(theme) }}
@@ -138,16 +150,29 @@ export function TripScreen({
             }}
           >
             {stage === 'enroute' ? (
-              <View testID="driver-trip-location-status">
-                <Button
-                  label={busy ? 'Refreshing…' : 'Refresh location'}
-                  icon="refresh"
-                  onPress={onLocationStatus}
-                  variant="secondary"
-                  disabled={busy}
-                  density="comfortable"
-                />
-              </View>
+              <>
+                <View testID="driver-trip-location-status">
+                  <Button
+                    label={busy ? 'Refreshing…' : 'Refresh location'}
+                    icon="refresh"
+                    onPress={onLocationStatus}
+                    variant="secondary"
+                    disabled={busy}
+                    density="comfortable"
+                  />
+                </View>
+                {canMarkArrivedManually(stage, arrivalGeofenceEnabled) ? (
+                  <View testID="driver-trip-mark-arrived">
+                    <Button
+                      label={busy ? 'Marking arrived…' : 'Mark arrived'}
+                      icon="check"
+                      onPress={onMarkArrived}
+                      disabled={busy}
+                      density="comfortable"
+                    />
+                  </View>
+                ) : null}
+              </>
             ) : null}
             {stage === 'arrived' ? (
               <View testID="driver-trip-start">

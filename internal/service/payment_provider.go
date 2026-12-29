@@ -148,30 +148,3 @@ func SignWebhookBody(secret, timestamp string, rawBody []byte) string {
 	mac.Write(rawBody)
 	return hex.EncodeToString(mac.Sum(nil))
 }
-
-// ProviderAdapterProcessor adapts a PaymentProviderAdapter to the legacy
-// Charge-only PaymentProcessor seam by issuing a Capture with the caller's
-// context deadline and idempotency key.
-type ProviderAdapterProcessor struct {
-	Adapter PaymentProviderAdapter
-}
-
-func (p ProviderAdapterProcessor) Charge(ctx context.Context, req ChargeRequest) (ChargeResult, error) {
-	if p.Adapter == nil {
-		return ChargeResult{}, ErrPaymentProcessorUnavailable
-	}
-	res, err := p.Adapter.Capture(ctx, PaymentProviderRequest{
-		AttemptID:       req.AttemptID,
-		RideID:          req.RideID,
-		RiderID:         req.RiderID,
-		PaymentMethodID: req.PaymentMethodID,
-		IdempotencyKey:  req.IdempotencyKey,
-		AmountCents:     req.AmountCents,
-		Currency:        req.Currency,
-	})
-	return ChargeResult{
-		ProviderChargeID: res.ProviderReference,
-		FailureCode:      res.FailureCode,
-		FailureDetail:    res.FailureDetail,
-	}, err
-}

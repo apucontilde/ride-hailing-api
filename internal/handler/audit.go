@@ -38,7 +38,7 @@ type AuditLogEntry struct {
 	Outcome      string         `json:"outcome" enums:"success,denied,failure,system"`
 	Metadata     map[string]any `json:"metadata"`
 	CreatedAt    time.Time      `json:"created_at"`
-} // @name handler.AuditLogEntry
+} // @name HandlerAuditLogEntry
 
 // AuditLogListResponseDoc is the documentation mirror of AuditLogListResponse
 // (same wire fields) used only to generate the Swagger definition with typed
@@ -46,7 +46,7 @@ type AuditLogEntry struct {
 type AuditLogListResponseDoc struct {
 	Entries    []AuditLogEntry `json:"entries"`
 	NextCursor string          `json:"next_cursor,omitempty"`
-} // @name handler.AuditLogListResponse
+} // @name HandlerAuditLogListResponse
 
 // AuditHandler exposes the authorized append-only audit log query API.
 // Routes: GET /api/v1/admin/audit-logs (cursor paginated, newest first).

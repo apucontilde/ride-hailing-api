@@ -71,6 +71,12 @@ export interface RiderStatusCopyOptions {
   readonly error?: string;
   readonly etaSeconds?: number;
   readonly destinationLabel?: string;
+  /**
+   * Global arrival-geofence capability. Authoritative `driver_arrived` still
+   * renders its primary status when false; only proximity-arrival supporting
+   * copy is hidden. Missing defaults to preserving existing copy.
+   */
+  readonly arrivalGeofenceEnabled?: boolean;
 }
 
 export function latestRiderDestination(
@@ -139,7 +145,9 @@ export function riderStatusCopy(
         supporting: isUnknownEta(options.etaSeconds) ? undefined : `ETA ${etaLabel(options.etaSeconds)}`,
       };
     case 'driver_arrived':
-      return { primary: 'Driver arrived', eyebrow: 'PICKUP', supporting: 'Waiting at pickup' };
+      return options.arrivalGeofenceEnabled === false
+        ? { primary: 'Driver arrived', eyebrow: 'PICKUP' }
+        : { primary: 'Driver arrived', eyebrow: 'PICKUP', supporting: 'Waiting at pickup' };
     case 'in_progress':
       return {
         primary: 'On the way',

@@ -9,7 +9,6 @@ import type * as types from './types.js';
 
 /** Exact registered paths, keyed by generated method name. Intended for MSW handlers. */
 export const API_PATHS = {
-  deleteDevicesById: "/api/v1/devices/:token",
   deleteDeviceTokensById: "/api/v1/device-tokens/:token",
   deleteRiderFavoritesById: "/api/v1/rider/favorites/:id",
   deleteRiderMe: "/api/v1/rider/me",
@@ -90,7 +89,6 @@ export const API_PATHS = {
   postAuthSocial: "/api/v1/auth/social",
   postAuthVerifyEmail: "/api/v1/auth/verify-email",
   postAuthVerifyPhone: "/api/v1/auth/verify-phone",
-  postDevices: "/api/v1/devices",
   postDeviceTokens: "/api/v1/device-tokens",
   postDriverEarningsWithdraw: "/api/v1/driver/earnings/withdraw",
   postDriverMeDocuments: "/api/v1/driver/me/documents",
@@ -127,17 +125,6 @@ export const API_PATHS = {
 } as const;
 
 export const OPERATIONS = {
-  /** DELETE /api/v1/devices/{token} — spec operationId: deleteDevices-ByID */
-  deleteDevicesById: defineOperation({
-    id: "deleteDevicesById",
-    specOperationId: "deleteDevices-ByID",
-    method: "DELETE",
-    path: "/api/v1/devices/:token",
-    successStatuses: [204],
-    errorStatuses: [401, 500],
-    auth: true,
-    response: z.unknown(),
-  }),
   /** DELETE /api/v1/device-tokens/{token} — spec operationId: deleteDevice-tokens-ByID */
   deleteDeviceTokensById: defineOperation({
     id: "deleteDeviceTokensById",
@@ -454,7 +441,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/driver/rides/history",
     successStatuses: [200],
-    errorStatuses: [401, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerRideListResponseSchema,
   }),
@@ -729,7 +716,7 @@ export const OPERATIONS = {
     method: "GET",
     path: "/api/v1/rides/history",
     successStatuses: [200],
-    errorStatuses: [401, 500],
+    errorStatuses: [401, 422, 500],
     auth: true,
     response: schemas.HandlerRideListResponseSchema,
   }),
@@ -1042,18 +1029,6 @@ export const OPERATIONS = {
     auth: true,
     requestBodySchema: schemas.HandlerVerifyCodeRequestSchema,
     response: schemas.HandlerMessageResponseSchema,
-  }),
-  /** POST /api/v1/devices — spec operationId: postDevices */
-  postDevices: defineOperation({
-    id: "postDevices",
-    specOperationId: "postDevices",
-    method: "POST",
-    path: "/api/v1/devices",
-    successStatuses: [201],
-    errorStatuses: [401, 422, 500],
-    auth: true,
-    requestBodySchema: schemas.HandlerDeviceRegisterRequestSchema,
-    response: schemas.HandlerDeviceResponseSchema,
   }),
   /** POST /api/v1/device-tokens — spec operationId: postDevice-tokens */
   postDeviceTokens: defineOperation({
@@ -1468,13 +1443,6 @@ export class ApiClient {
     this.base = new ApiClientBase(config);
   }
 
-  /** DELETE /api/v1/devices/{token} */
-  deleteDevicesById(args: {
-    "token": string,
-  }, init?: RequestInit): Promise<unknown> {
-    return this.call(OPERATIONS.deleteDevicesById, { path: { "token": String(args.token) } }, init);
-  }
-
   /** DELETE /api/v1/device-tokens/{token} */
   deleteDeviceTokensById(args: {
     "token": string,
@@ -1683,11 +1651,11 @@ export class ApiClient {
 
   /** GET /api/v1/driver/ratings */
   getDriverRatings(args: {
-    "page"?: number,
-    "per_page"?: number,
+    "limit"?: number,
+    "cursor"?: string,
     "ride_id"?: string,
   }, init?: RequestInit): Promise<types.HandlerRatingListResponse> {
-    return this.call(OPERATIONS.getDriverRatings, { query: { "page": args.page, "per_page": args.per_page, "ride_id": args.ride_id } }, init);
+    return this.call(OPERATIONS.getDriverRatings, { query: { "limit": args.limit, "cursor": args.cursor, "ride_id": args.ride_id } }, init);
   }
 
   /** GET /api/v1/driver/rides/{id} */
@@ -1710,8 +1678,11 @@ export class ApiClient {
   }
 
   /** GET /api/v1/driver/rides/history */
-  getDriverRidesHistory(init?: RequestInit): Promise<types.HandlerRideListResponse> {
-    return this.call(OPERATIONS.getDriverRidesHistory, {  }, init);
+  getDriverRidesHistory(args: {
+    "limit"?: number,
+    "cursor"?: string,
+  }, init?: RequestInit): Promise<types.HandlerRideListResponse> {
+    return this.call(OPERATIONS.getDriverRidesHistory, { query: { "limit": args.limit, "cursor": args.cursor } }, init);
   }
 
   /** GET /api/v1/driver/rides/queue */
@@ -1852,11 +1823,11 @@ export class ApiClient {
 
   /** GET /api/v1/rider/ratings */
   getRiderRatings(args: {
-    "page"?: number,
-    "per_page"?: number,
+    "limit"?: number,
+    "cursor"?: string,
     "ride_id"?: string,
   }, init?: RequestInit): Promise<types.HandlerRatingListResponse> {
-    return this.call(OPERATIONS.getRiderRatings, { query: { "page": args.page, "per_page": args.per_page, "ride_id": args.ride_id } }, init);
+    return this.call(OPERATIONS.getRiderRatings, { query: { "limit": args.limit, "cursor": args.cursor, "ride_id": args.ride_id } }, init);
   }
 
   /** GET /api/v1/rides/{id} */
@@ -1887,10 +1858,10 @@ export class ApiClient {
 
   /** GET /api/v1/rides/history */
   getRidesHistory(args: {
-    "page"?: number,
-    "per_page"?: number,
+    "limit"?: number,
+    "cursor"?: string,
   }, init?: RequestInit): Promise<types.HandlerRideListResponse> {
-    return this.call(OPERATIONS.getRidesHistory, { query: { "page": args.page, "per_page": args.per_page } }, init);
+    return this.call(OPERATIONS.getRidesHistory, { query: { "limit": args.limit, "cursor": args.cursor } }, init);
   }
 
   /** GET /api/v1/version */
@@ -2095,13 +2066,6 @@ export class ApiClient {
     body: types.HandlerVerifyCodeRequest,
   }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postAuthVerifyPhone, { body: args.body }, init);
-  }
-
-  /** POST /api/v1/devices */
-  postDevices(args: {
-    body: types.HandlerDeviceRegisterRequest,
-  }, init?: RequestInit): Promise<types.HandlerDeviceResponse> {
-    return this.call(OPERATIONS.postDevices, { body: args.body }, init);
   }
 
   /** POST /api/v1/device-tokens */

@@ -110,8 +110,12 @@ test.describe('driver core loop — Expo web', () => {
 
       await tid(page, 'driver-trip-complete').click();
       await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
-      const { total, currency } = await fetchReceipt(request, rider);
-      await expectMoney(tid(page, 'driver-receipt-total'), { majorUnits: total, currency });
+      const { totalMinor, currency, minorUnitExponent } = await fetchReceipt(request, rider);
+      await expectMoney(tid(page, 'driver-receipt-total'), {
+        minorUnits: totalMinor,
+        minorUnitExponent,
+        currency,
+      });
       await expect(tid(page, 'driver-receipt-total')).toHaveCount(1);
       await expect(tid(page, 'driver-earnings-today')).toContainText(/Today|Not reported/i);
 

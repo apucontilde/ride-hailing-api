@@ -21,7 +21,7 @@ import (
 const (
 	maxPaymentMethodBodyBytes = 64 * 1024
 	maxPreferencesBytes       = 16 * 1024
-	maxTipAmount              = 10000.0
+	maxTipAmountMajor         = int64(10000)
 	maxTipBodyBytes           = 64 * 1024
 )
 

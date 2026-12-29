@@ -1,16 +1,17 @@
 // Package cursor implements the standard opaque keyset-pagination contract for
-// new high-volume list endpoints (api_plans/STATUS.md [contract]; legacy page-based endpoints
-// remain page-based by decision).
+// every list endpoint (api_plans/STATUS.md [contract]); there is no page-based
+// exception.
 //
 // A cursor encodes (created_at DESC, id DESC) position as
 // base64url("RFC3339Nano UTC|id"). Clients must treat it as opaque; the wire
-// format matches the existing promotions and audit/admin list cursors.
+// format matches the promotions and audit/admin list cursors.
 package cursor
 
 import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -114,8 +115,21 @@ func ParseLimit(raw string, defaultLimit, maxLimit int) (int, error) {
 	return parsed, nil
 }
 
+var uuidIDRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// ValidateUUIDID verifies that a decoded cursor's id component is a canonical
+// hyphenated UUID, as required by UUID-keyed lists (rides, ratings). Invalid
+// ids return ErrInvalidCursor so handlers map them to the standard 422
+// "Invalid cursor" envelope without leaking SQL/parser detail.
+func ValidateUUIDID(id string) error {
+	if !uuidIDRE.MatchString(strings.TrimSpace(id)) {
+		return fmt.Errorf("%w: invalid id", ErrInvalidCursor)
+	}
+	return nil
+}
+
 // Page is the standard cursor-pagination response metadata. NextCursor is
-// omitted on the final page; HasMore is explicit (additive on new endpoints).
+// omitted on the final page; HasMore is always present.
 type Page struct {
 	NextCursor string `json:"next_cursor,omitempty"`
 	HasMore    bool   `json:"has_more"`

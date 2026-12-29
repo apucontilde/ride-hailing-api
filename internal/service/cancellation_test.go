@@ -110,7 +110,7 @@ func (s *stubCancellationFareRepo) GetFareRegion(regionID string) (*model.FareRe
 	return &cp, nil
 }
 
-func TestCancelRideWithReasonValidatesCatalogLegacyPath(t *testing.T) {
+func TestCancelRideWithReasonValidatesCatalogProductionPath(t *testing.T) {
 	const riderID = "11111111-1111-1111-1111-111111111111"
 	const driverID = "22222222-2222-2222-2222-222222222222"
 	tests := []struct {
@@ -130,11 +130,15 @@ func TestCancelRideWithReasonValidatesCatalogLegacyPath(t *testing.T) {
 			wantReason: "rider_changed_plan", wantLabel: "Rider changed plans",
 		},
 		{
-			name: "missing reason defaults to other", status: "pending", actor: "rider", callerID: riderID,
-			input: CancellationInput{}, wantReason: "other", wantLabel: "Other",
+			name: "missing reason rejected", status: "pending", actor: "rider", callerID: riderID,
+			input: CancellationInput{}, wantErrMsg: "Cancellation reason is required",
 		},
 		{
-			name: "detail alias note accepted", status: "accepted", driverID: strPtr(driverID), actor: "driver", callerID: driverID,
+			name: "blank reason rejected", status: "pending", actor: "rider", callerID: riderID,
+			input: CancellationInput{ReasonCode: "   "}, wantErrMsg: "Cancellation reason is required",
+		},
+		{
+			name: "driver reason with note accepted", status: "accepted", driverID: strPtr(driverID), actor: "driver", callerID: driverID,
 			input:      CancellationInput{ReasonCode: "rider_no_show", Note: "waited 10 min"},
 			wantReason: "rider_no_show", wantLabel: "Rider no-show",
 		},
@@ -189,6 +193,21 @@ func TestCancelRideWithReasonValidatesCatalogLegacyPath(t *testing.T) {
 	}
 }
 
+func TestCancelRideWithReasonMissingRepoFailsClosed(t *testing.T) {
+	const riderID = "11111111-1111-1111-1111-111111111111"
+	ride := &model.Ride{ID: "ride-1", RiderID: riderID, Status: "pending"}
+	repo := &cancelRideRepo{ride: ride}
+	svc := NewRideService(repo, nil, nil, nil)
+
+	_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "rider_changed_plan"})
+	if err == nil || err.Error() != "cancellation repository is not configured" {
+		t.Fatalf("error = %v, want cancellation repository is not configured", err)
+	}
+	if repo.updateCalls != 0 || repo.eventCount() != 0 {
+		t.Errorf("misconfigured cancel wrote updateCalls=%d events=%d, want 0/0", repo.updateCalls, repo.eventCount())
+	}
+}
+
 func TestCancelRideWithReasonIdempotentRepeatDoesNotOverwriteOrDuplicate(t *testing.T) {
 	const riderID = "11111111-1111-1111-1111-111111111111"
 	ride := &model.Ride{ID: "ride-1", RiderID: riderID, Status: "pending"}
@@ -210,6 +229,17 @@ func TestCancelRideWithReasonIdempotentRepeatDoesNotOverwriteOrDuplicate(t *test
 	}
 	if repo.updateCalls != 1 || repo.eventCount() != 1 {
 		t.Errorf("repeat wrote updateCalls=%d events=%d, want 1/1", repo.updateCalls, repo.eventCount())
+	}
+	if _, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{}); err == nil {
+		t.Fatal("repeat with missing reason unexpectedly succeeded")
+	} else {
+		var verr *ValidationError
+		if !errors.As(err, &verr) || verr.Message != "Cancellation reason is required" {
+			t.Fatalf("repeat missing reason error = %v, want ValidationError Cancellation reason is required", err)
+		}
+	}
+	if repo.updateCalls != 1 || repo.eventCount() != 1 {
+		t.Errorf("missing-reason repeat wrote updateCalls=%d events=%d, want 1/1", repo.updateCalls, repo.eventCount())
 	}
 	if _, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "bogus"}); err == nil {
 		t.Fatal("repeat with unknown reason unexpectedly succeeded")
@@ -294,11 +324,11 @@ func TestCancelRideWithReasonAtomicMapsOutcomes(t *testing.T) {
 		fake.cancelFn = func(_ context.Context, req repository.CancelRideRequest) (*repository.CancelRideResult, error) {
 			cancelled := *repo.ride
 			cancelled.Status = "cancelled"
-			cancelled.CancellationReasonCode = "other"
+			cancelled.CancellationReasonCode = req.ReasonCode
 			return &repository.CancelRideResult{Ride: &cancelled, AlreadyCancelled: true}, nil
 		}
 		svc.SetCancellationRepository(fake)
-		got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{})
+		got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "rider_changed_plan"})
 		if err != nil || got.Status != "cancelled" {
 			t.Fatalf("got=%+v err=%v, want cancelled", got, err)
 		}
@@ -318,7 +348,7 @@ func TestCancelRideWithReasonAtomicMapsOutcomes(t *testing.T) {
 			return nil, fmt.Errorf("%w: changed", repository.ErrConflict)
 		}
 		svc.SetCancellationRepository(fake)
-		got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{})
+		got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "rider_changed_plan"})
 		if err != nil || got.Status != "cancelled" {
 			t.Fatalf("got=%+v err=%v, want idempotent cancelled", got, err)
 		}
@@ -338,7 +368,7 @@ func TestCancelRideWithReasonAtomicMapsOutcomes(t *testing.T) {
 			return nil, fmt.Errorf("%w: changed", repository.ErrConflict)
 		}
 		svc.SetCancellationRepository(fake)
-		_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{})
+		_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "rider_changed_plan"})
 		if !errors.Is(err, ErrCannotCancel) {
 			t.Fatalf("error = %v, want ErrCannotCancel", err)
 		}
@@ -363,7 +393,7 @@ func TestCancelRideWithReasonAtomicMapsOutcomes(t *testing.T) {
 				return nil, tc.err
 			}
 			svc.SetCancellationRepository(fake)
-			_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{})
+			_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "rider_changed_plan"})
 			var verr *ValidationError
 			if !errors.As(err, &verr) || verr.Message != tc.wantMsg {
 				t.Fatalf("error = %v, want ValidationError %q", err, tc.wantMsg)
@@ -379,7 +409,7 @@ func TestCancelRideWithReasonAtomicMapsOutcomes(t *testing.T) {
 			return nil, fmt.Errorf("%w: ride USD != policy EUR", model.ErrCancellationPolicyCurrencyMismatch)
 		}
 		svc.SetCancellationRepository(fake)
-		_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{})
+		_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "rider_changed_plan"})
 		if err == nil {
 			t.Fatal("expected policy error")
 		}
@@ -392,6 +422,22 @@ func TestCancelRideWithReasonAtomicMapsOutcomes(t *testing.T) {
 		}
 		if repo.eventCount() != 0 {
 			t.Errorf("events = %d, want 0", repo.eventCount())
+		}
+	})
+
+	t.Run("missing reason fails before atomic seam", func(t *testing.T) {
+		ride := &model.Ride{ID: "ride-1", RiderID: riderID, Status: "pending"}
+		svc, repo := newCancelService(ride)
+		fake := &stubCancellationRepo{}
+		svc.SetCancellationRepository(fake)
+		_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{})
+		var verr *ValidationError
+		if !errors.As(err, &verr) || verr.Message != "Cancellation reason is required" {
+			t.Fatalf("error = %v, want ValidationError Cancellation reason is required", err)
+		}
+		if fake.calls != 0 || repo.updateCalls != 0 || repo.eventCount() != 0 {
+			t.Errorf("missing reason called atomic=%d updateCalls=%d events=%d, want 0/0/0",
+				fake.calls, repo.updateCalls, repo.eventCount())
 		}
 	})
 }

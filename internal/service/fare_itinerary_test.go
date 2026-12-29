@@ -16,8 +16,8 @@ type legSpec struct {
 }
 
 // legNav returns a NavigationService whose consecutive GetRoute calls return
-// the given leg specs in order. It is a legacy (non-RegionSource) repo, so
-// every leg takes the unscoped path — the same shape the db-less harness uses.
+// the given leg specs in order. Every leg resolves to the same mock region, so
+// a multi-leg itinerary keeps its owning region and is not an estimate.
 func legNav(specs ...legSpec) *NavigationService {
 	i := 0
 	return NewNavigationService(&mockNavRepo{

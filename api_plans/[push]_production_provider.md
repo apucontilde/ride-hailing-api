@@ -40,7 +40,7 @@ half plus the cross-domain acceptance.
   `internal/repository/device_token_repo.go:49,69,77`; handlers/repos
   `internal/handler/platform.go:164,198`.
 - Token **minting is inert** on both Expo apps: no push SDK is declared in any workspace
-  `package.json`, and neither app calls `POST /devices`. Production registers nothing.
+  `package.json`, and neither app calls `POST /api/v1/device-tokens`. Production registers nothing.
 - **No credentials/SDK in this harness**: no FCM service account, no APNs key, and no push
   SDK in any workspace `package.json`. There is no way to verify real delivery here.
 
@@ -60,7 +60,8 @@ half plus the cross-domain acceptance.
 3. **Token registration (cross-domain).** Add a real SDK-backed token source in each Expo app
    (currently neither registers a token). The registration/unregistration service and
    endpoints already exist and are unchanged:
-   `POST /devices` / `DELETE /devices/{token}` (`internal/router/router.go:271-276`).
+   `POST /api/v1/device-tokens` / `DELETE /api/v1/device-tokens/{token}`
+   (`internal/router/router.go`, canonical routes only — no `/devices` alias).
 4. **Delivery contract.** Keep `NotifyUser` best-effort/void; never let a send failure change
    a ride status. A token that the provider rejects (unregistered/invalid) should be
    unregistered best-effort, logged, and never fatal.

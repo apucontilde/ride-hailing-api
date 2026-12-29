@@ -1552,6 +1552,33 @@
       ]
     },
     {
+      "id": "compositions-drivertripstates--manual-arrival-fallback",
+      "title": "Compositions/DriverTripStates",
+      "name": "Manual Arrival Fallback",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-drivertripstates/manual-arrival-fallback/rider-light.png",
+          "sha256": "f983eacfab7703d40e84ea3a451a070bb32536c57e4629416194e6a0fd97678c"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-drivertripstates/manual-arrival-fallback/rider-dark.png",
+          "sha256": "72e5ef637e4ed40d6d58d805cb600dd4cd62e3a6bd4d76dfe93f1086e1227d7a"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-drivertripstates/manual-arrival-fallback/driver-light.png",
+          "sha256": "5efbbb367469ff2e6b104008174fbf5c4d4cf7363871448a0d38229877dabdda"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-drivertripstates/manual-arrival-fallback/driver-dark.png",
+          "sha256": "e086e5cc525846f37f094e8521026c419a5d2a0716aa250e32e8465b2f9f07e6"
+        }
+      ]
+    },
+    {
       "id": "compositions-drivertripstates--route-error-arrived",
       "title": "Compositions/DriverTripStates",
       "name": "Route Error Arrived",

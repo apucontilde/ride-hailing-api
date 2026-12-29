@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -88,9 +89,75 @@ func (r *cancelRideRepo) eventCount() int {
 	return len(r.events)
 }
 
+type atomicCancelRideRepo interface {
+	FindByID(id string) (*model.Ride, error)
+	UpdateRideStatusFrom(rideID string, expectedFrom []string, status string, timestamp *time.Time) (bool, error)
+}
+
+// newAtomicCancellationStub wires an in-process atomic cancel seam around a
+// fake ride repo so service tests exercise the same validation/transaction
+// contract the production CancellationRepo provides.
+func newAtomicCancellationStub(repo atomicCancelRideRepo) *stubCancellationRepo {
+	stub := &stubCancellationRepo{}
+	stub.cancelFn = func(_ context.Context, req repository.CancelRideRequest) (*repository.CancelRideResult, error) {
+		current, err := repo.FindByID(req.RideID)
+		if err != nil {
+			return nil, err
+		}
+		if current.Status == "cancelled" {
+			return &repository.CancelRideResult{Ride: current, AlreadyCancelled: true}, nil
+		}
+		reason, ok := model.DefaultCancellationReason(req.ReasonCode)
+		if !ok {
+			return nil, model.ErrCancellationReasonUnknown
+		}
+		if req.AdminOverride {
+			if verr := model.ValidateCancellationReasonForCancel(reason, "", current.Status, req.Now, false); verr != nil {
+				return nil, verr
+			}
+		} else if verr := model.ValidateCancellationReasonForCancel(reason, req.Actor, current.Status, req.Now, true); verr != nil {
+			return nil, verr
+		}
+		now := req.Now
+		if now.IsZero() {
+			now = time.Now().UTC()
+		}
+		updated, err := repo.UpdateRideStatusFrom(req.RideID, req.ExpectedFrom, "cancelled", &now)
+		if err != nil {
+			return nil, err
+		}
+		if !updated {
+			return nil, fmt.Errorf("%w: status changed", repository.ErrConflict)
+		}
+		fresh, err := repo.FindByID(req.RideID)
+		if err != nil {
+			return nil, err
+		}
+		currency := ""
+		if fresh.FareCurrency != nil {
+			currency = *fresh.FareCurrency
+		}
+		fresh.CancelledBy = req.Actor
+		fresh.CancellationReasonCode = reason.Code
+		fresh.CancellationReasonLabel = reason.Label
+		fresh.CancellationNote = req.Note
+		fresh.CancellationFeeCents = 0
+		fresh.CancellationCurrency = currency
+		fresh.CancellationFeeWaiverReason = model.CancellationWaiverNoPolicy
+		assessed := now
+		fresh.CancellationAssessedAt = &assessed
+		return &repository.CancelRideResult{
+			Ride: fresh, Reason: reason, Free: true, WaiverReason: model.CancellationWaiverNoPolicy,
+		}, nil
+	}
+	return stub
+}
+
 func newCancelService(ride *model.Ride) (*RideService, *cancelRideRepo) {
 	repo := &cancelRideRepo{ride: ride}
-	return NewRideService(repo, nil, websocket.NewHub(), nil), repo
+	svc := NewRideService(repo, nil, websocket.NewHub(), nil)
+	svc.SetCancellationRepository(newAtomicCancellationStub(repo))
+	return svc, repo
 }
 
 func TestCancelRideAuthorization(t *testing.T) {
@@ -119,7 +186,7 @@ func TestCancelRideAuthorization(t *testing.T) {
 			ride := &model.Ride{ID: "ride-1", RiderID: riderID, DriverID: tt.driverID, Status: tt.status}
 			svc, repo := newCancelService(ride)
 
-			_, err := svc.CancelRide("ride-1", tt.actor, tt.callerID)
+			_, err := svc.CancelRideWithReason("ride-1", tt.actor, tt.callerID, CancellationInput{ReasonCode: "other"})
 
 			if tt.wantErr != nil {
 				if !errors.Is(err, tt.wantErr) {
@@ -142,7 +209,7 @@ func TestCancelRideTerminalStatusesAreConflict(t *testing.T) {
 			ride := &model.Ride{ID: "ride-1", RiderID: riderID, Status: status}
 			svc, repo := newCancelService(ride)
 
-			_, err := svc.CancelRide("ride-1", "rider", riderID)
+			_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 
 			if !errors.Is(err, ErrCannotCancel) {
 				t.Fatalf("error = %v, want ErrCannotCancel", err)
@@ -166,7 +233,7 @@ func TestCancelRideReturnsFreshCommittedRide(t *testing.T) {
 	}
 	svc, repo := newCancelService(ride)
 
-	got, err := svc.CancelRide("ride-1", "rider", riderID)
+	got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 	if err != nil {
 		t.Fatalf("CancelRide: %v", err)
 	}
@@ -204,14 +271,14 @@ func TestCancelRideRepeatIsIdempotentWithoutDuplicateEvent(t *testing.T) {
 	ride := &model.Ride{ID: "ride-1", RiderID: riderID, Status: "accepted"}
 	svc, repo := newCancelService(ride)
 
-	first, err := svc.CancelRide("ride-1", "rider", riderID)
+	first, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 	if err != nil {
 		t.Fatalf("first cancel: %v", err)
 	}
 	if first.CancelledAt == nil {
 		t.Fatal("first cancel did not set cancelled_at")
 	}
-	second, err := svc.CancelRide("ride-1", "rider", riderID)
+	second, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 	if err != nil {
 		t.Fatalf("repeat cancel: %v", err)
 	}
@@ -235,7 +302,7 @@ func TestCancelRideLostRaceReReadsIdempotentCancelled(t *testing.T) {
 	svc, repo := newCancelService(ride)
 	repo.lostStatus = "cancelled"
 
-	got, err := svc.CancelRide("ride-1", "rider", riderID)
+	got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 	if err != nil {
 		t.Fatalf("lost-race idempotent cancel: %v", err)
 	}
@@ -253,7 +320,7 @@ func TestCancelRideLostRaceTerminalIsConflict(t *testing.T) {
 	svc, repo := newCancelService(ride)
 	repo.lostStatus = "no_driver_available"
 
-	_, err := svc.CancelRide("ride-1", "rider", riderID)
+	_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 	if !errors.Is(err, ErrCannotCancel) {
 		t.Fatalf("error = %v, want ErrCannotCancel", err)
 	}
@@ -268,7 +335,7 @@ func TestCancelRideRepoFailurePropagates(t *testing.T) {
 	svc, repo := newCancelService(ride)
 	repo.updateErr = errors.New("pq: connection reset by peer")
 
-	_, err := svc.CancelRide("ride-1", "rider", riderID)
+	_, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 	if err == nil {
 		t.Fatal("expected repo failure")
 	}

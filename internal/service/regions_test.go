@@ -13,11 +13,10 @@ import (
 
 // ---- fakes -------------------------------------------------------------
 //
-// Three fakes, one per capability level, so each test states exactly which
-// repository contract it is exercising:
-//   - navRepoFake        GetShortestPath only            (pre-region repo)
-//   - regionRepoFake     + RegisteredRegions + Snap      (RegionSource)
-//   - regionRouterFake   + RouteInRegion                 (RegionSource + RegionRouter)
+// One region-scoped fake implements the whole NavigationRepository contract:
+// RegisteredRegions + Snap decide coverage and RouteInRegion does the routing.
+// regionRouterFake is a historical alias kept so the routing-focused tests
+// read the same way.
 
 type pinKey [2]float64
 
@@ -45,30 +44,18 @@ func cover(pin [2]float64, regionIDs ...string) coverage {
 	return c
 }
 
-// navRepoFake is a repository that knows nothing about regions, like
-// tests/testutil.MockNavigationRepo.
-type navRepoFake struct {
-	nodes   []repository.RouteResult
-	err     error
-	pathIDs []string // one entry per GetShortestPath call ("unscoped")
-}
-
-func (f *navRepoFake) GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
-	f.pathIDs = append(f.pathIDs, "unscoped")
-	if f.err != nil {
-		return nil, f.err
-	}
-	return f.nodes, nil
-}
-
 // regionRepoFake resolves regions from an in-memory registry plus the coverage
-// table, and records every Snap attempt.
+// table, records every Snap attempt, and routes through RouteInRegion recording
+// the region/datasource each call used.
 type regionRepoFake struct {
-	navRepoFake
 	regions    []model.RegionRef
 	regionsErr error
 	covered    coverage
 	snapCalls  []snapCall
+
+	routes    map[string][]repository.RouteResult
+	routesErr error
+	routeIDs  []routeCall
 }
 
 func newRegionRepo(regions []model.RegionRef, covered coverage) *regionRepoFake {
@@ -90,15 +77,6 @@ func (f *regionRepoFake) Snap(lat, lng float64, datasource, regionID string) (mo
 	return model.SnapResult{VertexID: 1, DistanceM: 12.5, Lat: lat, Lng: lng}, true
 }
 
-// regionRouterFake adds the region-scoped routing capability and records which
-// region each call was routed in.
-type regionRouterFake struct {
-	regionRepoFake
-	routes    map[string][]repository.RouteResult
-	routesErr error
-	routeIDs  []routeCall
-}
-
 // routeCall is one recorded RouteInRegion call: the region the resolver picked
 // plus the datasource it named, which is how the repo knows which pool to query.
 type routeCall struct {
@@ -106,11 +84,7 @@ type routeCall struct {
 	Datasource string
 }
 
-func newRouterRepo(regions []model.RegionRef, covered coverage) *regionRouterFake {
-	return &regionRouterFake{regionRepoFake: *newRegionRepo(regions, covered)}
-}
-
-func (f *regionRouterFake) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
+func (f *regionRepoFake) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
 	f.routeIDs = append(f.routeIDs, routeCall{RegionID: regionID, Datasource: datasource})
 	if f.routesErr != nil {
 		return nil, f.routesErr
@@ -120,6 +94,13 @@ func (f *regionRouterFake) RouteInRegion(regionID, datasource string, fromLat, f
 		return nil, routing.ErrNoRoute
 	}
 	return nodes, nil
+}
+
+// regionRouterFake is the routing-focused name for the full fake.
+type regionRouterFake = regionRepoFake
+
+func newRouterRepo(regions []model.RegionRef, covered coverage) *regionRouterFake {
+	return newRegionRepo(regions, covered)
 }
 
 // ---- fixtures ----------------------------------------------------------
@@ -302,76 +283,23 @@ func TestOrderRegionsByProximity(t *testing.T) {
 
 // ---- GetRoute ----------------------------------------------------------
 
-// The legacy path: a repo without RegionSource behaves exactly as before.
-func TestGetRouteLegacyRepoUnchanged(t *testing.T) {
-	repo := &navRepoFake{nodes: []repository.RouteResult{
-		{NodeID: 1, NodeSeq: 0, Lat: 9.9400, Lng: -84.0800},
-		{NodeID: 2, NodeSeq: 1, Lat: 9.9433, Lng: -84.0733, AggCost: 5000},
-	}}
-	svc := NewNavigationService(repo)
-
-	got, err := svc.GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1])
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got.IsEstimate {
-		t.Error("a routed legacy response must not be flagged as an estimate")
-	}
-	if got.DistanceMeters != 5000 || got.DurationSecs != 5000/11 {
-		t.Errorf("got %d m / %d s, want 5000 m / %d s", got.DistanceMeters, got.DurationSecs, 5000/11)
-	}
-	if got.RegionID != "" {
-		t.Errorf("the legacy unscoped path must carry no region, got %q", got.RegionID)
-	}
-	want := []model.LatLng{
-		{Lat: sjPin[0], Lng: sjPin[1]}, // pinned origin
-		{Lat: 9.9400, Lng: -84.0800},
-		{Lat: sjDropPin[0], Lng: sjDropPin[1]}, // snapped node doubles as the pinned end
-	}
-	if len(got.Polyline) != len(want) {
-		t.Fatalf("polyline %+v, want %d points", got.Polyline, len(want))
-	}
-	for i := range want {
-		if got.Polyline[i] != want[i] {
-			t.Errorf("polyline[%d] = %+v, want %+v", i, got.Polyline[i], want[i])
-		}
-	}
-	if len(repo.pathIDs) != 1 {
-		t.Errorf("expected exactly one GetShortestPath call, got %v", repo.pathIDs)
-	}
-}
-
-func TestGetRouteLegacyRepoError(t *testing.T) {
-	repo := &navRepoFake{err: routing.ErrNoRoute}
-	svc := NewNavigationService(repo)
-
-	if _, err := svc.GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1]); !errors.Is(err, routing.ErrNoRoute) {
-		t.Fatalf("got %v, want %v", err, routing.ErrNoRoute)
-	}
-}
-
-// A broken registry must not turn every route into an estimate.
-func TestGetRouteFallsBackToLegacyWhenRegistryUnreadable(t *testing.T) {
+// A broken registry fails closed as an internal error: it must neither silently
+// route outside a region nor silently flatten every route into an estimate.
+func TestGetRouteRegistryUnreadableFailsClosed(t *testing.T) {
+	registryErr := errors.New("registry unavailable")
 	repo := newRegionRepo(registry(), cover(sjPin, "cr-sj"))
-	repo.nodes = []repository.RouteResult{
-		{NodeID: 1, Lat: 9.9400, Lng: -84.0800},
-		{NodeID: 2, Lat: 9.9433, Lng: -84.0733, AggCost: 1200},
-	}
-	repo.regionsErr = errors.New("registry unavailable")
+	repo.regionsErr = registryErr
 	svc := NewNavigationService(repo)
 
 	got, err := svc.GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1])
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if !errors.Is(err, registryErr) {
+		t.Fatalf("got %+v / %v, want the registry error %v", got, err, registryErr)
 	}
-	if got.IsEstimate {
-		t.Error("a registry failure must degrade to the legacy path, not to an estimate")
+	if got != nil {
+		t.Errorf("a registry failure must return no RouteInfo, got %+v", got)
 	}
-	if got.DistanceMeters != 1200 {
-		t.Errorf("got %d m, want the legacy 1200 m", got.DistanceMeters)
-	}
-	if len(repo.pathIDs) != 1 {
-		t.Errorf("expected the legacy GetShortestPath fallback, got %v", repo.pathIDs)
+	if len(repo.snapCalls) != 0 || len(repo.routeIDs) != 0 {
+		t.Errorf("a broken registry must not snap or route, snaps=%v routes=%v", repo.snapCalls, repo.routeIDs)
 	}
 }
 
@@ -411,12 +339,12 @@ func TestGetRouteNoCoverageIsEstimate(t *testing.T) {
 		got.Polyline[1] != (model.LatLng{Lat: toLat, Lng: toLng}) {
 		t.Errorf("estimate polyline must be the two pins, got %+v", got.Polyline)
 	}
-	if len(repo.pathIDs) != 0 {
-		t.Errorf("an uncovered pin must never reach the router, got %v", repo.pathIDs)
+	if len(repo.routeIDs) != 0 {
+		t.Errorf("an uncovered pin must never reach the router, got %v", repo.routeIDs)
 	}
 }
 
-// Both pins in one region: routing runs in THAT region (RegionRouter).
+// Both pins in one region: routing runs in THAT region.
 func TestGetRouteRoutesInResolvedRegion(t *testing.T) {
 	repo := newRouterRepo(registry(), cover(sjPin, "cr-sj"))
 	repo.covered[pinKey(sjDropPin)] = map[string]bool{"cr-sj": true}
@@ -459,8 +387,8 @@ func TestGetRouteRoutesInResolvedRegion(t *testing.T) {
 			t.Errorf("polyline[%d] = %+v, want %+v", i, got.Polyline[i], want[i])
 		}
 	}
-	if len(repo.pathIDs) != 0 {
-		t.Errorf("a region router must be preferred over the unscoped path, got %v", repo.pathIDs)
+	if len(repo.routeIDs) != 1 {
+		t.Errorf("expected exactly one region-scoped route call, got %v", repo.routeIDs)
 	}
 }
 
@@ -499,34 +427,6 @@ func TestGetRouteRoutesInTheResolvedRegionsDatasource(t *testing.T) {
 		if call.RegionID == "cr-lc" && call.Datasource != "lc-db" {
 			t.Errorf("snap for cr-lc carried datasource %q, want lc-db", call.Datasource)
 		}
-	}
-}
-
-// A RegionSource that is not a RegionRouter still routes: region resolution
-// gates coverage, the unscoped query does the work.
-func TestGetRouteRegionSourceWithoutRouterUsesLegacyPath(t *testing.T) {
-	repo := newRegionRepo(registry(), cover(sjPin, "cr-sj"))
-	repo.covered[pinKey(sjDropPin)] = map[string]bool{"cr-sj": true}
-	repo.nodes = []repository.RouteResult{
-		{NodeID: 1, Lat: 9.9350, Lng: -84.0800},
-		{NodeID: 2, Lat: 9.9433, Lng: -84.0733, AggCost: 1500},
-	}
-	svc := NewNavigationService(repo)
-
-	got, err := svc.GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1])
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if got.DistanceMeters != 1500 || got.IsEstimate {
-		t.Errorf("got %+v, want a non-estimate 1500 m route", got)
-	}
-	// It resolved a region even though it routed unscoped, so the region is
-	// still exposed to the fare layer.
-	if got.RegionID != "cr-sj" {
-		t.Errorf("RouteInfo.RegionID = %q, want cr-sj", got.RegionID)
-	}
-	if len(repo.pathIDs) != 1 {
-		t.Errorf("expected the unscoped GetShortestPath fallback, got %v", repo.pathIDs)
 	}
 }
 
@@ -766,19 +666,20 @@ func TestGetRouteBeyondSnapRadiusIsEstimateWithTheDefaultRadius(t *testing.T) {
 	}
 }
 
-// The documented opt-in: an explicit ROUTING_SNAP_RADIUS_M=0 keeps snapping
-// unconditionally, so the very same 60 km pin routes again and the honest
-// estimate is NOT what an operator who asked for always-snap gets.
-func TestGetRouteRadiusZeroOptInStillSnapsUnconditionally(t *testing.T) {
+// There is no always-snap opt-in: ROUTING_SNAP_RADIUS_M=0 (and any other
+// non-positive/invalid value) fails config validation, and a radius <= 0 never
+// covers a far pin — it degrades to the honest straight-line estimate.
+func TestGetRouteNonPositiveRadiusFailsClosedToEstimate(t *testing.T) {
 	remotePin := [2]float64{5.00, -90.00}
 	remoteDrop := [2]float64{5.01, -90.01}
 
-	// The opt-in is the ENVIRONMENT value, so this also fails if a "0" typo
-	// ever degrades to the 50 km default (the direction bug #2 came from).
 	t.Setenv("ROUTING_SNAP_RADIUS_M", "0")
 	cfg := config.Load()
-	if cfg.RoutingSnapRadiusM != 0 {
-		t.Fatalf("ROUTING_SNAP_RADIUS_M=0 loaded as %v, want 0", cfg.RoutingSnapRadiusM)
+	if cfg.RoutingSnapRadiusError == nil {
+		t.Fatal("ROUTING_SNAP_RADIUS_M=0 must record a configuration error")
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() must reject ROUTING_SNAP_RADIUS_M=0")
 	}
 
 	repo := newRadiusRepo(registry(), cfg, map[pinKey]float64{
@@ -793,16 +694,13 @@ func TestGetRouteRadiusZeroOptInStillSnapsUnconditionally(t *testing.T) {
 
 	got, err := svc.GetRoute(remotePin[0], remotePin[1], remoteDrop[0], remoteDrop[1])
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatalf("no coverage must not be an error: %v", err)
 	}
-	if got.IsEstimate {
-		t.Error("with radius 0 (always-snap opt-in) a far pin must still route, not degrade")
+	if !got.IsEstimate {
+		t.Error("a radius <= 0 must fail closed to an estimate, never snap unconditionally")
 	}
-	if got.DistanceMeters != 83000 {
-		t.Errorf("distance = %d m, want the routed 83000 m", got.DistanceMeters)
-	}
-	if len(repo.routeIDs) != 1 {
-		t.Errorf("RouteInRegion calls = %+v, want exactly one", repo.routeIDs)
+	if len(repo.routeIDs) != 0 {
+		t.Errorf("an uncovered pin must never reach the router, got %+v", repo.routeIDs)
 	}
 }
 

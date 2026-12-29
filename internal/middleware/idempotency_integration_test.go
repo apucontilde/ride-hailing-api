@@ -227,6 +227,58 @@ func TestIdempotencyLegacyRowWithoutFingerprintIsRejectedThroughPostgres(t *test
 	}
 }
 
+// TestIdempotencyLegacyBodyShapeWithFingerprintDoesNotReplayThroughPostgres
+// pins that even a row with a matching fingerprint whose response_body is the
+// old raw-JSON-document shape (not the canonical JSON string) never replays a
+// misleading response: the middleware re-runs the handler and returns fresh.
+func TestIdempotencyLegacyBodyShapeWithFingerprintDoesNotReplayThroughPostgres(t *testing.T) {
+	db, err := sqlx.Connect("postgres", config.Load().DatabaseURL())
+	if err != nil {
+		t.Skipf("no database available (need `docker compose up -d`): %v", err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := database.RunMigrations(db); err != nil {
+		t.Fatalf("RunMigrations: %v", err)
+	}
+
+	user := insertStoreTestUser(t, db, "legacy-body-shape")
+	t.Cleanup(func() {
+		db.Exec(`DELETE FROM idempotency_keys WHERE user_id = $1`, user)
+		db.Exec(`DELETE FROM users WHERE id = $1`, user)
+	})
+
+	const key = "legacy-body-shape-key"
+	fp := idempotencyRequestFingerprint(httptest.NewRequest(http.MethodGet, "/x", nil), "/x", nil)
+	if _, err := db.Exec(
+		`INSERT INTO idempotency_keys (key, user_id, response_status, response_content_type, response_body, request_fingerprint) VALUES ($1,$2,$3,$4,$5,$6)`,
+		key, user, http.StatusCreated, "application/json; charset=utf-8", `{"ride":{"id":"old"}}`, fp,
+	); err != nil {
+		t.Fatalf("insert legacy-body row: %v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	store := &sqlIdempotencyStore{db: db}
+	ran := 0
+	r := gin.New()
+	r.Use(func(c *gin.Context) { c.Set("user_id", user); c.Next() })
+	r.Use(idempotencyWithStore(store))
+	r.GET("/x", func(c *gin.Context) {
+		ran++
+		c.String(http.StatusOK, "fresh")
+	})
+	req := httptest.NewRequest(http.MethodGet, "/x", nil)
+	req.Header.Set("Idempotency-Key", key)
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	if ran != 1 {
+		t.Errorf("handler ran %d times, want 1: legacy raw-JSON body must re-run, not replay", ran)
+	}
+	if w.Code != http.StatusOK || w.Body.String() != "fresh" {
+		t.Fatalf("response = (%d, %q), want (200, fresh)", w.Code, w.Body.String())
+	}
+}
+
 // TestIdempotencyFingerprintReplayAndConflictThroughPostgres exercises the
 // complete DB-backed contract: semantically equivalent JSON retries replay the
 // stored response, a different payload/route with the same key conflicts with

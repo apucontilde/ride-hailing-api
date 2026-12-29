@@ -46,10 +46,6 @@ type wiring struct {
 	promotions         repository.PromotionRepository
 	cancellations      repository.CancellationRepository
 	pushProvider       push.Provider
-	// paymentProcessor is the optional external-charge seam for ride payment
-	// completion/retry (api_plans/STATUS.md [payments]). nil is
-	// the honest no-provider default; tests inject a deterministic processor.
-	paymentProcessor service.PaymentProcessor
 	// featureFlags overrides the shared global feature-flag resolver.
 	// Production/default harnesses build it from cfg.Features; tests can inject
 	// one through WithFeatureFlags.
@@ -160,12 +156,6 @@ func WithCancellationRepository(r repository.CancellationRepository) Option {
 // WithPushProvider injects the delivery provider (a recording mock under test).
 func WithPushProvider(p push.Provider) Option {
 	return func(w *wiring) { w.pushProvider = p }
-}
-
-// WithPaymentProcessor injects the ride-charge seam. Production leaves it nil
-// (no external provider is configured); db-less harnesses inject a fake.
-func WithPaymentProcessor(p service.PaymentProcessor) Option {
-	return func(w *wiring) { w.paymentProcessor = p }
 }
 
 // WithFeatureFlags injects the shared global opt-in feature-flag resolver
@@ -399,7 +389,15 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		if instanceID == "" {
 			instanceID = state.DefaultInstanceID()
 		}
-		if state.NormalizeBackend(cfg.State.Backend) == state.BackendPostgres {
+		backend, backendErr := state.ParseBackend(cfg.State.Backend)
+		if backendErr != nil {
+			// Config.Validate rejects this at startup; keep the router safe for
+			// programmatic callers by refusing to pretend the invalid value
+			// enabled shared state.
+			log.Printf("state: %v; using %s (startup config validation should have rejected this)", backendErr, state.BackendMemory)
+			backend = state.BackendMemory
+		}
+		if backend == state.BackendPostgres {
 			if db != nil {
 				pgState := state.NewPostgres(db, cfg.DatabaseURL())
 				pgState.SetObserver(stateObserver)
@@ -433,10 +431,13 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// Backgrounded push for ride status transitions; the WS path stays
 	// authoritative for a connected client (see RideService.notifyOffline).
 	rideService.SetPushNotifier(pushService)
-	// Server-owned proximity arrival geofence on the geo hot path
-	// (api_plans/[arrival]_proximity_arrival_geofence.md). The nil/zero config
-	// (off) is the documented legacy shape.
-	rideService.SetArrivalGeofence(cfg.Arrival)
+	// Server-owned proximity arrival geofence on the geo hot path, gated by the
+	// global-only arrival_geofence feature flag. When the flag is off the
+	// geofence is inert and driver.location keeps the legacy shape; manual
+	// status transitions stay available.
+	arrivalGeofenceEnabled := featureFlags.IsEnabled(features.FeatureArrivalGeofence)
+	rideService.SetArrivalGeofence(cfg.Arrival, arrivalGeofenceEnabled)
+	log.Printf("arrival geofence: feature=%s enabled=%v", features.FeatureArrivalGeofence, arrivalGeofenceEnabled)
 	// Driver earnings ledger: a completed ride credits the driver once, net
 	// of the payout commission (api_plans/[payout]).
 	rideService.SetEarnings(earningsRepo, cfg.Payout.CommissionRate)
@@ -445,7 +446,6 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	rideService.SetPaymentMethodRepository(paymentMethodRepo)
 	rideService.SetPaymentAttemptRepository(paymentAttemptRepo)
 	rideService.SetPaymentDomainRepository(paymentDomainRepo)
-	rideService.SetPaymentProcessor(wrapPaymentProcessor(obsRuntime, configured.paymentProcessor))
 	rideService.SetPaymentProviderAdapter(wrapPaymentProviderAdapter(obsRuntime, configured.paymentProvider))
 	rideService.SetPaymentChargeTimeout(cfg.PaymentChargeTimeout)
 	rideService.SetCancellationRepository(cancellationRepo)
@@ -706,10 +706,6 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	platform.Use(authMw)
 	platform.POST("/sos", platformHandler.SOS)
 	platform.POST("/feedback", platformHandler.Feedback)
-	platform.POST("/devices", platformHandler.DeviceRegister)
-	platform.DELETE("/devices/:token", platformHandler.DeviceUnregister)
-	// Alias for the same handlers, so the resource can be addressed by its
-	// real name (/device-tokens) without breaking the historical /devices path.
 	platform.POST("/device-tokens", platformHandler.DeviceRegister)
 	platform.DELETE("/device-tokens/:token", platformHandler.DeviceUnregister)
 
@@ -727,9 +723,9 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// WebSocket endpoint (hub created above)
 	r.GET("/ws", middleware.AuthRequiredWS(authService), wsHub.HandleWS)
 
-	// OpenAPI / Swagger UI (serves the generated docs/swagger.json)
+	// OpenAPI / Swagger UI (serves the generated docs/openapi.json)
 	if swag.GetSwagger(swag.Name) == nil {
-		if spec, err := os.ReadFile("docs/swagger.json"); err == nil {
+		if spec, err := os.ReadFile("docs/openapi.json"); err == nil {
 			swag.Register(swag.Name, swaggerDoc(spec))
 		}
 	}

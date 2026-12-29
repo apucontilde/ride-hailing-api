@@ -45,14 +45,15 @@ func TestAuthzRideMutationAndDriverProjectionMatrix(t *testing.T) {
 	})
 
 	t.Run("cancel ownership, assigned driver, idempotent repeat", func(t *testing.T) {
+		reason := map[string]string{"reason_code": "other"}
 		ride := seedRideWithPayment(t, srv, ownerID, driverAID, pmID, "accepted", model.PaymentStatusPending)
-		foreign := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/cancel", otherToken, nil)
+		foreign := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/cancel", otherToken, reason)
 		assertErrorCode(t, foreign, http.StatusNotFound, "NOT_FOUND")
 
-		unassigned := srv.DoRequest("POST", "/api/v1/driver/rides/"+ride.ID+"/cancel", driverBToken, nil)
+		unassigned := srv.DoRequest("POST", "/api/v1/driver/rides/"+ride.ID+"/cancel", driverBToken, reason)
 		assertErrorCode(t, unassigned, http.StatusNotFound, "NOT_FOUND")
 
-		assigned := srv.DoRequest("POST", "/api/v1/driver/rides/"+ride.ID+"/cancel", driverAToken, nil)
+		assigned := srv.DoRequest("POST", "/api/v1/driver/rides/"+ride.ID+"/cancel", driverAToken, reason)
 		assigned.AssertStatus(t, http.StatusOK)
 		assigned.AssertJSONHas(t, "ride.status", "cancelled")
 		if strings.Contains(string(assigned.Body), pmID) {
@@ -60,12 +61,12 @@ func TestAuthzRideMutationAndDriverProjectionMatrix(t *testing.T) {
 		}
 
 		repeat := seedRideWithPayment(t, srv, ownerID, driverAID, pmID, "accepted", model.PaymentStatusPending)
-		srv.DoRequest("POST", "/api/v1/rides/"+repeat.ID+"/cancel", ownerToken, nil).AssertStatus(t, http.StatusOK)
-		again := srv.DoRequest("POST", "/api/v1/rides/"+repeat.ID+"/cancel", ownerToken, nil)
+		srv.DoRequest("POST", "/api/v1/rides/"+repeat.ID+"/cancel", ownerToken, reason).AssertStatus(t, http.StatusOK)
+		again := srv.DoRequest("POST", "/api/v1/rides/"+repeat.ID+"/cancel", ownerToken, reason)
 		again.AssertStatus(t, http.StatusOK)
 		again.AssertJSONHas(t, "ride.status", "cancelled")
 
-		missing := srv.DoRequest("POST", "/api/v1/rides/00000000-0000-0000-0000-000000000000/cancel", ownerToken, nil)
+		missing := srv.DoRequest("POST", "/api/v1/rides/00000000-0000-0000-0000-000000000000/cancel", ownerToken, reason)
 		assertErrorCode(t, missing, http.StatusNotFound, "NOT_FOUND")
 	})
 
@@ -188,8 +189,9 @@ func TestAuthzRideMutationAndDriverProjectionMatrix(t *testing.T) {
 				detail.AssertJSONHas(t, "ride.id", ride.ID)
 				receipt := srv.DoRequest("GET", "/api/v1/rides/"+ride.ID+"/receipt", tc.token, nil)
 				receipt.AssertStatus(t, http.StatusOK)
-				receipt.AssertJSONHas(t, "receipt.total", 12.5)
-				cancel := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/cancel", tc.token, nil)
+				receipt.AssertJSONHas(t, "receipt.breakdown.total_minor", float64(1250))
+				receipt.AssertJSONMissing(t, "receipt.total")
+				cancel := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/cancel", tc.token, map[string]string{"reason_code": "other"})
 				assertErrorCode(t, cancel, http.StatusForbidden, "FORBIDDEN")
 				riderSelf := srv.DoRequest("GET", "/api/v1/rider/me", tc.token, nil)
 				assertErrorCode(t, riderSelf, http.StatusForbidden, "FORBIDDEN")

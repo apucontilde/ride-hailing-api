@@ -270,17 +270,9 @@ func ensurePaymentTx(ctx context.Context, tx *sqlx.Tx, req EnsurePaymentRequest)
 	if err := tx.GetContext(ctx, created, `SELECT `+paymentColumns+` FROM payments WHERE id = $1`, createdID); err != nil {
 		return nil, wrapDB("load created payment obligation", err)
 	}
-	if created.Status == model.PaymentDomainStatusPaid {
-		if _, lerr := tx.ExecContext(ctx, `
-			INSERT INTO payment_ledger_entries
-				(payment_id, ride_id, entry_type, amount_cents, currency, idempotency_key, actor)
-			VALUES ($1, $2, 'capture', $3, $4, $5, 'system:backfill')
-			ON CONFLICT (idempotency_key) WHERE idempotency_key <> '' DO NOTHING`,
-			created.ID, created.RideID, created.AmountCents, created.Currency,
-			"legacy:capture:"+created.ID); lerr != nil {
-			return nil, wrapDB("backfill capture ledger for paid obligation", lerr)
-		}
-	}
+	// New obligations never fabricate a capture ledger entry: historical
+	// legacy:capture rows came from migration 035 only, and a paid obligation
+	// must have canonical attempt/webhook capture evidence.
 	return created, nil
 }
 

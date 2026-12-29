@@ -3,7 +3,7 @@
 // public text safe to render verbatim.
 import { z } from 'zod';
 import { isRetryableErrorCode } from './generated/errors.js';
-import { errorResponseSchema } from './generated/schemas.js';
+import { HandlerErrorResponseSchema } from './generated/schemas.js';
 
 export interface ApiClientConfig {
   /** Origin only, e.g. http://localhost:8080. A trailing /api/v1 is tolerated. */
@@ -58,7 +58,7 @@ export class ApiError extends Error {
 
   /**
    * Retryability follows the generated error registry (x-error-registry in
-   * docs/swagger.json), not a blanket "every 5xx is retryable" rule. Registered
+   * docs/openapi.json), not a blanket "every 5xx is retryable" rule. Registered
    * codes use their canonical flag (e.g. PAYMENT_UNAVAILABLE is 503 but
    * non-retryable; RATE_LIMITED and INTERNAL are retryable). Unregistered
    * future codes fall back to status >= 500 || 429.
@@ -112,7 +112,7 @@ export class ApiClientBase {
     if (token && operation.auth) headers.set('Authorization', `Bearer ${token}`);
 
     // Generated descriptors use MSW-friendly ":param" segments; hand-written
-    // descriptors may still use Swagger "{param}". Neither reaches the wire
+    // descriptors may still use OpenAPI "{param}". Neither reaches the wire
     // unsubstituted.
     const path = operation.path.replace(/\{([^}]+)\}|:([A-Za-z_][A-Za-z0-9_]*)/g, (_match, braced: string, colon: string) => {
       const key = braced ?? colon;
@@ -135,7 +135,7 @@ export class ApiClientBase {
 
     if (!response.ok) {
       const body = await readJson(response);
-      const parsed = errorResponseSchema.safeParse(body);
+      const parsed = HandlerErrorResponseSchema.safeParse(body);
       const detail = parsed.success ? parsed.data.error : undefined;
       const code = detail?.code ?? fallbackCode(response.status);
       const message = detail?.message ?? response.statusText ?? 'Request failed';

@@ -53,15 +53,19 @@ assertions about polling behaviour.
 These are served as **stubs** on purpose, so no screen can grow a dependency on
 functionality that does not exist: rider payment methods, ride tip, promotions,
 places geocode/details, geo isochrone, heatmap, auth social/verify-email/
-verify-phone, devices/device-tokens, driver rides queue and driver `:id/rider`.
+verify-phone, device-tokens, driver rides queue and driver `:id/rider`.
 
 ## Money fidelity
 
-- Rides, estimates and receipts: **major units**; always render with the
-  returned `fare_currency` / `currency` (fixtures use `USD`).
+- Rides and estimates: **major units**; always render with the returned
+  `fare_currency` / `currency` (fixtures use `USD`).
+- Receipts: **integer minor units** in `receipt.breakdown`, scaled by the
+  declared `minor_unit_exponent` (USD/EUR 2, JPY 0, KWD 3, ...). Tips are
+  integer `amount_cents` and cancellation fees are integer `fee_cents` /
+  `cancellation_fee_cents`; there are no legacy float mirrors.
 - Driver earnings and withdrawals: **integer cents** (`4500` = 45.00). Never
   run them through the major-unit formatter without `centsToMajor`.
 
-Extra fields the spec does not declare (e.g. `id` on `model.Rider`/`model.Driver`)
+Extra fields the spec does not declare (e.g. `id` on `ModelRider`/`ModelDriver`)
 are deliberately absent from typed fixtures; the generated Zod schemas use
 `.catchall(z.unknown())`, so additive wire fields still validate.

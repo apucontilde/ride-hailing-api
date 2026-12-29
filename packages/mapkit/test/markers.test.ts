@@ -68,7 +68,6 @@ describe('shared marker contract', () => {
     expect(colors.destination).toBe(riderTokens.color.fg);
     expect(colors.stop).toBe(riderTokens.color.fg);
     expect(colors.vehicle).toBe(riderTokens.color.route);
-    expect(colors.driver).toBe(riderTokens.color.route);
     expect(colors.outline).toBe(riderTokens.color.surface);
 
     const pickup = markerSpec('pickup', riderTokens);

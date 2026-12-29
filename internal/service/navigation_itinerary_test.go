@@ -158,7 +158,11 @@ func TestGetItineraryRouteCrossRegionIsStraightLineEstimate(t *testing.T) {
 // A genuine routing failure on a leg propagates as an error (HTTP 500), never
 // as a flattened estimate.
 func TestGetItineraryRouteHardLegErrorPropagates(t *testing.T) {
-	svc := NewNavigationService(&navRepoFake{err: routing.ErrNoRoute})
+	svc := NewNavigationService(&mockNavRepo{
+		pathFunc: func(_, _, _, _ float64) ([]repository.RouteResult, error) {
+			return nil, routing.ErrNoRoute
+		},
+	})
 	_, err := svc.GetItineraryRoute([]model.LatLng{
 		{Lat: 9.93, Lng: -84.08},
 		{Lat: 9.935, Lng: -84.077},

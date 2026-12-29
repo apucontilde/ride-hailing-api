@@ -290,7 +290,7 @@ func TestWSOfferClosedOnRiderCancelAndOfferedDriverNotified(t *testing.T) {
 	defer srv.Close()
 	f := setupOfferFixture(t, srv, 975)
 
-	cancelResp := srv.DoRequest("POST", "/api/v1/rides/"+f.rideID+"/cancel", f.riderToken, nil)
+	cancelResp := srv.DoRequest("POST", "/api/v1/rides/"+f.rideID+"/cancel", f.riderToken, map[string]string{"reason_code": "other"})
 	cancelResp.AssertStatus(t, http.StatusOK)
 	cancelResp.AssertJSONHas(t, "ride.status", "cancelled")
 	cancelResp.AssertJSONHas(t, "ride.cancelled_at")
@@ -327,7 +327,7 @@ func TestWSCancelAfterAcceptReachesAssignedDriver(t *testing.T) {
 		t.Fatalf("expected accepted broadcast, got %v", accepted)
 	}
 
-	cancelResp := srv.DoRequest("POST", "/api/v1/rides/"+f.rideID+"/cancel", f.riderToken, nil)
+	cancelResp := srv.DoRequest("POST", "/api/v1/rides/"+f.rideID+"/cancel", f.riderToken, map[string]string{"reason_code": "other"})
 	cancelResp.AssertStatus(t, http.StatusOK)
 	cancelResp.AssertJSONHas(t, "ride.status", "cancelled")
 	if f.driverID != "" {

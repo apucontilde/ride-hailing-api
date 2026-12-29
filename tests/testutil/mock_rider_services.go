@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -535,17 +536,30 @@ func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error
 		cp := *existing
 		return &cp, false, nil
 	}
-	currency := "USD"
-	if ride.FareCurrency != nil && *ride.FareCurrency != "" {
-		currency = *ride.FareCurrency
+	if ride.FareCurrency == nil || strings.TrimSpace(*ride.FareCurrency) == "" {
+		return nil, false, fmt.Errorf("create ride tip: ride %s has no fare currency: %w",
+			tip.RideID, model.ErrFareCurrencyMismatch)
 	}
-	amountCents, _ := model.MajorToCents(tip.Amount)
+	currency, cerr := model.CanonicalCurrency(*ride.FareCurrency)
+	if cerr != nil {
+		return nil, false, fmt.Errorf("create ride tip: ride %s fare currency: %w", tip.RideID, cerr)
+	}
+	if tip.Currency != "" {
+		tipCurrency, terr := model.CanonicalCurrency(tip.Currency)
+		if terr != nil || tipCurrency != currency {
+			return nil, false, fmt.Errorf("create ride tip: tip currency %q != ride currency %s: %w",
+				tip.Currency, currency, model.ErrFareCurrencyMismatch)
+		}
+	}
+	amountCents := tip.AmountCents
+	if amountCents <= 0 {
+		return nil, false, fmt.Errorf("create ride tip: invalid tip amount_cents: %w", repository.ErrConflict)
+	}
 	stored := &model.RideTip{
 		ID:              newID(),
 		RideID:          tip.RideID,
 		RiderID:         tip.RiderID,
 		PaymentMethodID: cloneStringPtr(paymentMethodID),
-		Amount:          tip.Amount,
 		AmountCents:     amountCents,
 		Currency:        currency,
 		CreatedAt:       time.Now(),

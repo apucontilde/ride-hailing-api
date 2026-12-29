@@ -24,7 +24,7 @@
 | Base type / targets | 16 px base, 48 px touch minimum | 18 px base, 56 px touch minimum, larger CTAs |
 | Map | Route is the hero (~58% map / ≤42% sheet) | Map plus always-reachable offer/trip card; attribution always visible |
 | Offer / confirm | One confirm at the quote, then observe | Offer sheet with countdown and estimate; explicit Accept / Pass / dismiss-on-expiry |
-| Arrival | Watches driver marker and ETA | **No manual "arrived" button** — server geofence owns `driver_arrived` |
+| Arrival | Watches driver marker and ETA; arrival-specific copy gated by global flag | Server geofence owns `driver_arrived` when the global flag is enabled; otherwise explicit manual arrival action |
 | Money | Live quote → final charge only | Trip estimate → final fare breakdown → earnings ledger |
 | After trip | Rate driver from the receipt | Rate rider after completion |
 
@@ -48,7 +48,7 @@ per-screen literals.
   no whole-dollar rounding, no quoted-vs-charged comparison — the final charge replaces the quote.
 - `vehicle_type` is a price tier only (dispatch ignores it). Stops are the ordered array from
   `ride.stops`; the destination is the top-level dropoff, not a client-invented stop.
-- Driver arrival is server-owned via the location hot path; there is no notify-arrival endpoint.
+- Driver arrival is server-owned via the location hot path when the global `features.arrival_geofence.enabled` capability is on; there is no notify-arrival endpoint. When the capability is off, the driver app exposes an explicit manual `driver_arrived` status action and hides automatic-arrival/near-pickup copy.
 - Foreground POC uses WS as authoritative. Push is best-effort and out of the foreground flow.
 
 ## Persistent sidebar menu
@@ -85,8 +85,10 @@ plan domain.
    `GET /api/v1/driver/rides/current` restores state on reconnect.
 3. **Enroute** — `driver-03-trip-enroute`. WS `ride.updated {accepted}`; continued location fixes;
    `near_pickup` on `driver.location` is advisory only and does not change status.
-4. **Driver arrived** — `driver-04-trip-arrived`. Server geofence emits
-   WS `ride.updated {driver_arrived}`; no button owns that transition.
+4. **Driver arrived** — `driver-04-trip-arrived`. With the global arrival-geofence flag on,
+   the server geofence emits WS `ride.updated {driver_arrived}` and no button owns that
+   transition. With the flag off, `driver-trip-mark-arrived` calls
+   `PUT /api/v1/driver/rides/:id/status {driver_arrived}` explicitly.
 5. **In progress → complete** — `driver-05-trip-progress-complete`.
    `PUT /api/v1/driver/rides/:id/status {in_progress}` then `{completed}`; WS `ride.updated`;
    `GET /api/v1/rides/:id/receipt` shows the final fare breakdown.
@@ -106,7 +108,7 @@ plan domain.
 | `driver-01-login.excalidraw` | Driver login | `POST /auth/login`, `GET /driver/me` | `GET /ws` after token |
 | `driver-02-online-offer.excalidraw` | Online home + offer sheet | `PUT /driver/me/status`, `PUT /geo/driver/location`, `GET /driver/rides/current`, `POST /driver/rides/:id/accept` | `ride.offer`, send `ride.accept`/`ride.decline` |
 | `driver-03-trip-enroute.excalidraw` | Enroute to pickup | `PUT /geo/driver/location` | `ride.updated {accepted}`, `driver.location.near_pickup` |
-| `driver-04-trip-arrived.excalidraw` | Server-owned `driver_arrived` | none for arrival (geofence via location fix) | `ride.updated {driver_arrived}` |
+| `driver-04-trip-arrived.excalidraw` | Flag-aware `driver_arrived` | `PUT /driver/rides/:id/status {driver_arrived}` only when the global geofence flag is off | `ride.updated {driver_arrived}` (server geofence when enabled) |
 | `driver-05-trip-progress-complete.excalidraw` | In progress → complete + fare breakdown | `PUT /driver/rides/:id/status {in_progress,completed}`, `GET /rides/:id/receipt`, `GET /driver/me/earnings` | `ride.updated {in_progress,completed}` |
 | `driver-06-earnings-rate-rider.excalidraw` | Earnings + rate rider | `GET /driver/me/earnings`, `POST /driver/rides/:id/rate` | none |
 | `states-route-honesty.excalidraw` | Estimated / error / ETA-unknown states | `GET /navigation/route`, `POST /estimates/price` | `ride.updated`, `ride.offer` (`eta_seconds=300`) |

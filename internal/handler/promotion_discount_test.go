@@ -39,7 +39,7 @@ func discountedReceiptBreakdownFixture(t *testing.T, discount int64) model.FareB
 	return b
 }
 
-func TestGetRideReceiptLegacyRideWithoutPromotionKeepsZeroDiscount(t *testing.T) {
+func TestGetRideReceiptStoredBreakdownWithoutPromotionKeepsZeroDiscount(t *testing.T) {
 	currency := "USD"
 	ride := &model.Ride{
 		ID:              "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
@@ -51,17 +51,17 @@ func TestGetRideReceiptLegacyRideWithoutPromotionKeepsZeroDiscount(t *testing.T)
 		SurgeMultiplier: 1,
 		TotalFare:       12.5,
 	}
+	rideSvc := receiptRideService(t, ride.ID, simpleReceiptBreakdown(t, currency, 625, 400, 225))
 	c, w := newTestContext()
 	c.Set("user_id", ride.RiderID)
 	c.Set("role", "rider")
 	c.Params = gin.Params{{Key: "id", Value: ride.ID}}
-	NewRideHandler(nil, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
+	NewRideHandler(rideSvc, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body: %s)", w.Code, w.Body.String())
 	}
 	var body struct {
 		Receipt struct {
-			Total     float64              `json:"total"`
 			Breakdown RideReceiptBreakdown `json:"breakdown"`
 		} `json:"receipt"`
 	}
@@ -70,10 +70,7 @@ func TestGetRideReceiptLegacyRideWithoutPromotionKeepsZeroDiscount(t *testing.T)
 	}
 	got := body.Receipt.Breakdown
 	if got.DiscountMinor != 0 || got.TotalMinor != 1250 || got.GrandTotalMinor != 1250 {
-		t.Fatalf("legacy receipt breakdown = %+v, want zero discount total 1250", got)
-	}
-	if body.Receipt.Total != 12.5 {
-		t.Fatalf("legacy receipt total = %v, want unchanged 12.5", body.Receipt.Total)
+		t.Fatalf("receipt breakdown = %+v, want zero discount total 1250", got)
 	}
 }
 
@@ -108,7 +105,6 @@ func TestGetRideReceiptExposesRedeemedPromotionDiscountBreakdown(t *testing.T) {
 	}
 	var body struct {
 		Receipt struct {
-			Total     float64              `json:"total"`
 			Breakdown RideReceiptBreakdown `json:"breakdown"`
 		} `json:"receipt"`
 	}
@@ -124,8 +120,5 @@ func TestGetRideReceiptExposesRedeemedPromotionDiscountBreakdown(t *testing.T) {
 	}
 	if got.BaseFareMinor+got.DistanceFareMinor+got.TimeFareMinor != got.SubtotalMinor {
 		t.Errorf("component reconciliation failed: %+v", got)
-	}
-	if body.Receipt.Total != 13.41 {
-		t.Errorf("legacy receipt total = %v, want discounted 13.41", body.Receipt.Total)
 	}
 }

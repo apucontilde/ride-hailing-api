@@ -35,7 +35,7 @@ type FareRepository interface {
 	ListDemandWindows(regionID string) ([]model.FareDemandWindow, error)
 	// DefaultRegionID returns the routing registry's default_region = TRUE row,
 	// the fallback used when a ride has NO region at all (a straight-line
-	// estimate, or the legacy unscoped path). It is NOT a cross-region price
+	// estimate). It is NOT a cross-region price
 	// fallback. No default row is ErrNotFound.
 	DefaultRegionID() (string, error)
 	// ListActiveFareTaxFeeRules returns the effective version of every tax/fee
@@ -43,8 +43,8 @@ type FareRepository interface {
 	// effective_from wins). An empty set is an empty slice, never nil.
 	ListActiveFareTaxFeeRules(regionID string, at time.Time) ([]model.FareTaxFeeRule, error)
 	// GetRideFareBreakdown returns a ride's persisted booked/final integer-minor
-	// breakdown and booked rule snapshot. A legacy ride with no stored snapshot
-	// is ErrNotFound (callers fall back to the legacy fields at the boundary).
+	// breakdown and booked rule snapshot. A ride with no stored snapshot is
+	// ErrNotFound (callers fail closed after the 048 backfill pass).
 	GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown, error)
 	// SaveRideFareBreakdown writes/updates the ride's breakdown snapshot. It is
 	// an additive rides-domain column update guarded by currency consistency.

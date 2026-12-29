@@ -34,7 +34,7 @@ CREATE TABLE ride_tips (
     ride_id           UUID        NOT NULL UNIQUE REFERENCES rides(id) ON DELETE CASCADE,
     rider_id          UUID        NOT NULL REFERENCES users(id),
     payment_method_id UUID        REFERENCES rider_payment_methods(id) ON DELETE SET NULL,
-    amount            DOUBLE PRECISION NOT NULL CHECK (amount > 0),
+    amount_cents      BIGINT      NOT NULL CHECK (amount_cents > 0),
     currency          TEXT        NOT NULL DEFAULT 'USD',
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

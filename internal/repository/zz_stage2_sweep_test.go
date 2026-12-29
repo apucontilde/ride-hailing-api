@@ -147,7 +147,7 @@ func BenchmarkRouteRealSJStage2(b *testing.B) {
 		b.Skipf("no database available: %v", err)
 	}
 	repo := newNativeRepo(db, nil, 0).configureElevation(routing.CostWeights{}, true, 0.99)
-	g, err := repo.roadGraph()
+	g, _, err := repo.regionGraph("cr-sj", "")
 	if err != nil {
 		b.Skipf("no road network: %v", err)
 	}

@@ -12,17 +12,23 @@ import (
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/router"
 	"ride-hailing-api/internal/service"
+	"ride-hailing-api/tests/testutil"
 )
 
-type fakePaymentProcessor struct {
+type fakePaymentProviderAdapter struct {
 	mu        sync.Mutex
 	err       error
-	result    service.ChargeResult
-	calls     []service.ChargeRequest
+	result    service.PaymentProviderResult
+	calls     []service.PaymentProviderRequest
 	deadlines []bool
 }
 
-func (p *fakePaymentProcessor) Charge(ctx context.Context, req service.ChargeRequest) (service.ChargeResult, error) {
+func (p *fakePaymentProviderAdapter) Authorize(ctx context.Context, _ service.PaymentProviderRequest) (service.PaymentProviderResult, error) {
+	_, _ = ctx.Deadline()
+	return p.result, p.err
+}
+
+func (p *fakePaymentProviderAdapter) Capture(ctx context.Context, req service.PaymentProviderRequest) (service.PaymentProviderResult, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.calls = append(p.calls, req)
@@ -31,25 +37,40 @@ func (p *fakePaymentProcessor) Charge(ctx context.Context, req service.ChargeReq
 	return p.result, p.err
 }
 
-func (p *fakePaymentProcessor) setErr(err error) {
+func (p *fakePaymentProviderAdapter) Refund(ctx context.Context, _ service.PaymentProviderRequest) (service.PaymentProviderResult, error) {
+	_, _ = ctx.Deadline()
+	return p.result, p.err
+}
+
+func (p *fakePaymentProviderAdapter) Void(ctx context.Context, _ service.PaymentProviderRequest) (service.PaymentProviderResult, error) {
+	_, _ = ctx.Deadline()
+	return p.result, p.err
+}
+
+func (p *fakePaymentProviderAdapter) LookupStatus(ctx context.Context, _ service.PaymentProviderRequest) (service.PaymentProviderResult, error) {
+	_, _ = ctx.Deadline()
+	return p.result, p.err
+}
+
+func (p *fakePaymentProviderAdapter) setErr(err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.err = err
 }
 
-func (p *fakePaymentProcessor) callCount() int {
+func (p *fakePaymentProviderAdapter) callCount() int {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return len(p.calls)
 }
 
-func (p *fakePaymentProcessor) requests() []service.ChargeRequest {
+func (p *fakePaymentProviderAdapter) requests() []service.PaymentProviderRequest {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]service.ChargeRequest(nil), p.calls...)
+	return append([]service.PaymentProviderRequest(nil), p.calls...)
 }
 
-func (p *fakePaymentProcessor) hasDeadlines() []bool {
+func (p *fakePaymentProviderAdapter) hasDeadlines() []bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	return append([]bool(nil), p.deadlines...)
@@ -57,6 +78,7 @@ func (p *fakePaymentProcessor) hasDeadlines() []bool {
 
 func seedRideWithPayment(t *testing.T, srv *riderServicesFixture, riderID, driverID, methodID, status, payStatus string) *model.Ride {
 	t.Helper()
+	currency := "USD"
 	ride := &model.Ride{
 		RiderID:         riderID,
 		PickupLat:       40.71,
@@ -70,6 +92,7 @@ func seedRideWithPayment(t *testing.T, srv *riderServicesFixture, riderID, drive
 		DistanceFare:    8,
 		TimeFare:        2.5,
 		SurgeMultiplier: 1,
+		FareCurrency:    &currency,
 	}
 	if driverID != "" {
 		ride.DriverID = &driverID
@@ -77,6 +100,7 @@ func seedRideWithPayment(t *testing.T, srv *riderServicesFixture, riderID, drive
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	if status != "pending" {
 		if err := srv.RideRepo.UpdateRideStatus(ride.ID, status, nil); err != nil {
 			t.Fatalf("set ride status %q: %v", status, err)
@@ -228,8 +252,8 @@ func TestRidePaymentUnlinkWithNullAndRemovedLegacyRoutes(t *testing.T) {
 }
 
 func TestCompletionRecordsFailedPaymentAndRetryRecovers(t *testing.T) {
-	proc := &fakePaymentProcessor{err: &service.PaymentFailureError{Reason: "card_declined"}}
-	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProcessor(proc))
+	proc := &fakePaymentProviderAdapter{err: &service.PaymentFailureError{Reason: "card_declined"}}
+	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProviderAdapter(proc))
 	riderToken, riderID := srv.register(t, "pay.fail@test.com", "+12000000105")
 	driverToken, driverID := registerDriverOn(t, srv.TestServer, "pay.driver@test.com", "+12000000106")
 	pm1 := createPaymentMethod(t, srv, riderToken)
@@ -282,8 +306,8 @@ func TestPaymentRetryUnavailableWithoutProcessor(t *testing.T) {
 }
 
 func TestPaymentChargeRequestCarriesStableKeyAndIntegerCents(t *testing.T) {
-	proc := &fakePaymentProcessor{result: service.ChargeResult{ProviderChargeID: "ch_ok"}}
-	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProcessor(proc))
+	proc := &fakePaymentProviderAdapter{result: service.PaymentProviderResult{ProviderReference: "ch_ok"}}
+	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProviderAdapter(proc))
 	riderToken, riderID := srv.register(t, "pay.req@test.com", "+12000000108")
 	driverToken, driverID := registerDriverOn(t, srv.TestServer, "pay.req.driver@test.com", "+12000000109")
 	pmID := createPaymentMethod(t, srv, riderToken)
@@ -325,8 +349,8 @@ func TestPaymentChargeRequestCarriesStableKeyAndIntegerCents(t *testing.T) {
 }
 
 func TestPaymentMethodUpdateAndRetryRejectActiveAttempt(t *testing.T) {
-	proc := &fakePaymentProcessor{result: service.ChargeResult{ProviderChargeID: "ch_ok"}}
-	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProcessor(proc))
+	proc := &fakePaymentProviderAdapter{result: service.PaymentProviderResult{ProviderReference: "ch_ok"}}
+	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProviderAdapter(proc))
 	riderToken, riderID := srv.register(t, "pay.active@test.com", "+12000000110")
 	pm1 := createPaymentMethod(t, srv, riderToken)
 	pm2 := createPaymentMethod(t, srv, riderToken)
@@ -365,8 +389,8 @@ func TestPaymentMethodUpdateAndRetryRejectActiveAttempt(t *testing.T) {
 }
 
 func TestPaymentFinalizePersistenceFailureAnswers500(t *testing.T) {
-	proc := &fakePaymentProcessor{result: service.ChargeResult{ProviderChargeID: "ch_ok"}}
-	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProcessor(proc))
+	proc := &fakePaymentProviderAdapter{result: service.PaymentProviderResult{ProviderReference: "ch_ok"}}
+	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProviderAdapter(proc))
 	riderToken, riderID := srv.register(t, "pay.finalizefail@test.com", "+12000000111")
 	driverToken, driverID := registerDriverOn(t, srv.TestServer, "pay.finalizefail.driver@test.com", "+12000000112")
 	pmID := createPaymentMethod(t, srv, riderToken)

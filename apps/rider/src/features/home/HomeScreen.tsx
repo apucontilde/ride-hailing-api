@@ -1,5 +1,5 @@
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
-import type { Estimate } from '@ride-hailing/api-client';
+import type { HandlerEstimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import {
   bodyText,
@@ -46,7 +46,7 @@ export interface HomeScreenProps {
   readonly routeState: RouteRenderState;
   readonly totalDistanceM?: number | undefined;
   readonly totalDurationS?: number | undefined;
-  readonly estimates: readonly Estimate[];
+  readonly estimates: readonly HandlerEstimate[];
   readonly currency: string | undefined;
   readonly etaSeconds: number | undefined;
   readonly selectedTier: string | undefined;

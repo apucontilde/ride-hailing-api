@@ -23,6 +23,56 @@ func TestCancelRideReasonContractValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("missing or blank reason is 422 before writes", func(t *testing.T) {
+		for _, tc := range []struct {
+			name string
+			body map[string]string
+		}{
+			{"absent body", nil},
+			{"empty object", map[string]string{}},
+			{"blank reason", map[string]string{"reason_code": "   "}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				rideID := cancelSeedRide(t, srv, riderID)
+				resp := srv.DoRequest(http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, tc.body)
+				resp.AssertStatus(t, http.StatusUnprocessableEntity)
+				resp.AssertJSONHas(t, "error.code", "VALIDATION_ERROR")
+				resp.AssertJSONHas(t, "error.message", "Cancellation reason is required")
+				if events := srv.RideRepo.EventsForRide(rideID); len(events) != 0 {
+					t.Fatalf("missing reason wrote events: %+v", events)
+				}
+				got, err := srv.RideRepo.FindByID(rideID)
+				if err != nil {
+					t.Fatalf("reload ride: %v", err)
+				}
+				if got.Status != "pending" {
+					t.Errorf("status = %q, want pending after missing reason", got.Status)
+				}
+			})
+		}
+	})
+
+	t.Run("detail alias is rejected", func(t *testing.T) {
+		rideID := cancelSeedRide(t, srv, riderID)
+		resp := srv.DoRequest(http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{
+			"reason_code": "rider_changed_plan",
+			"detail":      "legacy alias",
+		})
+		resp.AssertStatus(t, http.StatusUnprocessableEntity)
+		resp.AssertJSONHas(t, "error.code", "VALIDATION_ERROR")
+		resp.AssertJSONHas(t, "error.message", "Invalid detail")
+		if events := srv.RideRepo.EventsForRide(rideID); len(events) != 0 {
+			t.Fatalf("detail alias wrote events: %+v", events)
+		}
+		got, err := srv.RideRepo.FindByID(rideID)
+		if err != nil {
+			t.Fatalf("reload ride: %v", err)
+		}
+		if got.Status != "pending" {
+			t.Errorf("status = %q, want pending after detail alias", got.Status)
+		}
+	})
+
 	t.Run("unknown reason code is 422 standard envelope", func(t *testing.T) {
 		rideID := cancelSeedRide(t, srv, riderID)
 		resp := srv.DoRequest(http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{
@@ -85,7 +135,13 @@ func TestCancelRideReasonContractValidation(t *testing.T) {
 		receipt.AssertJSONHas(t, "receipt.cancellation.reason_code", "rider_changed_plan")
 		receipt.AssertJSONHas(t, "receipt.cancellation.reason_label", "Rider changed plans")
 		receipt.AssertJSONHas(t, "receipt.cancellation.fee_cents", float64(0))
-		repeat := srv.DoRequest(http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{})
+		missingReasonRepeat := srv.DoRequest(http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{})
+		missingReasonRepeat.AssertStatus(t, http.StatusUnprocessableEntity)
+		missingReasonRepeat.AssertJSONHas(t, "error.code", "VALIDATION_ERROR")
+		missingReasonRepeat.AssertJSONHas(t, "error.message", "Cancellation reason is required")
+		repeat := srv.DoRequest(http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{
+			"reason_code": "rider_changed_plan",
+		})
 		repeat.AssertStatus(t, http.StatusOK)
 		repeat.AssertJSONHas(t, "ride.status", "cancelled")
 		badRepeat := srv.DoRequest(http.MethodPost, "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{
@@ -123,7 +179,7 @@ func TestCancelRideReasonDriverNoShowAccepted(t *testing.T) {
 	}
 	resp := srv.DoRequest(http.MethodPost, "/api/v1/driver/rides/"+rideID+"/cancel", driver, map[string]string{
 		"reason_code": "rider_no_show",
-		"detail":      "rider never arrived",
+		"note":        "rider never arrived",
 	})
 	resp.AssertStatus(t, http.StatusOK)
 	resp.AssertJSONHas(t, "ride.status", "cancelled")

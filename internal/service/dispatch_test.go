@@ -15,6 +15,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/websocket"
@@ -131,14 +132,14 @@ func (r *fakeRideRepo) FindCurrentRideByRider(string) (*model.Ride, error) {
 func (r *fakeRideRepo) FindCurrentRideByDriver(string) (*model.Ride, error) {
 	return nil, repository.ErrNotFound
 }
-func (r *fakeRideRepo) FindRidesByRider(string, int, int) ([]model.Ride, int, error) {
-	return nil, 0, nil
+func (r *fakeRideRepo) FindRidesByRider(string, int, *cursor.Key) ([]model.Ride, bool, error) {
+	return nil, false, nil
 }
-func (r *fakeRideRepo) FindRidesByDriver(string, int, int) ([]model.Ride, int, error) {
-	return nil, 0, nil
+func (r *fakeRideRepo) FindRidesByDriver(string, int, *cursor.Key) ([]model.Ride, bool, error) {
+	return nil, false, nil
 }
-func (r *fakeRideRepo) FindRatingsByRater(string, string, string, int, int) ([]model.Rating, int, error) {
-	return nil, 0, nil
+func (r *fakeRideRepo) FindRatingsByRater(string, string, string, int, *cursor.Key) ([]model.Rating, bool, error) {
+	return nil, false, nil
 }
 func (r *fakeRideRepo) CreateEvent(*model.RideEvent) error { return nil }
 func (r *fakeRideRepo) CreateRating(*model.Rating) error   { return nil }
@@ -272,12 +273,26 @@ func (fakeUserRepo) FindByID(id string) (*model.User, error) {
 	return &model.User{ID: id, Role: "rider"}, nil
 }
 
-// stubNavRepo satisfies NavigationRepository so NewDispatchService can be built
-// without a real routing graph. The ETA computation in AcceptRide is
-// best-effort and logs on failure, so an erroring stub is the safe choice.
+// stubNavRepo satisfies the region-scoped NavigationRepository so
+// NewDispatchService can be built without a real routing graph. The ETA
+// computation in AcceptRide is best-effort and logs on failure, so an
+// erroring RouteInRegion is the safe choice.
 type stubNavRepo struct{}
 
-func (stubNavRepo) GetShortestPath(_, _, _, _ float64) ([]repository.RouteResult, error) {
+func (stubNavRepo) RegisteredRegions() ([]model.RegionRef, error) {
+	return []model.RegionRef{{
+		RegionID: "cr-sj",
+		Level:    "state",
+		Default:  true,
+		BBox:     [4]float64{-180, -90, 180, 90},
+	}}, nil
+}
+
+func (stubNavRepo) Snap(lat, lng float64, _, _ string) (model.SnapResult, bool) {
+	return model.SnapResult{VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng}, true
+}
+
+func (stubNavRepo) RouteInRegion(_, _ string, _, _, _, _ float64) ([]repository.RouteResult, error) {
 	return nil, errors.New("stub nav repo: no graph in unit tests")
 }
 

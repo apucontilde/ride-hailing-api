@@ -69,16 +69,32 @@ go run ./cmd/server
 > Docker is one way to get PostgreSQL; on Windows use [Windows, no Docker](#windows-no-docker).
 > **Redis is not needed on either path**: the API has no Redis client, import, or connection.
 
+### State backend
+
+`STATE_BACKEND` accepts only explicit `memory` (default when unset/empty, single instance with
+in-process rate limits/WS presence) or `postgres` (shared rate limits, idempotency leases, WS presence
+and `LISTEN/NOTIFY` fan-out through the existing Postgres database). Any other value fails startup
+config validation instead of silently falling back. Migrate environments still using the retired
+aliases: `shared` → `postgres`; `single` / `single-instance` → `memory` or unset.
+
 ## Feature flags and optional capabilities
 
-Opt-in capabilities are **default-off** and discovered from `GET /api/v1/version` (apps must not
-hardcode them):
+Capabilities are discovered from `GET /api/v1/version` (apps must not hardcode them). Opt-in flags are
+**default-off**; the arrival geofence is a **default-on** global flag:
 
-All flags are **global-only** for now (on or off for every region together; per-region `region_features` overrides are not supported and will be revisited later):
+All flags are **global-only** for now (on or off for every region together; per-region overrides are not supported and will be revisited later):
 
 - `FEATURE_TIPS_ENABLED=false` — accounting-only tips; disabled tips return `404`.
 - `FEATURE_PGROUTING_ENABLED=false` — global pgRouting opt-in where the extension exists; native A* remains default/fallback.
 - `FEATURE_PROMOTIONS_ENABLED=false` — promotions rider/admin APIs (list/apply/catalog); disabled routes return `404`.
+- `FEATURE_ARRIVAL_GEOFENCE_ENABLED=true` (default ON) — server-owned proximity arrival geofence
+  and additive `driver.location` proximity fields; unset/empty means on, explicit booleans/`on`/
+  `off` are accepted, and malformed values fail closed to off. When off there is no automatic
+  `accepted -> driver_arrived`, `driver.location` keeps the legacy shape, and
+  `PUT /api/v1/driver/rides/:id/status` remains the manual arrival fallback. Radius/debounce env
+  tuning (`GEOFENCE_NEARBY_RADIUS_M`, `GEOFENCE_ARRIVE_RADIUS_M`, `GEOFENCE_HYSTERESIS_M`,
+  `GEOFENCE_MIN_MOVE_M`, `GEOFENCE_ACCEPT_FIX_MAX_AGE_S`) is unchanged; the legacy
+  `GEOFENCE_ENABLED` toggle is retired.
 
 ## Contract workflow and dev companion
 
@@ -86,9 +102,11 @@ After changing HTTP routes or DTOs, update annotations/DTOs and run the normal p
 hand-edit generated files:
 
 ```bash
-# swag parses the annotations (Swagger 2.0 input), then cmd/openapi converts it to OpenAPI 3.1.0
-swag init -g cmd/server/main.go --parseInternal --parseDependency --output docs --outputTypes json --quiet
-go run ./cmd/openapi docs/swagger.json
+# swag parses the annotations to a temp (Swagger 2.0) doc, then cmd/openapi converts it to OpenAPI 3.1.0
+tmp="$(mktemp -d)"
+swag init -g cmd/server/main.go --parseInternal --parseDependency --output "$tmp" --outputTypes json --quiet
+go run ./cmd/openapi "$tmp/swagger.json" docs/openapi.json
+rm -rf "$tmp"
 npm run api:generate && npm run api:check
 ```
 
@@ -131,11 +149,10 @@ thin loops plus profile/history/safety/feedback/rating/payments/favorites/places
 rider account verification/social UI, screen-level a11y/200% text gates, and verified Android
 driver background tracking; `cmd/ridetool`, `cmd/payrecon`, `cmd/calibtool`.
 
-**Contract landed:** canonical OpenAPI 3.1.0 `docs/swagger.{json,yaml}` + generated client/Zod
+**Contract landed:** canonical OpenAPI 3.1.0 `docs/openapi.{json,yaml}` + generated client/Zod
 contract, versioned error registry, required-idempotency registry, request-fingerprint
-`409 IDEMPOTENCY_KEY_REUSED` conflicts with legacy-row invalidation, and shared cursor for
-promotions/admin lists (existing page-based history/ratings stay compatible by decision; new lists
-use cursor).
+`409 IDEMPOTENCY_KEY_REUSED` conflicts with legacy-row invalidation, and shared cursor for all
+list endpoints (promotions/admin plus rider/driver history and ratings; no page-based exception).
 
 **Remaining / deferred:** real payment processor/vendor settlement formats and configured-processor
 cancellation-fee attempts; pre-booking promo code on estimates/creation; elevation duration-model

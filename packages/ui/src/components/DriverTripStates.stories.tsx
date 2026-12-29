@@ -12,9 +12,11 @@ interface DriverTripStateProps {
   readonly estimate?: boolean;
   readonly error?: boolean;
   readonly nearPickup?: boolean;
+  /** Flag-off fallback: explicit manual arrival instead of server-geofence-only flow. */
+  readonly manualArrival?: boolean;
 }
 
-function DriverTripState({ stage, estimate, error, nearPickup }: DriverTripStateProps) {
+function DriverTripState({ stage, estimate, error, nearPickup, manualArrival }: DriverTripStateProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
@@ -81,6 +83,11 @@ function DriverTripState({ stage, estimate, error, nearPickup }: DriverTripState
               accessibilityHint="Closes this receipt and returns to online and offers"
             />
           </View>
+        ) : manualArrival ? (
+          <View style={{ gap: theme.space[2] }}>
+            <Button label={actionLabel} icon={actionIcon} density="comfortable" />
+            <Button label="Mark arrived" icon="check" density="comfortable" />
+          </View>
         ) : (
           <Button label={actionLabel} icon={actionIcon} density="comfortable" />
         )}
@@ -98,6 +105,7 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Enroute: Story = { args: { stage: 'enroute' } };
+export const ManualArrivalFallback: Story = { args: { stage: 'enroute', manualArrival: true } };
 export const Arrived: Story = { args: { stage: 'arrived', nearPickup: true } };
 export const InProgress: Story = { args: { stage: 'in_progress' } };
 export const Completed: Story = { args: { stage: 'completed' } };

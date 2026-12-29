@@ -46,12 +46,8 @@ export function mapStyleContract(tokens: MapKitTokenSource): MapStyleContract {
 export interface MarkerColors {
   readonly pickup: string;
   readonly destination: string;
-  /** Backwards-compatible alias for destination. */
-  readonly dropoff: string;
   readonly stop: string;
   readonly vehicle: string;
-  /** Backwards-compatible alias for vehicle. */
-  readonly driver: string;
   readonly outline: string;
 }
 
@@ -62,10 +58,8 @@ export function markerColors(tokens: MapKitTokenSource): MarkerColors {
   return {
     pickup: tokens.color.action,
     destination,
-    dropoff: destination,
     stop: tokens.color.fg ?? tokens.color.route,
     vehicle,
-    driver: vehicle,
     outline: tokens.color.surface,
   };
 }

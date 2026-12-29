@@ -91,10 +91,20 @@ export default function TipSection({
 
   if (!rideId || capability !== 'enabled') return null;
 
-  const presets = tipPresetAmounts(receipt?.total, receipt?.currency);
-  const currencyCode = typeof receipt?.currency === 'string'
-    && /^[A-Za-z]{3}$/.test(receipt.currency.trim())
-    ? receipt.currency.trim().toUpperCase()
+  const breakdown = receipt?.breakdown;
+  const presets = tipPresetAmounts(
+    breakdown?.total_minor,
+    breakdown?.currency,
+    breakdown?.minor_unit_exponent,
+  );
+  const currencyCode = typeof breakdown?.currency === 'string'
+    && /^[A-Za-z]{3}$/.test(breakdown.currency.trim())
+    ? breakdown.currency.trim().toUpperCase()
+    : undefined;
+  const minorUnitExponent = typeof breakdown?.minor_unit_exponent === 'number'
+    && Number.isInteger(breakdown.minor_unit_exponent)
+    && breakdown.minor_unit_exponent >= 0
+    ? breakdown.minor_unit_exponent
     : undefined;
 
   const handleSelectPreset = (cents: number): void => {
@@ -116,7 +126,9 @@ export default function TipSection({
 
     let cents = selectedPresetCents;
     if (cents === undefined) {
-      const parsed = parseTipAmountInput(customInput);
+      const parsed = minorUnitExponent === undefined
+        ? parseTipAmountInput(customInput)
+        : parseTipAmountInput(customInput, minorUnitExponent);
       if (!parsed.ok) {
         setError(parsed.error);
         gateRef.current.release();

@@ -145,7 +145,7 @@ INSERT INTO promotions (
   id, code, slug, name, description, region_id, currency, discount_type,
   discount_cents, discount_bps, max_discount_cents, min_fare_cents,
   eligible_vehicle_types, new_riders_only, effective_from, effective_to,
-  is_active, max_redemptions, per_rider_limit, current_uses, expires_at
+  is_active, max_redemptions, per_rider_limit, current_uses
 )
 VALUES (
   '10000000-0000-0000-0000-000000000001',
@@ -167,8 +167,7 @@ VALUES (
   TRUE,
   100,
   1,
-  5,
-  NOW() + INTERVAL '1 year'
+  5
 )
 ON CONFLICT DO NOTHING;
 

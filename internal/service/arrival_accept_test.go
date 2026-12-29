@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/service/push"
 )
@@ -84,12 +83,12 @@ func TestEvaluateArrivalAtAcceptOutsideRadiusDoesNotMutateNearbyOrStatus(t *test
 func TestEvaluateArrivalAtAcceptNoOpGuards(t *testing.T) {
 	lat, lng := atMetres(60)
 
-	t.Run("disabled", func(t *testing.T) {
+	t.Run("disabled feature flag", func(t *testing.T) {
 		repo := acceptedArrivalRide()
 		svc := newArrivalService(repo)
-		svc.SetArrivalGeofence(config.ArrivalGeofence{})
+		svc.SetArrivalGeofence(testGeofenceConfig(), false)
 		if svc.EvaluateArrivalAtAccept(repo.ride, "driver-1", lat, lng) {
-			t.Fatal("disabled geofence advanced the ride")
+			t.Fatal("disabled geofence feature flag advanced the ride")
 		}
 		if got := repo.updates(); len(got) != 0 {
 			t.Fatalf("updates = %v, want none", got)

@@ -32,6 +32,9 @@ func main() {
 // run's defers — logging a fatal from main() instead would skip db.Close().
 func run() error {
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		return err
+	}
 
 	db, err := database.Connect(cfg)
 	if err != nil {

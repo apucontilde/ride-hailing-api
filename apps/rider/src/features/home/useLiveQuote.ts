@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { hasKnownEta, type Estimate } from '@ride-hailing/api-client';
+import { hasKnownEta, type HandlerEstimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import { apiFailureMessage, riderApi, type ApiPoint } from '../../services/api';
 import { routeStateFromApi } from '../map/route';
 
 export interface LiveQuote {
   readonly routeState: RouteRenderState;
-  readonly estimates: readonly Estimate[];
+  readonly estimates: readonly HandlerEstimate[];
   readonly etaSeconds: number | undefined;
   readonly totalDistanceM: number | undefined;
   readonly totalDurationS: number | undefined;
@@ -37,7 +37,7 @@ export function useLiveQuote(
   enabled: boolean,
 ): LiveQuote {
   const [routeState, setRouteState] = useState<RouteRenderState>(ERROR_ROUTE);
-  const [estimates, setEstimates] = useState<readonly Estimate[]>([]);
+  const [estimates, setEstimates] = useState<readonly HandlerEstimate[]>([]);
   const [etaSeconds, setEtaSeconds] = useState<number | undefined>(undefined);
   const [totalDistanceM, setTotalDistanceM] = useState<number | undefined>(undefined);
   const [totalDurationS, setTotalDurationS] = useState<number | undefined>(undefined);

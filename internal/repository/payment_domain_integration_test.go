@@ -6,193 +6,86 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 
-	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
 )
 
-func setupPaymentDomainBackfillSchema(t *testing.T) *sqlx.DB {
-	t.Helper()
-	admin := connectPG(t)
-	schema := fmt.Sprintf("payment_domain_backfill_%d", time.Now().UnixNano())
-	mustExec(t, admin, "CREATE SCHEMA "+schema)
-	t.Cleanup(func() { _, _ = admin.Exec("DROP SCHEMA IF EXISTS " + schema + " CASCADE") })
-	dsn := config.Load().DatabaseURL() + "&search_path=" + schema + ",public"
-	db := connectDSN(t, dsn)
-	db.SetMaxOpenConns(5)
-	ddl := []string{
-		`CREATE TABLE users (id UUID PRIMARY KEY DEFAULT gen_random_uuid())`,
-		`CREATE TABLE rider_payment_methods (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			rider_id UUID NOT NULL REFERENCES users(id),
-			method_type TEXT NOT NULL CHECK (method_type IN ('card','wallet')),
-			brand TEXT NOT NULL DEFAULT '',
-			last4 TEXT NOT NULL DEFAULT '',
-			exp_month INTEGER, exp_year INTEGER,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-		)`,
-		`CREATE TABLE rides (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			rider_id UUID NOT NULL REFERENCES users(id),
-			driver_id UUID,
-			status TEXT NOT NULL DEFAULT 'pending',
-			cancellation_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
-			total_fare DOUBLE PRECISION NOT NULL DEFAULT 0,
-			fare_currency TEXT,
-			payment_method_id UUID REFERENCES rider_payment_methods(id) ON DELETE SET NULL,
-			payment_status TEXT NOT NULL DEFAULT 'pending' CHECK (payment_status IN ('pending','paid','failed')),
-			payment_paid_at TIMESTAMPTZ,
-			payment_failed_at TIMESTAMPTZ,
-			payment_failure_reason TEXT NOT NULL DEFAULT '',
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-		)`,
-		`CREATE TABLE ride_tips (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			ride_id UUID NOT NULL UNIQUE REFERENCES rides(id) ON DELETE CASCADE,
-			rider_id UUID NOT NULL REFERENCES users(id),
-			payment_method_id UUID REFERENCES rider_payment_methods(id) ON DELETE SET NULL,
-			amount DOUBLE PRECISION NOT NULL CHECK (amount > 0),
-			currency TEXT NOT NULL DEFAULT 'USD',
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-		)`,
-	}
-	for _, q := range ddl {
-		mustExec(t, db, q)
-	}
-	for _, file := range []string{
-		"../database/migrations/028_payment_attempts.up.sql",
-		"../database/migrations/031_public_payment_failure_codes.up.sql",
-	} {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatalf("read %s: %v", file, err)
-		}
-		mustExec(t, db, string(raw))
-	}
-	return db
-}
+func TestPaymentDomainSchemaLinkageAndLedgerImmutability(t *testing.T) {
+	db := setupPaymentSchema(t)
+	seedPaymentActors(t, db)
+	seedPaymentRide(t, db, paymentITRide1, paymentITRider, paymentITMethod, "completed", "pending", 12.5)
 
-func TestPaymentDomainMigrationBackfillAndLedgerImmutability(t *testing.T) {
-	db := setupPaymentDomainBackfillSchema(t)
-	mustExec(t, db, `INSERT INTO users (id) VALUES ($1)`, paymentITRider)
-	mustExec(t, db, `INSERT INTO rider_payment_methods (id, rider_id, method_type, brand, last4)
-		VALUES ($1, $2, 'card', 'visa', '4242')`, paymentITMethod, paymentITRider)
-	paidRide := "d0000000-0000-0000-0000-000000000001"
-	failedRide := "d0000000-0000-0000-0000-000000000002"
-	pendingRide := "d0000000-0000-0000-0000-000000000003"
-	mustExec(t, db, `INSERT INTO rides (id, rider_id, status, total_fare, cancellation_fee, fare_currency,
-			payment_method_id, payment_status, payment_paid_at, payment_failure_reason)
-		VALUES
-			($1, $4, 'completed', 12.5, 3.5, 'USD', $5, 'paid', NOW(), ''),
-			($2, $4, 'completed', 10.0, 0, 'USD', $5, 'failed', NULL, 'card_declined'),
-			($3, $4, 'in_progress', 7.75, 0, 'USD', $5, 'pending', NULL, '')`,
-		paidRide, failedRide, pendingRide, paymentITRider, paymentITMethod)
-	mustExec(t, db, `INSERT INTO payment_attempts
-			(ride_id, rider_id, payment_method_id, status, amount_cents, currency, provider_idempotency_key, provider_charge_id, finished_at)
-		VALUES ($1, $2, $3, 'paid', 1250, 'USD', 'legacy_key', 'ch_legacy', NOW())`,
-		paidRide, paymentITRider, paymentITMethod)
-	mustExec(t, db, `INSERT INTO ride_tips (ride_id, rider_id, payment_method_id, amount, currency)
-		VALUES ($1, $2, $3, 2.5, 'USD')`, paidRide, paymentITRider, paymentITMethod)
-
-	raw, err := os.ReadFile("../database/migrations/035_payment_domain_model.up.sql")
-	if err != nil {
-		t.Fatalf("read 035: %v", err)
+	var linkColumns int
+	if err := db.Get(&linkColumns, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = current_schema() AND (
+			(table_name = 'payment_attempts' AND column_name IN
+				('payment_id', 'provider', 'provider_event_id', 'method_type', 'method_brand', 'method_last4')) OR
+			(table_name = 'ride_tips' AND column_name = 'payment_id')
+		)`); err != nil {
+		t.Fatalf("check linkage columns: %v", err)
 	}
-	mustExec(t, db, string(raw))
+	if linkColumns != 7 {
+		t.Fatalf("payment domain linkage columns = %d, want 7", linkColumns)
+	}
 
 	repo := NewPaymentDomainRepo(db)
 	ctx := context.Background()
-	ridePayment, err := repo.FindPaymentByRide(ctx, paidRide, model.PaymentKindRideFare)
+	payment, err := repo.EnsureRideObligation(ctx, EnsurePaymentRequest{
+		RideID: paymentITRide1, RiderID: paymentITRider, AmountCents: 1250, Currency: "USD",
+	})
 	if err != nil {
-		t.Fatalf("find backfilled paid payment: %v", err)
+		t.Fatalf("EnsureRideObligation: %v", err)
 	}
-	if ridePayment.AmountCents != 1250 || ridePayment.Currency != "USD" ||
-		ridePayment.Status != model.PaymentDomainStatusPaid ||
-		ridePayment.MethodBrand != "visa" || ridePayment.MethodLast4 != "4242" {
-		t.Fatalf("backfilled paid payment = %+v", ridePayment)
-	}
-	entries, err := repo.ListLedgerEntries(ctx, ridePayment.ID)
-	if err != nil {
-		t.Fatalf("list backfilled ledger: %v", err)
-	}
-	if len(entries) != 1 || entries[0].EntryType != model.LedgerEntryCapture ||
-		entries[0].AmountCents != 1250 || entries[0].ProviderReference != "ch_legacy" {
-		t.Fatalf("backfilled paid ledger = %+v", entries)
-	}
-	var attempt struct {
-		PaymentID   *string `db:"payment_id"`
-		MethodBrand string  `db:"method_brand"`
-		MethodLast4 string  `db:"method_last4"`
-	}
-	if err := db.Get(&attempt, `SELECT payment_id, method_brand, method_last4 FROM payment_attempts WHERE provider_idempotency_key='legacy_key'`); err != nil {
-		t.Fatalf("load backfilled attempt: %v", err)
-	}
-	if attempt.PaymentID == nil || *attempt.PaymentID != ridePayment.ID ||
-		attempt.MethodBrand != "visa" || attempt.MethodLast4 != "4242" {
-		t.Fatalf("backfilled attempt = %+v, want payment %s", attempt, ridePayment.ID)
-	}
-	failedPayment, err := repo.FindPaymentByRide(ctx, failedRide, model.PaymentKindRideFare)
-	if err != nil {
-		t.Fatalf("find failed payment: %v", err)
-	}
-	if failedPayment.Status != model.PaymentDomainStatusFailed || failedPayment.AmountCents != 1000 {
-		t.Fatalf("failed backfill = %+v", failedPayment)
-	}
-	if entries, _ := repo.ListLedgerEntries(ctx, failedPayment.ID); len(entries) != 0 {
-		t.Fatalf("failed payment must have no capture ledger: %+v", entries)
-	}
-	totals, err := repo.GetPaymentTotals(ctx, failedPayment.ID)
-	if err != nil || totals.NetCents != 0 || totals.CapturedCents != 0 {
-		t.Fatalf("failed totals = %+v err=%v", totals, err)
-	}
-	pendingPayment, err := repo.FindPaymentByRide(ctx, pendingRide, model.PaymentKindRideFare)
-	if err != nil || pendingPayment.Status != model.PaymentDomainStatusPending || pendingPayment.AmountCents != 775 {
-		t.Fatalf("pending backfill = %+v err=%v", pendingPayment, err)
-	}
-	feePayment, err := repo.FindPaymentByRide(ctx, paidRide, model.PaymentKindCancellationFee)
-	if err != nil || feePayment.AmountCents != 350 || feePayment.Status != model.PaymentDomainStatusPending {
-		t.Fatalf("cancellation fee backfill = %+v err=%v", feePayment, err)
-	}
-	tipPayment, err := repo.FindPaymentByRide(ctx, paidRide, model.PaymentKindTip)
-	if err != nil || tipPayment.AmountCents != 250 {
-		t.Fatalf("tip payment backfill = %+v err=%v", tipPayment, err)
-	}
-	var tipAmountCents int64
-	var tipPaymentID *string
-	if err := db.Get(&tipAmountCents, `SELECT amount_cents FROM ride_tips WHERE ride_id=$1`, paidRide); err != nil {
-		t.Fatalf("read tip amount_cents: %v", err)
-	}
-	if err := db.Get(&tipPaymentID, `SELECT payment_id FROM ride_tips WHERE ride_id=$1`, paidRide); err != nil {
-		t.Fatalf("read tip payment_id: %v", err)
-	}
-	if tipAmountCents != 250 || tipPaymentID == nil || *tipPaymentID != tipPayment.ID {
-		t.Fatalf("tip linkage amount=%d payment=%v want %s", tipAmountCents, tipPaymentID, tipPayment.ID)
-	}
-	if _, err := db.Exec(`UPDATE payment_ledger_entries SET amount_cents = 999 WHERE payment_id = $1`, ridePayment.ID); err == nil {
+	mustExec(t, db, `INSERT INTO payment_ledger_entries
+		(payment_id, ride_id, entry_type, amount_cents, currency, actor)
+		VALUES ($1, $2, 'authorization', 1250, 'USD', 'test')`, payment.ID, paymentITRide1)
+	if _, err := db.Exec(`UPDATE payment_ledger_entries SET amount_cents = 999 WHERE payment_id = $1`, payment.ID); err == nil {
 		t.Fatal("ledger UPDATE must fail (append-only immutability trigger)")
 	}
-	if _, err := db.Exec(`DELETE FROM payment_ledger_entries WHERE payment_id = $1`, ridePayment.ID); err == nil {
+	if _, err := db.Exec(`DELETE FROM payment_ledger_entries WHERE payment_id = $1`, payment.ID); err == nil {
 		t.Fatal("ledger DELETE must fail (append-only immutability trigger)")
 	}
-	if _, err := db.Exec(`UPDATE payments SET amount_cents = 999 WHERE id = $1`, ridePayment.ID); err == nil {
+	if _, err := db.Exec(`UPDATE payments SET amount_cents = 999 WHERE id = $1`, payment.ID); err == nil {
 		t.Fatal("payment obligation amount mutation must fail")
 	}
 }
-
 func seedDomainRide(t *testing.T, db *sqlx.DB, rideID, status, payStatus string, totalFare float64) {
 	t.Helper()
 	mustExec(t, db, `INSERT INTO rides (id, rider_id, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
 			payment_method_id, payment_status, total_fare, fare_currency)
 		VALUES ($1, $2, $3, 9.93, -84.08, 9.94, -84.07, $4, $5, $6, 'USD')`,
 		rideID, paymentITRider, status, paymentITMethod, payStatus, totalFare)
+}
+
+func TestEnsurePaidObligationDoesNotFabricateLegacyCaptureLedger(t *testing.T) {
+	db := setupPaymentSchema(t)
+	seedPaymentActors(t, db)
+	// A ride already marked paid (legacy accounting row) must not get a
+	// runtime legacy:capture backfill entry when its obligation is ensured.
+	seedDomainRide(t, db, paymentITRide1, "completed", "paid", 12.5)
+	repo := NewPaymentDomainRepo(db)
+	ctx := context.Background()
+	payment, err := repo.EnsureRideObligation(ctx, EnsurePaymentRequest{
+		RideID: paymentITRide1, RiderID: paymentITRider, AmountCents: 1250, Currency: "USD",
+	})
+	if err != nil {
+		t.Fatalf("EnsureRideObligation: %v", err)
+	}
+	if payment == nil || payment.Status != model.PaymentDomainStatusPaid {
+		t.Fatalf("ensured paid payment = %+v, want status paid", payment)
+	}
+	entries, err := repo.ListLedgerEntries(ctx, payment.ID)
+	if err != nil {
+		t.Fatalf("list ledger entries: %v", err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("EnsureRideObligation fabricated ledger entries for paid legacy ride: %+v", entries)
+	}
 }
 
 func TestPaymentDomainPartialRefundChargebackAndLedgerEntries(t *testing.T) {

@@ -47,17 +47,24 @@ type Config struct {
 	PlacesMaxRadiusM   float64
 	PlacesDefaultLimit int
 
-	// Features holds the default-off global capability flags
-	// (api_plans/STATUS.md [features]). Flags are global-only (on or off for
-	// every region together); region_features overrides are not supported for
-	// now and will be revisited later. All parse fail-closed to false.
+	// Features holds the global capability flags (api_plans/STATUS.md
+	// [features]). Flags are global-only (on or off for every region together);
+	// per-region overrides are not supported for now and will be revisited
+	// later. Opt-in flags default off; FEATURE_ARRIVAL_GEOFENCE_ENABLED defaults
+	// on to preserve the shipped behavior. Malformed explicit values fail closed
+	// to off for every flag.
 	Features FeatureFlags
 	// RoutingSnapRadiusM is the max distance (meters) a pin may snap to a road
 	// vertex to count as covered; beyond it the route endpoints answer 200 +
-	// is_estimate instead of snapping to a road tens of km away. A non-positive
-	// value is the documented "always snap" opt-in. Default and rationale:
-	// defaultRoutingSnapRadiusM below.
+	// is_estimate instead of snapping to a road tens of km away. It must be a
+	// positive finite number: there is no always-snap opt-in. An invalid or
+	// non-positive environment value sets RoutingSnapRadiusError and fails
+	// Config.Validate at startup. Default and rationale:
+	// DefaultRoutingSnapRadiusM below.
 	RoutingSnapRadiusM float64
+	// RoutingSnapRadiusError records an invalid ROUTING_SNAP_RADIUS_M rejected
+	// at load time (non-positive, non-finite, or unsupported text).
+	RoutingSnapRadiusError error
 	// RoutingDefaultRegion names the routing_regions row the resolver falls
 	// back to when no candidate region covers a pin. "" (default) relies on the
 	// registry's own default_region = TRUE row (api_plans/05).
@@ -109,10 +116,11 @@ type Config struct {
 	// FareMaxMultiplier.
 	RideMaxStops int
 
-	// Arrival configures the server-owned proximity arrival geofence on the geo
-	// driver-location hot path (api_plans/[arrival]_proximity_arrival_geofence.md).
-	// ON by default; off restores the legacy driver.location payload and
-	// disables the auto accepted→driver_arrived advance. The engine is a
+	// Arrival configures the radius/debounce tuning of the server-owned
+	// proximity arrival geofence on the geo driver-location hot path. The on/off
+	// switch is the global-only Features.ArrivalGeofenceEnabled flag: when
+	// disabled there is no auto accepted→driver_arrived advance and
+	// driver.location keeps its legacy payload shape. The engine is a
 	// straight-line (haversine) distance to the ride's pickup — never a routing
 	// call — so a routing outage cannot disable it.
 	Arrival ArrivalGeofence
@@ -162,9 +170,14 @@ type Config struct {
 // single-instance (memory) or multi-instance (postgres).
 type StateConfig struct {
 	// Backend is STATE_BACKEND: "memory" (default, single-instance) or
-	// "postgres" (shared multi-instance). Unknown values fall back to memory
-	// with a startup warning rather than pretending to be multi-instance.
+	// "postgres" (shared multi-instance). Only those explicit values (or
+	// unset/empty for memory) are accepted; any other value — including the
+	// retired "shared", "single" and "single-instance" aliases — sets
+	// BackendError and fails Config.Validate at startup instead of silently
+	// falling back to memory.
 	Backend string
+	// BackendError records an invalid STATE_BACKEND rejected at load time.
+	BackendError error
 	// InstanceID is INSTANCE_ID (default hostname-pid-random). It identifies
 	// this replica in presence rows, leases and fan-out; give each replica a
 	// stable distinct value in orchestrated deployments.
@@ -275,9 +288,10 @@ type Payout struct {
 	CommissionRate float64
 }
 
-// FeatureFlags are the deployment-wide global defaults for opt-in
-// capabilities. They are off unless explicitly enabled; per-region overrides
-// are not supported for now.
+// FeatureFlags are the deployment-wide global defaults for capabilities.
+// Opt-in capabilities are off unless explicitly enabled; the proximity arrival
+// geofence ships ON (FEATURE_ARRIVAL_GEOFENCE_ENABLED unset/empty = true) and
+// can be disabled explicitly. Per-region overrides are not supported for now.
 type FeatureFlags struct {
 	// TipsEnabled is FEATURE_TIPS_ENABLED's value (default false): enables
 	// POST /api/v1/rides/:id/tip and advertises the rider tip capability.
@@ -289,6 +303,15 @@ type FeatureFlags struct {
 	// PromotionsEnabled is FEATURE_PROMOTIONS_ENABLED's value (default false):
 	// enables the rider promotions list/apply API and admin promotion catalog.
 	PromotionsEnabled bool
+	// ArrivalGeofenceEnabled is FEATURE_ARRIVAL_GEOFENCE_ENABLED's value
+	// (default TRUE, preserving the shipped behavior). It gates the server-owned
+	// proximity arrival geofence and the additive driver.location proximity
+	// fields; when false the geo hot path performs no automatic
+	// accepted→driver_arrived advance and keeps the legacy location shape, while
+	// the manual PUT /driver/rides/:id/status transition stays available.
+	// Unset/empty means true; explicit booleans plus on/off are accepted;
+	// malformed values fail closed to false.
+	ArrivalGeofenceEnabled bool
 }
 
 // Fare defaults (api_plans/STATUS.md [fare]). USD is the
@@ -305,7 +328,7 @@ const (
 	DefaultRideMaxStops = 8
 )
 
-// defaultRoutingSnapRadiusM is ROUTING_SNAP_RADIUS_M's shipped default: 50 km
+// DefaultRoutingSnapRadiusM is ROUTING_SNAP_RADIUS_M's shipped default: 50 km
 // (meters), the same scale as PLACES_MAX_RADIUS_M, and the single place the
 // rationale lives (the RoutingSnapRadiusM field points here).
 //
@@ -317,8 +340,13 @@ const (
 // [routing]_estimate_fallback_default closed bug #2 by making the is_estimate
 // path reachable in the DEFAULT configuration: with the previous default of 0
 // the coverage check never ran, so every pin however remote resolved to the
-// nearest road.
-const defaultRoutingSnapRadiusM = 50000
+// nearest road. Non-positive/unsupported values fail Config.Validate; there is
+// no always-snap opt-in.
+const DefaultRoutingSnapRadiusM = 50000
+
+// defaultRoutingSnapRadiusM is kept as the internal alias for the shipped
+// default (the env parser and historical docs point here).
+const defaultRoutingSnapRadiusM = DefaultRoutingSnapRadiusM
 
 // Payout defaults (api_plans/[payout]_driver_earnings_and_withdraw.md). USD is
 // the documented default ledger currency; 500 cents ($5.00) is a practical
@@ -418,13 +446,12 @@ const (
 // same set's median, 0.76 m). Replaces the datasheet provisional 3.0.
 const defaultElevationDeadbandM = 3.8
 
-// ArrivalGeofence configures the proximity arrival geofence
-// (api_plans/[arrival]_proximity_arrival_geofence.md). It is ON by default; a
-// region with no active ride or no accepted ride is unaffected. The disabled
-// (Enabled=false) mode restores the pre-geofence driver.location shape and
-// disables the auto advance, and is the only rollback that needs no redeploy.
+// ArrivalGeofence configures the radius/debounce tuning of the proximity
+// arrival geofence (api_plans/[arrival]_proximity_arrival_geofence.md). Whether
+// the geofence is active is controlled by the global-only feature flag
+// FEATURE_ARRIVAL_GEOFENCE_ENABLED (FeatureFlags.ArrivalGeofenceEnabled, default
+// on); a region with no active ride or no accepted ride is unaffected.
 type ArrivalGeofence struct {
-	Enabled       bool    // GEOFENCE_ENABLED=on|off; unset/"" = on, garbage = off (fail-closed). Default on.
 	NearbyRadiusM float64 // GEOFENCE_NEARBY_RADIUS_M; default defaultGeofenceNearbyRadiusM (300).
 	ArriveRadiusM float64 // GEOFENCE_ARRIVE_RADIUS_M; default defaultGeofenceArriveRadiusM (80).
 	HysteresisM   float64 // GEOFENCE_HYSTERESIS_M;   default defaultGeofenceHysteresisM (30).
@@ -446,6 +473,7 @@ const (
 )
 
 func Load() *Config {
+	snapRadiusM, snapRadiusErr := routingSnapRadiusFromEnv()
 	cfg := &Config{
 		ServerPort: getEnv("SERVER_PORT", "8080"),
 
@@ -478,11 +506,13 @@ func Load() *Config {
 		PlacesDefaultLimit: getInt("PLACES_DEFAULT_LIMIT", 10),
 
 		Features: FeatureFlags{
-			TipsEnabled:       featureFlagFromEnv("FEATURE_TIPS_ENABLED"),
-			PGRoutingEnabled:  featureFlagFromEnv("FEATURE_PGROUTING_ENABLED"),
-			PromotionsEnabled: featureFlagFromEnv("FEATURE_PROMOTIONS_ENABLED"),
+			TipsEnabled:            featureFlagFromEnv("FEATURE_TIPS_ENABLED"),
+			PGRoutingEnabled:       featureFlagFromEnv("FEATURE_PGROUTING_ENABLED"),
+			PromotionsEnabled:      featureFlagFromEnv("FEATURE_PROMOTIONS_ENABLED"),
+			ArrivalGeofenceEnabled: featureFlagDefaultOnFromEnv("FEATURE_ARRIVAL_GEOFENCE_ENABLED"),
 		},
-		RoutingSnapRadiusM:        getFloat("ROUTING_SNAP_RADIUS_M", defaultRoutingSnapRadiusM),
+		RoutingSnapRadiusM:        snapRadiusM,
+		RoutingSnapRadiusError:    snapRadiusErr,
 		RoutingDefaultRegion:      getEnv("ROUTING_DEFAULT_REGION", ""),
 		RoutingMaxRegionsInMemory: getInt("ROUTING_MAX_REGIONS_IN_MEMORY", 0),
 		// A city database may live on another host with different TLS
@@ -504,7 +534,6 @@ func Load() *Config {
 		RideMaxStops:      getInt("RIDE_MAX_STOPS", DefaultRideMaxStops),
 
 		Arrival: ArrivalGeofence{
-			Enabled:       geofenceEnabledFromEnv(),
 			NearbyRadiusM: getFloat("GEOFENCE_NEARBY_RADIUS_M", defaultGeofenceNearbyRadiusM),
 			ArriveRadiusM: getFloat("GEOFENCE_ARRIVE_RADIUS_M", defaultGeofenceArriveRadiusM),
 			HysteresisM:   getFloat("GEOFENCE_HYSTERESIS_M", defaultGeofenceHysteresisM),
@@ -579,12 +608,9 @@ func normalizeFareCurrency(raw string) (string, error) {
 
 func loadStateConfig() StateConfig {
 	rawBackend := os.Getenv("STATE_BACKEND")
-	backend := state.NormalizeBackend(rawBackend)
-	if strings.TrimSpace(rawBackend) != "" && strings.ToLower(strings.TrimSpace(rawBackend)) != backend &&
-		strings.ToLower(strings.TrimSpace(rawBackend)) != "single" &&
-		strings.ToLower(strings.TrimSpace(rawBackend)) != "single-instance" &&
-		strings.ToLower(strings.TrimSpace(rawBackend)) != "shared" {
-		log.Printf("state: unknown STATE_BACKEND %q; using %q (single-instance)", rawBackend, backend)
+	backend, backendErr := state.ParseBackend(rawBackend)
+	if backendErr != nil {
+		log.Printf("state: %v", backendErr)
 	}
 	instanceID := strings.TrimSpace(os.Getenv("INSTANCE_ID"))
 	if instanceID == "" {
@@ -592,9 +618,50 @@ func loadStateConfig() StateConfig {
 	}
 	return StateConfig{
 		Backend:           backend,
+		BackendError:      backendErr,
 		InstanceID:        instanceID,
 		RateLimitFailOpen: featureFlagFromEnv("RATE_LIMIT_FAIL_OPEN"),
 	}
+}
+
+// Validate rejects startup-critical configuration that must not silently fall
+// back. STATE_BACKEND is strict: only memory or postgres (or unset/empty,
+// which means memory) is valid. ROUTING_SNAP_RADIUS_M must be a positive
+// finite number of meters (invalid or non-positive values fail closed; there
+// is no always-snap opt-in).
+func (c *Config) Validate() error {
+	if c == nil {
+		return nil
+	}
+	if c.State.BackendError != nil {
+		return fmt.Errorf("invalid state configuration: %w", c.State.BackendError)
+	}
+	if _, err := state.ParseBackend(c.State.Backend); err != nil {
+		return fmt.Errorf("invalid state configuration: %w", err)
+	}
+	if c.RoutingSnapRadiusError != nil {
+		return fmt.Errorf("invalid routing configuration: %w", c.RoutingSnapRadiusError)
+	}
+	if !(c.RoutingSnapRadiusM > 0) || math.IsInf(c.RoutingSnapRadiusM, 0) {
+		return fmt.Errorf("invalid routing configuration: ROUTING_SNAP_RADIUS_M must be a positive finite number of meters, got %v", c.RoutingSnapRadiusM)
+	}
+	return nil
+}
+
+// routingSnapRadiusFromEnv parses ROUTING_SNAP_RADIUS_M fail-closed. Unset or
+// empty uses the documented 50000 m default; any non-positive, non-finite, or
+// unparseable value returns a clear configuration error instead of silently
+// disabling the coverage gate.
+func routingSnapRadiusFromEnv() (float64, error) {
+	raw := strings.TrimSpace(os.Getenv("ROUTING_SNAP_RADIUS_M"))
+	if raw == "" {
+		return defaultRoutingSnapRadiusM, nil
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
+		return 0, fmt.Errorf("invalid ROUTING_SNAP_RADIUS_M %q: must be a positive finite number of meters", raw)
+	}
+	return f, nil
 }
 
 // loadAuthConfig parses the auth block fail-closed: an invalid SOCIAL_PROVIDERS
@@ -898,14 +965,27 @@ func routingElevationEnabledFromEnv() bool {
 	return v == "" || v == "on"
 }
 
-// geofenceEnabledFromEnv whitelists GEOFENCE_ENABLED. Unset or empty means ON
-// (the shipped default); "on" means on; anything else — including a typo —
-// fails CLOSED to off, exactly like routingElevationEnabledFromEnv. os.Getenv
-// is used deliberately in place of getEnv so unset and set-empty are both "on"
-// while garbage is "off".
-func geofenceEnabledFromEnv() bool {
-	v := os.Getenv("GEOFENCE_ENABLED")
-	return v == "" || v == "on"
+// featureFlagDefaultOnFromEnv parses a default-on FEATURE_*_ENABLED boolean
+// (FEATURE_ARRIVAL_GEOFENCE_ENABLED): unset or empty means true (the shipped
+// default); explicit values accept the strconv.ParseBool spellings plus on/off
+// (case-insensitive, trimmed); any malformed value fails CLOSED to false. The
+// retired GEOFENCE_ENABLED env var is intentionally ignored.
+func featureFlagDefaultOnFromEnv(key string) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	if v == "" {
+		return true
+	}
+	switch v {
+	case "on":
+		return true
+	case "off":
+		return false
+	}
+	enabled, err := strconv.ParseBool(v)
+	if err != nil {
+		return false
+	}
+	return enabled
 }
 
 // payoutCommissionFromEnv parses PAYOUT_COMMISSION_RATE fail-closed: unset,

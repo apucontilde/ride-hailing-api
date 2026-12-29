@@ -68,7 +68,13 @@ const check = (label, actual, minimum, suffix = ':1') => {
   if (!ok) failures.push(`${label}: ${actual.toFixed(2)}${suffix} < ${minimum}${suffix}`);
 };
 
-const baseValues = flattenValues(base);
+let baseValues;
+try {
+  baseValues = flattenValues(base);
+} catch (error) {
+  console.error(`\ndesign:check FAILED (1):\n- base: ${error.message}`);
+  process.exit(1);
+}
 
 for (const role of Object.keys(roles)) {
   console.log(`\n[${role}]`);

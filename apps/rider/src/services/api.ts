@@ -78,6 +78,11 @@ export interface FeedbackInput {
   readonly ride_id?: string;
 }
 
+export interface RideHistoryArgs {
+  readonly cursor?: string;
+  readonly limit?: number;
+}
+
 export function apiFailureMessage(error: unknown): string {
   return toApiFailure(error).message;
 }
@@ -259,14 +264,15 @@ export class RiderApi {
     return this.call(OPERATIONS.putRiderMePreferences, { body: preferences });
   }
 
-  rideHistory(page = 1, perPage = 20): Promise<HandlerRideListResponse> {
-    return this.call(OPERATIONS.getRidesHistory, {
-      query: { page, per_page: perPage },
-    });
+  rideHistory(args: RideHistoryArgs = {}): Promise<HandlerRideListResponse> {
+    const query: Record<string, string | number> = {};
+    if (args.limit !== undefined) query.limit = args.limit;
+    if (args.cursor !== undefined) query.cursor = args.cursor;
+    return this.call(OPERATIONS.getRidesHistory, { query });
   }
 
-  history(page = 1, perPage = 20): Promise<HandlerRideListResponse> {
-    return this.rideHistory(page, perPage);
+  history(args: RideHistoryArgs = {}): Promise<HandlerRideListResponse> {
+    return this.rideHistory(args);
   }
 
   sos(point: ApiPoint): Promise<HandlerSOSResponse> {
@@ -288,11 +294,11 @@ export class RiderApi {
   }
 
   registerDevice(platform: PushPlatform, token: string): Promise<HandlerDeviceResponse> {
-    return this.call(OPERATIONS.postDevices, { body: { platform, token } });
+    return this.call(OPERATIONS.postDeviceTokens, { body: { platform, token } });
   }
 
   async unregisterDevice(token: string): Promise<void> {
-    await this.call(OPERATIONS.deleteDevicesById, { path: { token } });
+    await this.call(OPERATIONS.deleteDeviceTokensById, { path: { token } });
   }
 
   route(from: ApiPoint, to: ApiPoint): Promise<HandlerNavigationRouteResponse> {
@@ -437,7 +443,10 @@ export class RiderApi {
   }
 
   cancelRide(rideId: string): Promise<HandlerRideResponse> {
-    return this.call(OPERATIONS.postRidesByIdCancel, { path: { id: rideId } });
+    return this.call(OPERATIONS.postRidesByIdCancel, {
+      body: { reason_code: 'other' },
+      path: { id: rideId },
+    });
   }
 
   rate(rideId: string, body: RatingRequestBody): Promise<HandlerMessageResponse> {

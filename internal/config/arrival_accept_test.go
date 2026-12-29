@@ -31,12 +31,12 @@ func TestGeofenceAcceptFixMaxAgeFromEnv(t *testing.T) {
 	}
 }
 
-func TestGeofenceAcceptFixMaxAgeIsIndependentOfGeofenceEnabled(t *testing.T) {
-	t.Setenv("GEOFENCE_ENABLED", "off")
+func TestGeofenceAcceptFixMaxAgeIsIndependentOfArrivalGeofenceFeatureFlag(t *testing.T) {
+	t.Setenv("FEATURE_ARRIVAL_GEOFENCE_ENABLED", "off")
 	t.Setenv("GEOFENCE_ACCEPT_FIX_MAX_AGE_S", "")
 	cfg := Load()
-	if cfg.Arrival.Enabled {
-		t.Fatal("GEOFENCE_ENABLED=off yielded Arrival.Enabled=true")
+	if cfg.Features.ArrivalGeofenceEnabled {
+		t.Fatal("FEATURE_ARRIVAL_GEOFENCE_ENABLED=off yielded ArrivalGeofenceEnabled=true")
 	}
 	if got := GeofenceAcceptFixMaxAgeFromEnv(); got != 60 {
 		t.Fatalf("max age = %v, want default 60 while geofence is disabled", got)

@@ -15,7 +15,6 @@ CREATE TABLE rides (
     pickup_address    TEXT          NOT NULL DEFAULT '',
     dropoff_address   TEXT          NOT NULL DEFAULT '',
     vehicle_type      TEXT          NOT NULL DEFAULT 'sedan',
-    cancellation_fee  DOUBLE PRECISION NOT NULL DEFAULT 0,
     idempotency_key   TEXT          NOT NULL DEFAULT '',
 
     -- Fare fields

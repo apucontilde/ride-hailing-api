@@ -9,7 +9,7 @@ Operating rules for agents working in this repo. Read before changing anything.
   `cmd/ridetool/README.md`),
   `internal/{config,middleware,handler,repository,service,router,routing,websocket,model,database,authz,features}`.
 - **Expo + TypeScript npm workspace**: `apps/rider/` and `apps/driver/` (Expo 54, React 19,
-  React Native 0.81) plus `packages/` — `api-client` (generated from `docs/swagger.json`), `core`
+  React Native 0.81) plus `packages/` — `api-client` (generated from `docs/openapi.json`), `core`
   (API/WS/auth runtime), `tokens`, `theme`, `ui` (role-agnostic components + Storybook), `mapkit`
   (shared MapLibre style contract), `test-kit`. `e2e/` holds Playwright (web) + Maestro (Android).
   `design/specs/` and `design/wireframes/` are the approved design gate; `plugins/` holds the
@@ -69,7 +69,8 @@ There is no `.env` loader — set the variables in the shell.
 Routing/region: `FEATURE_PGROUTING_ENABLED` (default **false**, global-only; native A* is the
 permanent default/fallback, see facts 3 and `[features]`),
 `ROUTING_SNAP_RADIUS_M` (**50000** m default: a pin farther than that from any road is not covered
-and gets a 200 `is_estimate`; `0` is the documented always-snap opt-in),
+and gets a 200 `is_estimate`; must be positive/finite — there is no always-snap opt-in, and
+non-positive/invalid values fail `cfg.Validate` startup validation),
 `ROUTING_DEFAULT_REGION` (defaults to the `default_region=TRUE` row),
 `ROUTING_MAX_REGIONS_IN_MEMORY` (0 = keep all). Per-datasource pools read `routing_datasources` rows
 and take each city DB's password from `DATASOURCE_<ID>_PASSWORD` (id uppercased, `-`→`_`) or
@@ -82,9 +83,16 @@ ship point is the Stage-2 N=2000 sweep (median ascent 0.9314, 168/2000 qualifyin
 ceilings, real-graph hot path 1.34×); it is a product decision with the accepted G1 risk that
 flat-invariance is uncertified on this import. Inert in regions routed by pgRouting (warned at
 boot). Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED`,
-`FEATURE_PGROUTING_ENABLED`, and `FEATURE_PROMOTIONS_ENABLED` default false and are
-**global-only** (on or off for all regions together; per-region overrides are not supported for
-now and will be revisited later), and `GET /api/v1/version` exposes the global `features` payload.
+`FEATURE_PGROUTING_ENABLED`, and `FEATURE_PROMOTIONS_ENABLED` default false;
+`FEATURE_ARRIVAL_GEOFENCE_ENABLED` defaults **true** (unset/empty = on, explicit booleans/`on`/`off`
+accepted, malformed fails closed to off) and gates the server proximity arrival geofence and its
+additive `driver.location` fields (disabled = no auto `accepted -> driver_arrived`, legacy location
+shape, manual `PUT /driver/rides/:id/status` remains). All are **global-only** (on or off for all
+regions together; per-region overrides are not supported for now and will be revisited later), and
+`GET /api/v1/version` exposes the global `features` payload. Arrival radius/debounce env tuning
+(`GEOFENCE_NEARBY_RADIUS_M` 300, `GEOFENCE_ARRIVE_RADIUS_M` 80, `GEOFENCE_HYSTERESIS_M` 30,
+`GEOFENCE_MIN_MOVE_M` 10, `GEOFENCE_ACCEPT_FIX_MAX_AGE_S` 60) is unchanged; the legacy
+`GEOFENCE_ENABLED` env toggle is retired/ignored.
 Containers: `ride-hailing-db` (`pgrouting/pgrouting:16-3.5-4.0`), `ride-hailing-redis` (`redis:7-alpine`
 — orphaned, never contacted; see fact 9).
 
@@ -144,10 +152,13 @@ required per-region deploy step. Money is cents internally, major units on the r
    `ENABLE_PGROUTING=true`. The old global `ROUTING_ENGINE` env var is gone.
 4. **Migrations** (`internal/database/migrate.go`): only `migrations/*.up.sql` are embedded and
    executed (alphabetical; version = numeric prefix before the first `_`); `.down.sql` is
-   documentation only. Startup applies pending migrations. Migrations are **append-only and
-   self-healing for existing schemas**: evolve legacy tables with `IF NOT EXISTS`/`ALTER TABLE ...
-   ADD COLUMN IF NOT EXISTS` before creating indexes (e.g. 033 over the 007 `rider_favorites` table),
-   and keep the fresh-DB path working too.
+   documentation only. Startup applies pending migrations. **There is no production database yet and
+   the project uses a fresh-start schema policy:** the embedded chain is canonical from an empty
+   schema, with no legacy upgrade backfills/drop-only compatibility migrations (e.g. 007 creates the
+   canonical `promotions` shape, 025 uses `ride_tips.amount_cents`, 033 creates canonical
+   `rider_favorites`). Add new schema changes as new numbered `.up.sql` files; keep the fresh-schema
+   path working. Do not add legacy data backfill/audit migrations unless a deployed database exists
+   and the owner explicitly approves an upgrade path.
 5. **Road graph + immutable routing/fare reads are cached in-process.** After `make import-osm`
    (or any change to `road_network_*_pgr`) restart the API or the route endpoint serves the old
    graph. Same after any elevation backfill: the graph holds `EleM` values loaded at boot, and
@@ -187,6 +198,8 @@ required per-region deploy step. Money is cents internally, major units on the r
    rate limiting (`internal/middleware/ratelimit.go`) and websockets (`internal/websocket/hub.go`)
    are in-process; for 2+ replicas set `STATE_BACKEND=postgres` (`internal/state/`) for shared
    Postgres-backed rate limits, idempotency leases, WS presence and `LISTEN/NOTIFY` fan-out.
+   `STATE_BACKEND` accepts only `memory`/`postgres` (empty defaults to `memory`); invalid values and
+   the retired `shared`/`single`/`single-instance` aliases fail startup validation (`cfg.Validate`).
    Sessions are JWT + a Postgres table, and supply/demand is PostGIS + `fare_demand_windows`. **For a Docker-free local run use
    `pwsh -File scripts/setup-windows.ps1`** (fact: it provisions the native PG16 at
    `C:\Program Files\PostgreSQL\16` — PostGIS via StackBuilder is the one manual prerequisite, since
@@ -218,17 +231,19 @@ Since `[routing]` stages 05–06, routing is **region-scoped** and **multi-city*
 the SAME `routing_regions` row (snap-first over candidates ordered by bbox-center distance, defaulting
 to `ROUTING_DEFAULT_REGION` or the `default_region=TRUE` row). Pins outside every region → 200 with
 `"is_estimate": true`, the straight haversine polyline, and its `total_distance_m`/`total_duration_s`
-(= /11) (coverage gated by `ROUTING_SNAP_RADIUS_M`; default 50000 m, so a pin >50 km from any road
-answers an estimate; `0` restores always-snap, where any pin resolves into the nearest imported
-region). Cross-region trips are also estimates (intercity deferred). Each region
+(= /11) (coverage gated by the positive `ROUTING_SNAP_RADIUS_M`; default 50000 m, so a pin >50 km
+from any road answers an estimate; 0/negative/invalid fail `cfg.Validate` startup validation instead
+of disabling coverage). Cross-region trips are also estimates (intercity deferred). Each region
 may name a `datasource` (own Postgres); one pool per datasource and one lazily built, evictable native
 graph per region, so a down datasource degrades only its own regions — never a 500 for other cities.
-Same-DB regions (`datasource` NULL) behave as stage 05.
+Same-DB regions (`datasource` NULL) behave as stage 05. Routing is **always region-scoped**: there
+is no unscoped/pre-region fallback, and an unreadable `routing_regions` registry fails closed as
+`500 INTERNAL` (never silently routes unscoped or flattens every route to an estimate).
 
 ## Cross-cutting invariants
 
 - **Contract sync is part of the change:** update annotations/DTOs, regenerate the canonical
-  **OpenAPI 3.1** `docs/swagger.{json,yaml}` via `swag init` + `cmd/openapi` (which converts swag's
+  **OpenAPI 3.1** `docs/openapi.{json,yaml}` via `swag init` + `cmd/openapi` (which converts swag's
   Swagger 2.0 output to 3.1.0), regenerate the client with `npm run api:generate`, update
   `RIDER_API_GUIDE.md`/tests, and pass `npm run api:check`. Never hand-edit generated output.
   Production rollout checklist: `docs/production-readiness.md`.
@@ -251,9 +266,12 @@ Same-DB regions (`datasource` NULL) behave as stage 05.
   no app-local duplicate/shim); preserve/review selector contracts in `design/specs/e2e-contract.md`
   before changes; update Storybook compositions and visual baselines intentionally.
 - **Feature flags:** opt-in features are default-off global env flags (`FEATURE_TIPS_ENABLED`/
-  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`); per-region overrides are not
-  supported for now, `GET /api/v1/version` is the app capability source, and pgRouting requires
-  both the global flag and extension availability, with native A* permanent default/fallback.
+  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`); `FEATURE_ARRIVAL_GEOFENCE_ENABLED`
+  is global-only and default-on, gating the server arrival geofence, proximity fields, `/version`
+  and admin features (disabled keeps the legacy location shape and no auto arrival, while manual
+  `PUT /driver/rides/:id/status` stays available). Per-region overrides are not supported for now,
+  `GET /api/v1/version` is the app capability source, and pgRouting requires both the global flag
+  and extension availability, with native A* permanent default/fallback.
 - **Plans/docs/evidence:** land verified work in `STATUS.md`, delete landed plan files, trim partial
   plans, and update `depends_on`/references/AGENTS/README/env/scripts when routes/env names change.
   Adversarial verification precedes landing claims; stale docs/comments are findings, not cosmetic.

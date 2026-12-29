@@ -62,7 +62,6 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 			pickup_address          TEXT          NOT NULL DEFAULT '',
 			dropoff_address         TEXT          NOT NULL DEFAULT '',
 			vehicle_type            TEXT          NOT NULL DEFAULT 'sedan',
-			cancellation_fee        DOUBLE PRECISION NOT NULL DEFAULT 0,
 			idempotency_key         TEXT          NOT NULL DEFAULT '',
 			base_fare               DOUBLE PRECISION NOT NULL DEFAULT 0,
 			distance_fare           DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -310,20 +309,4 @@ func createPlacesTable(tb testing.TB, db *sqlx.DB) {
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		UNIQUE (osm_type, osm_id)
 	)`)
-}
-
-// createSingleRegionRoadTables creates the id-PK (no region_id)
-// road_network_vertices_pgr / road_network_edges_pgr pair — the pre-013
-// single-extract shape that pgr_dijkstra's edges_sql and the native graph build
-// resolve to. The GIST index on the vertex geometry is what the snap/KNN
-// queries need. The region-scoped composite-PK shape lives in
-// regions_integration_test.go's createRegionTables.
-func createSingleRegionRoadTables(tb testing.TB, db *sqlx.DB) {
-	mustExec(tb, db, "CREATE TEMP TABLE road_network_vertices_pgr ("+
-		"id BIGINT PRIMARY KEY, the_geom GEOMETRY(Point,4326), "+
-		"lat DOUBLE PRECISION NOT NULL, lng DOUBLE PRECISION NOT NULL, "+
-		"elevation_m DOUBLE PRECISION, elevation_source TEXT)")
-	mustExec(tb, db, "CREATE TEMP TABLE road_network_edges_pgr ("+
-		"id BIGINT PRIMARY KEY, source BIGINT, target BIGINT, cost DOUBLE PRECISION)")
-	mustExec(tb, db, "CREATE INDEX ON road_network_vertices_pgr USING GIST (the_geom)")
 }

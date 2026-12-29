@@ -10,7 +10,10 @@ import (
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/router"
 	"ride-hailing-api/internal/service"
+	"ride-hailing-api/tests/testutil"
 )
+
+func strPtrString(v string) *string { return &v }
 
 func seedPaymentRecoveryRide(t *testing.T, srv *riderServicesFixture, riderID, driverID, methodID, status, payStatus string) *model.Ride {
 	t.Helper()
@@ -22,6 +25,7 @@ func seedPaymentRecoveryRide(t *testing.T, srv *riderServicesFixture, riderID, d
 		DropoffLng:      -74.02,
 		PaymentStatus:   payStatus,
 		TotalFare:       12.5,
+		FareCurrency:    strPtrString("USD"),
 		BaseFare:        2,
 		DistanceFare:    8,
 		TimeFare:        2.5,
@@ -38,6 +42,7 @@ func seedPaymentRecoveryRide(t *testing.T, srv *riderServicesFixture, riderID, d
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	if status != "pending" {
 		if err := srv.RideRepo.UpdateRideStatus(ride.ID, status, nil); err != nil {
 			t.Fatalf("set ride status %q: %v", status, err)
@@ -47,8 +52,8 @@ func seedPaymentRecoveryRide(t *testing.T, srv *riderServicesFixture, riderID, d
 }
 
 func TestCompletedNonPaidPaymentRecoveryMatrix(t *testing.T) {
-	proc := &fakePaymentProcessor{result: service.ChargeResult{ProviderChargeID: "ch_recover"}}
-	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProcessor(proc))
+	proc := &fakePaymentProviderAdapter{result: service.PaymentProviderResult{ProviderReference: "ch_recover"}}
+	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProviderAdapter(proc))
 	token, riderID := srv.register(t, "pay.recover@test.com", "+12000001201")
 
 	// Completed with no method: attach a method, then retry succeeds.
@@ -145,8 +150,8 @@ func TestCompletedRidePaymentMethodDeletionRules(t *testing.T) {
 
 func TestPaymentFailureReasonNeverLeaksProviderText(t *testing.T) {
 	rawProviderText := "stripe: card was declined by issuer secret-123"
-	proc := &fakePaymentProcessor{err: &service.PaymentFailureError{Reason: rawProviderText}}
-	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProcessor(proc))
+	proc := &fakePaymentProviderAdapter{err: &service.PaymentFailureError{Reason: rawProviderText}}
+	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProviderAdapter(proc))
 	riderToken, riderID := srv.register(t, "pay.publiccode@test.com", "+12000001203")
 	driverToken, driverID := registerDriverOn(t, srv.TestServer, "pay.publiccode.driver@test.com", "+12000001204")
 	pmID := createPaymentMethod(t, srv, riderToken)
@@ -198,11 +203,11 @@ func TestTipReplayAfterPaymentMethodDeleted(t *testing.T) {
 	ride := seedPaymentRecoveryRide(t, srv, riderID, "", "", "completed", model.PaymentStatusPending)
 
 	first := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", riderToken, map[string]any{
-		"amount":            5,
+		"amount_cents":      500,
 		"payment_method_id": pmID,
 	})
 	first.AssertStatus(t, http.StatusCreated)
-	first.AssertJSONHas(t, "tip.amount", float64(5))
+	first.AssertJSONHas(t, "tip.amount_cents", float64(500))
 
 	// Delete the method (allowed because no ride references it), then replay
 	// the same tip request with that now-deleted method id: replay must return
@@ -211,10 +216,10 @@ func TestTipReplayAfterPaymentMethodDeleted(t *testing.T) {
 	del.AssertStatus(t, http.StatusOK)
 
 	replay := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", riderToken, map[string]any{
-		"amount":            99,
+		"amount_cents":      9900,
 		"payment_method_id": pmID,
 	})
 	replay.AssertStatus(t, http.StatusOK)
 	replay.AssertJSONHas(t, "tip.ride_id", ride.ID)
-	replay.AssertJSONHas(t, "tip.amount", float64(5))
+	replay.AssertJSONHas(t, "tip.amount_cents", float64(500))
 }

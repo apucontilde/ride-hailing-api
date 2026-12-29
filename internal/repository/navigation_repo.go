@@ -1,14 +1,15 @@
 package repository
 
 import (
-	"errors"
 	"fmt"
 	"log"
+	"math"
 	"sync"
 	"time"
 
 	"github.com/jmoiron/sqlx"
 
+	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/routing"
 )
@@ -31,8 +32,13 @@ type RouteResult struct {
 	ElevationAware bool
 }
 
+// NavigationRepository is the region-scoped routing contract. Every route
+// resolves coverage and routes inside one registered region; there is no
+// unscoped/pre-region entry point (the legacy GetShortestPath path was retired).
 type NavigationRepository interface {
-	GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error)
+	RegisteredRegions() ([]model.RegionRef, error)
+	Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool)
+	RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error)
 }
 
 var _ NavigationRepository = (*NativeNavigationRepo)(nil)
@@ -142,98 +148,29 @@ func loadRegisteredRegions(db *sqlx.DB) ([]model.RegionRef, error) {
 // WithinSnapRadius is the single definition of "this pin counts as covered":
 // the snap distance to the nearest road vertex must be within radiusM.
 //
-// radiusM <= 0 disables the check (always snap) — the documented opt-in that
-// restores the pre-[routing]_estimate_fallback_default behavior. A positive
-// radiusM is what makes the honest no-coverage answer reachable: a pin beyond
-// it is NOT covered, the region resolver skips that region, and the route
-// endpoints answer 200 + is_estimate instead of snapping to a road tens of km
-// away (config.defaultRoutingSnapRadiusM = 50 km is the shipped default).
+// Only a positive finite radiusM can cover a pin. A non-positive or non-finite
+// radius fails closed as "not covered" (the config layer rejects such values
+// at boot, and there is no always-snap opt-in). This makes the honest
+// no-coverage answer reachable: a pin beyond the radius is NOT covered, the
+// region resolver skips that region, and the route endpoints answer 200 +
+// is_estimate instead of snapping to a road tens of km away
+// (config.DefaultRoutingSnapRadiusM = 50 km is the shipped default).
 //
-// It is exported, and used, by all four call sites that decide coverage: the
-// SQL snap paths of both engines (snapInRegion, PGRoutingRepo.snap), the native
-// engine's search-path gate (coverPin), and the service-layer fakes that stand
-// in for a repository. It used to be duplicated inline in the two SQL snap
-// paths, where the copies could drift.
+// The SQL snap path (snapInRegion) and the service-layer fakes that stand in
+// for a repository both use this rule; it used to be duplicated inline in the
+// two SQL snap paths, where the copies could drift.
 func WithinSnapRadius(distanceM, radiusM float64) bool {
-	if radiusM <= 0 {
-		return true
+	if !(radiusM > 0) || math.IsInf(radiusM, 0) {
+		return false
 	}
 	return distanceM <= radiusM
-}
-
-// coverageAuthority says WHO answers "is this pin covered?" for one routing
-// call, because the two available answers are two different MEASUREMENTS of
-// the same fact and they do not agree:
-//
-//   - the region resolver's Snap: PostGIS ST_Distance over ::geography
-//     (spheroidal), and
-//   - the native engine's own NearestNode: routing.HaversineMeters, a
-//     great-circle formula on a 6371 km sphere.
-//
-// Measured on the live cr-sj import, the Go formula reads ~0.53% LONGER for a
-// north-south separation at 10 deg N (1111.9 m vs PostGIS's 1106.1 m), so under
-// the shipped 50000 m radius there is a ~265 m band of pins the resolver calls
-// covered and a Go gate calls uncovered. That band used to be an outage: the
-// resolver accepted the pin, the gate then rejected it, and the error reached
-// the handler as a 500. So the gate is only allowed to answer on the path where
-// nothing else has.
-type coverageAuthority int
-
-const (
-	// gateIsAuthority: nothing has checked these pins yet (the unscoped path),
-	// so the graph's own snap gate decides and an uncovered pin is
-	// ErrPinUncovered.
-	gateIsAuthority coverageAuthority = iota
-
-	// resolverIsAuthority: the region resolver already snapped BOTH pins
-	// through the SAME table, with the SAME region filter and the SAME radius,
-	// and only then called the router. It has already acted on that answer
-	// (an uncovered pin is an estimate), so re-measuring the same pins in Go
-	// could only contradict it. The search runs on the graph the resolver
-	// picked; coverage is not re-decided here.
-	resolverIsAuthority
-)
-
-// pinSnapDistance is what the native engine's own snap measures: the haversine
-// distance from a pin to the graph's nearest vertex. ok=false means the graph
-// holds no vertex to snap to at all.
-//
-// This is NOT the same number snapInRegion reports (see coverageAuthority): it
-// is a second measurement of the same fact, not a second opinion to average.
-func pinSnapDistance(g *routing.Graph, lat, lng float64) (float64, bool) {
-	n, ok := g.NearestNode(lat, lng)
-	if !ok {
-		return 0, false
-	}
-	return routing.HaversineMeters(lat, lng, n.Lat, n.Lng), true
-}
-
-// coverPin is WithinSnapRadius applied to the NATIVE engine's own snap, and the
-// single place a routing call reports an uncovered pin: it returns
-// ErrPinUncovered, carrying the two numbers support needs — the distance the
-// engine measured and the radius it was measured against. The numbers are for
-// the log line, never for a client message.
-//
-// An empty graph is NOT that: with no vertex there is nothing to measure a pin
-// against, which is an import/ops fault rather than a statement about this pin,
-// so it keeps returning routing.ErrNoRoute exactly as the A* search would.
-func coverPin(g *routing.Graph, which string, lat, lng, radiusM float64) error {
-	d, ok := pinSnapDistance(g, lat, lng)
-	if !ok {
-		return fmt.Errorf("%w: %s: the road network has no vertex to snap to", routing.ErrNoRoute, which)
-	}
-	if !WithinSnapRadius(d, radiusM) {
-		return fmt.Errorf("%w: %s is %.0f m from the nearest road vertex, beyond the %.0f m snap radius",
-			ErrPinUncovered, which, d, radiusM)
-	}
-	return nil
 }
 
 // snapInRegion is the shared region-scoped snap, run against the pool that
 // owns the region (api_plans/06 selects it from the region's datasource).
 // ok=false means "not covered": no vertex in that region, the nearest one is
-// beyond radiusM (radiusM <= 0 disables the check, matching the config
-// semantics), or the pool itself could not answer.
+// beyond radiusM (a non-positive radius never covers), or the pool itself
+// could not answer.
 func snapInRegion(db *sqlx.DB, lat, lng float64, regionID string, radiusM float64) (model.SnapResult, bool) {
 	if db == nil {
 		return model.SnapResult{}, false
@@ -293,10 +230,9 @@ type NativeNavigationRepo struct {
 	// which is what a single-city deployment gets.
 	pools *DatasourcePools
 
-	// snapRadiusM is ROUTING_SNAP_RADIUS_M and gates BOTH snap paths: the
-	// region-scoped SQL snap the region resolver uses (api_plans/05) and the
-	// in-process search this engine runs. 0 means always snap, the same
-	// semantics the pgRouting repo has always used.
+	// snapRadiusM is ROUTING_SNAP_RADIUS_M and gates the region-scoped SQL snap
+	// the region resolver uses (api_plans/05). It is always positive in a
+	// validated boot config; a non-positive value fails closed (no coverage).
 	snapRadiusM float64
 
 	// maxRegions is ROUTING_MAX_REGIONS_IN_MEMORY: how many per-region graphs to
@@ -306,20 +242,12 @@ type NativeNavigationRepo struct {
 	maxRegions int
 
 	mu     sync.Mutex
-	graph  *routing.Graph
 	graphs map[string]*regionGraphEntry
 	// graphOrder is the LRU order of graphs: least recently used first. It
 	// always mirrors the keys of graphs.
 	graphOrder []string
 	// loading holds the per-region build in flight (see graphLoad).
 	loading map[string]*graphLoad
-	// The unscoped legacy graph and its "already tried" flag stay separate:
-	// GetShortestPath is the frozen pre-region contract, and it is never evicted.
-	graphAttempted bool
-
-	// legacyWeights is the elevation cost model the unscoped graph was built
-	// with (the coverage-gate result for the whole, un-scoped network).
-	legacyWeights routing.CostWeights
 
 	// elev is the elevation cost model requested via config (zero value = flat).
 	// elevOn is ROUTING_ELEVATION=on. minCover is the coverage fraction required
@@ -339,10 +267,11 @@ type NativeNavigationRepo struct {
 }
 
 // NewNavigationRepo builds the native repo against the LOCAL pool only.
-// snapRadiusM is optional (a variadic so pre-region call sites keep compiling);
-// omitted means "always snap".
+// snapRadiusM defaults to config.DefaultRoutingSnapRadiusM when omitted; a
+// non-positive explicit value is kept as-is and fails closed (no pin covered).
 func NewNavigationRepo(db *sqlx.DB, snapRadiusM ...float64) *NativeNavigationRepo {
 	r := newNativeRepo(db, nil, 0)
+	r.snapRadiusM = config.DefaultRoutingSnapRadiusM
 	if len(snapRadiusM) > 0 {
 		r.snapRadiusM = snapRadiusM[0]
 	}
@@ -390,36 +319,6 @@ func (r *NativeNavigationRepo) configureElevation(elev routing.CostWeights, enab
 	}
 	r.minCover = minCover
 	return r
-}
-
-// roadGraph loads the PostGIS road network once and caches it as an
-// immutable routing graph. A successful load is remembered; an empty
-// network (dev DB before scripts/import-road-network.sh) is retried on
-// every call so a later import takes effect without a restart.
-func (r *NativeNavigationRepo) roadGraph() (*routing.Graph, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	if r.graphAttempted {
-		return r.graph, nil
-	}
-
-	nodes, known, err := r.loadNodes()
-	if err != nil {
-		return nil, err
-	}
-	if len(nodes) == 0 {
-		return nil, errors.New("road network not imported: run scripts/import-road-network.sh")
-	}
-	edges, err := r.loadEdges()
-	if err != nil {
-		return nil, err
-	}
-
-	r.legacyWeights = r.resolveElevation(nodes, edges, known)
-	r.graph = routing.NewGraph(nodes, edges)
-	r.graphAttempted = true
-	return r.graph, nil
 }
 
 // resolveElevation decides the elevation cost model for a freshly loaded node
@@ -490,8 +389,8 @@ func fillUnknownElevation(nodes []routing.Node, edges []routing.Edge, known map[
 	}
 }
 
-// regionGraph is roadGraph for ONE region: the region-scoped subgraph is
-// loaded once from the region's OWN pool and cached, so a second city on the
+// regionGraph loads ONE region's subgraph once from the region's OWN pool and
+// caches it, so a second city on the
 // stack neither sees the first city's vertices nor re-pays the load, and an
 // import into that city is picked up the next time the region is asked for (the
 // cache only ever remembers SUCCESSFUL loads).
@@ -604,39 +503,6 @@ func (r *NativeNavigationRepo) CachedRegionIDs() []string {
 	return append([]string(nil), r.graphOrder...)
 }
 
-func (r *NativeNavigationRepo) loadNodes() ([]routing.Node, map[int64]bool, error) {
-	query := `
-		SELECT
-			id,
-			ST_Y(the_geom) AS lat,
-			ST_X(the_geom) AS lng,
-			elevation_m
-		FROM road_network_vertices_pgr
-	`
-	var rows []roadNode
-	if err := r.db.Select(&rows, query); err != nil {
-		return nil, nil, wrapDB("load road network vertices", err)
-	}
-	nodes, known := toRoutingNodes(rows)
-	return nodes, known, nil
-}
-
-func (r *NativeNavigationRepo) loadEdges() ([]routing.Edge, error) {
-	query := `
-		SELECT source, target, cost
-		FROM road_network_edges_pgr
-	`
-	var rows []roadEdge
-	if err := r.db.Select(&rows, query); err != nil {
-		return nil, wrapDB("load road network edges", err)
-	}
-	edges := make([]routing.Edge, 0, len(rows))
-	for _, row := range rows {
-		edges = append(edges, routing.Edge{Source: row.Source, Target: row.Target, Cost: row.Cost})
-	}
-	return edges, nil
-}
-
 // loadRegionNodes/loadRegionEdges read one region's subgraph from the pool that
 // owns it. region_id is a bound parameter, never interpolated.
 func loadRegionNodes(db *sqlx.DB, regionID string) ([]routing.Node, map[int64]bool, error) {
@@ -692,7 +558,7 @@ func loadRegionEdges(db *sqlx.DB, regionID string) ([]routing.Edge, error) {
 	return edges, nil
 }
 
-// RegisteredRegions satisfies the service's RegionSource capability
+// RegisteredRegions satisfies the region-scoped NavigationRepository contract
 // (structurally — repository never imports service).
 //
 // The routing_regions registry is operator-owned (written only by
@@ -723,21 +589,6 @@ func (r *NativeNavigationRepo) Snap(lat, lng float64, datasource, regionID strin
 	return snapInRegion(poolFor(r.db, r.pools, datasource), lat, lng, regionID, r.snapRadiusM)
 }
 
-// GetShortestPath keeps the frozen pre-region SIGNATURE and the same unscoped
-// whole-network search it has always done, but not the frozen pre-region
-// BEHAVIOUR: the snap-radius coverage rule applies to every snap path this repo
-// answers, this one included. That is why the graph's own gate is the coverage
-// authority here — nothing resolved these pins first, so without it a radius
-// would be unenforceable on the unscoped path — and an uncovered pin comes back
-// as ErrPinUncovered for the service to degrade to an estimate.
-func (r *NativeNavigationRepo) GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
-	g, err := r.roadGraph()
-	if err != nil {
-		return nil, err
-	}
-	return routeResults(g, r.legacyWeights, r.snapRadiusM, gateIsAuthority, fromLat, fromLng, toLat, toLng)
-}
-
 // RouteInRegion routes against one region's subgraph only, loaded from that
 // region's own datasource pool. A datasource that cannot be reached returns an
 // ErrDatasourceUnavailable-wrapped error, which the service degrades to an
@@ -747,13 +598,13 @@ func (r *NativeNavigationRepo) GetShortestPath(fromLat, fromLng, toLat, toLng fl
 // (the same table, the same region filter, the same radius) before it called
 // this, and it already degraded an uncovered pin to an estimate on that answer.
 // Re-measuring the same pins with a different formula could only contradict a
-// decision already acted on — see coverageAuthority.
+// decision already acted on.
 func (r *NativeNavigationRepo) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
 	g, weights, err := r.regionGraph(regionID, datasource)
 	if err != nil {
 		return nil, err
 	}
-	return routeResults(g, weights, r.snapRadiusM, resolverIsAuthority, fromLat, fromLng, toLat, toLng)
+	return routeResults(g, weights, fromLat, fromLng, toLat, toLng)
 }
 
 // routeResults runs A* on a graph and shapes the node list the service
@@ -763,25 +614,10 @@ func (r *NativeNavigationRepo) RouteInRegion(regionID, datasource string, fromLa
 // from Meters). weights is the elevation model the graph was built with (zero =
 // flat).
 //
-// radiusM is ROUTING_SNAP_RADIUS_M and authority says who owns the coverage
-// decision for this call (see coverageAuthority). When this call IS the
-// authority, the radius is applied to the engine's own NearestNode before the
-// search: a pin whose nearest vertex is beyond the radius is not covered, no
-// route is invented from it, and the call reports ErrPinUncovered with the
-// measured distance so the service can answer an estimate. radiusM <= 0 keeps
-// the documented always-snap behavior on that path. When the authority is the
-// resolver, the gate is skipped entirely and an A* that genuinely finds no path
-// between two covered pins still returns routing.ErrNoRoute unchanged.
-func routeResults(g *routing.Graph, weights routing.CostWeights, radiusM float64, authority coverageAuthority, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
-	if authority == gateIsAuthority {
-		if err := coverPin(g, "pickup", fromLat, fromLng, radiusM); err != nil {
-			return nil, err
-		}
-		if err := coverPin(g, "dropoff", toLat, toLng, radiusM); err != nil {
-			return nil, err
-		}
-	}
-
+// The service already resolved both pins' coverage through its region Snap
+// before calling this, so an A* that genuinely finds no path between two
+// covered pins returns routing.ErrNoRoute unchanged.
+func routeResults(g *routing.Graph, weights routing.CostWeights, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
 	p, err := g.RouteWithWeights(fromLat, fromLng, toLat, toLng, weights)
 	if err != nil {
 		return nil, err

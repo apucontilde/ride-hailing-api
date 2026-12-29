@@ -286,7 +286,6 @@ declare module '@poc/ui' {
     busy?: boolean;
     error?: string;
     submitted?: boolean;
-    submittedScore?: number;
     onSubmit: (score: number, comment?: string) => Promise<boolean | void> | boolean | void;
     density?: Density;
     textScale?: number;

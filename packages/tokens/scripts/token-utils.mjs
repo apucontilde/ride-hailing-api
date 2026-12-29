@@ -21,33 +21,34 @@ export function readTokens(name) {
 
 /**
  * Flatten token files into `[{ path, value, type, syntax }]`.
- * `syntax` is `dtcg`, `dtcg-inherited-type`, `legacy` or `primitive`, so gates
- * can reject non-DTCG leaves instead of silently mis-reading them.
+ * Leaves must use DTCG `{ "$value": ..., "$type": ... }` syntax (group-level
+ * `$type` is inherited); `syntax` is `dtcg` or `dtcg-inherited-type`. Legacy
+ * `value`/`type` leaves and plain primitives fail closed instead of being
+ * silently mis-read or skipped.
  */
 export function tokenLeaves(tokens, prefix = '', inheritedType) {
   const out = [];
   for (const [key, node] of Object.entries(tokens)) {
-    if (key === '$type' || key === 'type') continue; // metadata, not a token leaf
+    if (key === '$type' || key === '$description' || key === '$extensions') continue; // group metadata, not a token leaf
     const path = prefix ? `${prefix}.${key}` : key;
     if (!isObject(node)) {
-      out.push({ path, value: node, type: inheritedType, syntax: 'primitive' });
+      throw new Error(
+        `Token "${path}" must be a DTCG object with $value/$type, got a primitive leaf`,
+      );
+    } else if (Object.hasOwn(node, 'value') || Object.hasOwn(node, 'type')) {
+      throw new Error(
+        `Token "${path}" must use DTCG $value/$type syntax; legacy value/type is not accepted`,
+      );
     } else if (Object.hasOwn(node, '$value')) {
-      const type = node.$type ?? node.type ?? inheritedType;
+      const type = node.$type ?? inheritedType;
       out.push({
         path,
         value: node.$value,
         type,
         syntax: node.$type ? 'dtcg' : 'dtcg-inherited-type',
       });
-    } else if (Object.hasOwn(node, 'value') || Object.hasOwn(node, 'type')) {
-      out.push({
-        path,
-        value: node.value,
-        type: node.type ?? inheritedType,
-        syntax: 'legacy',
-      });
     } else {
-      out.push(...tokenLeaves(node, path, node.$type ?? node.type ?? inheritedType));
+      out.push(...tokenLeaves(node, path, node.$type ?? inheritedType));
     }
   }
   return out;

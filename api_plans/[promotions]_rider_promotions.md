@@ -27,9 +27,9 @@ admin service/repository management hooks (no admin HTTP routes by design).
 ## Feature gate
 
 - `FEATURE_PROMOTIONS_ENABLED` (default false) is **global-only**: on or off for all regions
-  together. Per-region `region_features` overrides are not supported for now (the dormant table is
-  ignored; admin override routes were removed and will be revisited later). Disabled rider/admin
-  promotion routes answer `404 NOT_FOUND`; `/version` exposes `features.promotions.enabled`.
+  together. Per-region overrides are not supported for now (no per-region override table; admin
+  override routes were removed and will be revisited later). Disabled rider/admin promotion routes
+  answer `404 NOT_FOUND`; `/version` exposes `features.promotions.enabled`.
 
 ## Remaining scope (partial)
 

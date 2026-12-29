@@ -159,7 +159,7 @@ func NewFareService(geoRepo repository.GeoRepository, navSvc *NavigationService,
 // CalculateEstimate prices one vehicle class for a trip.
 //
 // Resolution order for the card (api_plans [fare] §3): the route's resolved
-// region when present; otherwise (an estimate or the legacy unscoped path) the
+// region when present; otherwise (an estimate) the
 // registry's default_region = TRUE row. A region with no active card is a
 // configuration error. A region is NEVER priced with another region's card.
 //
@@ -381,55 +381,6 @@ func applyFareDiscount(b model.FareBreakdown, discountMinor int64) (model.FareBr
 	b.DiscountMinor = discountMinor
 	b.TotalMinor = chargeable - discountMinor
 	b.GrandTotalMinor = b.TotalMinor + b.TipMinor
-	if err := model.ReconcileFareBreakdown(&b); err != nil {
-		return model.FareBreakdown{}, err
-	}
-	return b, nil
-}
-
-// deriveLegacyFareBreakdown synthesizes the same reconciling zero-tax/fee
-// breakdown the receipt boundary derives for a ride that predates the 043
-// snapshot columns. It is used when a promotion is redeemed on a legacy ride
-// whose stored breakdown is absent, so the discount ledger still links to an
-// explicit integer-minor breakdown instead of only mutating a float total.
-func deriveLegacyFareBreakdown(ride *model.Ride, currency string, fareCents int64) (model.FareBreakdown, error) {
-	if ride == nil {
-		return model.FareBreakdown{}, errors.New("derive legacy fare breakdown: ride is required")
-	}
-	canonical, err := model.CanonicalCurrency(currency)
-	if err != nil {
-		return model.FareBreakdown{}, err
-	}
-	exp, err := model.CurrencyMinorUnitExponent(canonical)
-	if err != nil {
-		return model.FareBreakdown{}, err
-	}
-	scale, err := model.CurrencyMinorUnitScale(canonical)
-	if err != nil {
-		return model.FareBreakdown{}, err
-	}
-	conditions := ride.SurgeMultiplier
-	if conditions <= 0 {
-		conditions = 1.0
-	}
-	components, err := model.AllocateMinorComponents(fareCents,
-		ride.BaseFare*float64(scale)*conditions,
-		ride.DistanceFare*float64(scale)*conditions,
-		ride.TimeFare*float64(scale)*conditions)
-	if err != nil {
-		components = []int64{fareCents, 0, 0}
-	}
-	b := model.FareBreakdown{
-		Currency:          canonical,
-		MinorUnitExponent: exp,
-		BaseFareMinor:     components[0],
-		DistanceFareMinor: components[1],
-		TimeFareMinor:     components[2],
-		SubtotalMinor:     fareCents,
-		TotalMinor:        fareCents,
-		GrandTotalMinor:   fareCents,
-		Lines:             []model.FareChargeLine{},
-	}
 	if err := model.ReconcileFareBreakdown(&b); err != nil {
 		return model.FareBreakdown{}, err
 	}

@@ -136,8 +136,9 @@ type FareTaxFeeInput struct {
 // RideFareBreakdown is the persisted booked breakdown snapshot on a ride
 // (migration 043 additive rides columns). Rules is the booked rule snapshot
 // used by the completion recompute so a later rule change cannot reprice an
-// existing ride. Legacy rides completed before 043 have no row/snapshot and
-// behave exactly as before (zero tax/fees).
+// existing ride. Pre-043/pre-019 legacy rides are backfilled by migration 048
+// where defensible; rides that remain without a snapshot/currency fail closed
+// at receipt/promotion boundaries (no runtime zero-tax/fee or USD synthesis).
 type RideFareBreakdown struct {
 	RideID    string
 	Breakdown FareBreakdown

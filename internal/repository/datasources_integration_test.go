@@ -126,7 +126,7 @@ func seedDatasourceFixture(t *testing.T) datasourceFixture {
 // its datasource column must survive into the resolver's RegionRef.
 func TestRegisteredRegionsCarryTheirDatasource(t *testing.T) {
 	fx := seedDatasourceFixture(t)
-	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 0)
+	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 0)
 
 	got, err := repo.RegisteredRegions()
 	if err != nil {
@@ -168,7 +168,7 @@ func TestDatasourcePoolsResolveLazilyAndFailSafe(t *testing.T) {
 		t.Error(`the "" datasource must always be the local pool`)
 	}
 	// The local pool is untouched by every failure above.
-	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 0)
+	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 0)
 	fLat, fLng := sjPin(1)
 	tLat, tLng := sjPin(4)
 	if _, err := repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng); err != nil {
@@ -180,7 +180,7 @@ func TestDatasourcePoolsResolveLazilyAndFailSafe(t *testing.T) {
 // copy of cr-rv is the control: if the pool were wrong, that is what answers.
 func TestSnapDispatchesToTheRegionsPool(t *testing.T) {
 	fx := seedDatasourceFixture(t)
-	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 0)
+	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 0)
 
 	lat, lng := rvPin(2)
 	snap, ok := repo.Snap(lat, lng, datasource, regionRV)
@@ -212,7 +212,7 @@ func TestSnapDispatchesToTheRegionsPool(t *testing.T) {
 // coordinates, one pool each.
 func TestRouteInRegionUsesTheRegionsOwnPoolAndGraph(t *testing.T) {
 	fx := seedDatasourceFixture(t)
-	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 0)
+	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 0)
 
 	// cr-rv through datasource d1: 1-2-3-4, 300 m, at rvPin coordinates.
 	fLat, fLng := rvPin(1)
@@ -343,7 +343,7 @@ func TestRegionGraphEviction(t *testing.T) {
 	fx := seedDatasourceFixture(t)
 
 	t.Run("zero_never_evicts", func(t *testing.T) {
-		repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 0)
+		repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 0)
 		routeInBothCities(t, repo)
 		if got := repo.CachedRegionIDs(); len(got) != 2 {
 			t.Errorf("cached regions = %v, want both cities cached with a 0 budget", got)
@@ -351,7 +351,7 @@ func TestRegionGraphEviction(t *testing.T) {
 	})
 
 	t.Run("one_evicts_the_cold_city", func(t *testing.T) {
-		repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 1)
+		repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 1)
 
 		// cr-sj first, then cr-rv: cr-sj is now the coldest.
 		if _, err := repo.RouteInRegion(regionSJ, "", sjLat(1), sjLng(1), sjLat(4), sjLng(4)); err != nil {
@@ -382,7 +382,7 @@ func TestRegionGraphEviction(t *testing.T) {
 	})
 
 	t.Run("touching_a_region_makes_it_recent", func(t *testing.T) {
-		repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 1)
+		repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 1)
 		if _, err := repo.RouteInRegion(regionSJ, "", sjLat(1), sjLng(1), sjLat(2), sjLng(2)); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -407,7 +407,7 @@ func TestRegionGraphEviction(t *testing.T) {
 // a region at another city database rebuilds instead of routing on a stale graph.
 func TestRegionGraphFollowsTheDatasourceItWasBuiltFrom(t *testing.T) {
 	fx := seedDatasourceFixture(t)
-	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, 0, 0)
+	repo := NewNavigationRepoWithDatasources(fx.local, fx.pools, config.DefaultRoutingSnapRadiusM, 0)
 
 	// Build cr-rv from the decoy in the local pool...
 	if _, err := repo.RouteInRegion(regionRV, "", rvLat(1), rvLng(1), rvLat(4), rvLng(4)); err != nil {

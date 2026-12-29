@@ -3,7 +3,7 @@ import { KeyboardAvoidingView, PixelRatio, Platform, SafeAreaView, ScrollView, T
 import { Button, ErrorRow, Sheet, TierRow, TripStateRail, useTheme } from '@poc/ui';
 import type { EarningsSnapshot, ReceiptSnapshot, RidePaymentSnapshot } from '../../core/receipt';
 import { paymentStatusCopy } from '../../core/receipt';
-import { formatEarningAmount, formatRideAmount } from '../../core/honesty';
+import { formatEarningAmount, formatRideMinor } from '../../core/honesty';
 import { isCompletedTripExitDisabled } from '../../core/tripExit';
 import { DriverRating } from './DriverRating';
 import {
@@ -27,7 +27,7 @@ interface ReceiptScreenProps {
   readonly onDone: () => void;
 }
 
-/** Fare breakdown first, ledger second, rating last; amounts keep their API units. */
+/** Fare breakdown first, ledger second, rating last; receipt money is integer minor units. */
 export function ReceiptScreen({
   receipt,
   earnings,
@@ -46,7 +46,7 @@ export function ReceiptScreen({
   const [ratingOpen, setRatingOpen] = useState(false);
   const [ratingSubmitted, setRatingSubmitted] = useState(false);
   const currency = receipt?.currency ?? earnings?.currency;
-  const total = formatRideAmount(receipt?.totalMajor, currency);
+  const total = formatRideMinor(receipt?.totalMinor, currency, receipt?.minorUnitExponent);
   const today = earnings?.todayCents !== undefined
     ? formatEarningAmount(earnings.todayCents, earnings.currency)
     : 'Not reported';
@@ -100,21 +100,21 @@ export function ReceiptScreen({
             />
             <TierRow
               label="Base fare"
-              total={formatRideAmount(receipt?.baseMajor, currency)}
+              total={formatRideMinor(receipt?.baseMinor, currency, receipt?.minorUnitExponent)}
               variant="static"
               density="compact"
               textScale={textScale}
             />
             <TierRow
               label="Distance"
-              total={formatRideAmount(receipt?.distanceMajor, currency)}
+              total={formatRideMinor(receipt?.distanceMinor, currency, receipt?.minorUnitExponent)}
               variant="static"
               density="compact"
               textScale={textScale}
             />
             <TierRow
               label="Time"
-              total={formatRideAmount(receipt?.timeMajor, currency)}
+              total={formatRideMinor(receipt?.timeMinor, currency, receipt?.minorUnitExponent)}
               variant="static"
               density="compact"
               textScale={textScale}

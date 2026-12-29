@@ -126,8 +126,9 @@ func TestProviderErrorDoesNotFailCancellation(t *testing.T) {
 		provider,
 	))
 	svc.SetPushNotifier(notifier)
+	svc.SetCancellationRepository(newAtomicCancellationStub(repo))
 
-	got, err := svc.CancelRide("ride-2", "rider", "rider-1")
+	got, err := svc.CancelRideWithReason("ride-2", "rider", "rider-1", CancellationInput{ReasonCode: "other"})
 	if err != nil {
 		t.Fatalf("CancelRide returned %v; a push failure must never fail the cancellation", err)
 	}

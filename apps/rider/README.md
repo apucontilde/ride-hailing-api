@@ -80,8 +80,11 @@ curl.exe -sS -X POST http://127.0.0.1:8099/api/v1/driver/register -H "Authorizat
    chip on the online screen shows the connection).
 3. In the rider app, sign in, optionally search a place, choose a price tier, then
    **Confirm ride**. The server offers the ride only to the connected, positioned driver.
-4. In the driver app, **Accept** the offer. Move the driver fix onto the pickup to trigger
-   the server geofence (`driver_arrived`) — there is no rider-side arrival button.
+4. In the driver app, **Accept** the offer. When `GET /api/v1/version` reports
+   `features.arrival_geofence.enabled: true`, move the driver fix onto the pickup to trigger
+   the server geofence (`driver_arrived`). When that global capability is off/missing, the
+   driver uses the explicit manual arrival action instead. The rider never has a client-side
+   arrival button and only renders authoritative server statuses.
 5. Driver starts and completes the trip; the rider sees status and driver-marker updates,
    then the receipt. Rate the driver and tap **Done**.
 
@@ -141,13 +144,18 @@ verification in this POC.
   `MapView.native.tsx` (MapLibre React Native). Shared behavior changes must be made in both.
   On Android the driver marker also needs the sibling accessibility anchor because GL
   `<Marker>` children do not appear in the view hierarchy.
-- **Money** uses the API's currency and major units; never hardcode a symbol or round to
-  whole units. `vehicle_type` is a price tier only — dispatch ignores it.
+- **Money** uses the API's currency: rides/estimates are major units, receipts are
+  integer minor units via `receipt.breakdown` (currency + `minor_unit_exponent`), and
+  tips are integer `amount_cents`. Never hardcode a symbol or round to whole units.
+  `vehicle_type` is a price tier only — dispatch ignores it.
 - **No raw design values** in screens: use `@poc/tokens` / `@poc/mapkit` and the `@poc/ui`
   barrels. ESLint rejects hex/`rgb`/`hsl`/named/numeric/template color literals.
 - **HTTP boundary:** all requests go through the generated client in `packages/api-client`.
-  Never hand-edit `src/generated`; after a Swagger change run `npm run api:generate` and
+  Never hand-edit `src/generated`; after an OpenAPI change run `npm run api:generate` and
   `npm run api:check`. Contract changes to the Go API need a separate `api_plans` plan.
+- **History pagination:** `GET /rides/history` is cursor-only (`limit`/`cursor` with
+  `has_more`/`next_cursor`; legacy `page`/`per_page` answer 422). The list uses an explicit
+  **Load more** action, appends deduped pages, and never constructs or parses cursors.
 - **Plan workflow:** behavior changes are recorded in `rider_app_plans/STATUS.md` through
   `skills/plan-management/SKILL.md`; new work needs a plan (the only open one is the
   driver-owned background-tracking stage). Look C · Neutral Utility is locked; do not

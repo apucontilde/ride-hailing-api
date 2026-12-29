@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { HandlerRideReceiptResponse, ModelRide } from '@ride-hailing/api-client';
 import {
@@ -18,8 +18,18 @@ import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
 import { receiptBreakdown } from '../ride/receiptBreakdown';
 import {
+  HISTORY_PAGE_LIMIT,
+  appendHistoryRides,
+  beginHistoryLoadMore,
+  beginHistoryReset,
+  cancelHistoryRequests,
+  canLoadMoreHistory,
+  createHistoryRequestState,
+  endHistoryLoadMore,
+  historyPaginationView,
   historyRowFromRide,
-  parseHistoryRides,
+  isCurrentHistoryRequest,
+  parseHistoryPage,
   type RideHistoryRowView,
 } from './history';
 
@@ -132,34 +142,50 @@ export default function HistoryScreen() {
   const theme = useTheme();
   const textScale = useTextScale();
   const [rides, setRides] = useState<readonly ModelRide[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | undefined>(undefined);
+  const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | undefined>(undefined);
+  const [loadMoreError, setLoadMoreError] = useState<string | undefined>(undefined);
   const [version, setVersion] = useState(0);
   const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
   const [receipt, setReceipt] = useState<HandlerRideReceiptResponse | undefined>(undefined);
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState<string | undefined>(undefined);
   const [receiptVersion, setReceiptVersion] = useState(0);
+  const requestStateRef = useRef(createHistoryRequestState());
 
   useEffect(() => {
-    let alive = true;
+    const requests = requestStateRef.current;
+    const generation = beginHistoryReset(requests);
     setLoading(true);
+    setLoadingMore(false);
     setError(undefined);
-    riderApi.rideHistory()
+    setLoadMoreError(undefined);
+    setRides([]);
+    setNextCursor(undefined);
+    setHasMore(false);
+    riderApi.rideHistory({ limit: HISTORY_PAGE_LIMIT })
       .then((response) => {
-        if (alive) setRides(parseHistoryRides(response));
+        if (!isCurrentHistoryRequest(requests, generation)) return;
+        const page = parseHistoryPage(response);
+        setRides(page.rides);
+        setNextCursor(page.nextCursor);
+        setHasMore(page.hasMore);
       })
       .catch((cause: unknown) => {
-        if (alive) {
-          setRides([]);
-          setError(apiFailureMessage(cause));
-        }
+        if (!isCurrentHistoryRequest(requests, generation)) return;
+        setRides([]);
+        setNextCursor(undefined);
+        setHasMore(false);
+        setError(apiFailureMessage(cause));
       })
       .finally(() => {
-        if (alive) setLoading(false);
+        if (isCurrentHistoryRequest(requests, generation)) setLoading(false);
       });
     return () => {
-      alive = false;
+      cancelHistoryRequests(requests);
     };
   }, [version]);
 
@@ -195,6 +221,29 @@ export default function HistoryScreen() {
   );
   const selectedRow = rows.find((entry) => entry.row.id === selectedId)?.row;
   const retry = useCallback(() => setVersion((value) => value + 1), []);
+  const loadMore = useCallback(async (): Promise<void> => {
+    if (loading || !canLoadMoreHistory(hasMore, nextCursor) || nextCursor === undefined) return;
+    const requests = requestStateRef.current;
+    const generation = beginHistoryLoadMore(requests);
+    if (generation === undefined) return;
+    const cursor = nextCursor;
+    setLoadingMore(true);
+    setLoadMoreError(undefined);
+    try {
+      const response = await riderApi.rideHistory({ cursor, limit: HISTORY_PAGE_LIMIT });
+      if (!isCurrentHistoryRequest(requests, generation)) return;
+      const page = parseHistoryPage(response);
+      setRides((current) => appendHistoryRides(current, page.rides));
+      setNextCursor(page.nextCursor);
+      setHasMore(page.hasMore);
+    } catch (cause: unknown) {
+      if (!isCurrentHistoryRequest(requests, generation)) return;
+      setLoadMoreError(apiFailureMessage(cause));
+    } finally {
+      if (endHistoryLoadMore(requests, generation)) setLoadingMore(false);
+    }
+  }, [hasMore, loading, nextCursor]);
+  const pagination = historyPaginationView({ hasMore, nextCursor, loadingMore, loadMoreError });
   const closeReceipt = useCallback(() => {
     setSelectedId(undefined);
     setReceipt(undefined);
@@ -267,57 +316,102 @@ export default function HistoryScreen() {
             ) : null}
 
             {!loading && !error && rows.length > 0 ? (
-              <View style={{ gap: theme.space[2] }}>
-                {rows.map(({ row }) => (
-                  <Pressable
-                    key={row.id}
-                    testID={`rider-history-row-${row.id}`}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Ride ${row.status}, ${row.pickup} to ${row.dropoff}`}
-                    onPress={() => setSelectedId(row.id)}
-                    style={{
-                      minHeight: theme.size.touchMin,
-                      padding: theme.space[3],
-                      gap: theme.space[2],
-                      backgroundColor: theme.color.surface,
-                      borderColor: theme.color.line,
-                      borderWidth: theme.border.width,
-                      borderRadius: theme.radius.md,
-                    }}
-                  >
-                    <View
+              <View style={{ gap: theme.space[3] }}>
+                <View style={{ gap: theme.space[2] }}>
+                  {rows.map(({ row }) => (
+                    <Pressable
+                      key={row.id}
+                      testID={`rider-history-row-${row.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Ride ${row.status}, ${row.pickup} to ${row.dropoff}`}
+                      onPress={() => setSelectedId(row.id)}
                       style={{
-                        flexDirection: 'row',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
+                        minHeight: theme.size.touchMin,
+                        padding: theme.space[3],
                         gap: theme.space[2],
+                        backgroundColor: theme.color.surface,
+                        borderColor: theme.color.line,
+                        borderWidth: theme.border.width,
+                        borderRadius: theme.radius.md,
                       }}
                     >
-                      <StatusChip label={row.status} tone="neutral" density="compact" textScale={textScale} />
-                      <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-                        {row.date}
+                      <View
+                        style={{
+                          flexDirection: 'row',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: theme.space[2],
+                        }}
+                      >
+                        <StatusChip label={row.status} tone="neutral" density="compact" textScale={textScale} />
+                        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                          {row.date}
+                        </Text>
+                      </View>
+                      <View style={{ gap: theme.space[1] }}>
+                        <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                          {row.pickup}
+                        </Text>
+                        <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                          {row.dropoff}
+                        </Text>
+                      </View>
+                      <Text
+                        style={{
+                          color: theme.color.fg,
+                          fontSize: theme.font.base * textScale,
+                          ...numericText(theme),
+                        }}
+                      >
+                        {row.fare}
                       </Text>
-                    </View>
-                    <View style={{ gap: theme.space[1] }}>
-                      <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
-                        {row.pickup}
-                      </Text>
-                      <Text style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
-                        {row.dropoff}
-                      </Text>
-                    </View>
-                    <Text
-                      style={{
-                        color: theme.color.fg,
-                        fontSize: theme.font.base * textScale,
-                        ...numericText(theme),
-                      }}
-                    >
-                      {row.fare}
-                    </Text>
-                  </Pressable>
-                ))}
+                    </Pressable>
+                  ))}
+                </View>
+
+                {pagination.showLoadingMore ? (
+                  <Text
+                    testID="rider-history-loading-more"
+                    accessibilityLiveRegion="polite"
+                    style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}
+                  >
+                    Loading more rides…
+                  </Text>
+                ) : null}
+
+                {pagination.showLoadMoreError && loadMoreError ? (
+                  <View style={{ gap: theme.space[2] }}>
+                    <ErrorRow testID="rider-history-load-more-error" message={loadMoreError} />
+                    <Button
+                      testID="rider-history-load-more-retry"
+                      label="Retry loading more"
+                      icon="refresh"
+                      variant="secondary"
+                      onPress={() => void loadMore()}
+                      textScale={textScale}
+                    />
+                  </View>
+                ) : null}
+
+                {pagination.showLoadMore ? (
+                  <Button
+                    testID="rider-history-load-more"
+                    label="Load more"
+                    variant="secondary"
+                    accessibilityHint="Loads older rides"
+                    accessibilityState={{ busy: loadingMore }}
+                    disabled={loadingMore}
+                    onPress={() => void loadMore()}
+                    textScale={textScale}
+                  />
+                ) : null}
+
+                {pagination.showEnd ? (
+                  <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                    No more rides
+                  </Text>
+                ) : null}
               </View>
             ) : null}
           </>

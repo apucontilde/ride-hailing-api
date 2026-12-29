@@ -77,7 +77,6 @@ func setupServicePaymentSchema(t *testing.T) *sqlx.DB {
 			pickup_address TEXT NOT NULL DEFAULT '',
 			dropoff_address TEXT NOT NULL DEFAULT '',
 			vehicle_type TEXT NOT NULL DEFAULT 'sedan',
-			cancellation_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
 			idempotency_key TEXT NOT NULL DEFAULT '',
 			base_fare DOUBLE PRECISION NOT NULL DEFAULT 0,
 			distance_fare DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -182,17 +181,21 @@ func seedServicePaymentFixture(t *testing.T, db *sqlx.DB, status, paymentStatus 
 	}
 }
 
-type recordingPaymentProcessor struct {
+type recordingPaymentProviderAdapter struct {
 	mu         sync.Mutex
 	started    chan struct{}
 	release    chan struct{}
 	block      bool
 	chargeID   string
-	requests   []ChargeRequest
+	requests   []PaymentProviderRequest
 	deadlineOK []bool
 }
 
-func (p *recordingPaymentProcessor) Charge(ctx context.Context, req ChargeRequest) (ChargeResult, error) {
+func (p *recordingPaymentProviderAdapter) Authorize(context.Context, PaymentProviderRequest) (PaymentProviderResult, error) {
+	return PaymentProviderResult{}, nil
+}
+
+func (p *recordingPaymentProviderAdapter) Capture(ctx context.Context, req PaymentProviderRequest) (PaymentProviderResult, error) {
 	p.mu.Lock()
 	p.requests = append(p.requests, req)
 	_, hasDeadline := ctx.Deadline()
@@ -210,13 +213,25 @@ func (p *recordingPaymentProcessor) Charge(ctx context.Context, req ChargeReques
 	if chargeID == "" {
 		chargeID = "ch_test"
 	}
-	return ChargeResult{ProviderChargeID: chargeID}, nil
+	return PaymentProviderResult{ProviderReference: chargeID}, nil
 }
 
-func (p *recordingPaymentProcessor) snapshot() ([]ChargeRequest, []bool) {
+func (p *recordingPaymentProviderAdapter) Refund(context.Context, PaymentProviderRequest) (PaymentProviderResult, error) {
+	return PaymentProviderResult{}, nil
+}
+
+func (p *recordingPaymentProviderAdapter) Void(context.Context, PaymentProviderRequest) (PaymentProviderResult, error) {
+	return PaymentProviderResult{}, nil
+}
+
+func (p *recordingPaymentProviderAdapter) LookupStatus(context.Context, PaymentProviderRequest) (PaymentProviderResult, error) {
+	return PaymentProviderResult{}, nil
+}
+
+func (p *recordingPaymentProviderAdapter) snapshot() ([]PaymentProviderRequest, []bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append([]ChargeRequest(nil), p.requests...), append([]bool(nil), p.deadlineOK...)
+	return append([]PaymentProviderRequest(nil), p.requests...), append([]bool(nil), p.deadlineOK...)
 }
 
 func TestPaymentServiceConcurrentRetryInvokesProviderOnce(t *testing.T) {
@@ -226,15 +241,17 @@ func TestPaymentServiceConcurrentRetryInvokesProviderOnce(t *testing.T) {
 	attemptRepo := repository.NewPaymentAttemptRepo(db)
 	methodRepo := repository.NewPaymentMethodRepo(db)
 
-	proc := &recordingPaymentProcessor{
+	proc := &recordingPaymentProviderAdapter{
 		block:   true,
 		started: make(chan struct{}, 1),
 		release: make(chan struct{}),
 	}
+	domainRepo := repository.NewPaymentDomainRepo(db)
 	svc := NewRideService(rideRepo, nil, websocket.NewHub(), nil)
 	svc.SetPaymentMethodRepository(methodRepo)
 	svc.SetPaymentAttemptRepository(attemptRepo)
-	svc.SetPaymentProcessor(proc)
+	svc.SetPaymentDomainRepository(domainRepo)
+	svc.SetPaymentProviderAdapter(proc)
 	svc.SetPaymentChargeTimeout(5 * time.Second)
 
 	firstDone := make(chan error, 1)
@@ -296,11 +313,13 @@ func TestPaymentServiceFinalizeFailureRecoversSameAttemptKey(t *testing.T) {
 	attemptRepo := repository.NewPaymentAttemptRepo(db)
 	methodRepo := repository.NewPaymentMethodRepo(db)
 
-	proc := &recordingPaymentProcessor{chargeID: "ch_success"}
+	proc := &recordingPaymentProviderAdapter{chargeID: "ch_success"}
+	domainRepo := repository.NewPaymentDomainRepo(db)
 	svc := NewRideService(rideRepo, nil, websocket.NewHub(), nil)
 	svc.SetPaymentMethodRepository(methodRepo)
 	svc.SetPaymentAttemptRepository(attemptRepo)
-	svc.SetPaymentProcessor(proc)
+	svc.SetPaymentDomainRepository(domainRepo)
+	svc.SetPaymentProviderAdapter(proc)
 	svc.SetPaymentChargeTimeout(5 * time.Second)
 
 	// Simulate a DB failure while finalizing the successful completion charge.

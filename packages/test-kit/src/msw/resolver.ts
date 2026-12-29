@@ -27,6 +27,7 @@ import {
   priceResponse,
   promotionsResponse,
   queueResponse,
+  ratingListResponse,
   receiptResponse,
   registerResponse,
   riderProfileResponse,
@@ -194,7 +195,7 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   if (match('GET /api/v1/rider/me')) return ok(riderProfileResponse);
   if (match('PUT /api/v1/rider/me') || match('PUT /api/v1/rider/me/status')) return ok(riderResponse);
   if (match('DELETE /api/v1/rider/me')) return ok(stubMessage);
-  if (match('GET /api/v1/rider/ratings')) return ok({ ratings: [], total: 0, page: 1, per_page: 20, total_pages: 1 });
+  if (match('GET /api/v1/rider/ratings')) return ok(ratingListResponse);
 
   if (match('POST /api/v1/rides')) {
     if (scenario === 'validation') return ok(validationError, 422);
@@ -215,6 +216,10 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   }
   if (match('POST /api/v1/rides/:id/cancel')) {
     if (!state.ride) return ok(errorEnvelope('NOT_FOUND', 'ride not found'), 404);
+    if ('detail' in body) return ok(errorEnvelope('VALIDATION_ERROR', 'Invalid detail'), 422);
+    if (typeof body.reason_code !== 'string' || body.reason_code.trim() === '') {
+      return ok(errorEnvelope('VALIDATION_ERROR', 'Cancellation reason is required'), 422);
+    }
     advance(state, 'cancelled');
     return ok({ ride: state.ride });
   }
@@ -232,6 +237,7 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   if (match('GET /api/v1/driver/me')) return ok(driverResponse);
   if (match('PUT /api/v1/driver/me') || match('PUT /api/v1/driver/me/status')) return ok(driverResponse);
   if (match('GET /api/v1/driver/me/earnings')) return ok(earningsSummary);
+  if (match('GET /api/v1/driver/ratings')) return ok(ratingListResponse);
   if (match('POST /api/v1/driver/earnings/withdraw')) {
     if (scenario === 'validation') return ok(errorEnvelope('VALIDATION_ERROR', 'amount_cents is below the minimum'), 422);
     return ok(withdrawalResponse);
@@ -243,7 +249,14 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
     advance(state, 'accepted', { driver_id: acceptedRide.driver_id, accepted_at: TIME.acceptedAt });
     return ok({ ride: state.ride });
   }
-  if (match('POST /api/v1/driver/rides/:id/decline') || match('POST /api/v1/driver/rides/:id/cancel')) {
+  if (match('POST /api/v1/driver/rides/:id/decline')) {
+    return ok(stubMessage);
+  }
+  if (match('POST /api/v1/driver/rides/:id/cancel')) {
+    if ('detail' in body) return ok(errorEnvelope('VALIDATION_ERROR', 'Invalid detail'), 422);
+    if (typeof body.reason_code !== 'string' || body.reason_code.trim() === '') {
+      return ok(errorEnvelope('VALIDATION_ERROR', 'Cancellation reason is required'), 422);
+    }
     return ok(stubMessage);
   }
   if (match('PUT /api/v1/driver/rides/:id/status')) {
@@ -299,8 +312,8 @@ export function resolveApiRequest(request: MockRequest, state: MockState, option
   if (match('GET /api/v1/heatmap')) return ok(heatmapResponse);
   if (match('POST /api/v1/auth/social') || match('POST /api/v1/auth/verify-email')
     || match('POST /api/v1/auth/verify-phone')) return ok(stubMessage);
-  if (match('POST /api/v1/devices') || match('POST /api/v1/device-tokens')) return ok(deviceResponse);
-  if (match('DELETE /api/v1/devices/:token') || match('DELETE /api/v1/device-tokens/:token')) return ok(stubMessage);
+  if (match('POST /api/v1/device-tokens')) return ok(deviceResponse);
+  if (match('DELETE /api/v1/device-tokens/:token')) return ok(stubMessage);
   if (match('GET /api/v1/driver/rides/queue')) return ok(queueResponse);
   if (match('GET /api/v1/driver/rides/:id/rider')) return ok(driverRiderInfoResponse);
 

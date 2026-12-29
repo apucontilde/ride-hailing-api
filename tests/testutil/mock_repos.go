@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 )
@@ -856,89 +858,137 @@ func (m *MockRideRepo) FindCurrentRideByDriver(driverID string) (*model.Ride, er
 	return latest, nil
 }
 
-func (m *MockRideRepo) FindRidesByRider(riderID string, limit, offset int) ([]model.Ride, int, error) {
+// normalizeMockLimit mirrors the repository's defensive default/clamp.
+func normalizeMockLimit(limit int) int {
+	if limit <= 0 {
+		return cursor.DefaultLimit
+	}
+	if limit > cursor.MaxLimit {
+		return cursor.MaxLimit
+	}
+	return limit
+}
+
+// keysetAfter reports whether (createdAt, id) sorts after key in the
+// (created_at DESC, id DESC) order, i.e. belongs to a later page.
+func keysetAfter(createdAt time.Time, id string, key *cursor.Key) bool {
+	if key == nil {
+		return true
+	}
+	if !createdAt.Equal(key.CreatedAt) {
+		return createdAt.Before(key.CreatedAt)
+	}
+	return id < strings.TrimSpace(key.ID)
+}
+
+// sortRidesNewestFirst sorts by (created_at DESC, id DESC) so equal
+// timestamps have a deterministic id tiebreaker matching Postgres.
+func sortRidesNewestFirst(rides []model.Ride) {
+	sort.Slice(rides, func(i, j int) bool {
+		if rides[i].CreatedAt.Equal(rides[j].CreatedAt) {
+			return rides[i].ID > rides[j].ID
+		}
+		return rides[i].CreatedAt.After(rides[j].CreatedAt)
+	})
+}
+
+func sortRatingsNewestFirst(ratings []model.Rating) {
+	sort.Slice(ratings, func(i, j int) bool {
+		if ratings[i].CreatedAt.Equal(ratings[j].CreatedAt) {
+			return ratings[i].ID > ratings[j].ID
+		}
+		return ratings[i].CreatedAt.After(ratings[j].CreatedAt)
+	})
+}
+
+func (m *MockRideRepo) FindRidesByRider(riderID string, limit int, key *cursor.Key) ([]model.Ride, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var matched []model.Ride
+	if key != nil {
+		if err := cursor.ValidateUUIDID(key.ID); err != nil {
+			return nil, false, err
+		}
+	}
+	matched := []model.Ride{}
 	for _, r := range m.rides {
 		if r.RiderID == riderID {
 			matched = append(matched, *r)
 		}
 	}
-	total := len(matched)
-	// Sort by created_at desc (simple bubble)
-	for i := 0; i < len(matched); i++ {
-		for j := i + 1; j < len(matched); j++ {
-			if matched[j].CreatedAt.After(matched[i].CreatedAt) {
-				matched[i], matched[j] = matched[j], matched[i]
-			}
+	sortRidesNewestFirst(matched)
+	page := make([]model.Ride, 0, len(matched))
+	for _, r := range matched {
+		if keysetAfter(r.CreatedAt, r.ID, key) {
+			page = append(page, r)
 		}
 	}
-	if offset >= len(matched) {
-		return nil, total, nil
+	limit = normalizeMockLimit(limit)
+	hasMore := len(page) > limit
+	if hasMore {
+		page = page[:limit]
 	}
-	end := offset + limit
-	if end > len(matched) {
-		end = len(matched)
-	}
-	return matched[offset:end], total, nil
+	return page, hasMore, nil
 }
 
-func (m *MockRideRepo) FindRidesByDriver(driverID string, limit, offset int) ([]model.Ride, int, error) {
+func (m *MockRideRepo) FindRidesByDriver(driverID string, limit int, key *cursor.Key) ([]model.Ride, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var matched []model.Ride
+	if key != nil {
+		if err := cursor.ValidateUUIDID(key.ID); err != nil {
+			return nil, false, err
+		}
+	}
+	matched := []model.Ride{}
 	for _, r := range m.rides {
 		if r.DriverID != nil && *r.DriverID == driverID {
 			matched = append(matched, *r)
 		}
 	}
-	total := len(matched)
-	for i := 0; i < len(matched); i++ {
-		for j := i + 1; j < len(matched); j++ {
-			if matched[j].CreatedAt.After(matched[i].CreatedAt) {
-				matched[i], matched[j] = matched[j], matched[i]
-			}
+	sortRidesNewestFirst(matched)
+	page := make([]model.Ride, 0, len(matched))
+	for _, r := range matched {
+		if keysetAfter(r.CreatedAt, r.ID, key) {
+			page = append(page, r)
 		}
 	}
-	if offset >= len(matched) {
-		return nil, total, nil
+	limit = normalizeMockLimit(limit)
+	hasMore := len(page) > limit
+	if hasMore {
+		page = page[:limit]
 	}
-	end := offset + limit
-	if end > len(matched) {
-		end = len(matched)
-	}
-	return matched[offset:end], total, nil
+	return page, hasMore, nil
 }
 
-func (m *MockRideRepo) FindRatingsByRater(raterID, raterRole, rideID string, limit, offset int) ([]model.Rating, int, error) {
+func (m *MockRideRepo) FindRatingsByRater(raterID, raterRole, rideID string, limit int, key *cursor.Key) ([]model.Rating, bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if err := failNext(&m.FailNext); err != nil {
-		return nil, 0, err
+		return nil, false, err
 	}
-	var matched []model.Rating
+	if key != nil {
+		if err := cursor.ValidateUUIDID(key.ID); err != nil {
+			return nil, false, err
+		}
+	}
+	matched := []model.Rating{}
 	for _, r := range m.ratings {
 		if r.RaterID == raterID && r.RaterRole == raterRole && (rideID == "" || r.RideID == rideID) {
 			matched = append(matched, *r)
 		}
 	}
-	total := len(matched)
-	for i := 0; i < len(matched); i++ {
-		for j := i + 1; j < len(matched); j++ {
-			if matched[j].CreatedAt.After(matched[i].CreatedAt) {
-				matched[i], matched[j] = matched[j], matched[i]
-			}
+	sortRatingsNewestFirst(matched)
+	page := make([]model.Rating, 0, len(matched))
+	for _, r := range matched {
+		if keysetAfter(r.CreatedAt, r.ID, key) {
+			page = append(page, r)
 		}
 	}
-	if offset >= len(matched) {
-		return nil, total, nil
+	limit = normalizeMockLimit(limit)
+	hasMore := len(page) > limit
+	if hasMore {
+		page = page[:limit]
 	}
-	end := offset + limit
-	if end > len(matched) {
-		end = len(matched)
-	}
-	return matched[offset:end], total, nil
+	return page, hasMore, nil
 }
 
 func (m *MockRideRepo) UpdateRideStatus(rideID, status string, timestamp *time.Time) error {
@@ -1285,15 +1335,15 @@ func (m *MockRideRepo) AssignDriverWithOutbox(_ context.Context, rideID, driverI
 	return cloneRideForMock(r), nil
 }
 
-// ApplyLegacyCancellationSnapshot records the db-less fallback cancellation
-// reason/free-policy snapshot on the mocked ride so history/receipt reads
-// reflect it (the DB-backed path uses CancellationRepo.CancelRideAtomic).
-func (m *MockRideRepo) ApplyLegacyCancellationSnapshot(rideID, actor, code, label, note, currency string, at time.Time) error {
+// persistCancellationSnapshot records the cancellation snapshot produced by
+// MockCancellationRepo.CancelRideAtomic so later history/receipt reads in
+// db-less tests reflect the same atomic write the DB-backed path commits.
+func (m *MockRideRepo) persistCancellationSnapshot(rideID, actor, code, label, note, currency string, at time.Time) (*model.Ride, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.rides[rideID]
 	if !ok {
-		return fmt.Errorf("load ride: %w", repository.ErrNotFound)
+		return nil, fmt.Errorf("load ride: %w", repository.ErrNotFound)
 	}
 	r.CancelledBy = actor
 	r.CancellationReasonCode = code
@@ -1304,7 +1354,7 @@ func (m *MockRideRepo) ApplyLegacyCancellationSnapshot(rideID, actor, code, labe
 	r.CancellationFeeWaiverReason = model.CancellationWaiverNoPolicy
 	assessed := at
 	r.CancellationAssessedAt = &assessed
-	return nil
+	return cloneRideForMock(r), nil
 }
 
 // TransitionRideStatus mirrors the production expected-state transition
@@ -1359,9 +1409,14 @@ func (m *MockRideRepo) CreateRating(rating *model.Rating) error {
 	if err := failNext(&m.FailNext); err != nil {
 		return err
 	}
-	rating.ID = newID()
-	rating.CreatedAt = time.Now()
-	m.ratings = append(m.ratings, rating)
+	if rating.ID == "" {
+		rating.ID = newID()
+	}
+	if rating.CreatedAt.IsZero() {
+		rating.CreatedAt = time.Now()
+	}
+	cp := *rating
+	m.ratings = append(m.ratings, &cp)
 	return nil
 }
 

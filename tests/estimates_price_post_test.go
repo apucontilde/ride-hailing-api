@@ -198,13 +198,14 @@ func TestStopCapSharedByCreateAndEstimate(t *testing.T) {
 }
 
 // TestEstimatesPriceUncoveredMultiStopKeepsLegs pins the served shape of an
-// UNCOVERED multi-stop estimate. The mock nav repo is not a RegionSource and
-// its legacy path maps ErrPinUncovered to estimateRoute, so every consecutive
-// leg is itself an estimate and GetItineraryRoute takes the whole-itinerary
-// estimate branch (internal/service/navigation.go itineraryEstimate). That
-// branch must carry one leg per waypoint pair, not collapse to the single
-// synthesized aggregate leg — otherwise the rider UI's hasMultipleLegs gate
-// silently suppresses the breakdown.
+// UNCOVERED multi-stop estimate. The mock nav repo resolves regions but its
+// region router returns ErrPinUncovered, which the service maps to
+// estimateRoute, so every consecutive leg is itself an estimate and
+// GetItineraryRoute takes the whole-itinerary estimate branch
+// (internal/service/navigation.go itineraryEstimate). That branch must carry
+// one leg per waypoint pair, not collapse to the single synthesized aggregate
+// leg — otherwise the rider UI's hasMultipleLegs gate silently suppresses the
+// breakdown.
 func TestEstimatesPriceUncoveredMultiStopKeepsLegs(t *testing.T) {
 	srv := testutil.NewTestServerWithNav(t, testutil.NewFailingNavigationRepo(
 		fmt.Errorf("%w: pin beyond the snap radius", repository.ErrPinUncovered)))

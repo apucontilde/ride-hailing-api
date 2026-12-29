@@ -45,11 +45,12 @@ func newAuthzPaymentFixture(t *testing.T) *authzPaymentFixture {
 	})
 	preferences := testutil.NewMockPreferencesRepo()
 	tips := testutil.NewMockTipRepo(rideRepo, payments)
+	fareRepo := testutil.NewMockFareRepo()
 
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
 		router.WithDeviceTokenRepository(deviceRepo),
 		router.WithFeedbackRepository(feedbackRepo),
-		router.WithFareRepository(testutil.NewMockFareRepo()),
+		router.WithFareRepository(fareRepo),
 		router.WithEarningsRepository(earningsRepo),
 		router.WithPaymentMethodRepository(payments),
 		router.WithPaymentAttemptRepository(attempts),
@@ -67,6 +68,7 @@ func newAuthzPaymentFixture(t *testing.T) *authzPaymentFixture {
 		DeviceRepo:   deviceRepo,
 		FeedbackRepo: feedbackRepo,
 		EarningsRepo: earningsRepo,
+		FareRepo:     fareRepo,
 	}
 	t.Cleanup(srv.Close)
 	return &authzPaymentFixture{
@@ -129,6 +131,7 @@ func authzSeedRide(t *testing.T, srv *testutil.TestServer, riderID, status strin
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	if status != "pending" {
 		if err := srv.RideRepo.UpdateRideStatus(ride.ID, status, nil); err != nil {
 			t.Fatalf("set ride status %q: %v", status, err)
@@ -172,24 +175,25 @@ func TestAuthzTipObjectAuthorization(t *testing.T) {
 	driverToken, _ := authzRegisterDriver(t, srv.TestServer, "authz.tip.driver@test.com", "+12000001003")
 
 	completedRide := authzSeedRide(t, srv.TestServer, ownerID, "completed")
-	allowed := srv.DoRequest("POST", "/api/v1/rides/"+completedRide.ID+"/tip", ownerToken, map[string]any{"amount": 5})
+	allowed := srv.DoRequest("POST", "/api/v1/rides/"+completedRide.ID+"/tip", ownerToken, map[string]any{"amount_cents": 500})
 	allowed.AssertStatus(t, http.StatusCreated)
 	allowed.AssertJSONHas(t, "tip.ride_id", completedRide.ID)
-	allowed.AssertJSONHas(t, "tip.amount", float64(5))
+	allowed.AssertJSONHas(t, "tip.amount_cents", float64(500))
+	allowed.AssertJSONHas(t, "tip.currency", "USD")
 
 	foreignRide := authzSeedRide(t, srv.TestServer, ownerID, "completed")
-	foreign := srv.DoRequest("POST", "/api/v1/rides/"+foreignRide.ID+"/tip", otherToken, map[string]any{"amount": 5})
+	foreign := srv.DoRequest("POST", "/api/v1/rides/"+foreignRide.ID+"/tip", otherToken, map[string]any{"amount_cents": 500})
 	authzAssertErrorCode(t, foreign, http.StatusNotFound, "NOT_FOUND")
 
 	pendingRide := authzSeedRide(t, srv.TestServer, ownerID, "pending")
-	notCompleted := srv.DoRequest("POST", "/api/v1/rides/"+pendingRide.ID+"/tip", ownerToken, map[string]any{"amount": 5})
+	notCompleted := srv.DoRequest("POST", "/api/v1/rides/"+pendingRide.ID+"/tip", ownerToken, map[string]any{"amount_cents": 500})
 	authzAssertErrorCode(t, notCompleted, http.StatusConflict, "CONFLICT")
 
 	driverRide := authzSeedRide(t, srv.TestServer, ownerID, "completed")
-	driverBlocked := srv.DoRequest("POST", "/api/v1/rides/"+driverRide.ID+"/tip", driverToken, map[string]any{"amount": 5})
+	driverBlocked := srv.DoRequest("POST", "/api/v1/rides/"+driverRide.ID+"/tip", driverToken, map[string]any{"amount_cents": 500})
 	authzAssertErrorCode(t, driverBlocked, http.StatusForbidden, "FORBIDDEN")
 
-	missing := srv.DoRequest("POST", "/api/v1/rides/44444444-4444-4444-4444-444444444444/tip", ownerToken, map[string]any{"amount": 5})
+	missing := srv.DoRequest("POST", "/api/v1/rides/44444444-4444-4444-4444-444444444444/tip", ownerToken, map[string]any{"amount_cents": 500})
 	authzAssertErrorCode(t, missing, http.StatusNotFound, "NOT_FOUND")
 }
 

@@ -141,15 +141,23 @@ test.describe('two live web apps — injected geolocation', () => {
       await expect(tid(riderPage, 'rider-receipt')).toBeVisible({ timeout: 45_000 });
 
       // Both receipt totals are the server's authoritative final charge.
-      const { total, currency } = await fetchReceipt(request, rider);
+      const { totalMinor, currency, minorUnitExponent } = await fetchReceipt(request, rider);
       await expect(tid(riderPage, 'rider-receipt-total')).toContainText(/\d[.,]\d{2}\b/, {
         timeout: 45_000,
       });
       await expect(tid(driverPage, 'driver-receipt-total')).toContainText(/\d[.,]\d{2}\b/, {
         timeout: 45_000,
       });
-      await expectMoney(tid(riderPage, 'rider-receipt-total'), { majorUnits: total, currency });
-      await expectMoney(tid(driverPage, 'driver-receipt-total'), { majorUnits: total, currency });
+      await expectMoney(tid(riderPage, 'rider-receipt-total'), {
+        minorUnits: totalMinor,
+        minorUnitExponent,
+        currency,
+      });
+      await expectMoney(tid(driverPage, 'driver-receipt-total'), {
+        minorUnits: totalMinor,
+        minorUnitExponent,
+        currency,
+      });
 
       await tid(riderPage, 'rider-receipt-done').click();
       await expect(tid(riderPage, 'rider-home')).toBeVisible({ timeout: 45_000 });

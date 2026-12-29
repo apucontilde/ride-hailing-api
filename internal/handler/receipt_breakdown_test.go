@@ -57,6 +57,39 @@ func receiptBreakdownFixture(t *testing.T) model.FareBreakdown {
 	return b
 }
 
+func simpleReceiptBreakdown(t *testing.T, currency string, base, distance, timeMinor int64) model.FareBreakdown {
+	t.Helper()
+	exp, err := model.CurrencyMinorUnitExponent(currency)
+	if err != nil {
+		t.Fatalf("exponent %s: %v", currency, err)
+	}
+	total := base + distance + timeMinor
+	return model.FareBreakdown{
+		Currency:          currency,
+		MinorUnitExponent: exp,
+		BaseFareMinor:     base,
+		DistanceFareMinor: distance,
+		TimeFareMinor:     timeMinor,
+		SubtotalMinor:     total,
+		TotalMinor:        total,
+		GrandTotalMinor:   total,
+		Lines:             []model.FareChargeLine{},
+	}
+}
+
+func receiptRideService(t *testing.T, rideID string, b model.FareBreakdown) *service.RideService {
+	t.Helper()
+	return receiptRideServiceWithError(t, &stubReceiptFareRepo{
+		breakdown: &model.RideFareBreakdown{RideID: rideID, Breakdown: b, Rules: []model.FareTaxFeeRule{}},
+	})
+}
+
+func receiptRideServiceWithError(t *testing.T, fake *stubReceiptFareRepo) *service.RideService {
+	t.Helper()
+	fareSvc := service.NewFareService(nil, nil, fake, nil)
+	return service.NewRideService(nil, nil, nil, fareSvc)
+}
+
 func TestGetRideReceiptReturnsStoredIntegerBreakdown(t *testing.T) {
 	b := receiptBreakdownFixture(t)
 	currency := "USD"
@@ -89,7 +122,6 @@ func TestGetRideReceiptReturnsStoredIntegerBreakdown(t *testing.T) {
 
 	var body struct {
 		Receipt struct {
-			Total     float64              `json:"total"`
 			Breakdown RideReceiptBreakdown `json:"breakdown"`
 		} `json:"receipt"`
 	}
@@ -110,12 +142,18 @@ func TestGetRideReceiptReturnsStoredIntegerBreakdown(t *testing.T) {
 	if got.MinorUnitExponent != 2 || got.Currency != "USD" {
 		t.Errorf("currency/exponent = %q/%d, want USD/2", got.Currency, got.MinorUnitExponent)
 	}
-	if body.Receipt.Total != 18.41 {
-		t.Errorf("legacy receipt total = %v, want 18.41 preserved", body.Receipt.Total)
+	var raw map[string]map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw receipt: %v", err)
+	}
+	for _, legacy := range []string{"base_fare", "distance_fare", "time_fare", "total", "tip_amount"} {
+		if _, exists := raw["receipt"][legacy]; exists {
+			t.Errorf("receipt still exposes legacy float field %q: %s", legacy, w.Body.String())
+		}
 	}
 }
 
-func TestGetRideReceiptLegacyRideDerivesReconcilingBreakdown(t *testing.T) {
+func TestGetRideReceiptLegacyRideWithoutStoredBreakdownFailsClosed(t *testing.T) {
 	currency := "USD"
 	ride := &model.Ride{
 		ID:              "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
@@ -127,33 +165,46 @@ func TestGetRideReceiptLegacyRideDerivesReconcilingBreakdown(t *testing.T) {
 		SurgeMultiplier: 1,
 		TotalFare:       16.28,
 	}
-	// nil rideService = legacy harness with no breakdown store.
+	for name, rideSvc := range map[string]*service.RideService{
+		"nil fare service": nil,
+		"missing snapshot": receiptRideServiceWithError(t, &stubReceiptFareRepo{err: repository.ErrNotFound}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, w := newTestContext()
+			c.Set("user_id", ride.RiderID)
+			c.Set("role", "rider")
+			c.Params = gin.Params{{Key: "id", Value: ride.ID}}
+			NewRideHandler(rideSvc, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
+			if w.Code != http.StatusInternalServerError {
+				t.Fatalf("status = %d, want 500 fail-closed (body: %s)", w.Code, w.Body.String())
+			}
+			if json.Valid(w.Body.Bytes()) {
+				var body map[string]any
+				if err := json.Unmarshal(w.Body.Bytes(), &body); err == nil {
+					if _, ok := body["receipt"]; ok {
+						t.Fatalf("fail-closed response fabricated a receipt: %s", w.Body.String())
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestGetRideReceiptRejectsMissingFareCurrency(t *testing.T) {
+	b := receiptBreakdownFixture(t)
+	ride := &model.Ride{
+		ID:              "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+		RiderID:         "22222222-2222-2222-2222-222222222222",
+		SurgeMultiplier: 1,
+	}
+	rideSvc := receiptRideService(t, ride.ID, b)
 	c, w := newTestContext()
 	c.Set("user_id", ride.RiderID)
 	c.Set("role", "rider")
 	c.Params = gin.Params{{Key: "id", Value: ride.ID}}
-	NewRideHandler(nil, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
-	if w.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body: %s)", w.Code, w.Body.String())
-	}
-	var body struct {
-		Receipt struct {
-			Breakdown RideReceiptBreakdown `json:"breakdown"`
-		} `json:"receipt"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
-		t.Fatalf("decode receipt: %v", err)
-	}
-	got := body.Receipt.Breakdown
-	if got.TotalMinor != 1628 || got.SubtotalMinor != 1628 || got.TaxMinor != 0 ||
-		got.FeesMinor != 0 || got.TipMinor != 0 || got.GrandTotalMinor != 1628 {
-		t.Errorf("legacy breakdown = %+v, want total/subtotal/grand 1628 with zero tax/fee", got)
-	}
-	if got.BaseFareMinor+got.DistanceFareMinor+got.TimeFareMinor != 1628 {
-		t.Errorf("legacy component sum = %d, want 1628", got.BaseFareMinor+got.DistanceFareMinor+got.TimeFareMinor)
-	}
-	if got.Lines == nil || len(got.Lines) != 0 {
-		t.Errorf("legacy lines = %+v, want empty non-nil slice", got.Lines)
+	NewRideHandler(rideSvc, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500 for missing ride fare currency (body: %s)", w.Code, w.Body.String())
 	}
 }
 
@@ -207,8 +258,8 @@ func TestBuildRideReceiptBreakdownTipAndGrandTotal(t *testing.T) {
 	b := receiptBreakdownFixture(t)
 	currency := "USD"
 	ride := &model.Ride{ID: "ride-tip", FareCurrency: &currency, TotalFare: 18.41}
-	tip := 2.50
-	got, err := buildRideReceiptBreakdown(ride, &model.RideFareBreakdown{RideID: ride.ID, Breakdown: b}, currency, &tip)
+	tip := &model.RideTip{AmountCents: 250, Currency: "USD"}
+	got, err := buildRideReceiptBreakdown(ride, &model.RideFareBreakdown{RideID: ride.ID, Breakdown: b}, currency, tip)
 	if err != nil {
 		t.Fatalf("buildRideReceiptBreakdown: %v", err)
 	}
@@ -224,17 +275,27 @@ func TestBuildRideReceiptBreakdownTipAndGrandTotal(t *testing.T) {
 	if got.TipMinor != 0 || got.GrandTotalMinor != got.TotalMinor {
 		t.Errorf("driver breakdown tip/grand = %d/%d, want 0/%d", got.TipMinor, got.GrandTotalMinor, got.TotalMinor)
 	}
+	// Cross-currency tip fails closed.
+	if _, err := buildRideReceiptBreakdown(ride, &model.RideFareBreakdown{RideID: ride.ID, Breakdown: b},
+		currency, &model.RideTip{AmountCents: 250, Currency: "EUR"}); !errors.Is(err, model.ErrFareCurrencyMismatch) {
+		t.Errorf("cross-currency tip error = %v, want ErrFareCurrencyMismatch", err)
+	}
+	// Missing stored breakdown fails closed instead of synthesizing zero tax/fee.
+	if _, err := buildRideReceiptBreakdown(ride, nil, currency, nil); !errors.Is(err, repository.ErrNotFound) {
+		t.Errorf("missing breakdown error = %v, want ErrNotFound", err)
+	}
 }
 
 func TestBuildRideReceiptBreakdownJPY(t *testing.T) {
 	currency := "JPY"
 	ride := &model.Ride{
 		ID: "ride-jpy", FareCurrency: &currency,
-		BaseFare: 500, DistanceFare: 750, TimeFare: 378, SurgeMultiplier: 1, TotalFare: 1628,
+		SurgeMultiplier: 1, TotalFare: 1628,
 	}
-	got, err := buildRideReceiptBreakdown(ride, nil, currency, nil)
+	stored := simpleReceiptBreakdown(t, currency, 500, 750, 378)
+	got, err := buildRideReceiptBreakdown(ride, &model.RideFareBreakdown{RideID: ride.ID, Breakdown: stored}, currency, nil)
 	if err != nil {
-		t.Fatalf("JPY legacy breakdown: %v", err)
+		t.Fatalf("JPY breakdown: %v", err)
 	}
 	if got.MinorUnitExponent != 0 || got.TotalMinor != 1628 || got.Currency != "JPY" {
 		t.Errorf("JPY breakdown = %+v, want exp 0 total 1628", got)

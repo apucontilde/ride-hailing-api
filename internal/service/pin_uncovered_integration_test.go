@@ -7,8 +7,7 @@ package service
 //
 //   1. A pin the region resolver covered is ROUTED (never an error), even though
 //      the engine's own haversine measures it past the radius.
-//   2. A pin no region covers is an ESTIMATE (200 + is_estimate), never a 500 —
-//      on the region path and on the legacy/unscoped path.
+//   2. A pin no region covers is an ESTIMATE (200 + is_estimate), never a 500.
 //
 // Needs PostGIS (`docker compose up -d`). The tables are TEMP tables on a
 // dedicated single-connection handle, so the real import is never touched and
@@ -119,9 +118,8 @@ func TestRealCoveredBandPinRoutesInsteadOfFailing(t *testing.T) {
 }
 
 // A pin 60 km from the road is not covered by anything: the honest answer is the
-// straight-line estimate, on BOTH paths. Not a 500, and not a snapped route
-// 60 km away.
-func TestRealUncoveredPinIsAnEstimateOnBothPaths(t *testing.T) {
+// straight-line estimate. Not a 500, and not a snapped route 60 km away.
+func TestRealUncoveredPinIsAnEstimate(t *testing.T) {
 	db := seedServiceRegion(t)
 	repo := repository.NewNavigationRepo(db, bandRadiusM)
 	svc := NewNavigationService(repo)
@@ -129,7 +127,7 @@ func TestRealUncoveredPinIsAnEstimateOnBothPaths(t *testing.T) {
 	lat, lng := pinSouthOfBandVertex(60000)
 	dropLat, dropLng := lat+0.01, lng+0.01
 
-	// Region path: the resolver finds nothing, so the router is never reached.
+	// The resolver finds nothing, so the router is never reached.
 	got, err := svc.GetRoute(lat, lng, dropLat, dropLng)
 	if err != nil {
 		t.Fatalf("an uncovered pin answered %v, not an estimate", err)
@@ -139,19 +137,5 @@ func TestRealUncoveredPinIsAnEstimateOnBothPaths(t *testing.T) {
 	}
 	if want := int(math.Round(routing.HaversineMeters(lat, lng, dropLat, dropLng))); got.DistanceMeters != want {
 		t.Errorf("distance = %d m, want the straight line %d m", got.DistanceMeters, want)
-	}
-
-	// Legacy path: nothing resolved these pins, so the repository's own snap
-	// gate decides — and its answer is a data gap, which is an estimate here
-	// too (this is the path that had no estimate branch at all).
-	legacy, err := svc.legacyRoute(lat, lng, dropLat, dropLng)
-	if err != nil {
-		t.Fatalf("an uncovered pin on the unscoped path answered %v, not an estimate", err)
-	}
-	if !legacy.IsEstimate {
-		t.Error("the unscoped path must answer is_estimate for an uncovered pin")
-	}
-	if legacy.DistanceMeters != got.DistanceMeters {
-		t.Errorf("unscoped distance = %d m, want the same straight line %d m", legacy.DistanceMeters, got.DistanceMeters)
 	}
 }

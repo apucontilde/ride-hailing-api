@@ -40,7 +40,8 @@ export function stageAfterRideUpdated(
 
 /**
  * `near_pickup` is advisory telemetry. It is deliberately a no-op: the server
- * geofence owns `driver_arrived` and sends it via `ride.updated`.
+ * geofence owns `driver_arrived` and sends it via `ride.updated`; GPS never
+ * synthesizes arrival.
  */
 export function stageAfterLocation(
   current: DriverStage,
@@ -50,4 +51,15 @@ export function stageAfterLocation(
   void nearPickup;
   void distanceToPickupM;
   return current;
+}
+
+/**
+ * The explicit manual arrival action is only available while the global
+ * arrival-geofence capability is off and the ride is still enroute.
+ */
+export function canMarkArrivedManually(
+  stage: DriverStage,
+  arrivalGeofenceEnabled: boolean,
+): boolean {
+  return !arrivalGeofenceEnabled && stage === 'enroute';
 }

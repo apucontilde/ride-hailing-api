@@ -45,71 +45,7 @@ func (s *RideService) AdminCancelRide(ctx context.Context, rideID, reasonCode, n
 	}
 
 	if s.cancellations == nil {
-		// DB-less/legacy harness path: same canonical seed catalog and
-		// conditional transition, with admin override of actor applicability.
-		reason, ok := model.DefaultCancellationReason(reasonCode)
-		if !ok {
-			return nil, cancellationValidationError(fmt.Errorf("%w: %q", model.ErrCancellationReasonUnknown, reasonCode))
-		}
-		if verr := model.ValidateCancellationReasonForCancel(reason, "", ride.Status, time.Now().UTC(), false); verr != nil {
-			return nil, cancellationValidationError(verr)
-		}
-		now := time.Now().UTC()
-		fromStatus := ride.Status
-		transitioned, updated, terr := executeRideTransition(ctx, s.rideRepo, rideID,
-			fromStatus, "cancelled", "system", reason.Code, model.ValidCancellationStatuses(), &now, nil)
-		if terr != nil {
-			return nil, terr
-		}
-		if !updated {
-			fresh, ferr := s.rideRepo.FindByID(rideID)
-			if ferr != nil {
-				return nil, ferr
-			}
-			if fresh.Status == "cancelled" {
-				return fresh, nil
-			}
-			return nil, fmt.Errorf("%w: status=%s", ErrCannotCancel, fresh.Status)
-		}
-		if eerr := s.rideRepo.CreateEvent(&model.RideEvent{
-			RideID:     rideID,
-			FromStatus: fromStatus,
-			ToStatus:   "cancelled",
-			Actor:      "system",
-			Reason:     reason.Code,
-		}); eerr != nil {
-			log.Printf("ride %s: failed to record admin cancelled event: %v", rideID, eerr)
-		}
-		if repo, ok := s.rideRepo.(legacyCancellationSnapshotRepo); ok {
-			currency := ""
-			if ride.FareCurrency != nil {
-				currency = strings.TrimSpace(*ride.FareCurrency)
-			}
-			if uerr := repo.ApplyLegacyCancellationSnapshot(rideID, "system", reason.Code, reason.Label, note, currency, now); uerr != nil {
-				log.Printf("ride %s: failed to persist admin legacy cancellation snapshot: %v", rideID, uerr)
-			}
-		}
-		fresh, ferr := s.rideRepo.FindByID(rideID)
-		if ferr != nil {
-			if transitioned != nil {
-				fresh = transitioned
-			} else {
-				return nil, ferr
-			}
-		}
-		if fresh.CancelledBy == "" {
-			fresh.CancelledBy = "system"
-			fresh.CancellationReasonCode = reason.Code
-			fresh.CancellationReasonLabel = reason.Label
-			fresh.CancellationNote = note
-			fresh.CancellationAssessedAt = &now
-		}
-		offeredDriverID := ""
-		if s.offerWithdrawer != nil {
-			offeredDriverID = s.offerWithdrawer.WithdrawOffer(rideID, websocket.OfferClosedReasonCancelled)
-		}
-		s.broadcastCancelled(fresh, "system", offeredDriverID)
-		return fresh, nil
+		return nil, errors.New("cancellation repository is not configured")
 	}
 
 	now := time.Now().UTC()

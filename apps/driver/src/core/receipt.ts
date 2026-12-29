@@ -1,13 +1,14 @@
 import { asRecord } from './model';
 
-/** Receipt amounts are MAJOR units; earnings are INTEGER CENTS. Keep them apart. */
+/** Receipt amounts are INTEGER MINOR UNITS (with currency exponent); earnings are INTEGER CENTS. */
 
 export interface ReceiptSnapshot {
   readonly currency?: string;
-  readonly totalMajor?: number;
-  readonly baseMajor?: number;
-  readonly distanceMajor?: number;
-  readonly timeMajor?: number;
+  readonly minorUnitExponent?: number;
+  readonly totalMinor?: number;
+  readonly baseMinor?: number;
+  readonly distanceMinor?: number;
+  readonly timeMinor?: number;
   readonly surgeMultiplier?: number;
   readonly gradeUpliftPct?: number;
 }
@@ -29,6 +30,10 @@ function stringField(value: unknown): string | undefined {
   return typeof value === 'string' && value.length > 0 ? value : undefined;
 }
 
+function integerField(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) ? value : undefined;
+}
+
 export function receiptFrom(value: unknown): ReceiptSnapshot {
   const root = typeof value === 'object' && value !== null
     ? (value as Record<string, unknown>)
@@ -36,12 +41,16 @@ export function receiptFrom(value: unknown): ReceiptSnapshot {
   const receipt = typeof root.receipt === 'object' && root.receipt !== null
     ? (root.receipt as Record<string, unknown>)
     : {};
+  const breakdown = typeof receipt.breakdown === 'object' && receipt.breakdown !== null
+    ? (receipt.breakdown as Record<string, unknown>)
+    : {};
   return {
-    currency: stringField(receipt.currency),
-    totalMajor: numberField(receipt.total),
-    baseMajor: numberField(receipt.base_fare),
-    distanceMajor: numberField(receipt.distance_fare),
-    timeMajor: numberField(receipt.time_fare),
+    currency: stringField(breakdown.currency),
+    minorUnitExponent: integerField(breakdown.minor_unit_exponent),
+    totalMinor: integerField(breakdown.grand_total_minor),
+    baseMinor: integerField(breakdown.base_fare_minor),
+    distanceMinor: integerField(breakdown.distance_fare_minor),
+    timeMinor: integerField(breakdown.time_fare_minor),
     surgeMultiplier: numberField(receipt.surge_multiplier),
     gradeUpliftPct: numberField(receipt.grade_uplift_pct),
   };

@@ -15,11 +15,15 @@ describe('rider profile/history/safety/feedback API facade', () => {
 
     await api.updateProfile({ first_name: 'Alex', last_name: 'Rivera', phone: '+15550100' });
     await api.rideHistory();
+    await api.rideHistory({ cursor: 'opaque-cursor', limit: 10 });
+    await api.history({ cursor: 'alias-cursor', limit: 5 });
     await api.sos({ lat: 9.93, lng: -84.08 });
     await api.feedback({ type: 'app_issue', message: 'Help', ride_id: 'ride-1' });
 
     expect(api.calls.map((call) => call.id)).toEqual([
       'putRiderMe',
+      'getRidesHistory',
+      'getRidesHistory',
       'getRidesHistory',
       'postSos',
       'postFeedback',
@@ -27,9 +31,16 @@ describe('rider profile/history/safety/feedback API facade', () => {
     expect(api.calls[0]?.args).toEqual({
       body: { first_name: 'Alex', last_name: 'Rivera', phone: '+15550100' },
     });
-    expect(api.calls[1]?.args).toEqual({ query: { page: 1, per_page: 20 } });
-    expect(api.calls[2]?.args).toEqual({ body: { lat: 9.93, lng: -84.08 } });
-    expect(api.calls[3]?.args).toEqual({
+    expect(api.calls[1]?.args).toEqual({ query: {} });
+    expect(api.calls[2]?.args).toEqual({ query: { cursor: 'opaque-cursor', limit: 10 } });
+    expect(api.calls[3]?.args).toEqual({ query: { cursor: 'alias-cursor', limit: 5 } });
+    for (const index of [1, 2, 3]) {
+      const query = (api.calls[index]?.args.query ?? {}) as Record<string, unknown>;
+      expect(Object.keys(query).sort()).not.toContain('page');
+      expect(Object.keys(query).sort()).not.toContain('per_page');
+    }
+    expect(api.calls[4]?.args).toEqual({ body: { lat: 9.93, lng: -84.08 } });
+    expect(api.calls[5]?.args).toEqual({
       body: { type: 'app_issue', message: 'Help', ride_id: 'ride-1' },
     });
   });

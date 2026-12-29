@@ -42,6 +42,9 @@ func main() {
 	flag.Parse()
 
 	cfg := config.Load()
+	if err := cfg.Validate(); err != nil {
+		log.Fatalf("%v", err)
+	}
 	// The suite fires a lot of auth and ride requests quickly; keep rate
 	// limiting out of the picture so it cannot flake a UI test.
 	cfg.RateLimitRegister = 9999
@@ -72,6 +75,7 @@ func main() {
 		router.WithFeedbackRepository(testutil.NewMockFeedbackRepo()),
 		router.WithFareRepository(testutil.NewMockFareRepo()),
 		router.WithEarningsRepository(testutil.NewMockEarningsRepo()),
+		router.WithCancellationRepository(testutil.NewMockCancellationRepo(rideRepo)),
 	)
 
 	srv := &http.Server{

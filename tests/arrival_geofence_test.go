@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ride-hailing-api/internal/config"
+	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/router"
 	"ride-hailing-api/internal/service/push"
@@ -61,12 +62,19 @@ func (p *spyPushProvider) count() int {
 // spy provider, so these tests observe push delivery without touching the
 // shared testutil server (whose provider is the no-op default).
 func newArrivalTestServer(t *testing.T, provider push.Provider) (*testutil.TestServer, *testutil.MockDeviceTokenRepo) {
+	return newArrivalTestServerWithGeofence(t, provider, true)
+}
+
+func newArrivalTestServerWithGeofence(t *testing.T, provider push.Provider, geofenceEnabled bool, extra ...router.Option) (*testutil.TestServer, *testutil.MockDeviceTokenRepo) {
 	t.Helper()
 	cfg := config.Load()
 	cfg.RateLimitRegister = 9999
 	cfg.RateLimitLogin = 9999
 	cfg.RateLimitGeneral = 9999
 	cfg.RateLimitRide = 9999
+	// Pin the global-only arrival geofence flag explicitly so these tests do
+	// not depend on the host environment for the default-on switch.
+	cfg.Features.ArrivalGeofenceEnabled = geofenceEnabled
 
 	userRepo := testutil.NewMockUserRepo()
 	rideRepo := testutil.NewMockRideRepo()
@@ -76,11 +84,13 @@ func newArrivalTestServer(t *testing.T, provider push.Provider) (*testutil.TestS
 	deviceRepo := testutil.NewMockDeviceTokenRepo()
 	feedbackRepo := testutil.NewMockFeedbackRepo()
 
-	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
+	opts := []router.Option{
 		router.WithDeviceTokenRepository(deviceRepo),
 		router.WithFeedbackRepository(feedbackRepo),
 		router.WithPushProvider(provider),
-	)
+	}
+	opts = append(opts, extra...)
+	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil, opts...)
 
 	srv := &testutil.TestServer{
 		Server:       httptest.NewServer(r),
@@ -172,6 +182,87 @@ func rideStatus(t *testing.T, srv *testutil.TestServer, rideID string) string {
 		t.Fatalf("reload ride: %v", err)
 	}
 	return ride.Status
+}
+
+// TestProximityArrivalDisabledFlagKeepsLegacyShapeAndManualFallback: with the
+// global arrival_geofence feature flag off, an inside-gate fix performs no
+// automatic accepted->driver_arrived advance and emits the legacy
+// driver.location shape (no proximity fields). The driver can still advance
+// manually through PUT /api/v1/driver/rides/:id/status, so the disabled flag
+// never strands a ride at accepted.
+func TestProximityArrivalDisabledFlagKeepsLegacyShapeAndManualFallback(t *testing.T) {
+	provider := newSpyPushProvider()
+	srv, _ := newArrivalTestServerWithGeofence(t, provider, false)
+	riderToken, riderID := registerOn(t, srv, "arrival.off.rider@test.com", "+5200000025")
+	driverToken, driverID := registerDriverOn(t, srv, "arrival.off.driver@test.com", "+5200000026")
+
+	ride := insertAssignedRideOn(t, srv, riderID, driverID)
+	riderConn := srv.DialWS(t, riderToken)
+	defer func() { _ = riderConn.Close() }()
+
+	putLatLng(t, srv, driverToken, arrivalFixLat, arrivalPickupLng)
+
+	msg := testutil.ReadWSMessage(t, riderConn)
+	if msg["type"] != "driver.location" {
+		t.Fatalf("message type = %v, want driver.location (no ride.updated)", msg["type"])
+	}
+	data := msg["data"].(map[string]interface{})
+	if _, ok := data["near_pickup"]; ok {
+		t.Errorf("near_pickup present (%v) with flag off; want legacy shape", data["near_pickup"])
+	}
+	if _, ok := data["distance_to_pickup_m"]; ok {
+		t.Errorf("distance_to_pickup_m present (%v) with flag off; want legacy shape", data["distance_to_pickup_m"])
+	}
+	if got := rideStatus(t, srv, ride.ID); got != "accepted" {
+		t.Fatalf("status = %q, want accepted (no automatic arrival when flag is off)", got)
+	}
+	if extra, _ := testutil.TryReadWSMessage(riderConn, 200*time.Millisecond); extra != nil {
+		t.Fatalf("unexpected extra WS message with flag off: %+v", extra)
+	}
+	if n := provider.count(); n != 0 {
+		t.Fatalf("pushes = %d, want 0 with geofence flag off", n)
+	}
+
+	manual := srv.DoRequest("PUT", "/api/v1/driver/rides/"+ride.ID+"/status", driverToken,
+		map[string]string{"status": "driver_arrived"})
+	manual.AssertStatus(t, http.StatusOK)
+	manual.AssertJSONHas(t, "ride.status", "driver_arrived")
+	if got := rideStatus(t, srv, ride.ID); got != "driver_arrived" {
+		t.Fatalf("status after manual transition = %q, want driver_arrived", got)
+	}
+}
+
+// TestArrivalGeofenceResolverOverrideGatesWiring: the router gates the geofence
+// through the shared WithFeatureFlags resolver (not only cfg.Features), so a
+// disabled arrival_geofence resolver keeps the legacy location shape and
+// performs no automatic arrival even when cfg.Features would enable it.
+func TestArrivalGeofenceResolverOverrideGatesWiring(t *testing.T) {
+	provider := newSpyPushProvider()
+	flags := features.NewFlags(config.FeatureFlags{ArrivalGeofenceEnabled: false})
+	srv, _ := newArrivalTestServerWithGeofence(t, provider, true, router.WithFeatureFlags(flags))
+	riderToken, riderID := registerOn(t, srv, "arrival.override.rider@test.com", "+5200000027")
+	driverToken, driverID := registerDriverOn(t, srv, "arrival.override.driver@test.com", "+5200000028")
+
+	ride := insertAssignedRideOn(t, srv, riderID, driverID)
+	riderConn := srv.DialWS(t, riderToken)
+	defer func() { _ = riderConn.Close() }()
+
+	putLatLng(t, srv, driverToken, arrivalFixLat, arrivalPickupLng)
+
+	msg := testutil.ReadWSMessage(t, riderConn)
+	if msg["type"] != "driver.location" {
+		t.Fatalf("message type = %v, want driver.location (resolver disabled geofence)", msg["type"])
+	}
+	data := msg["data"].(map[string]interface{})
+	if _, ok := data["near_pickup"]; ok {
+		t.Errorf("near_pickup present (%v) with resolver off; want legacy shape", data["near_pickup"])
+	}
+	if _, ok := data["distance_to_pickup_m"]; ok {
+		t.Errorf("distance_to_pickup_m present (%v) with resolver off; want legacy shape", data["distance_to_pickup_m"])
+	}
+	if got := rideStatus(t, srv, ride.ID); got != "accepted" {
+		t.Fatalf("status = %q, want accepted with resolver off", got)
+	}
 }
 
 // TestProximityArrivalAdvancesBothAndPersists: an accepted ride with a fix

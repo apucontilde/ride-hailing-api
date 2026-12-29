@@ -38,7 +38,7 @@ func NewTipRepo(db *sqlx.DB) *TipRepo {
 	return &TipRepo{db: db}
 }
 
-const rideTipColumns = `id, ride_id, rider_id, payment_method_id, amount, amount_cents, currency, payment_id, created_at`
+const rideTipColumns = `id, ride_id, rider_id, payment_method_id, amount_cents, currency, payment_id, created_at`
 
 func (r *TipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 	tx, err := r.db.BeginTxx(context.Background(), nil)
@@ -107,10 +107,28 @@ func (r *TipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 		tip.PaymentMethodID = nil
 	}
 
-	currency := model.NormalizeCurrency(fareCurrency.String)
-	amountCents, cerr := model.MajorToCents(tip.Amount)
-	if cerr != nil || amountCents <= 0 {
-		return nil, false, fmt.Errorf("create ride tip: invalid tip amount: %w", ErrConflict)
+	// Tips are integer minor units in the ride's declared currency. A ride
+	// with no supported fare_currency fails closed; never fabricate USD.
+	if !fareCurrency.Valid || strings.TrimSpace(fareCurrency.String) == "" {
+		return nil, false, fmt.Errorf("create ride tip: ride %s has no fare currency: %w",
+			tip.RideID, model.ErrFareCurrencyMismatch)
+	}
+	currency, cerr := model.CanonicalCurrency(fareCurrency.String)
+	if cerr != nil {
+		return nil, false, fmt.Errorf("create ride tip: ride %s fare currency %q: %w",
+			tip.RideID, fareCurrency.String, cerr)
+	}
+	if tip.Currency != "" {
+		tipCurrency, tipErr := model.CanonicalCurrency(tip.Currency)
+		if tipErr != nil || tipCurrency != currency {
+			return nil, false, fmt.Errorf("create ride tip: tip currency %q != ride currency %s: %w",
+				tip.Currency, currency, model.ErrFareCurrencyMismatch)
+		}
+	}
+	tip.Currency = currency
+	amountCents := tip.AmountCents
+	if amountCents <= 0 {
+		return nil, false, fmt.Errorf("create ride tip: invalid tip amount_cents: %w", ErrConflict)
 	}
 	// Tips reuse the same payment obligation/ledger idempotency rules as ride
 	// fares but remain accounting-only until a provider explicitly charges them.
@@ -144,11 +162,11 @@ func (r *TipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 	created := &model.RideTip{}
 	inserted := true
 	qerr = tx.QueryRowx(`
-		INSERT INTO ride_tips (ride_id, rider_id, payment_method_id, amount, amount_cents, currency, payment_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO ride_tips (ride_id, rider_id, payment_method_id, amount_cents, currency, payment_id)
+		VALUES ($1, $2, $3, $4, $5, $6)
 		ON CONFLICT (ride_id) DO NOTHING
 		RETURNING `+rideTipColumns,
-		tip.RideID, tip.RiderID, tip.PaymentMethodID, tip.Amount, amountCents, currency, paymentID).
+		tip.RideID, tip.RiderID, tip.PaymentMethodID, amountCents, currency, paymentID).
 		StructScan(created)
 	if errors.Is(qerr, sql.ErrNoRows) {
 		inserted = false

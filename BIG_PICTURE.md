@@ -49,4 +49,4 @@ The driver app is interface for completing trips:
 - Advance enroute, arrived, in-progress, and completed trip stages.
 - Load the final receipt and earnings, then rate the rider.
 
-Details: `api_plans/STATUS.md`, `rider_app_plans/STATUS.md`, `driver_app_plans/STATUS.md`, `RIDER_API_GUIDE.md`, `docs/swagger.json`.
+Details: `api_plans/STATUS.md`, `rider_app_plans/STATUS.md`, `driver_app_plans/STATUS.md`, `RIDER_API_GUIDE.md`, `docs/openapi.json`.

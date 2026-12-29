@@ -172,6 +172,7 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 	vehicleType := strings.ToLower(strings.TrimSpace(in.VehicleType))
 	var fareCents int64
 
+	var rideBreakdown *model.RideFareBreakdown
 	if rideID != "" {
 		if in.Ride.FareRegionID != nil {
 			regionID = strings.TrimSpace(*in.Ride.FareRegionID)
@@ -184,6 +185,37 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 			currency = ""
 		}
 		vehicleType = strings.ToLower(strings.TrimSpace(in.Ride.VehicleType))
+		if currency == "" {
+			return nil, fmt.Errorf("apply promotion: ride %s has no fare currency: %w",
+				in.Ride.ID, model.ErrFareCurrencyMismatch)
+		}
+		if s.fareRepo == nil {
+			return nil, fmt.Errorf("apply promotion: ride %s fare breakdown repository is unavailable: %w",
+				in.Ride.ID, model.ErrFareBreakdownMismatch)
+		}
+		existing, berr := s.fareRepo.GetRideFareBreakdown(rideID)
+		if berr != nil {
+			// Missing/unreadable breakdown is an internal fail-closed state,
+			// not a missing promotion/ride (404).
+			return nil, fmt.Errorf("apply promotion: ride %s has no stored fare breakdown (%v): %w",
+				in.Ride.ID, berr, model.ErrFareBreakdownMismatch)
+		}
+		if existing == nil {
+			return nil, fmt.Errorf("apply promotion: ride %s has no stored fare breakdown: %w",
+				in.Ride.ID, model.ErrFareBreakdownMismatch)
+		}
+		rideBreakdown = existing
+		if canonical, cerr := model.CanonicalCurrency(currency); cerr != nil {
+			return nil, fmt.Errorf("apply promotion: ride %s fare currency: %w", in.Ride.ID, cerr)
+		} else {
+			currency = canonical
+		}
+		if breakdownCurrency, cerr := model.CanonicalCurrency(existing.Breakdown.Currency); cerr != nil {
+			return nil, fmt.Errorf("apply promotion: ride %s breakdown currency: %w", in.Ride.ID, cerr)
+		} else if breakdownCurrency != currency {
+			return nil, fmt.Errorf("apply promotion: ride %s fare currency %s != breakdown currency %s: %w",
+				in.Ride.ID, currency, breakdownCurrency, model.ErrFareCurrencyMismatch)
+		}
 	} else {
 		if in.FareCents == nil || *in.FareCents <= 0 {
 			return nil, &ValidationError{Message: "Fare amount must be a positive integer in cents"}
@@ -218,12 +250,15 @@ func (s *PromotionService) Apply(ctx context.Context, in ApplyPromotionInput) (*
 		return nil, model.ErrPromotionCurrencyMismatch
 	}
 	if rideID != "" {
-		cents, cerr := model.MajorToMinor(in.Ride.TotalFare, currency)
-		if cerr != nil || cents <= 0 {
-			return nil, fmt.Errorf("apply promotion: ride %s fare cannot be represented in minor units: %w",
-				in.Ride.ID, model.ErrPromotionInvalidConfig)
+		if rideBreakdown == nil {
+			return nil, fmt.Errorf("apply promotion: ride %s has no stored fare breakdown: %w",
+				in.Ride.ID, model.ErrFareBreakdownMismatch)
 		}
-		fareCents = cents
+		if rideBreakdown.Breakdown.TotalMinor <= 0 {
+			return nil, fmt.Errorf("apply promotion: ride %s stored fare total must be positive: %w",
+				in.Ride.ID, model.ErrFareBreakdownMismatch)
+		}
+		fareCents = rideBreakdown.Breakdown.TotalMinor
 	}
 
 	promotion, err := s.repo.FindPromotionByCode(ctx, code)
@@ -378,16 +413,12 @@ func (s *PromotionService) persistFallbackRideDiscount(ctx context.Context, ride
 		breakdown = existing.Breakdown
 		rules = append([]model.FareTaxFeeRule(nil), existing.Rules...)
 	case errors.Is(err, repository.ErrNotFound):
-		fareCents, cerr := model.MajorToMinor(ride.TotalFare, canonical)
-		if cerr != nil || fareCents <= 0 {
-			return nil, fmt.Errorf("derive ride fare for promotion discount: %w", model.ErrPromotionInvalidConfig)
-		}
-		derived, derr := deriveLegacyFareBreakdown(ride, canonical, fareCents)
-		if derr != nil {
-			return nil, derr
-		}
-		breakdown = derived
-	case err != nil:
+		// Pre-043 rides must be backfilled before they can receive a
+		// promotion discount; never synthesize a zero-tax/fee breakdown. Use
+		// ErrFareBreakdownMismatch (not ErrNotFound) so handlers answer 500,
+		// not a misleading 404 promotion-not-found.
+		return nil, fmt.Errorf("ride %s has no stored fare breakdown: %w", ride.ID, model.ErrFareBreakdownMismatch)
+	default:
 		return nil, err
 	}
 	if breakdown.Currency != "" {

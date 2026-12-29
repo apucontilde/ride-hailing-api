@@ -8,12 +8,12 @@ import (
 	"log"
 	"net/http"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
 	"ride-hailing-api/internal/authz"
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
@@ -28,8 +28,7 @@ type RideHandler struct {
 	// (api_plans/STATUS.md [payments]); nil fails closed with a 5xx.
 	tipRepo repository.TipRepository
 	// paymentRepo supplies ledger-derived receipt payment totals
-	// (api_plans/STATUS.md [payments]); nil omits the additive
-	// payment summary for legacy harnesses.
+	// (api_plans/STATUS.md [payments]); nil omits the additive payment summary.
 	paymentRepo repository.PaymentDomainRepository
 	// featureFlags resolves the shared opt-in feature flags (tips guard).
 	featureFlags features.Resolver
@@ -675,7 +674,7 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 //	@Description	Creates and claims a new payment attempt for a completed ride that is
 //	@Description	not already paid, usually after the rider changed the payment method
 //	@Description	(or to recover a completed non-paid ride). No request body is
-//	@Description	required; Idempotency-Key is honored when supplied. A processor
+//	@Description	required; Idempotency-Key is honored when supplied. A provider-adapter
 //	@Description	decline is recorded as payment_status=failed plus the public
 //	@Description	failure code and returned on the ride; no fake success is ever written.
 //	@Tags			rides
@@ -723,7 +722,7 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 			errors.Is(err, repository.ErrPaymentAttemptConflict),
 			errors.Is(err, repository.ErrConflict):
 			fail(c, http.StatusConflict, "CONFLICT", "payment cannot be retried", err)
-		case errors.Is(err, service.ErrPaymentProcessorUnavailable):
+		case errors.Is(err, service.ErrPaymentProviderUnavailable):
 			fail(c, http.StatusServiceUnavailable, "PAYMENT_UNAVAILABLE", "payment processing is unavailable", err)
 		default:
 			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to retry payment", err)
@@ -739,62 +738,65 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 // GetRideHistory godoc
 //
 //	@Summary		List ride history
-//	@Description	Returns a paginated list of past rides for the current rider or driver.
+//	@Description	Returns a cursor-paginated list of past rides for the current rider or driver, newest first (created_at DESC, id DESC).
+//	@Description	Accepts only limit (default 20, max 50, clamped) and an opaque cursor; page/per_page are rejected with 422.
 //	@Description	`stops` is a sibling map of ride id to that ride's ordered
 //	@Description	itinerary, loaded in one query; `rides` is unchanged.
 //	@Tags			rides
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			page		query		int	false	"Page number"				default(1)
-//	@Param			per_page	query		int	false	"Items per page (max 50)"	default(20)
-//	@Success		200			{object}	RideListResponse
-//	@Failure		500			{object}	ErrorResponse	"Query failed"
+//	@Param			limit	query		int		false	"Page size (default 20, max 50)"		default(20)
+//	@Param			cursor	query		string	false	"Opaque cursor returned as next_cursor by the previous page"
+//	@Success		200		{object}	RideListResponse
+//	@Failure		422		{object}	ErrorResponse	"Invalid limit/cursor or legacy page/per_page parameter"
+//	@Failure		500		{object}	ErrorResponse	"Query failed"
 //	@Router			/api/v1/rides/history [get]
+//	@Router			/api/v1/driver/rides/history [get]
 func (h *RideHandler) GetRideHistory(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	role, _ := c.Get("role")
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(c.DefaultQuery("per_page", "20"))
-	if page < 1 {
-		page = 1
+	if rejectLegacyPagination(c) {
+		return
 	}
-	if perPage < 1 || perPage > 50 {
-		perPage = 20
+	q, ok := parseUUIDCursorQuery(c, cursor.DefaultLimit, cursor.MaxLimit)
+	if !ok {
+		return
 	}
-	offset := (page - 1) * perPage
 
-	var rides interface{}
-	var total int
-	var err error
-
+	var (
+		rides   []model.Ride
+		hasMore bool
+		err     error
+	)
 	if role == "rider" {
-		rides, total, err = h.rideRepo.FindRidesByRider(userID.(string), perPage, offset)
+		rides, hasMore, err = h.rideRepo.FindRidesByRider(userID.(string), q.Limit, q.Cursor)
 	} else {
-		rides, total, err = h.rideRepo.FindRidesByDriver(userID.(string), perPage, offset)
+		rides, hasMore, err = h.rideRepo.FindRidesByDriver(userID.(string), q.Limit, q.Cursor)
 	}
-
 	if err != nil {
+		if errors.Is(err, cursor.ErrInvalidCursor) {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid cursor", err)
+			return
+		}
 		respondRepo(c, err, "rides not found", "", "failed to load ride history")
 		return
 	}
+	if rides == nil {
+		rides = []model.Ride{}
+	}
 	if driverDisplayRole(role) {
-		if rideList, ok := rides.([]model.Ride); ok {
-			rides = driverSafeRides(rideList)
-		}
+		rides = driverSafeRides(rides)
 	}
 
-	totalPages := (total + perPage - 1) / perPage
-
-	// The itinerary of every ride on the page, in ONE query. The response is
-	// unchanged (`rides` stays a flat array of ride objects) and each ride's
-	// stops arrive as a sibling `stops` array keyed by ride id, so an older
-	// client sees exactly what it saw before.
+	// The itinerary of every ride on the page, in ONE query. `rides` stays a
+	// flat array and each ride's stops arrive as a sibling `stops` map keyed by
+	// ride id; an empty page maps to {}.
 	stopsByRide := map[string][]model.RideStop{}
-	if rideList, ok := rides.([]model.Ride); ok && len(rideList) > 0 {
-		ids := make([]string, 0, len(rideList))
-		for i := range rideList {
-			ids = append(ids, rideList[i].ID)
+	if len(rides) > 0 {
+		ids := make([]string, 0, len(rides))
+		for i := range rides {
+			ids = append(ids, rides[i].ID)
 		}
 		loaded, err := h.rideRepo.FindStopsByRideIDs(ids)
 		if err != nil {
@@ -804,14 +806,12 @@ func (h *RideHandler) GetRideHistory(c *gin.Context) {
 		stopsByRide = loaded
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"rides":       rides,
-		"total":       total,
-		"page":        page,
-		"per_page":    perPage,
-		"total_pages": totalPages,
-		"stops":       stopsByRide,
-	})
+	resp := RideListResponse{Rides: rides, HasMore: hasMore && len(rides) > 0, Stops: stopsByRide}
+	if resp.HasMore {
+		last := rides[len(rides)-1]
+		resp.NextCursor = cursor.Encode(last.CreatedAt, last.ID)
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // uuidRE matches the canonical hyphenated UUID form. The optional ratings
@@ -823,31 +823,31 @@ var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[
 // GetRatings godoc
 //
 //	@Summary		List submitted ratings
-//	@Description	Returns a paginated list of ratings the current rider or driver submitted. Pass ride_id to scope the answer to one ride's existence check (0 or 1 row).
+//	@Description	Returns a cursor-paginated list of ratings the current rider or driver submitted, newest first (created_at DESC, id DESC).
+//	@Description	Accepts only limit (default 20, max 50, clamped) and an opaque cursor; page/per_page are rejected with 422.
+//	@Description	Pass ride_id to scope the answer to one ride's existence check (0 or 1 row).
 //	@Tags			rides
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Param			page		query		int		false	"Page number"					default(1)
-//	@Param			per_page	query		int		false	"Items per page (max 50)"		default(20)
-//	@Param			ride_id		query		string	false	"Only the rating for this ride"	format(uuid)
-//	@Success		200			{object}	RatingListResponse
-//	@Failure		422			{object}	ErrorResponse	"Invalid ride_id"
-//	@Failure		500			{object}	ErrorResponse	"Query failed"
+//	@Param			limit	query		int		false	"Page size (default 20, max 50)"	default(20)
+//	@Param			cursor	query		string	false	"Opaque cursor returned as next_cursor by the previous page"
+//	@Param			ride_id	query		string	false	"Only the rating for this ride"	format(uuid)
+//	@Success		200		{object}	RatingListResponse
+//	@Failure		422		{object}	ErrorResponse	"Invalid limit/cursor/ride_id or legacy page/per_page parameter"
+//	@Failure		500		{object}	ErrorResponse	"Query failed"
 //	@Router			/api/v1/rider/ratings [get]
 //	@Router			/api/v1/driver/ratings [get]
 func (h *RideHandler) GetRatings(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	role, _ := c.Get("role")
 
-	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
-	perPage, _ := strconv.Atoi(c.DefaultQuery("per_page", "20"))
-	if page < 1 {
-		page = 1
+	if rejectLegacyPagination(c) {
+		return
 	}
-	if perPage < 1 || perPage > 50 {
-		perPage = 20
+	q, ok := parseUUIDCursorQuery(c, cursor.DefaultLimit, cursor.MaxLimit)
+	if !ok {
+		return
 	}
-	offset := (page - 1) * perPage
 
 	rideID := c.Query("ride_id")
 	if rideID != "" && !uuidRE.MatchString(rideID) {
@@ -861,8 +861,12 @@ func (h *RideHandler) GetRatings(c *gin.Context) {
 		raterRole = "driver"
 	}
 
-	ratings, total, err := h.rideRepo.FindRatingsByRater(userID.(string), raterRole, rideID, perPage, offset)
+	ratings, hasMore, err := h.rideRepo.FindRatingsByRater(userID.(string), raterRole, rideID, q.Limit, q.Cursor)
 	if err != nil {
+		if errors.Is(err, cursor.ErrInvalidCursor) {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid cursor", err)
+			return
+		}
 		respondRepo(c, err, "ratings not found", "", "failed to load ratings")
 		return
 	}
@@ -879,32 +883,29 @@ func (h *RideHandler) GetRatings(c *gin.Context) {
 		})
 	}
 
-	totalPages := (total + perPage - 1) / perPage
-
-	c.JSON(http.StatusOK, gin.H{
-		"ratings":     items,
-		"total":       total,
-		"page":        page,
-		"per_page":    perPage,
-		"total_pages": totalPages,
-	})
+	resp := RatingListResponse{Ratings: items, HasMore: hasMore && len(ratings) > 0}
+	if resp.HasMore {
+		last := ratings[len(ratings)-1]
+		resp.NextCursor = cursor.Encode(last.CreatedAt, last.ID)
+	}
+	c.JSON(http.StatusOK, resp)
 }
 
 // CancelRide godoc
 //
 //	@Summary	Cancel a ride
-//	@Description	Cancels the caller's ride (rider owner or assigned driver). The request body is optional; when supplied, reason_code is validated against the persisted cancellation-reason catalog (unknown/actor-mismatched/inactive reason -> 422 VALIDATION_ERROR) and note/detail is recorded (max 500 characters). The response ride carries the cancellation reason/fee snapshot fields (cancelled_by, cancellation_reason_code, cancellation_reason_label, cancellation_note, cancellation_fee_cents, cancellation_currency, cancellation_fee_policy_id, cancellation_fee_waiver_reason, cancellation_assessed_at). Repeat cancels of an already-cancelled ride return 200 with the current ride.
+//	@Description	Cancels the caller's ride (rider owner or assigned driver). The request body must include an explicit reason_code, validated against the persisted cancellation-reason catalog (missing/unknown/actor-mismatched/inactive reason -> 422 VALIDATION_ERROR) and an optional note is recorded (max 500 characters). The response ride carries the cancellation reason/fee snapshot fields (cancelled_by, cancellation_reason_code, cancellation_reason_label, cancellation_note, cancellation_fee_cents, cancellation_currency, cancellation_fee_policy_id, cancellation_fee_waiver_reason, cancellation_assessed_at). Repeat cancels of an already-cancelled ride also require reason_code and return 200 with the current ride.
 //	@Tags		rides
 //	@Accept		json
 //	@Produce	json
 //	@Security	BearerAuth
 //	@Param		id		path		string				true	"Ride ID"
-//	@Param		body	body		cancelRideRequest	false	"Optional cancellation reason_code, note (or detail alias)"
+//	@Param		body	body		cancelRideRequest	true	"Cancellation reason_code and optional note"
 //	@Success	200		{object}	RideResponse
 //	@Failure	400		{object}	ErrorResponse	"Malformed request body"
 //	@Failure	404		{object}	ErrorResponse	"Ride not found"
 //	@Failure	409		{object}	ErrorResponse	"Ride can no longer be cancelled"
-//	@Failure	422		{object}	ErrorResponse	"Validation error (invalid ride id, invalid cancellation reason, note too long or malformed body)"
+//	@Failure	422		{object}	ErrorResponse	"Validation error (invalid ride id, missing/invalid cancellation reason, note too long or malformed body)"
 //	@Failure	500		{object}	ErrorResponse	"Failed to cancel ride"
 //	@Router		/api/v1/rides/{id}/cancel [post]
 //	@Router		/api/v1/driver/rides/{id}/cancel [post]
@@ -920,7 +921,7 @@ func (h *RideHandler) CancelRide(c *gin.Context) {
 	role, _ := roleValue.(string)
 	actor := actorFromContext(c)
 
-	cancelReq, ok := bindOptionalCancelRequest(c)
+	cancelReq, ok := bindCancelRequest(c)
 	if !ok {
 		return
 	}
@@ -1178,7 +1179,7 @@ func (h *RideHandler) AcceptRide(c *gin.Context) {
 // GetRideReceipt godoc
 //
 //	@Summary		Get the fare breakdown for a ride
-//	@Description	Returns the legacy major-unit fare fields plus the additive integer minor-unit tax/fee/currency breakdown (receipt.breakdown) that reconciles exactly. A stored breakdown with a currency mismatch fails closed with 500.
+//	@Description	Returns the integer minor-unit tax/fee/currency breakdown (receipt.breakdown) that reconciles exactly, plus non-money fare metadata and the optional ledger-derived payment/cancellation summaries. Money is integer minor units only (no legacy major-unit float fields). A missing stored breakdown/currency or a stored breakdown with a currency mismatch fails closed with 500.
 //	@Tags			rides
 //	@Produce		json
 //	@Security		BearerAuth
@@ -1217,43 +1218,34 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 	}
 
 	var response RideReceiptResponse
-	response.Receipt.BaseFare = ride.BaseFare
-	response.Receipt.DistanceFare = ride.DistanceFare
-	response.Receipt.TimeFare = ride.TimeFare
 	response.Receipt.SurgeMultiplier = ride.SurgeMultiplier
-	response.Receipt.Total = ride.TotalFare
 	response.Receipt.RegionID = regionID
 	response.Receipt.Currency = currency
 	response.Receipt.GradeUpliftPct = gradeUplift
 	// Additive only: a recorded tip never alters the stored final charge.
 	// Drivers receive the fare breakdown but not the rider's tip amount
 	// (payment/tip metadata is projected role-specifically).
-	var visibleTip *float64
+	var visibleTip *model.RideTip
 	if h.tipRepo != nil && (!actor.HasRole(authz.RoleDriver) || actor.HasRole(authz.RoleRider)) {
 		if tip, tipErr := h.tipRepo.FindTipByRideID(ride.ID); tipErr == nil && tip != nil {
-			amount := tip.Amount
-			response.Receipt.TipAmount = &amount
-			visibleTip = &amount
+			visibleTip = tip
 		} else if tipErr != nil && !errors.Is(tipErr, repository.ErrNotFound) {
 			log.Printf("ride %s: receipt tip lookup failed: %v", ride.ID, tipErr)
 		}
 	}
-	// Additive integer-minor-unit tax/fee/currency breakdown
-	// (api_plans/[fare]_tax_fees_currency.md). Prefer the booked/final snapshot
-	// stored on the ride; legacy rides derive the same reconciling shape once
-	// at this boundary from their legacy fields (zero tax/fees).
-	var storedBreakdown *model.RideFareBreakdown
-	if h.rideService != nil {
-		b, berr := h.rideService.GetRideFareBreakdown(ride.ID)
-		switch {
-		case berr == nil:
-			storedBreakdown = b
-		case errors.Is(berr, repository.ErrNotFound):
-			// legacy ride: no snapshot
-		default:
-			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride fare breakdown", berr)
-			return
-		}
+	// The stored booked/final integer-minor breakdown is required. There is no
+	// runtime zero-tax/fee synthesis for pre-043 rides: the append-only
+	// backfill migration snapshots defensible legacy rides, and anything still
+	// missing fails closed instead of fabricating a breakdown or USD.
+	if h.rideService == nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride fare breakdown",
+			errors.New("fare service is not configured"))
+		return
+	}
+	storedBreakdown, berr := h.rideService.GetRideFareBreakdown(ride.ID)
+	if berr != nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride fare breakdown", berr)
+		return
 	}
 	receiptBreakdown, berr := buildRideReceiptBreakdown(ride, storedBreakdown, currency, visibleTip)
 	if berr != nil {
@@ -1261,13 +1253,7 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 		return
 	}
 	response.Receipt.Breakdown = receiptBreakdown
-	// The reconciling integer breakdown is authoritative (it carries any
-	// promotion discount applied through the redemption ledger); keep the
-	// legacy major-unit total in lockstep with it so the two never disagree on
-	// the same receipt payload.
-	if totalMajor, terr := model.MinorToMajor(receiptBreakdown.TotalMinor, receiptBreakdown.Currency); terr == nil {
-		response.Receipt.Total = totalMajor
-	}
+	response.Receipt.Currency = receiptBreakdown.Currency
 	// Additive ledger-derived payment summary, rider/owner only (drivers get
 	// the settled status projection elsewhere, never payment/ledger detail).
 	if h.paymentRepo != nil && (!actor.HasRole(authz.RoleDriver) || actor.HasRole(authz.RoleRider)) {
@@ -1288,91 +1274,54 @@ func (h *RideHandler) GetRideReceipt(c *gin.Context) {
 	c.JSON(http.StatusOK, response)
 }
 
-// buildRideReceiptBreakdown returns the additive integer-minor-unit receipt
-// breakdown. A stored booked/final snapshot is authoritative; a legacy ride
-// without one derives a zero-tax/fee breakdown from the legacy fields once at
-// this boundary using the currency's declared exponent. Tip is converted once
-// from the recorded major-unit tip and folded into grand_total only (never
-// into total, matching the accounting-only tip contract). Cross-currency
-// mismatches fail closed.
-func buildRideReceiptBreakdown(ride *model.Ride, stored *model.RideFareBreakdown, receiptCurrency string, visibleTip *float64) (RideReceiptBreakdown, error) {
+// buildRideReceiptBreakdown returns the authoritative integer-minor-unit
+// receipt breakdown from the ride's stored booked/final snapshot. A ride
+// without a stored breakdown or fare currency fails closed; there is no
+// zero-tax/fee synthesis and no USD default. The recorded tip is already
+// integer minor units with its own currency and is folded into grand_total
+// only (never into total, matching the accounting-only tip contract).
+// Cross-currency mismatches fail closed.
+func buildRideReceiptBreakdown(ride *model.Ride, stored *model.RideFareBreakdown, receiptCurrency string, visibleTip *model.RideTip) (RideReceiptBreakdown, error) {
 	if ride == nil {
 		return RideReceiptBreakdown{}, errors.New("ride is required")
 	}
-	currencyRaw := receiptCurrency
-	if strings.TrimSpace(currencyRaw) == "" && stored != nil {
-		currencyRaw = stored.Breakdown.Currency
+	if stored == nil {
+		return RideReceiptBreakdown{}, fmt.Errorf("ride %s has no stored fare breakdown: %w", ride.ID, repository.ErrNotFound)
 	}
-	if strings.TrimSpace(currencyRaw) == "" {
-		currencyRaw = "USD" // legacy pre-019 ride has no fare_currency
+	currencyRaw := strings.TrimSpace(receiptCurrency)
+	if currencyRaw == "" {
+		return RideReceiptBreakdown{}, fmt.Errorf("ride %s has no fare currency: %w", ride.ID, model.ErrFareCurrencyMismatch)
 	}
 	currency, err := model.CanonicalCurrency(currencyRaw)
 	if err != nil {
 		return RideReceiptBreakdown{}, err
 	}
-
-	var b model.FareBreakdown
-	if stored != nil {
-		storedCurrency, cerr := model.CanonicalCurrency(stored.Breakdown.Currency)
-		if cerr != nil {
-			return RideReceiptBreakdown{}, cerr
-		}
-		if storedCurrency != currency {
-			return RideReceiptBreakdown{}, fmt.Errorf("ride %s breakdown currency %s != receipt currency %s: %w",
-				ride.ID, storedCurrency, currency, model.ErrFareCurrencyMismatch)
-		}
-		b = stored.Breakdown
-		if b.Lines == nil {
-			b.Lines = []model.FareChargeLine{}
-		}
-	} else {
-		scale, serr := model.CurrencyMinorUnitScale(currency)
-		if serr != nil {
-			return RideReceiptBreakdown{}, serr
-		}
-		totalMinor, terr := model.MajorToMinor(ride.TotalFare, currency)
-		if terr != nil {
-			return RideReceiptBreakdown{}, terr
-		}
-		conditions := ride.SurgeMultiplier
-		if conditions <= 0 {
-			conditions = 1.0
-		}
-		components, aerr := model.AllocateMinorComponents(totalMinor,
-			ride.BaseFare*float64(scale)*conditions,
-			ride.DistanceFare*float64(scale)*conditions,
-			ride.TimeFare*float64(scale)*conditions)
-		if aerr != nil {
-			// Very old/synthetic rides with inconsistent stored doubles still
-			// produce a reconciling breakdown: treat the whole charge as base.
-			components = []int64{totalMinor, 0, 0}
-		}
-		exp, eerr := model.CurrencyMinorUnitExponent(currency)
-		if eerr != nil {
-			return RideReceiptBreakdown{}, eerr
-		}
-		b = model.FareBreakdown{
-			Currency:          currency,
-			MinorUnitExponent: exp,
-			BaseFareMinor:     components[0],
-			DistanceFareMinor: components[1],
-			TimeFareMinor:     components[2],
-			SubtotalMinor:     totalMinor,
-			TotalMinor:        totalMinor,
-			GrandTotalMinor:   totalMinor,
-			Lines:             []model.FareChargeLine{},
-		}
+	storedCurrency, cerr := model.CanonicalCurrency(stored.Breakdown.Currency)
+	if cerr != nil {
+		return RideReceiptBreakdown{}, cerr
+	}
+	if storedCurrency != currency {
+		return RideReceiptBreakdown{}, fmt.Errorf("ride %s breakdown currency %s != receipt currency %s: %w",
+			ride.ID, storedCurrency, currency, model.ErrFareCurrencyMismatch)
+	}
+	b := stored.Breakdown
+	if b.Lines == nil {
+		b.Lines = []model.FareChargeLine{}
 	}
 
 	if visibleTip != nil {
-		tipMinor, terr := model.MajorToMinor(*visibleTip, currency)
+		tipCurrency, terr := model.CanonicalCurrency(visibleTip.Currency)
 		if terr != nil {
-			return RideReceiptBreakdown{}, terr
+			return RideReceiptBreakdown{}, fmt.Errorf("ride %s tip currency: %w", ride.ID, terr)
 		}
-		if tipMinor < 0 {
+		if tipCurrency != currency {
+			return RideReceiptBreakdown{}, fmt.Errorf("ride %s tip currency %s != receipt currency %s: %w",
+				ride.ID, tipCurrency, currency, model.ErrFareCurrencyMismatch)
+		}
+		if visibleTip.AmountCents < 0 {
 			return RideReceiptBreakdown{}, fmt.Errorf("negative tip amount: %w", model.ErrInvalidMoneyAmount)
 		}
-		b.TipMinor = tipMinor
+		b.TipMinor = visibleTip.AmountCents
 	} else {
 		b.TipMinor = 0
 	}

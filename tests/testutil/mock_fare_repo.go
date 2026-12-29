@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -210,6 +211,65 @@ func (m *MockFareRepo) GetRideFareBreakdown(rideID string) (*model.RideFareBreak
 	cp.Breakdown.Lines = append([]model.FareChargeLine(nil), b.Breakdown.Lines...)
 	cp.Rules = append([]model.FareTaxFeeRule(nil), b.Rules...)
 	return &cp, nil
+}
+
+// SeedRideBreakdown snapshots a reconciling integer-minor breakdown for a mock
+// ride seeded directly by a test (POST /rides snapshots through the fare
+// service itself; direct seed helpers need this for fail-closed receipt reads).
+func SeedRideBreakdown(fareRepo *MockFareRepo, ride *model.Ride) {
+	if fareRepo == nil || ride == nil || ride.ID == "" {
+		return
+	}
+	currencyRaw := "USD"
+	if ride.FareCurrency != nil && strings.TrimSpace(*ride.FareCurrency) != "" {
+		currencyRaw = strings.TrimSpace(*ride.FareCurrency)
+	}
+	currency, err := model.CanonicalCurrency(currencyRaw)
+	if err != nil {
+		return
+	}
+	exp, err := model.CurrencyMinorUnitExponent(currency)
+	if err != nil {
+		return
+	}
+	totalMinor := int64(0)
+	if ride.TotalFare > 0 {
+		if v, cerr := model.MajorToMinor(ride.TotalFare, currency); cerr == nil && v > 0 {
+			totalMinor = v
+		}
+	}
+	baseMinor, distanceMinor, timeMinor := totalMinor, int64(0), int64(0)
+	if totalMinor > 0 {
+		scale, serr := model.CurrencyMinorUnitScale(currency)
+		if serr == nil {
+			conditions := ride.SurgeMultiplier
+			if conditions <= 0 {
+				conditions = 1
+			}
+			components, aerr := model.AllocateMinorComponents(totalMinor,
+				ride.BaseFare*float64(scale)*conditions,
+				ride.DistanceFare*float64(scale)*conditions,
+				ride.TimeFare*float64(scale)*conditions)
+			if aerr == nil {
+				baseMinor, distanceMinor, timeMinor = components[0], components[1], components[2]
+			}
+		}
+	}
+	_ = fareRepo.SaveRideFareBreakdown(&model.RideFareBreakdown{
+		RideID: ride.ID,
+		Breakdown: model.FareBreakdown{
+			Currency:          currency,
+			MinorUnitExponent: exp,
+			BaseFareMinor:     baseMinor,
+			DistanceFareMinor: distanceMinor,
+			TimeFareMinor:     timeMinor,
+			SubtotalMinor:     totalMinor,
+			TotalMinor:        totalMinor,
+			GrandTotalMinor:   totalMinor,
+			Lines:             []model.FareChargeLine{},
+		},
+		Rules: []model.FareTaxFeeRule{},
+	})
 }
 
 func (m *MockFareRepo) SaveRideFareBreakdown(b *model.RideFareBreakdown) error {

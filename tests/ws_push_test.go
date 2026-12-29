@@ -153,7 +153,7 @@ func TestWSRiderReceivesCancel(t *testing.T) {
 		t.Errorf("expected status 'pending', got %v", data["status"])
 	}
 
-	cancelResp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/cancel", token, nil)
+	cancelResp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/cancel", token, map[string]string{"reason_code": "other"})
 	cancelResp.AssertStatus(t, http.StatusOK)
 
 	msg = testutil.ReadWSMessage(t, conn)

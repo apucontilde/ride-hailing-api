@@ -9,6 +9,7 @@ import type {
   HandlerEstimatesETAResponse,
   HandlerFeedbackRequest,
   HandlerNavigationRouteResponse,
+  HandlerRideListResponse,
   HandlerUpdateDriverRequest,
 } from '@ride-hailing/api-client';
 import type { LatLng, PositionFix } from '../core/model';
@@ -31,7 +32,20 @@ export async function callApi<T>(operation: OperationDescriptor<T>, args: CallAr
   }
 }
 
+function newIdempotencyKey(): string {
+  const random = globalThis.crypto?.randomUUID?.();
+  return random ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+export interface DriverHistoryArgs {
+  readonly cursor?: string;
+  readonly limit?: number;
+}
+
 export const driverApi = {
+  getVersion() {
+    return callApi(OPERATIONS.getVersion);
+  },
   login(email: string, password: string) {
     return callApi(OPERATIONS.postAuthLogin, { body: { email, password } });
   },
@@ -67,8 +81,11 @@ export const driverApi = {
   getCurrentRide() {
     return callApi(OPERATIONS.getDriverRidesCurrent);
   },
-  getDriverHistory() {
-    return callApi(OPERATIONS.getDriverRidesHistory);
+  getDriverHistory(args: DriverHistoryArgs = {}): Promise<HandlerRideListResponse> {
+    const query: Record<string, string | number> = {};
+    if (args.limit !== undefined) query.limit = args.limit;
+    if (args.cursor !== undefined) query.cursor = args.cursor;
+    return callApi(OPERATIONS.getDriverRidesHistory, { query });
   },
   getRideById(id: string) {
     return callApi(OPERATIONS.getDriverRidesById, { path: { id } });
@@ -79,8 +96,12 @@ export const driverApi = {
   declineRide(id: string) {
     return callApi(OPERATIONS.postDriverRidesByIdDecline, { path: { id } });
   },
-  setRideStatus(id: string, status: 'in_progress' | 'completed') {
-    return callApi(OPERATIONS.putDriverRidesByIdStatus, { path: { id }, body: { status } });
+  setRideStatus(id: string, status: 'driver_arrived' | 'in_progress' | 'completed') {
+    return callApi(OPERATIONS.putDriverRidesByIdStatus, {
+      path: { id },
+      body: { status },
+      headers: { 'Idempotency-Key': newIdempotencyKey() },
+    });
   },
   getReceipt(id: string) {
     return callApi(OPERATIONS.getRidesByIdReceipt, { path: { id } });

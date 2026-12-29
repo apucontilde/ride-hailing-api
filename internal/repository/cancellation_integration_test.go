@@ -58,7 +58,6 @@ func setupCancellationScratchSchema(t *testing.T) *sqlx.DB {
 			fare_region_id TEXT,
 			fare_currency TEXT,
 			total_fare DOUBLE PRECISION NOT NULL DEFAULT 0,
-			cancellation_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
 			payment_method_id UUID,
 			payment_status TEXT NOT NULL DEFAULT 'pending',
 			requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -326,7 +325,7 @@ func TestCancellationRepoIntegrationVersionedPoliciesRegionIsolationAndReasonSna
 		got.CancellationReasonCode != "rider_changed_plan" || got.CancellationReasonLabel != "Rider changed plans" ||
 		got.CancellationNote != "changed plans" || got.CancellationFeeCents != 350 ||
 		got.CancellationCurrency != "USD" || got.CancellationFeePolicyID == nil ||
-		*got.CancellationFeePolicyID != current.ID || got.CancellationFee != 3.5 ||
+		*got.CancellationFeePolicyID != current.ID ||
 		got.CancellationAssessedAt == nil || len(got.CancellationFeePolicySnapshot) == 0 {
 		t.Fatalf("persisted cancellation snapshot = %+v", got)
 	}
@@ -337,9 +336,9 @@ func TestCancellationRepoIntegrationVersionedPoliciesRegionIsolationAndReasonSna
 	if snapshot.ID != current.ID || snapshot.FixedMinor != 350 {
 		t.Fatalf("policy snapshot = %+v, want current 350", snapshot)
 	}
-	rides, total, err := rideRepo.FindRidesByRider(cancellationUserID(900), 10, 0)
-	if err != nil || total == 0 {
-		t.Fatalf("FindRidesByRider: total=%d err=%v", total, err)
+	rides, hasMore, err := rideRepo.FindRidesByRider(cancellationUserID(900), 10, nil)
+	if err != nil || len(rides) == 0 || hasMore {
+		t.Fatalf("FindRidesByRider: len=%d hasMore=%v err=%v", len(rides), hasMore, err)
 	}
 	foundHistory := false
 	for _, r := range rides {

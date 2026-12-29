@@ -89,11 +89,11 @@ func TestIdempotencyRegistryNormalizesGinPathsAndValidatesKeys(t *testing.T) {
 	}
 }
 
-func TestSwaggerMatchesContracts(t *testing.T) {
+func TestOpenAPIMatchesContracts(t *testing.T) {
 	root := filepath.Join("..", "..")
-	raw, err := os.ReadFile(filepath.Join(root, "docs", "swagger.json"))
+	raw, err := os.ReadFile(filepath.Join(root, "docs", "openapi.json"))
 	if err != nil {
-		t.Fatalf("read docs/swagger.json: %v", err)
+		t.Fatalf("read docs/openapi.json: %v", err)
 	}
 	var spec struct {
 		Swagger    string         `json:"swagger"`
@@ -128,6 +128,11 @@ func TestSwaggerMatchesContracts(t *testing.T) {
 	if len(spec.Components.Schemas) == 0 {
 		t.Fatal("spec is missing components.schemas")
 	}
+	for name := range spec.Components.Schemas {
+		if strings.Contains(name, ".") || name == "" || name[0] < 'A' || name[0] > 'Z' {
+			t.Errorf("component schema %q is not canonical PascalCase", name)
+		}
+	}
 
 	// x-error-registry matches the Go registry exactly.
 	if spec.XRegistry.Version != RegistryVersion {
@@ -137,18 +142,18 @@ func TestSwaggerMatchesContracts(t *testing.T) {
 	for _, c := range spec.XRegistry.Codes {
 		gotCodes = append(gotCodes, c.Code)
 		if registered, ok := Lookup(c.Code); !ok {
-			t.Errorf("swagger x-error-registry has unregistered code %q", c.Code)
+			t.Errorf("openapi x-error-registry has unregistered code %q", c.Code)
 		} else if c.HTTPStatus != registered.HTTPStatus || c.Retryable != registered.Retryable {
-			t.Errorf("swagger registry entry %s = (%d,%v), want (%d,%v)", c.Code, c.HTTPStatus, c.Retryable, registered.HTTPStatus, registered.Retryable)
+			t.Errorf("openapi registry entry %s = (%d,%v), want (%d,%v)", c.Code, c.HTTPStatus, c.Retryable, registered.HTTPStatus, registered.Retryable)
 		}
 	}
 	sort.Strings(gotCodes)
 	if strings.Join(gotCodes, ",") != strings.Join(ErrorCodes(), ",") {
-		t.Errorf("swagger error codes = %v, want %v", gotCodes, ErrorCodes())
+		t.Errorf("openapi error codes = %v, want %v", gotCodes, ErrorCodes())
 	}
 
 	// ErrorDetail.code enum is the registry code list.
-	defs, _ := spec.Components.Schemas["handler.ErrorDetail"].(map[string]any)
+	defs, _ := spec.Components.Schemas["HandlerErrorDetail"].(map[string]any)
 	props, _ := defs["properties"].(map[string]any)
 	codeProp, _ := props["code"].(map[string]any)
 	enumRaw, _ := codeProp["enum"].([]any)
@@ -160,7 +165,7 @@ func TestSwaggerMatchesContracts(t *testing.T) {
 	}
 	sort.Strings(enum)
 	if strings.Join(enum, ",") != strings.Join(ErrorCodes(), ",") {
-		t.Errorf("handler.ErrorDetail.code enum = %v, want %v", enum, ErrorCodes())
+		t.Errorf("HandlerErrorDetail.code enum = %v, want %v", enum, ErrorCodes())
 	}
 
 	// Every required idempotency route exists in the spec and documents a
@@ -173,12 +178,12 @@ func TestSwaggerMatchesContracts(t *testing.T) {
 	for _, policy := range MutationPolicies() {
 		item, ok := spec.Paths[policy.Path].(map[string]any)
 		if !ok {
-			t.Errorf("idempotency registry path %s missing from swagger paths", policy.Path)
+			t.Errorf("idempotency registry path %s missing from openapi paths", policy.Path)
 			continue
 		}
 		op, ok := item[strings.ToLower(policy.Method)].(map[string]any)
 		if !ok {
-			t.Errorf("idempotency registry operation %s %s missing from swagger", policy.Method, policy.Path)
+			t.Errorf("idempotency registry operation %s %s missing from openapi", policy.Method, policy.Path)
 			continue
 		}
 		required := false

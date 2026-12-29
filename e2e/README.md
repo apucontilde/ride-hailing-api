@@ -208,7 +208,8 @@ the top of each spec so a future reader does not mistake the fixture for a fake 
 - `is_estimate: true` is a **success** state: API geometry under an explicit banner.
 - Any error/5xx shows the API message and Retry, and draws **no** geometry.
 - `eta_seconds === 300` renders `ETA unavailable`, never a number or countdown.
-- Money comes from the API's currency and units (major units for rides/receipts,
-  integer cents for driver earnings); no hardcoded `$` and no whole-dollar rounding.
+- Money comes from the API's currency and units (major units for rides/estimates,
+  integer minor units in `receipt.breakdown` for receipts, integer cents for driver
+  earnings); no hardcoded `$` and no whole-dollar rounding.
 - The OpenFreeMap vector style keeps visible provider/data attribution; browser checks verify the
   MapLibre canvas uses its required layout CSS.

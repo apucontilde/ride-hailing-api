@@ -115,9 +115,11 @@ func (h *GeoHandler) UpdateDriverLocation(c *gin.Context) {
 // emitDriverLocation builds the driver.location event for one fix and streams it
 // to the ride's rider. It runs the proximity arrival geofence for the fix first
 // (which may advance the ride to driver_arrived and broadcast ride.updated) and
-// carries the evaluator's additive nearby fields on the event. It never fails
-// the location update: the evaluator swallows its own errors and the hub send is
-// best-effort.
+// carries the evaluator's additive nearby fields on the event. When the global
+// FEATURE_ARRIVAL_GEOFENCE_ENABLED flag is off the evaluator returns (false, 0),
+// so no automatic arrival happens and the event keeps the legacy shape (the
+// additive fields are omitempty). It never fails the location update: the
+// evaluator swallows its own errors and the hub send is best-effort.
 func (h *GeoHandler) emitDriverLocation(ride *model.Ride, driverID string, fix locationUpdate) {
 	data := websocket.DriverLocationData{
 		RideID:   ride.ID,

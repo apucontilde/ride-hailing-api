@@ -32,9 +32,38 @@ func (m *mockGeoRepo) CountNearbyDrivers(lat, lng float64, radiusM float64) (int
 
 type mockNavRepo struct {
 	pathFunc func(fLat, fLng, tLat, tLng float64) ([]repository.RouteResult, error)
+	// regionID optionally overrides the single region the mock resolves to
+	// (default "cr-sj").
+	regionID string
+	// uncovered makes Snap report every pin outside coverage, so GetRoute
+	// returns an estimate with an empty RegionID.
+	uncovered bool
 }
 
-func (m *mockNavRepo) GetShortestPath(fLat, fLng, tLat, tLng float64) ([]repository.RouteResult, error) {
+func (m *mockNavRepo) resolvedRegionID() string {
+	if m.regionID != "" {
+		return m.regionID
+	}
+	return "cr-sj"
+}
+
+func (m *mockNavRepo) RegisteredRegions() ([]model.RegionRef, error) {
+	return []model.RegionRef{{
+		RegionID: m.resolvedRegionID(),
+		Level:    "state",
+		Default:  true,
+		BBox:     [4]float64{-180, -90, 180, 90},
+	}}, nil
+}
+
+func (m *mockNavRepo) Snap(lat, lng float64, _, _ string) (model.SnapResult, bool) {
+	if m.uncovered {
+		return model.SnapResult{}, false
+	}
+	return model.SnapResult{VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng}, true
+}
+
+func (m *mockNavRepo) RouteInRegion(_, _ string, fLat, fLng, tLat, tLng float64) ([]repository.RouteResult, error) {
 	return m.pathFunc(fLat, fLng, tLat, tLng)
 }
 

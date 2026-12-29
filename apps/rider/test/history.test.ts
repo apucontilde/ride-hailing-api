@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import {
+  appendHistoryRides,
+  beginHistoryLoadMore,
+  beginHistoryReset,
+  cancelHistoryRequests,
+  canLoadMoreHistory,
+  createHistoryRequestState,
+  endHistoryLoadMore,
   formatHistoryDate,
+  historyPaginationView,
   historyRideDate,
   historyRowFromRide,
   historyStatusLabel,
+  isCurrentHistoryRequest,
+  parseHistoryPage,
   parseHistoryRides,
 } from '../src/features/history/history';
 
@@ -24,6 +34,121 @@ describe('ride history parsing', () => {
     expect(parseHistoryRides(null)).toEqual([]);
     expect(parseHistoryRides({ rides: 'not-an-array' })).toEqual([]);
     expect(parseHistoryRides({})).toEqual([]);
+  });
+
+  it('parses cursor metadata verbatim and fails safe on malformed metadata', () => {
+    const next = parseHistoryPage({
+      rides: [{ id: 'ride-1', status: 'completed' }],
+      next_cursor: 'opaque+server=cursor',
+      has_more: true,
+    });
+    expect(next.rides.map((ride) => ride.id)).toEqual(['ride-1']);
+    expect(next.nextCursor).toBe('opaque+server=cursor');
+    expect(next.hasMore).toBe(true);
+
+    const final = parseHistoryPage({ rides: [{ id: 'ride-2' }], has_more: false });
+    expect(final.nextCursor).toBeUndefined();
+    expect(final.hasMore).toBe(false);
+
+    const missingCursor = parseHistoryPage({ rides: [], has_more: true });
+    expect(missingCursor.nextCursor).toBeUndefined();
+    expect(missingCursor.hasMore).toBe(false);
+    expect(canLoadMoreHistory(missingCursor.hasMore, missingCursor.nextCursor)).toBe(false);
+
+    const malformed = parseHistoryPage({
+      rides: [{ id: 'ride-3' }],
+      next_cursor: 42,
+      has_more: 'yes',
+    });
+    expect(malformed.nextCursor).toBeUndefined();
+    expect(malformed.hasMore).toBe(false);
+
+    const blankCursor = parseHistoryPage({ rides: [], next_cursor: '   ', has_more: true });
+    expect(blankCursor.nextCursor).toBeUndefined();
+    expect(blankCursor.hasMore).toBe(false);
+  });
+
+  it('appends pages in server order and dedupes by ride id without losing selection', () => {
+    const merged = appendHistoryRides(
+      [{ id: 'ride-1', status: 'completed' }, { id: 'ride-2', status: 'completed' }],
+      [
+        { id: 'ride-2', status: 'completed' },
+        { id: 'ride-3', status: 'cancelled' },
+        { id: 'ride-1', status: 'completed' },
+        { id: '   ', status: 'completed' },
+      ],
+    );
+    expect(merged.map((ride) => ride.id)).toEqual(['ride-1', 'ride-2', 'ride-3']);
+    expect(merged.find((ride) => ride.id === 'ride-2')?.id).toBe('ride-2');
+  });
+
+  it('derives initial, loading-more, error/retry and final-pagination view states', () => {
+    expect(historyPaginationView({
+      hasMore: true,
+      nextCursor: 'cursor-1',
+      loadingMore: false,
+      loadMoreError: undefined,
+    })).toEqual({
+      showLoadMore: true,
+      showLoadingMore: false,
+      showLoadMoreError: false,
+      showEnd: false,
+    });
+
+    expect(historyPaginationView({
+      hasMore: true,
+      nextCursor: 'cursor-1',
+      loadingMore: true,
+      loadMoreError: undefined,
+    })).toEqual({
+      showLoadMore: false,
+      showLoadingMore: true,
+      showLoadMoreError: false,
+      showEnd: false,
+    });
+
+    expect(historyPaginationView({
+      hasMore: true,
+      nextCursor: 'cursor-1',
+      loadingMore: false,
+      loadMoreError: 'network down',
+    })).toEqual({
+      showLoadMore: false,
+      showLoadingMore: false,
+      showLoadMoreError: true,
+      showEnd: false,
+    });
+
+    expect(historyPaginationView({
+      hasMore: false,
+      nextCursor: undefined,
+      loadingMore: false,
+      loadMoreError: undefined,
+    })).toEqual({
+      showLoadMore: false,
+      showLoadingMore: false,
+      showLoadMoreError: false,
+      showEnd: true,
+    });
+  });
+
+  it('guards double-taps and ignores stale responses after refresh or unmount', () => {
+    const state = createHistoryRequestState();
+    const generation = beginHistoryReset(state);
+    const first = beginHistoryLoadMore(state);
+    expect(first).toBe(generation);
+    expect(beginHistoryLoadMore(state)).toBeUndefined();
+
+    const refreshed = beginHistoryReset(state);
+    expect(isCurrentHistoryRequest(state, generation)).toBe(false);
+    expect(isCurrentHistoryRequest(state, refreshed)).toBe(true);
+    expect(endHistoryLoadMore(state, generation)).toBe(false);
+    expect(beginHistoryLoadMore(state)).toBe(refreshed);
+    expect(endHistoryLoadMore(state, refreshed)).toBe(true);
+
+    cancelHistoryRequests(state);
+    expect(isCurrentHistoryRequest(state, refreshed)).toBe(false);
+    expect(endHistoryLoadMore(state, refreshed)).toBe(false);
   });
 
   it('maps a row with API currency and pickup/dropoff labels', () => {

@@ -113,8 +113,8 @@ describe('rider API device facade', () => {
     await api.unregisterDevice('apns-token');
 
     expect(api.calls.map((call) => call.id)).toEqual([
-      'postDevices',
-      'deleteDevicesById',
+      'postDeviceTokens',
+      'deleteDeviceTokensById',
     ]);
     expect(api.calls[0]?.args.body).toEqual({ platform: 'ios', token: 'apns-token' });
     expect(api.calls[1]?.args.path).toEqual({ token: 'apns-token' });

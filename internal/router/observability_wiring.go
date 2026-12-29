@@ -153,46 +153,6 @@ func presenceGaugeFor(rt *observability.Runtime) func(role string, delta int) {
 	}
 }
 
-// observedPaymentProcessor decorates the PaymentProcessor seam with a span and
-// attempt-outcome metric. It deliberately logs no card data or provider text.
-type observedPaymentProcessor struct {
-	rt    *observability.Runtime
-	inner service.PaymentProcessor
-}
-
-func wrapPaymentProcessor(rt *observability.Runtime, p service.PaymentProcessor) service.PaymentProcessor {
-	if p == nil {
-		return nil
-	}
-	return &observedPaymentProcessor{rt: rt, inner: p}
-}
-
-func (p *observedPaymentProcessor) Charge(ctx context.Context, req service.ChargeRequest) (service.ChargeResult, error) {
-	ctx, span := p.rt.Tracer().StartSpan(ctx, "payment.charge", observability.SpanKindClient,
-		observability.Attr("payment.attempt_id", req.AttemptID),
-		observability.Attr("payment.ride_id", req.RideID),
-		observability.Attr("payment.amount_cents", req.AmountCents),
-		observability.Attr("payment.currency", req.Currency),
-	)
-	res, err := p.inner.Charge(ctx, req)
-	outcome := "succeeded"
-	switch {
-	case err != nil:
-		outcome = "error"
-	case res.FailureCode != "":
-		outcome = "failed"
-	}
-	span.SetAttribute("payment.outcome", outcome)
-	if err != nil {
-		span.End(err)
-	} else {
-		span.End(nil)
-	}
-	p.rt.Metrics().Counter("payment_attempt_outcomes_total", "Payment processor charge attempt outcomes", "outcome").
-		Inc(map[string]string{"outcome": outcome})
-	return res, err
-}
-
 // observedPaymentProviderAdapter decorates the full provider adapter seam with
 // sanitized spans and per-operation outcome metrics.
 type observedPaymentProviderAdapter struct {

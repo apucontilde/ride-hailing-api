@@ -3,7 +3,6 @@ package handler
 import (
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"strings"
 
@@ -16,20 +15,20 @@ import (
 )
 
 type tipRequest struct {
-	Amount          *float64 `json:"amount"`
-	PaymentMethodID *string  `json:"payment_method_id"`
+	AmountCents     *int64  `json:"amount_cents"`
+	PaymentMethodID *string `json:"payment_method_id"`
 }
 
 // TipDriver godoc
 //
 //	@Summary		Record a tip for a completed ride
-//	@Description	Records an accounting-only, idempotent tip on the caller's completed ride. Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled.
+//	@Description	Records an accounting-only, idempotent tip on the caller's completed ride. amount_cents is a positive integer in the ride fare currency's minor units (no float amount field). Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled.
 //	@Tags			rides
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
 //	@Param			id		path		string		true	"Ride ID"
-//	@Param			body	body		tipRequest	true	"Tip amount and optional payment method"
+//	@Param			body	body		tipRequest	true	"Tip amount_cents (integer minor units) and optional payment method"
 //	@Success		201		{object}	TipResponse		"Tip created"
 //	@Success		200		{object}	TipResponse		"Stored tip replayed"
 //	@Failure		400		{object}	ErrorResponse	"Malformed request body"
@@ -82,15 +81,9 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 	if !bindStrictJSON(c, &req, maxTipBodyBytes, "[tips]") {
 		return
 	}
-	if req.Amount == nil || math.IsNaN(*req.Amount) || math.IsInf(*req.Amount, 0) || *req.Amount <= 0 {
-		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid amount",
-			fmt.Errorf("[tips] amount must be a positive finite number"))
-		return
-	}
-	if *req.Amount > maxTipAmount {
-		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR",
-			fmt.Sprintf("Amount must not exceed %.0f", maxTipAmount),
-			fmt.Errorf("[tips] amount %.2f exceeds maximum %.2f", *req.Amount, maxTipAmount))
+	if req.AmountCents == nil || *req.AmountCents <= 0 {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid amount_cents",
+			fmt.Errorf("[tips] amount_cents must be a positive integer"))
 		return
 	}
 
@@ -116,11 +109,37 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 		return
 	}
 
+	// The tip is accounted in the ride's fare currency; a ride without a
+	// declared supported currency fails closed rather than defaulting to USD.
+	currency := ""
+	if ride.FareCurrency != nil {
+		currency = strings.TrimSpace(*ride.FareCurrency)
+	}
+	canonicalCurrency, cerr := model.CanonicalCurrency(currency)
+	if cerr != nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to record tip", cerr)
+		return
+	}
+	scale, serr := model.CurrencyMinorUnitScale(canonicalCurrency)
+	if serr != nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to record tip", serr)
+		return
+	}
+	maxTipMinor := maxTipAmountMajor * scale
+	if *req.AmountCents > maxTipMinor {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR",
+			fmt.Sprintf("Amount must not exceed %d", maxTipMinor),
+			fmt.Errorf("[tips] amount_cents %d exceeds maximum %d (%s minor units)",
+				*req.AmountCents, maxTipMinor, canonicalCurrency))
+		return
+	}
+
 	tip := &model.RideTip{
 		RideID:          rideID,
 		RiderID:         actor.UserID,
 		PaymentMethodID: paymentMethodID,
-		Amount:          *req.Amount,
+		AmountCents:     *req.AmountCents,
+		Currency:        canonicalCurrency,
 	}
 	storedTip, created, err := h.tipRepo.CreateTip(tip)
 	if err != nil {

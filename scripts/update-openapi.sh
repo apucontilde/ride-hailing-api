@@ -7,8 +7,8 @@
 # document so the spec always matches the code.
 #
 # Output:
-#   docs/swagger.json  (OpenAPI 3.1.0)
-#   docs/swagger.yaml  (OpenAPI 3.1.0)
+#   docs/openapi.json  (OpenAPI 3.1.0)
+#   docs/openapi.yaml  (OpenAPI 3.1.0)
 #
 # Override the pinned swag version with SWAG_VERSION if needed.
 set -euo pipefail
@@ -60,12 +60,15 @@ fi
 echo "==> Formatting swagger annotations"
 "${SWAG_BIN}" fmt -g cmd/server/main.go
 
-echo "==> Generating spec from annotations"
-"${SWAG_BIN}" init -g cmd/server/main.go --parseInternal --parseDependency --output "${DOCS_DIR}" --outputTypes json --quiet
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${TMP_DIR}"' EXIT
+
+echo "==> Generating swag document from annotations (temporary)"
+"${SWAG_BIN}" init -g cmd/server/main.go --parseInternal --parseDependency --output "${TMP_DIR}" --outputTypes json --quiet
 
 echo "==> Syncing spec with registered routes"
-"${GO_BIN}" run ./cmd/openapi "${DOCS_DIR}/swagger.json"
+"${GO_BIN}" run ./cmd/openapi "${TMP_DIR}/swagger.json" "${DOCS_DIR}/openapi.json"
 
 echo "==> Done"
-echo "    ${DOCS_DIR}/swagger.json"
-echo "    ${DOCS_DIR}/swagger.yaml"
+echo "    ${DOCS_DIR}/openapi.json"
+echo "    ${DOCS_DIR}/openapi.yaml"

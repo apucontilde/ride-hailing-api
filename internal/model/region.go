@@ -5,9 +5,9 @@ package model
 // the position -> region key the resolver loads (api_plans/05).
 //
 // The type lives in `model` (not in `service`) so `repository` can return it
-// without importing `service` — the Go interfaces that consume it
-// (service.RegionSource / service.RegionRouter) are matched structurally, so
-// the import graph stays acyclic: model <- repository <- service.
+// without importing `service` — repository.NavigationRepository uses it in its
+// region-scoped routing contract, so the import graph stays acyclic:
+// model <- repository <- service.
 type RegionRef struct {
 	// RegionID is the registry id, e.g. "cr-sj". Also the routing tables'
 	// region_id value, and the parameter a region-scoped query binds.

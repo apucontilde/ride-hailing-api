@@ -81,9 +81,12 @@ curl.exe -sS -X POST http://127.0.0.1:8099/api/v1/rides -H "Authorization: Beare
 3. Have the rider confirm a ride. The offer sheet appears with an API-derived countdown;
    tap **Accept** or **Pass** explicitly. Expiry is the only automatic dismissal. Accept is
    WS-first with an HTTP fallback.
-4. Enroute: keep publishing location fixes. Move the fix onto the pickup to let the
-   **server geofence** emit `driver_arrived`; there is no "arrived" button and a
-   `near_pickup` frame is advisory only.
+4. Enroute: keep publishing location fixes. When `GET /api/v1/version` reports
+   `features.arrival_geofence.enabled: true`, move the fix onto the pickup to let the
+   **server geofence** emit `driver_arrived`; a `near_pickup` frame is advisory only and
+   there is no arrived button. When the global capability is off/missing, near-pickup copy
+   is hidden and the explicit **Mark arrived** action (`driver-trip-mark-arrived`) calls
+   `PUT /api/v1/driver/rides/:id/status {driver_arrived}`; **Start trip** then continues.
 5. Tap **Start trip**, then **Complete**. The receipt shows the final fare breakdown and
    the earnings ledger. Rate the rider from the receipt screen.
 
@@ -133,8 +136,11 @@ plugin is the source of the cleartext config. No EAS, no store signing, no iOS v
 
 ## Rules that will trip you up
 
-- **Arrival is server-owned.** Only `ride.updated {driver_arrived}` advances the stage;
-  `near_pickup` never mutates it. Do not add an arrived button or a client-owned shortcut.
+- **Arrival is server-owned.** Only an authoritative server status (`ride.updated
+  {driver_arrived}` or the explicit flag-disabled manual status response) advances the stage;
+  `near_pickup` never mutates it and GPS never synthesizes arrival. The manual
+  `driver-trip-mark-arrived` action exists only when the global
+  `features.arrival_geofence.enabled` capability is off and is never an optimistic jump.
   See `apps/driver/src/core/stage.ts` and `design/specs/flows.md`.
 - **Offer sheet is explicit-dismissal only** (Accept / Pass / expiry). Never dismiss on
   scrim, drag or back. The countdown comes from the API deadline; `eta_seconds === 300`
@@ -144,15 +150,19 @@ plugin is the source of the cleartext config. No EAS, no store signing, no iOS v
   sole open plan (`rider_app_plans/02_[expo]_background_tracking.md`). An online driver with
   no fresh fix is invisible to dispatch by design.
 - **Route honesty:** error ⇒ Retry with **no line**; `is_estimate` ⇒ API geometry dashed
-  behind a banner; money comes from API major units and currency, earnings from integer
-  cents in `GET /driver/me/earnings` (never a client-side sum).
+  behind a banner; ride/estimate money comes from API major units and currency, receipts
+  from integer minor units in `receipt.breakdown` (currency + `minor_unit_exponent`), and
+  earnings from integer cents in `GET /driver/me/earnings` (never a client-side sum).
 - **Map has two adapters:** `src/features/trip/MapView.web.tsx` (MapLibre GL JS) and
   `MapView.native.tsx` (MapLibre React Native); mirror shared changes in both.
 - **No raw design values** in screens — use `@poc/tokens` / `@poc/mapkit` / `@poc/ui`
   barrels. ESLint rejects hex/`rgb`/`hsl`/named/numeric/template color literals.
 - **HTTP boundary:** all calls go through the generated client in `packages/api-client`.
   Never hand-edit `src/generated`; run `npm run api:generate` / `npm run api:check` after
-  a Swagger change. Go API contract changes need a separate `api_plans` plan.
+  an OpenAPI change. Go API contract changes need a separate `api_plans` plan.
+- **History pagination:** `GET /driver/rides/history` is cursor-only (`limit`/`cursor` with
+  `has_more`/`next_cursor`; legacy `page`/`per_page` answer 422). The Past trips sheet uses an
+  explicit **Load more** action, appends deduped pages, and never constructs or parses cursors.
 - **Plan workflow:** behavior changes land via `driver_app_plans/STATUS.md` and
   `skills/plan-management/SKILL.md`. Look C · Neutral Utility is locked; do not recreate
   `design/options/` or Flutter files.

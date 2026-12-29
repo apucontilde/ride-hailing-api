@@ -74,11 +74,6 @@ type promotionRideLockRow struct {
 	VehicleType       string        `db:"vehicle_type"`
 	FareRegionID      *string       `db:"fare_region_id"`
 	FareCurrency      *string       `db:"fare_currency"`
-	TotalFare         float64       `db:"total_fare"`
-	BaseFare          float64       `db:"base_fare"`
-	DistanceFare      float64       `db:"distance_fare"`
-	TimeFare          float64       `db:"time_fare"`
-	SurgeMultiplier   float64       `db:"surge_multiplier"`
 	FareMinorUnitExp  sql.NullInt64 `db:"fare_minor_unit_exponent"`
 	FareBaseMinor     sql.NullInt64 `db:"fare_base_minor"`
 	FareDistanceMinor sql.NullInt64 `db:"fare_distance_minor"`
@@ -330,7 +325,6 @@ func (r *PromotionRepo) RedeemPromotion(ctx context.Context, req RedeemPromotion
 	var ride promotionRideLockRow
 	if err := tx.GetContext(ctx, &ride, `
 		SELECT id, rider_id, status, vehicle_type, fare_region_id, fare_currency,
-		       total_fare, base_fare, distance_fare, time_fare, surge_multiplier,
 		       fare_minor_unit_exponent, fare_base_minor, fare_distance_minor, fare_time_minor,
 		       fare_subtotal_minor, fare_tax_minor, fare_tax_added_minor, fare_tax_included_minor,
 		       fare_fee_minor, fare_discount_minor, fare_total_minor,
@@ -402,17 +396,17 @@ func (r *PromotionRepo) RedeemPromotion(ctx context.Context, req RedeemPromotion
 	if ride.FareCurrency != nil {
 		currency = model.NormalizePromotionCurrency(*ride.FareCurrency)
 	}
-	var fareCents int64
-	var centsErr error
-	if currency != "" {
-		fareCents, centsErr = model.MajorToMinor(ride.TotalFare, currency)
-	} else {
-		fareCents, centsErr = model.MajorToCents(ride.TotalFare)
+	if currency == "" {
+		// A ride with no stored fare currency cannot be priced for a
+		// promotion; fail closed instead of assuming USD.
+		return nil, fmt.Errorf("redeem promotion: ride %s has no fare currency: %w",
+			ride.ID, model.ErrFareCurrencyMismatch)
 	}
-	if centsErr != nil || fareCents <= 0 {
-		return nil, fmt.Errorf("redeem promotion: ride %s has invalid fare for promotion: %w",
-			ride.ID, model.ErrPromotionInvalidConfig)
+	if !ride.FareTotalMinor.Valid || ride.FareTotalMinor.Int64 <= 0 {
+		return nil, fmt.Errorf("redeem promotion: ride %s has no stored fare breakdown: %w",
+			ride.ID, model.ErrFareBreakdownMismatch)
 	}
+	fareCents := ride.FareTotalMinor.Int64
 
 	priorCompleted := 0
 	if promotion.NewRidersOnly {
@@ -452,7 +446,8 @@ func (r *PromotionRepo) RedeemPromotion(ctx context.Context, req RedeemPromotion
 	// Apply the server-authoritative discount to the ride's explicit integer
 	// breakdown and total in the SAME transaction as the redemption ledger row.
 	// The breakdown snapshot is authoritative (booked tax/fee rules included);
-	// a legacy ride without one derives a reconciling zero-tax/fee breakdown.
+	// a legacy ride without one fails closed (migration 048 backfills
+	// defensible rides first).
 	breakdown, rules, err := buildPromotionRideBreakdown(&ride, currency, discountCents)
 	if err != nil {
 		return nil, err
@@ -553,10 +548,10 @@ func (r *PromotionRepo) RedeemPromotion(ctx context.Context, req RedeemPromotion
 	}, nil
 }
 
-// buildPromotionRideBreakdown loads the ride's existing reconciling breakdown
-// (or derives the legacy zero-tax/fee shape when the ride predates migration
-// 043), then applies the exact integer discount. It fails closed on any
-// reconciliation/currency drift instead of mutating a float total.
+// buildPromotionRideBreakdown loads the ride's stored reconciling breakdown and
+// applies the exact integer discount. A ride without a stored snapshot (pre-043
+// and not backfilled) fails closed; there is no zero-tax/fee synthesis or
+// float-derived fallback.
 func buildPromotionRideBreakdown(ride *promotionRideLockRow, currency string, discountCents int64) (model.FareBreakdown, []model.FareTaxFeeRule, error) {
 	if ride == nil {
 		return model.FareBreakdown{}, nil, errors.New("build promotion ride breakdown: ride is required")
@@ -569,76 +564,46 @@ func buildPromotionRideBreakdown(ride *promotionRideLockRow, currency string, di
 	if err != nil {
 		return model.FareBreakdown{}, nil, err
 	}
-	var b model.FareBreakdown
+	if !ride.FareTotalMinor.Valid {
+		return model.FareBreakdown{}, nil, fmt.Errorf("%w: ride %s has no stored fare breakdown",
+			model.ErrFareBreakdownMismatch, ride.ID)
+	}
 	rules := []model.FareTaxFeeRule{}
-	if ride.FareTotalMinor.Valid {
-		b = model.FareBreakdown{
-			Currency:          canonical,
-			MinorUnitExponent: int(ride.FareMinorUnitExp.Int64),
-			BaseFareMinor:     ride.FareBaseMinor.Int64,
-			DistanceFareMinor: ride.FareDistanceMinor.Int64,
-			TimeFareMinor:     ride.FareTimeMinor.Int64,
-			SubtotalMinor:     ride.FareSubtotalMinor.Int64,
-			TaxMinor:          ride.FareTaxMinor.Int64,
-			TaxAddedMinor:     ride.FareTaxAddedMinor.Int64,
-			TaxIncludedMinor:  ride.FareTaxIncluded.Int64,
-			FeesMinor:         ride.FareFeeMinor.Int64,
-			DiscountMinor:     ride.FareDiscountMinor.Int64,
-			TotalMinor:        ride.FareTotalMinor.Int64,
-			GrandTotalMinor:   ride.FareTotalMinor.Int64,
-			Lines:             []model.FareChargeLine{},
+	b := model.FareBreakdown{
+		Currency:          canonical,
+		MinorUnitExponent: int(ride.FareMinorUnitExp.Int64),
+		BaseFareMinor:     ride.FareBaseMinor.Int64,
+		DistanceFareMinor: ride.FareDistanceMinor.Int64,
+		TimeFareMinor:     ride.FareTimeMinor.Int64,
+		SubtotalMinor:     ride.FareSubtotalMinor.Int64,
+		TaxMinor:          ride.FareTaxMinor.Int64,
+		TaxAddedMinor:     ride.FareTaxAddedMinor.Int64,
+		TaxIncludedMinor:  ride.FareTaxIncluded.Int64,
+		FeesMinor:         ride.FareFeeMinor.Int64,
+		DiscountMinor:     ride.FareDiscountMinor.Int64,
+		TotalMinor:        ride.FareTotalMinor.Int64,
+		GrandTotalMinor:   ride.FareTotalMinor.Int64,
+		Lines:             []model.FareChargeLine{},
+	}
+	if len(ride.RulesRaw) > 0 {
+		if err := json.Unmarshal(ride.RulesRaw, &rules); err != nil {
+			return model.FareBreakdown{}, nil, fmt.Errorf("decode ride rules snapshot: %w", err)
 		}
-		if len(ride.RulesRaw) > 0 {
-			if err := json.Unmarshal(ride.RulesRaw, &rules); err != nil {
-				return model.FareBreakdown{}, nil, fmt.Errorf("decode ride rules snapshot: %w", err)
-			}
+	}
+	if len(ride.LinesRaw) > 0 {
+		if err := json.Unmarshal(ride.LinesRaw, &b.Lines); err != nil {
+			return model.FareBreakdown{}, nil, fmt.Errorf("decode ride breakdown lines: %w", err)
 		}
-		if len(ride.LinesRaw) > 0 {
-			if err := json.Unmarshal(ride.LinesRaw, &b.Lines); err != nil {
-				return model.FareBreakdown{}, nil, fmt.Errorf("decode ride breakdown lines: %w", err)
-			}
-		}
-		if b.Lines == nil {
-			b.Lines = []model.FareChargeLine{}
-		}
-		if b.MinorUnitExponent != exp {
-			return model.FareBreakdown{}, nil, fmt.Errorf("%w: ride breakdown exponent %d != currency %s exponent %d",
-				model.ErrFareBreakdownMismatch, b.MinorUnitExponent, canonical, exp)
-		}
-		if err := model.ReconcileFareBreakdown(&b); err != nil {
-			return model.FareBreakdown{}, nil, err
-		}
-	} else {
-		fareCents, cerr := model.MajorToMinor(ride.TotalFare, canonical)
-		if cerr != nil || fareCents <= 0 {
-			return model.FareBreakdown{}, nil, fmt.Errorf("derive ride fare for promotion: %w", model.ErrPromotionInvalidConfig)
-		}
-		scale, serr := model.CurrencyMinorUnitScale(canonical)
-		if serr != nil {
-			return model.FareBreakdown{}, nil, serr
-		}
-		conditions := ride.SurgeMultiplier
-		if conditions <= 0 {
-			conditions = 1.0
-		}
-		components, aerr := model.AllocateMinorComponents(fareCents,
-			ride.BaseFare*float64(scale)*conditions,
-			ride.DistanceFare*float64(scale)*conditions,
-			ride.TimeFare*float64(scale)*conditions)
-		if aerr != nil {
-			components = []int64{fareCents, 0, 0}
-		}
-		b = model.FareBreakdown{
-			Currency:          canonical,
-			MinorUnitExponent: exp,
-			BaseFareMinor:     components[0],
-			DistanceFareMinor: components[1],
-			TimeFareMinor:     components[2],
-			SubtotalMinor:     fareCents,
-			TotalMinor:        fareCents,
-			GrandTotalMinor:   fareCents,
-			Lines:             []model.FareChargeLine{},
-		}
+	}
+	if b.Lines == nil {
+		b.Lines = []model.FareChargeLine{}
+	}
+	if b.MinorUnitExponent != exp {
+		return model.FareBreakdown{}, nil, fmt.Errorf("%w: ride breakdown exponent %d != currency %s exponent %d",
+			model.ErrFareBreakdownMismatch, b.MinorUnitExponent, canonical, exp)
+	}
+	if err := model.ReconcileFareBreakdown(&b); err != nil {
+		return model.FareBreakdown{}, nil, err
 	}
 	if b.DiscountMinor != 0 {
 		return model.FareBreakdown{}, nil, fmt.Errorf("%w: ride breakdown already carries discount %d",
@@ -788,9 +753,9 @@ func (r *PromotionRepo) CreatePromotion(ctx context.Context, p *model.Promotion)
 			(code, slug, name, description, region_id, currency, discount_type,
 			 discount_cents, discount_bps, max_discount_cents, min_fare_cents,
 			 eligible_vehicle_types, new_riders_only, effective_from, effective_to,
-			 is_active, archived_at, max_redemptions, per_rider_limit, expires_at)
+			 is_active, archived_at, max_redemptions, per_rider_limit)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text[], $13,
-			$14, $15, $16, $17, $18, $19, $15)
+			$14, $15, $16, $17, $18, $19)
 		RETURNING `+promotionColumns,
 		p.Code, p.Slug, p.Name, p.Description, p.RegionID, p.Currency, p.DiscountType,
 		p.DiscountCents, p.DiscountBps, p.MaxDiscountCents, p.MinFareCents,
@@ -822,7 +787,7 @@ func (r *PromotionRepo) UpdatePromotion(ctx context.Context, p *model.Promotion)
 		    max_discount_cents = $11, min_fare_cents = $12,
 		    eligible_vehicle_types = $13::text[], new_riders_only = $14,
 		    effective_from = $15, effective_to = $16, is_active = $17, archived_at = $18,
-		    max_redemptions = $19, per_rider_limit = $20, expires_at = $16, updated_at = NOW()
+		    max_redemptions = $19, per_rider_limit = $20, updated_at = NOW()
 		WHERE id = $1::uuid
 		RETURNING `+promotionColumns,
 		p.ID, p.Code, p.Slug, p.Name, p.Description, p.RegionID, p.Currency, p.DiscountType,

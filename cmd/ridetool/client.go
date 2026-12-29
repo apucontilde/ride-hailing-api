@@ -359,7 +359,7 @@ func (c *Client) CancelRide(ctx context.Context, role, rideID string) (*Ride, er
 		return nil, err
 	}
 	var env rideEnvelope
-	if err := c.do(ctx, http.MethodPost, base+"/cancel", nil, &env); err != nil {
+	if err := c.do(ctx, http.MethodPost, base+"/cancel", map[string]string{"reason_code": "other"}, &env); err != nil {
 		return nil, err
 	}
 	if env.Ride == nil {

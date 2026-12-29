@@ -61,7 +61,7 @@ function scriptFile(relativePath) {
 const STEPS = [
   {
     name: 'api:check',
-    description: 'generated client matches docs/swagger.json and the error/estimate contract',
+    description: 'generated client matches docs/openapi.json and the error/estimate contract',
     candidates: [() => ['node', 'packages/api-client/scripts/check-generated.mjs']],
   },
   {

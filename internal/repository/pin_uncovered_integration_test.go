@@ -125,24 +125,13 @@ func TestRealSnapAndEngineGateDisagreeNearTheRadius(t *testing.T) {
 		t.Errorf("AggCost = %v, want 1112 (the route length in meters)", last.AggCost)
 	}
 
-	// The same pin on the unscoped path, where nothing resolved it first and the
-	// gate IS the authority: it reports its own sentinel for the service to
-	// degrade to an estimate.
-	legacy := NewNavigationRepo(db, bandRadiusM)
-	legacy.graph, legacy.graphAttempted = routing.NewGraph(
-		[]routing.Node{{ID: 1, Lat: bandVertexAt, Lng: bandVertexNg}, {ID: 2, Lat: bandVertexAt + 0.01, Lng: bandVertexNg}},
-		[]routing.Edge{{Source: 1, Target: 2, Cost: 1112}},
-	), true
-	if _, err := legacy.GetShortestPath(lat, lng, bandVertexAt+0.01, bandVertexNg); err == nil {
-		t.Error("the unscoped path must still refuse to invent a route from an uncovered pin")
-	}
 }
 
-// A pin PostGIS also calls uncovered is not covered for either path: the
-// resolver walks past the region and the service answers an estimate. This is
-// the case the shipped 50000 m default exists for, and it must not have become
-// a 500 anywhere along the way.
-func TestRealUncoveredPinIsUncoveredForBothPaths(t *testing.T) {
+// A pin PostGIS also calls uncovered is not covered: the resolver walks past
+// the region and the service answers an estimate. This is the case the shipped
+// 50000 m default exists for, and it must not have become a 500 anywhere along
+// the way.
+func TestRealUncoveredPinIsUncovered(t *testing.T) {
 	db := seedBandRegion(t)
 	repo := NewNavigationRepo(db, bandRadiusM)
 

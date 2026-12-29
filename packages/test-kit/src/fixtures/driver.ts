@@ -38,7 +38,7 @@ export const nearbyDrivers: HandlerNearbyDriversResponse = {
   drivers: [{ ...driverLocation, distance_m: 25 }],
 };
 
-/** Ledger money is INTEGER CENTS here (4500 = 45.00), unlike ride receipts. */
+/** Ledger money is INTEGER CENTS here (4500 = 45.00), unlike ride/estimate major units. */
 export const earningsSummary: ClientEarningsSummary = {
   earnings: {
     available_cents: 4500,

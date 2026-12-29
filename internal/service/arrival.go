@@ -37,12 +37,15 @@ type nearState struct {
 	nearFired        bool
 }
 
-// SetArrivalGeofence installs the geofence configuration. It is a separate seam
-// from the constructor so existing NewRideService call sites keep compiling; the
-// zero value (Enabled=false) is the documented "off" mode. Called once at wiring
-// time (router.SetupWithRepos).
-func (s *RideService) SetArrivalGeofence(cfg config.ArrivalGeofence) {
+// SetArrivalGeofence installs the geofence radius configuration and the
+// global-only FEATURE_ARRIVAL_GEOFENCE_ENABLED switch captured at wiring time.
+// It is a separate seam from the constructor so existing NewRideService call
+// sites keep compiling. enabled=false is the documented "off" mode: no
+// automatic accepted->driver_arrived advance and the legacy driver.location
+// shape. Called once at wiring time (router.SetupWithRepos).
+func (s *RideService) SetArrivalGeofence(cfg config.ArrivalGeofence, enabled bool) {
 	s.arrival = cfg
+	s.arrivalEnabled = enabled
 }
 
 // EvaluateArrival observes one accepted-phase fix for the caller's ride. It may
@@ -51,12 +54,12 @@ func (s *RideService) SetArrivalGeofence(cfg config.ArrivalGeofence) {
 // geofence failure must not fail the location update. It returns the proximity
 // fields for the driver.location event.
 //
-// No evaluation happens when the feature is off, the caller is not the ride's
-// driver, or the ride is not "accepted". On a ride that has left "accepted" the
-// nearby bookkeeping is dropped and the fields go back to their legacy (absent)
-// shape.
+// No evaluation happens when the feature flag is off, the caller is not the
+// ride's driver, or the ride is not "accepted". On a ride that has left
+// "accepted" the nearby bookkeeping is dropped and the fields go back to their
+// legacy (absent) shape.
 func (s *RideService) EvaluateArrival(ride *model.Ride, driverID string, lat, lng float64) (nearPickup bool, distanceToPickupM float64) {
-	if s == nil || ride == nil || !s.arrival.Enabled {
+	if s == nil || ride == nil || !s.arrivalEnabled {
 		return false, 0
 	}
 	// Defensive ownership re-check: FindCurrentRideByDriver already scopes the
@@ -96,7 +99,7 @@ func (s *RideService) EvaluateArrival(ride *model.Ride, driverID string, lat, ln
 // is logged and swallowed, exactly like EvaluateArrival, so it can never fail
 // the accept.
 func (s *RideService) EvaluateArrivalAtAccept(ride *model.Ride, driverID string, lat, lng float64) bool {
-	if s == nil || ride == nil || !s.arrival.Enabled {
+	if s == nil || ride == nil || !s.arrivalEnabled {
 		return false
 	}
 	if ride.DriverID == nil || *ride.DriverID != driverID {

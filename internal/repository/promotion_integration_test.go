@@ -97,9 +97,6 @@ func createPromotionsFullTemp(t *testing.T, db *sqlx.DB) {
 		archived_at            TIMESTAMPTZ,
 		max_redemptions        INTEGER NOT NULL DEFAULT 0 CHECK (max_redemptions >= 0),
 		per_rider_limit        INTEGER NOT NULL DEFAULT 1 CHECK (per_rider_limit >= 0),
-		expires_at             TIMESTAMPTZ,
-		discount_value         DOUBLE PRECISION NOT NULL DEFAULT 0,
-		max_uses               INTEGER NOT NULL DEFAULT 1,
 		current_uses           INTEGER NOT NULL DEFAULT 0,
 		created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -133,7 +130,7 @@ func createPromotionsFullTemp(t *testing.T, db *sqlx.DB) {
 		ON promotion_redemptions(created_at DESC, id DESC)`)
 }
 
-func TestPromotionMigrationEvolvesLegacyTable(t *testing.T) {
+func TestPromotionMigration042CreatesLedgerAndIndexes(t *testing.T) {
 	admin := connectPG(t)
 	schema := fmt.Sprintf("promotions_migration_it_%d", time.Now().UnixNano())
 	mustExec(t, admin, "CREATE SCHEMA "+schema)
@@ -146,23 +143,35 @@ func TestPromotionMigrationEvolvesLegacyTable(t *testing.T) {
 
 	mustExec(t, pool, `CREATE TABLE users (id UUID PRIMARY KEY)`)
 	mustExec(t, pool, `CREATE TABLE rides (id UUID PRIMARY KEY)`)
-	// Original migration-007 promotions shape.
 	mustExec(t, pool, `CREATE TABLE promotions (
-		id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-		code           TEXT UNIQUE NOT NULL,
-		description    TEXT NOT NULL DEFAULT '',
-		discount_type  TEXT NOT NULL CHECK (discount_type IN ('fixed', 'percentage', 'free_ride')),
-		discount_value DOUBLE PRECISION NOT NULL,
-		max_uses       INTEGER NOT NULL DEFAULT 1,
-		current_uses   INTEGER NOT NULL DEFAULT 0,
-		expires_at     TIMESTAMPTZ NOT NULL,
-		is_active      BOOLEAN NOT NULL DEFAULT TRUE,
-		created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+		id                     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		code                   TEXT UNIQUE NOT NULL,
+		slug                   TEXT NOT NULL DEFAULT '',
+		name                   TEXT NOT NULL DEFAULT '',
+		description            TEXT NOT NULL DEFAULT '',
+		region_id              TEXT NOT NULL DEFAULT '',
+		currency               TEXT NOT NULL DEFAULT 'USD',
+		discount_type          TEXT NOT NULL CHECK (discount_type IN ('fixed_cents','percentage_bps')),
+		discount_cents         BIGINT NOT NULL DEFAULT 0 CHECK (discount_cents >= 0),
+		discount_bps           INTEGER NOT NULL DEFAULT 0 CHECK (discount_bps >= 0 AND discount_bps <= 10000),
+		max_discount_cents     BIGINT NOT NULL DEFAULT 0 CHECK (max_discount_cents >= 0),
+		min_fare_cents         BIGINT NOT NULL DEFAULT 0 CHECK (min_fare_cents >= 0),
+		eligible_vehicle_types TEXT[] NOT NULL DEFAULT '{}',
+		new_riders_only        BOOLEAN NOT NULL DEFAULT FALSE,
+		effective_from         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		effective_to           TIMESTAMPTZ,
+		max_redemptions        INTEGER NOT NULL DEFAULT 0 CHECK (max_redemptions >= 0),
+		per_rider_limit        INTEGER NOT NULL DEFAULT 1 CHECK (per_rider_limit >= 0),
+		current_uses           INTEGER NOT NULL DEFAULT 0,
+		archived_at            TIMESTAMPTZ,
+		is_active              BOOLEAN NOT NULL DEFAULT TRUE,
+		created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+		updated_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`)
 	mustExec(t, pool, `INSERT INTO promotions
-		(id, code, description, discount_type, discount_value, max_uses, current_uses, expires_at, is_active)
-		VALUES ('10000000-0000-0000-0000-000000000001', 'WELCOME10', '10% off',
-		        'percentage', 10.0, 100, 5, NOW() + INTERVAL '1 year', TRUE)`)
+		(id, code, slug, name, region_id, currency, discount_type, discount_bps, effective_from, is_active)
+		VALUES ('10000000-0000-0000-0000-000000000001', 'WELCOME10', 'welcome10', 'Welcome 10',
+		        'cr-sj', 'USD', 'percentage_bps', 1000, NOW() - INTERVAL '1 hour', TRUE)`)
 
 	raw, err := os.ReadFile("../database/migrations/042_rider_promotions.up.sql")
 	if err != nil {
@@ -171,21 +180,12 @@ func TestPromotionMigrationEvolvesLegacyTable(t *testing.T) {
 	mustExec(t, pool, string(raw))
 
 	repo := NewPromotionRepo(pool)
-	legacy, err := repo.FindPromotionByCode(context.Background(), "welcome10")
+	got, err := repo.FindPromotionByCode(context.Background(), "welcome10")
 	if err != nil {
-		t.Fatalf("find migrated legacy promotion: %v", err)
+		t.Fatalf("find promotion: %v", err)
 	}
-	if legacy.DiscountType != model.PromotionDiscountPercentageBps || legacy.DiscountBps != 1000 {
-		t.Fatalf("migrated discount = type %q bps %d, want percentage_bps/1000", legacy.DiscountType, legacy.DiscountBps)
-	}
-	if legacy.Slug != "welcome10" || legacy.MaxRedemptions != 100 {
-		t.Fatalf("migrated slug/max_redemptions = %q/%d, want welcome10/100", legacy.Slug, legacy.MaxRedemptions)
-	}
-	if legacy.EffectiveTo == nil {
-		t.Fatalf("migrated legacy expires_at did not populate effective_to")
-	}
-	if legacy.RegionID != "" {
-		t.Fatalf("legacy region = %q, want inert empty region (no broad default seeded)", legacy.RegionID)
+	if got.DiscountType != model.PromotionDiscountPercentageBps || got.DiscountBps != 1000 {
+		t.Fatalf("promotion discount = type %q bps %d, want percentage_bps/1000", got.DiscountType, got.DiscountBps)
 	}
 
 	var indexCount int
@@ -198,7 +198,6 @@ func TestPromotionMigrationEvolvesLegacyTable(t *testing.T) {
 		t.Fatalf("redemption unique indexes = %d, want 2", indexCount)
 	}
 }
-
 func TestPromotionRepoIntegration(t *testing.T) {
 	db := connectPG(t)
 	db.SetMaxOpenConns(1)
@@ -221,10 +220,28 @@ func TestPromotionRepoIntegration(t *testing.T) {
 	ride := func(riderID, regionID, currency, vehicle, status string, fare float64) string {
 		t.Helper()
 		var id string
+		totalMinor := int64(0)
+		if fare > 0 {
+			v, cerr := model.MajorToMinor(fare, currency)
+			if cerr != nil {
+				t.Fatalf("convert fare %s %v: %v", currency, fare, cerr)
+			}
+			totalMinor = v
+		}
+		exp, eerr := model.CurrencyMinorUnitExponent(currency)
+		if eerr != nil {
+			t.Fatalf("exponent %s: %v", currency, eerr)
+		}
 		if err := db.Get(&id, `INSERT INTO rides
-			(rider_id, status, vehicle_type, fare_region_id, fare_currency, total_fare)
-			VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			riderID, status, vehicle, regionID, currency, fare); err != nil {
+			(rider_id, status, vehicle_type, fare_region_id, fare_currency,
+			 base_fare, distance_fare, time_fare, surge_multiplier, total_fare,
+			 fare_minor_unit_exponent, fare_base_minor, fare_distance_minor, fare_time_minor,
+			 fare_subtotal_minor, fare_tax_minor, fare_tax_added_minor, fare_tax_included_minor,
+			 fare_fee_minor, fare_discount_minor, fare_total_minor,
+			 fare_rules_snapshot, fare_breakdown_lines)
+			VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 1, $6,
+			 $7, $8, 0, 0, $8, 0, 0, 0, 0, 0, $8, '[]'::jsonb, '[]'::jsonb) RETURNING id`,
+			riderID, status, vehicle, regionID, currency, fare, exp, totalMinor); err != nil {
 			t.Fatalf("insert ride: %v", err)
 		}
 		return id
@@ -490,9 +507,6 @@ func setupPromotionSchema(t *testing.T) *sqlx.DB {
 		archived_at         TIMESTAMPTZ,
 		max_redemptions     INTEGER NOT NULL DEFAULT 0 CHECK (max_redemptions >= 0),
 		per_rider_limit     INTEGER NOT NULL DEFAULT 1 CHECK (per_rider_limit >= 0),
-		expires_at          TIMESTAMPTZ,
-		discount_value      DOUBLE PRECISION NOT NULL DEFAULT 0,
-		max_uses            INTEGER NOT NULL DEFAULT 1,
 		current_uses        INTEGER NOT NULL DEFAULT 0,
 		created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -590,8 +604,11 @@ func TestPromotionRepoConcurrentMaxRedemptions(t *testing.T) {
 	for i := 0; i < workers; i++ {
 		riderID := fmt.Sprintf("00000000-0000-0000-0000-%012d", i+1)
 		if err := pool.Get(&rides[i], `INSERT INTO rides
-			(rider_id, status, vehicle_type, fare_region_id, fare_currency, total_fare)
-			VALUES ($1, 'pending', 'sedan', 'cr-sj', 'USD', 1250.0/100.0) RETURNING id`, riderID); err != nil {
+			(rider_id, status, vehicle_type, fare_region_id, fare_currency,
+			 base_fare, total_fare, fare_minor_unit_exponent, fare_base_minor,
+			 fare_subtotal_minor, fare_total_minor, fare_rules_snapshot, fare_breakdown_lines)
+			VALUES ($1, 'pending', 'sedan', 'cr-sj', 'USD',
+			 12.5, 12.5, 2, 1250, 1250, 1250, '[]'::jsonb, '[]'::jsonb) RETURNING id`, riderID); err != nil {
 			t.Fatalf("seed ride %d: %v", i, err)
 		}
 	}
@@ -742,7 +759,8 @@ func TestPromotionRepoRedeemLinksRideBreakdownAtomically(t *testing.T) {
 		t.Fatalf("replay mutated ride breakdown: %+v", stored)
 	}
 
-	// Legacy ride without a breakdown derives a reconciling zero-tax/fee one.
+	// Legacy ride without a stored breakdown fails closed: no zero-tax/fee
+	// synthesis and no discount mutation/redemption.
 	newPromotion("LEGACY3", 300)
 	var legacyRideID string
 	if err := pool.Get(&legacyRideID, `INSERT INTO rides
@@ -750,23 +768,24 @@ func TestPromotionRepoRedeemLinksRideBreakdownAtomically(t *testing.T) {
 		VALUES ($1, 'pending', 'sedan', 'cr-sj', 'USD', 12.5, 12.5) RETURNING id`, riderID); err != nil {
 		t.Fatalf("seed legacy ride: %v", err)
 	}
-	legacy, err := repo.RedeemPromotion(ctx, RedeemPromotionRequest{
+	if _, err := repo.RedeemPromotion(ctx, RedeemPromotionRequest{
 		Code: "LEGACY3", RiderID: riderID, RideID: legacyRideID, Now: now,
-	})
-	if err != nil {
-		t.Fatalf("redeem legacy ride: %v", err)
+	}); !errors.Is(err, model.ErrFareBreakdownMismatch) {
+		t.Fatalf("redeem unbackfilled legacy ride error = %v, want ErrFareBreakdownMismatch", err)
 	}
-	if legacy.Breakdown == nil || legacy.Breakdown.SubtotalMinor != 1250 ||
-		legacy.Breakdown.BaseFareMinor != 1250 || legacy.Breakdown.DiscountMinor != 300 ||
-		legacy.Breakdown.TotalMinor != 950 {
-		t.Fatalf("legacy linked breakdown = %+v, want base/subtotal 1250 discount 300 total 950", legacy.Breakdown)
+	var legacyTotalMinor *int64
+	if err := pool.Get(&legacyTotalMinor, `SELECT fare_total_minor FROM rides WHERE id = $1`, legacyRideID); err != nil {
+		t.Fatalf("query legacy ride: %v", err)
 	}
-	if err := pool.Get(&stored, `SELECT total_fare, fare_discount_minor, fare_total_minor,
-		fare_subtotal_minor, fare_tax_added_minor, fare_fee_minor FROM rides WHERE id = $1`, legacyRideID); err != nil {
-		t.Fatalf("query legacy linked ride: %v", err)
+	if legacyTotalMinor != nil {
+		t.Fatalf("unbackfilled legacy ride gained breakdown total %d; must fail closed", *legacyTotalMinor)
 	}
-	if stored.TotalFare != 9.5 || stored.DiscountMinor != 300 || stored.TotalMinor != 950 {
-		t.Fatalf("stored legacy ride = %+v, want total 9.5 discount 300 total_minor 950", stored)
+	var legacyRedemptions int
+	if err := pool.Get(&legacyRedemptions, `SELECT COUNT(*) FROM promotion_redemptions WHERE ride_id = $1`, legacyRideID); err != nil {
+		t.Fatalf("count legacy redemptions: %v", err)
+	}
+	if legacyRedemptions != 0 {
+		t.Fatalf("unbackfilled legacy ride redemptions = %d, want 0", legacyRedemptions)
 	}
 }
 
@@ -796,8 +815,11 @@ func TestPromotionRepoConcurrentIdempotentReplay(t *testing.T) {
 	const riderID = "00000000-0000-0000-0000-0000000000aa"
 	var rideID string
 	if err := pool.Get(&rideID, `INSERT INTO rides
-		(rider_id, status, vehicle_type, fare_region_id, fare_currency, total_fare)
-		VALUES ($1, 'pending', 'sedan', 'cr-sj', 'USD', 12.5) RETURNING id`, riderID); err != nil {
+		(rider_id, status, vehicle_type, fare_region_id, fare_currency,
+		 base_fare, total_fare, fare_minor_unit_exponent, fare_base_minor,
+		 fare_subtotal_minor, fare_total_minor, fare_rules_snapshot, fare_breakdown_lines)
+		VALUES ($1, 'pending', 'sedan', 'cr-sj', 'USD',
+		 12.5, 12.5, 2, 1250, 1250, 1250, '[]'::jsonb, '[]'::jsonb) RETURNING id`, riderID); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
 

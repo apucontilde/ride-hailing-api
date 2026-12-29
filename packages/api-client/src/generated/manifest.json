@@ -1,11 +1,11 @@
 {
   "generator": "packages/api-client/scripts/generate.mjs",
-  "source": "docs/swagger.json",
-  "sourceSha256": "9ef410b6810ccfdeceaff137829bd042a9cc3a80ef468f0a317f0b825fa0af95",
-  "overlaysSha256": "2217b44e70ecc0adaa8262ed86e8299ff7c7862d0309d95e6a189c75f69093c9",
+  "source": "docs/openapi.json",
+  "sourceSha256": "b4c71280458e4961bc2e68c11f3d2b62a99075d6f754b3eb14ab88b01a5f38ff",
+  "overlaysSha256": "4e1ad3f9a12ba97f5e299eda7e742265209a3f2bd41fbf9d23282967a53c99bc",
   "specVersion": "3.1.0",
-  "definitionCount": 145,
-  "operationCount": 115,
+  "definitionCount": 146,
+  "operationCount": 113,
   "errorRegistryVersion": "1.0",
   "errorCodeCount": 11,
   "idempotencyRequiredOperations": [
@@ -35,11 +35,11 @@
     },
     {
       "id": "error-responses",
-      "detail": "Not every operation declares an error response. The generator injects a default response using handler.ErrorResponse in memory only, so ApiError always parses {\"error\":{\"code\",\"message\"}}."
+      "detail": "Not every operation declares an error response. The generator injects a default response using HandlerErrorResponse in memory only, so ApiError always parses {\"error\":{\"code\",\"message\"}}."
     },
     {
       "id": "money-units",
-      "detail": "The spec has no unit annotation. Ride/estimate/receipt amounts are major currency units, receipt.breakdown amounts are integer minor units scaled by breakdown.minor_unit_exponent (USD 2, JPY 0, KWD 3, ...), and driver earnings/withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol."
+      "detail": "The spec has no unit annotation. Ride/estimate amounts are major currency units; receipt.breakdown, tip, cancellation-fee and payment amounts are integer minor units scaled by the declared currency exponent (USD 2, JPY 0, KWD 3, ...), and driver earnings/withdrawal amounts are integer cents. Use src/money.ts and the response currency field; never hardcode a symbol."
     },
     {
       "id": "websocket-messages",
@@ -47,7 +47,7 @@
     },
     {
       "id": "untyped-objects",
-      "detail": "Some definitions declare {} properties (RideListResponse.rides, GeocodeResponse.place, PlacesResponse.places, QueueResponse.queue). Generated Zod schemas preserve them as z.unknown()."
+      "detail": "Some definitions declare {} properties (GeocodeResponse.place, PlacesResponse.places, QueueResponse.queue). Generated Zod schemas preserve them as z.unknown()."
     },
     {
       "id": "operation-ids",
@@ -55,7 +55,7 @@
     },
     {
       "id": "required-error-envelope",
-      "detail": "handler.ErrorResponse/ErrorDetail required fields, code enum and the x-error-registry are generated into docs/swagger.json by cmd/openapi; the overlay keeps the envelope required in memory as a defense against stale specs."
+      "detail": "HandlerErrorResponse/HandlerErrorDetail required fields, code enum and the x-error-registry are generated into docs/openapi.json by cmd/openapi; the overlay keeps the envelope required in memory as a defense against stale specs."
     }
   ],
   "generatedFiles": [

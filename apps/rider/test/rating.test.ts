@@ -222,8 +222,8 @@ describe('rider shared RatingSheet wiring', () => {
     expect(html).not.toContain('rider-rating-submitted');
   });
 
-  it('renders the submitted live region from the rider rated score', () => {
-    const html = renderRiderRating({ submittedScore: 4 });
+  it('renders the submitted live region when the rider has already rated', () => {
+    const html = renderRiderRating({ submitted: true });
     expect(html).toContain('data-testid="rider-rating-submitted"');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('Rating submitted');

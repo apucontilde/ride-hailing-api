@@ -31,18 +31,19 @@ const (
 	BackendPostgres = "postgres"
 )
 
-// NormalizeBackend maps STATE_BACKEND to a known backend. Unset/empty means
-// memory (single-instance); anything unrecognized also falls back to memory so
-// a typo cannot silently claim shared multiplayer guarantees. Callers log the
-// normalized value explicitly at startup.
-func NormalizeBackend(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", BackendMemory, "single", "single-instance":
-		return BackendMemory
-	case BackendPostgres, "shared":
-		return BackendPostgres
+// ParseBackend validates STATE_BACKEND fail-closed. Only an explicit "memory"
+// or "postgres" (case-insensitive, surrounding whitespace ignored) is accepted;
+// unset/empty defaults to memory. Any other value — including the retired
+// "shared", "single" and "single-instance" aliases — returns an error so config
+// validation fails startup instead of silently falling back to memory.
+func ParseBackend(raw string) (string, error) {
+	switch normalized := strings.ToLower(strings.TrimSpace(raw)); normalized {
+	case "", BackendMemory:
+		return BackendMemory, nil
+	case BackendPostgres:
+		return BackendPostgres, nil
 	default:
-		return BackendMemory
+		return "", fmt.Errorf("invalid STATE_BACKEND %q: must be %q or %q", raw, BackendMemory, BackendPostgres)
 	}
 }
 

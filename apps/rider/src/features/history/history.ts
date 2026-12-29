@@ -20,12 +20,124 @@ function clean(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/** GET /rides/history returns `rides` as an untyped JSON array in the generated schema. */
+export const HISTORY_PAGE_LIMIT = 20;
+
+export interface HistoryPage {
+  readonly rides: readonly ModelRide[];
+  readonly nextCursor: string | undefined;
+  readonly hasMore: boolean;
+}
+
+/**
+ * Parse the generated cursor envelope defensively. Opaque cursors are only
+ * forwarded verbatim when the server provides a non-empty string; malformed or
+ * missing metadata fails safe to a final page and never invents a cursor.
+ */
+export function parseHistoryPage(response: unknown): HistoryPage {
+  if (!isRecord(response)) {
+    return { rides: [], nextCursor: undefined, hasMore: false };
+  }
+  const rawRides = response.rides;
+  const rides = Array.isArray(rawRides)
+    ? rawRides.filter((ride): ride is ModelRide => isRecord(ride) && clean(ride.id).length > 0)
+    : [];
+  const rawCursor = response.next_cursor;
+  const nextCursor = typeof rawCursor === 'string' && clean(rawCursor).length > 0
+    ? rawCursor
+    : undefined;
+  const hasMore = response.has_more === true && nextCursor !== undefined;
+  return { rides, nextCursor, hasMore };
+}
+
 export function parseHistoryRides(response: unknown): ModelRide[] {
-  if (!isRecord(response)) return [];
-  const rides = response.rides;
-  if (!Array.isArray(rides)) return [];
-  return rides.filter((ride): ride is ModelRide => isRecord(ride) && clean(ride.id).length > 0);
+  return [...parseHistoryPage(response).rides];
+}
+
+/** Append pages in server order and drop duplicate ride ids defensively. */
+export function appendHistoryRides(
+  current: readonly ModelRide[],
+  incoming: readonly ModelRide[],
+): readonly ModelRide[] {
+  const seen = new Set<string>();
+  const merged: ModelRide[] = [];
+  for (const ride of [...current, ...incoming]) {
+    const id = clean(ride.id);
+    if (id.length === 0 || seen.has(id)) continue;
+    seen.add(id);
+    merged.push(ride);
+  }
+  return merged;
+}
+
+export function canLoadMoreHistory(hasMore: boolean, nextCursor: string | undefined): boolean {
+  return hasMore && nextCursor !== undefined && nextCursor.length > 0;
+}
+
+export interface HistoryPaginationView {
+  readonly showLoadMore: boolean;
+  readonly showLoadingMore: boolean;
+  readonly showLoadMoreError: boolean;
+  readonly showEnd: boolean;
+}
+
+export function historyPaginationView(input: {
+  readonly hasMore: boolean;
+  readonly nextCursor: string | undefined;
+  readonly loadingMore: boolean;
+  readonly loadMoreError: string | undefined;
+}): HistoryPaginationView {
+  if (input.loadingMore) {
+    return { showLoadMore: false, showLoadingMore: true, showLoadMoreError: false, showEnd: false };
+  }
+  if (input.loadMoreError) {
+    return { showLoadMore: false, showLoadingMore: false, showLoadMoreError: true, showEnd: false };
+  }
+  const canLoadMore = canLoadMoreHistory(input.hasMore, input.nextCursor);
+  return {
+    showLoadMore: canLoadMore,
+    showLoadingMore: false,
+    showLoadMoreError: false,
+    showEnd: !canLoadMore,
+  };
+}
+
+export interface HistoryRequestState {
+  generation: number;
+  loadMoreInFlight: boolean;
+}
+
+export function createHistoryRequestState(): HistoryRequestState {
+  return { generation: 0, loadMoreInFlight: false };
+}
+
+/** Start a fresh initial load/refresh and invalidate every earlier response. */
+export function beginHistoryReset(state: HistoryRequestState): number {
+  state.generation += 1;
+  state.loadMoreInFlight = false;
+  return state.generation;
+}
+
+/** Synchronous double-tap guard; returns the generation captured by the request. */
+export function beginHistoryLoadMore(state: HistoryRequestState): number | undefined {
+  if (state.loadMoreInFlight) return undefined;
+  state.loadMoreInFlight = true;
+  return state.generation;
+}
+
+export function isCurrentHistoryRequest(state: HistoryRequestState, generation: number): boolean {
+  return state.generation === generation;
+}
+
+export function endHistoryLoadMore(state: HistoryRequestState, generation: number): boolean {
+  if (state.generation !== generation) return false;
+  state.loadMoreInFlight = false;
+  return true;
+}
+
+/** Unmount/refresh cleanup: stale responses are ignored and load-more unlocks on reset. */
+export function cancelHistoryRequests(state: HistoryRequestState): void {
+  state.generation += 1;
+  state.loadMoreInFlight = false;
 }
 
 export function historyStatusLabel(status: string | undefined): string {

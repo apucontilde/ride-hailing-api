@@ -126,7 +126,7 @@ describe('shared RatingSheet component states', () => {
   it('shows the submitted live region and locks the form', () => {
     for (const state of [
       { submitted: true, submittedLabel: 'Thanks for rating' },
-      { submittedScore: 4 },
+      { submitted: true },
     ]) {
       const html = renderRating(state);
       expect(html).toContain('data-testid="trip-rating-submitted"');

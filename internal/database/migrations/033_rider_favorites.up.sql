@@ -22,14 +22,6 @@ CREATE TABLE IF NOT EXISTS rider_favorites (
     updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Migration 007 created the original rider_favorites table without the newer
--- optional provider/place identity columns. Evolve an existing table in place
--- instead of relying on CREATE TABLE IF NOT EXISTS to add them.
-ALTER TABLE rider_favorites
-    ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT '' CHECK (char_length(provider) <= 64),
-    ADD COLUMN IF NOT EXISTS place_id TEXT CHECK (place_id IS NULL OR char_length(place_id) BETWEEN 1 AND 255),
-    ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
-
 CREATE INDEX IF NOT EXISTS idx_rider_favorites_rider_created
     ON rider_favorites(rider_id, created_at DESC, id DESC);
 

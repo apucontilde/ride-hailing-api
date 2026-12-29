@@ -14,7 +14,14 @@ import { rideSocket } from './src/api/socket';
 import { publicMessage } from './src/core/errors';
 import { asRecord, optionalNumber, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
 import { offerFromMessage, secondsRemaining } from './src/core/offer';
-import { stageAfterLocation, stageAfterRideUpdated, stageForStatus, type RideUpdatedLike } from './src/core/stage';
+import { resolveArrivalGeofenceCapability } from './src/core/features';
+import {
+  canMarkArrivedManually,
+  stageAfterLocation,
+  stageAfterRideUpdated,
+  stageForStatus,
+  type RideUpdatedLike,
+} from './src/core/stage';
 import {
   beginRideLifecycle,
   completedTripResetState,
@@ -77,6 +84,7 @@ function DriverApp() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [driver, setDriver] = useState<PositionFix | undefined>(undefined);
   const [nearPickup, setNearPickup] = useState(false);
+  const [arrivalGeofenceEnabled, setArrivalGeofenceEnabled] = useState(false);
   const [messageEta, setMessageEta] = useState<number | undefined>(undefined);
   const [receipt, setReceipt] = useState<ReceiptSnapshot | null>(null);
   const [earnings, setEarnings] = useState<EarningsSnapshot | null>(null);
@@ -97,6 +105,7 @@ function DriverApp() {
   const lifecycleRef = useRef<RideLifecycle>(initialRideLifecycle());
   const publisherRef = useRef<LocationPublishController | null>(null);
   const backgroundActiveRef = useRef(false);
+  const capabilityRequestRef = useRef(0);
   const onlineRef = useRef(online);
   onlineRef.current = online;
   const authenticatedRef = useRef(authenticated);
@@ -222,6 +231,59 @@ function DriverApp() {
       setAppError(publicMessage(cause));
     }
   }, [applyStage, loadCompletion]);
+
+  /**
+   * Re-read the authoritative active ride after a manual status error/race.
+   * Generation and ride-id guards prevent stale responses from resurrecting an
+   * exited or replaced ride, and an unreadable refresh never guesses a stage.
+   */
+  const convergeRideFromServer = useCallback(async (rideId: string, generation: number) => {
+    const isCurrent = (): boolean =>
+      isCurrentRideGeneration(lifecycleRef.current, generation)
+      && rideIdRef.current === rideId
+      && !isExitedRide(lifecycleRef.current, rideId);
+    try {
+      const parsed = parseRideResponse(await driverApi.getCurrentRide());
+      if (!isCurrent()) return;
+      if (!parsed) {
+        restoredIdRef.current = undefined;
+        rideIdRef.current = undefined;
+        setRide(null);
+        applyStage('none');
+        return;
+      }
+      if (parsed.id !== rideId) return;
+      setRide(parsed);
+      applyStage(stageForStatus(parsed.status));
+      if (parsed.status === 'completed') void loadCompletion(parsed.id);
+    } catch {
+      // Keep the current screen and error; never synthesize a stage.
+    }
+  }, [applyStage, loadCompletion]);
+
+  // Global-only arrival-geofence capability: missing/error/malformed fails closed
+  // so the explicit manual arrival fallback stays available.
+  useEffect(() => {
+    const requestId = capabilityRequestRef.current + 1;
+    capabilityRequestRef.current = requestId;
+    if (!authenticated) {
+      setArrivalGeofenceEnabled(false);
+      return undefined;
+    }
+    let alive = true;
+    driverApi.getVersion()
+      .then((response) => {
+        if (!alive || requestId !== capabilityRequestRef.current) return;
+        setArrivalGeofenceEnabled(resolveArrivalGeofenceCapability(response));
+      })
+      .catch(() => {
+        if (!alive || requestId !== capabilityRequestRef.current) return;
+        setArrivalGeofenceEnabled(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [authenticated]);
 
   // One socket, one listener set, mounted for the whole authenticated shell so
   // offers arrive on any section (online, trip, receipt). The connection is
@@ -556,6 +618,37 @@ function DriverApp() {
     setOffer(null);
   };
 
+  const markArrived = async (): Promise<void> => {
+    if (!ride || arrivalGeofenceEnabled) return;
+    if (!canMarkArrivedManually(stageRef.current, arrivalGeofenceEnabled)) return;
+    const rideId = ride.id;
+    const generation = lifecycleRef.current.generation;
+    const isCurrent = (): boolean =>
+      isCurrentRideGeneration(lifecycleRef.current, generation)
+      && rideIdRef.current === rideId
+      && !isExitedRide(lifecycleRef.current, rideId);
+    setBusy(true);
+    setAppError(undefined);
+    try {
+      const response = await driverApi.setRideStatus(rideId, 'driver_arrived');
+      if (!isCurrent()) return;
+      const parsed = parseRideResponse(response);
+      if (parsed && parsed.id === rideId && parsed.status !== 'unknown') {
+        setRide(parsed);
+        applyStage(stageForStatus(parsed.status));
+        if (parsed.status === 'completed') void loadCompletion(parsed.id);
+      } else {
+        await convergeRideFromServer(rideId, generation);
+      }
+    } catch (cause) {
+      if (!isCurrent()) return;
+      setAppError(publicMessage(cause));
+      await convergeRideFromServer(rideId, generation);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const startTrip = async (): Promise<void> => {
     if (!ride) return;
     setBusy(true);
@@ -712,6 +805,7 @@ function DriverApp() {
                     dropoff={ride?.dropoff ?? offer?.dropoff}
                     driver={driver}
                     nearPickup={nearPickup}
+                    arrivalGeofenceEnabled={arrivalGeofenceEnabled}
                     offerActive={offer !== null}
                     backgroundActive={backgroundActive}
                     backgroundNotice={actionableBackgroundNotice}
@@ -730,9 +824,11 @@ function DriverApp() {
                     etaSeconds={etaSeconds}
                     driver={driver}
                     nearPickup={nearPickup}
+                    arrivalGeofenceEnabled={arrivalGeofenceEnabled}
                     busy={busy}
                     onStart={() => void startTrip()}
                     onComplete={() => void completeTrip()}
+                    onMarkArrived={() => void markArrived()}
                     onLocationStatus={publishOnlineFix}
                     onRetryRoute={routeInfo.retry}
                   />

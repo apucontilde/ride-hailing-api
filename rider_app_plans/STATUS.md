@@ -21,8 +21,8 @@
 - **Expo workspace + toolchain:** npm workspaces, root verify/build/test scripts, Expo 54 + React
   19 + RN 0.81 apps — `package.json:6-27`, `apps/rider/package.json:1-20`.
 - **Generated HTTP boundary:** the rider facade wraps `ApiClientBase`; the client manifest records
-  the Swagger source hash and 78 operations / 67 schemas — `apps/rider/src/services/api.ts:17-44,140`,
-  `packages/api-client/src/generated/manifest.json:4-10`.
+  the OpenAPI source hash and 113 operations / 146 schemas — `apps/rider/src/services/api.ts`,
+  `packages/api-client/src/generated/manifest.json`.
 - **Design gate closed before screen code:** 13 approved `design/wireframes/*.excalidraw` scenes;
   Look C · Neutral Utility locked in `design/specs/design-decision.json:2-26` and
   `design/specs/design-language.md`; flows and selectors locked in `design/specs/flows.md` and
@@ -133,10 +133,33 @@
 
 ### [history]
 
-- **Ride history + receipt detail:** `rider-menu-item-history` loads `GET /rides/history` and each
-  selected ride's receipt through the generated client, with loading/error/retry/empty states and
-  read-only detail rows — `apps/rider/src/features/history/HistoryScreen.tsx`,
-  `apps/rider/test/history.test.ts`.
+- **Ride history + receipt detail (cursor pagination):** `rider-menu-item-history` loads
+  `GET /rides/history?limit=&cursor=` and each selected ride's receipt through the generated
+  client, with loading/error/retry/empty states and read-only detail rows; explicit **Load more**
+  appends stable server pages with `next_cursor`/`has_more`, dedupes by ride id, keeps existing rows
+  on load-more failure with inline retry, preserves receipt selection, and guards stale/double-tap
+  responses (selectors `rider-history-load-more`, `-loading-more`, `-load-more-error`,
+  `-load-more-retry`) — `apps/rider/src/features/history/{HistoryScreen.tsx,history.ts}`,
+  `apps/rider/src/services/api.ts`, `design/specs/e2e-contract.md`,
+  `apps/rider/test/{history.test.ts,sections-api.test.ts}`.
+
+### [features]
+
+- **Global arrival-geofence capability:** rider reads only global
+  `GET /api/v1/version` `features.arrival_geofence.enabled` (fail closed when missing/off/malformed),
+  gates arrival-specific copy/affordances while server statuses remain authoritative (no
+  client-side arrival synthesis) — `apps/rider/src/features/ride/{arrivalGeofence.ts,useArrivalGeofenceCapability.ts,TripScreen.tsx}`,
+  `apps/rider/test/arrival-geofence.test.ts`, `design/specs/e2e-contract.md`.
+
+### [legacy]
+
+- **Shared package canonical aliases/token syntax:** removed `LEGACY_DRIVER_TOKENS`, duplicate
+  mapkit marker aliases, `RatingSheet.submittedScore` (canonical `submitted` prop), and legacy
+  token `value`/`type` fallback (DTCG `$value`/`$type` only, fail closed otherwise); consumers,
+  stories, tests and baselines migrated — `packages/theme/src/tokens.ts`,
+  `packages/mapkit/src/contract.ts`, `packages/ui/src/components/RatingSheet.tsx`,
+  `packages/tokens/scripts/token-utils.mjs`, `packages/tokens/style-dictionary.config.mjs`,
+  rider/driver receipts.
 
 ### [profile]
 
@@ -158,12 +181,14 @@
 
 ### [receipt] / [rating]
 
-- **Receipt breakdown:** final-charge receipt renders API breakdown rows/context and shares the
-  detail view with history; no client arithmetic; completion receipt error has an explicit Retry
-  through guarded `loadReceipt` with stale-request protection and verbatim public messages —
+- **Receipt breakdown (integer minor units):** final-charge receipt renders API `breakdown` rows
+  using currency + `minor_unit_exponent` via shared `formatMinor`, with no legacy float money
+  fields and no client arithmetic; completion receipt error has an explicit Retry through guarded
+  `loadReceipt` with stale-request protection and verbatim public messages —
   `apps/rider/src/features/ride/{ReceiptScreen.tsx,receiptBreakdown.ts,receiptFlow.ts}`,
-  `apps/rider/test/receipt.test.ts`, `design/specs/e2e-contract.md` (`rider-receipt-error`,
-  `rider-receipt-retry`).
+  `apps/rider/src/features/tips/{tips.ts,TipSection.tsx}`, `packages/api-client/src/money.ts`,
+  `apps/rider/test/{receipt.test.ts,tips.test.ts}`, `design/specs/e2e-contract.md`
+  (`rider-receipt-error`, `rider-receipt-retry`).
 - **Rate driver / shared rating UI:** both rider and driver receipts use the role-agnostic
   `@poc/ui` `RatingSheet` primitive with explicit no-default 1–5 score selection, optional comment,
   in-surface error row, single-flight submit, submitted live region, and shared helpers;
@@ -287,9 +312,10 @@
 
 ### [push]
 
-- **Rider push device registration:** real expo notification permission/token adapter, generated
-  `/devices` register after login/restore, best-effort unregister before clearing sign-out state,
-  non-blocking status/error UI and no fake tokens — `apps/rider/src/services/pushCore.ts`,
+- **Rider push device registration:** real expo notification permission/token adapter, canonical
+  `/device-tokens` register after login/restore, best-effort unregister before clearing sign-out
+  state, non-blocking status/error UI and no fake tokens (legacy `/devices` alias removed) —
+  `apps/rider/src/services/pushCore.ts`,
   `push.native.ts`, `push.web.ts`, `apps/rider/App.tsx:277-307,434-459`,
   `apps/rider/test/push.test.ts`.
 
@@ -304,9 +330,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | --- | --- | --- | --- |
 | `[promotions]_rider_promotions.md` | promotions | landed request screen; `api_plans [promotions]_rider_promotions.md` | Available promotions and promo-code apply on the request screen (gated by global `features.promotions.enabled`); wait for pre-booking promo API contract. |
 | `02_[cancel]_rider_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Rider cancellation options/fee-preview sheet, reason/note, conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
-| `01_[cursor]_rider_page_lists_to_cursor.md` | cursor | `api_plans/[cursor]_page_lists_to_cursor.md` | Rider history cursor pagination (`limit`/`cursor`/`has_more`), load-more/error/retry/stale guards, generated schema/facade/tests/selectors; no page params. |
-| `[legacy]_shared_package_aliases.md` | legacy | Remove `LEGACY_DRIVER_TOKENS`, mapkit marker aliases, `RatingSheet.submittedScore`, and legacy token `value`/`type` syntax; migrate shared consumers/stories/tests. |
-| `01_[features]_rider_arrival_geofence_flag.md` | features | `api_plans/[features]_arrival_geofence_flag.md` | Consume global `features.arrival_geofence.enabled`, gate arrival-specific rider UI/copy, fail closed, no client arrival synthesis; tests/selectors. |
 
 
 ## Decisions & invariants
@@ -317,10 +340,13 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 - No client-synthesized straight route on any error; `is_estimate` keeps API geometry behind a
   banner; a 5xx is retryable, never a user-facing "bad input".
 - `eta_seconds === 300` (or missing/non-positive) means unknown; never render a fake ETA.
-- Money comes from API major units + returned currency (earnings from integer cents); never hardcode
-  a symbol or round to whole units.
+- Receipts/tips format API integer minor units with returned currency + `minor_unit_exponent`;
+  never read removed legacy float money fields, hardcode a symbol, or round to whole units. Other
+  API money follows the documented major-unit contract where applicable.
 - Vehicle class is a **price tier only**; dispatch ignores `vehicle_type`.
-- The server geofence owns `driver_arrived`; there is no client "arrived" button.
+- Arrival status stays server-owned: the rider never synthesizes `driver_arrived` from location;
+  automatic proximity arrival is capability-gated by global `features.arrival_geofence.enabled`,
+  and when disabled the ride still converges through authoritative server statuses.
 - `packages/` owns pure runtime and UI primitives; role variation is theme + props only; screens use
   tokens and imported barrels, never raw design literals or app-local shims.
 - `testID`s follow `design/specs/e2e-contract.md`; Playwright uses `[data-testid]`; Maestro uses the

@@ -407,7 +407,7 @@ func (r *CancellationRepo) CancelRideAtomic(ctx context.Context, req CancelRideR
 	}
 	reasonCode := model.NormalizeCancellationReasonCode(req.ReasonCode)
 	if reasonCode == "" {
-		reasonCode = model.CancellationReasonOther
+		return nil, fmt.Errorf("cancel ride atomic: reason is required: %w", model.ErrCancellationReasonUnknown)
 	}
 	reason, ferr := findCancellationReason(ctx, tx, reasonCode, regionID, req.Now)
 	if ferr != nil {
@@ -438,19 +438,14 @@ func (r *CancellationRepo) CancelRideAtomic(ctx context.Context, req CancelRideR
 	}
 	bookedFareMinor := int64(0)
 	if policy != nil {
-		evalCurrency := policy.Currency
-		switch {
-		case ride.FareTotalMinor != nil && *ride.FareTotalMinor >= 0:
+		if ride.FareTotalMinor != nil && *ride.FareTotalMinor >= 0 {
 			bookedFareMinor = *ride.FareTotalMinor
-		case ride.TotalFare > 0:
-			if evalCurrency == "" {
-				evalCurrency = "USD"
-			}
-			converted, cerr := model.MajorToMinor(ride.TotalFare, evalCurrency)
-			if cerr != nil {
-				return nil, fmt.Errorf("cancel ride atomic: convert booked fare to minor: %w", cerr)
-			}
-			bookedFareMinor = converted
+		} else if policy.FeeType == model.CancellationFeeTypePercentageBps || policy.MinFareMinor > 0 {
+			// A percentage/min-fare policy requires the booked integer-minor
+			// fare breakdown. Do not synthesize it from the legacy float total
+			// or assume USD: unbackfilled/unpriceable rides fail closed.
+			return nil, fmt.Errorf("cancel ride atomic: ride %s has no stored fare breakdown for policy evaluation: %w",
+				ride.ID, model.ErrFareBreakdownMismatch)
 		}
 	}
 	assessment, aerr := model.EvaluateCancellationFee(policy, model.CancellationFeeEvaluationInput{
@@ -480,14 +475,6 @@ func (r *CancellationRepo) CancelRideAtomic(ctx context.Context, req CancelRideR
 		}
 		snapshotArg = string(raw)
 	}
-	legacyFee := 0.0
-	if assessment.FeeCents > 0 {
-		major, merr := model.MinorToMajor(assessment.FeeCents, assessment.Currency)
-		if merr != nil {
-			return nil, fmt.Errorf("cancel ride atomic: convert cancellation fee to legacy mirror: %w", merr)
-		}
-		legacyFee = major
-	}
 	note := strings.TrimSpace(req.Note)
 
 	expected := req.ExpectedFrom
@@ -509,14 +496,13 @@ func (r *CancellationRepo) CancelRideAtomic(ctx context.Context, req CancelRideR
 			cancellation_fee_policy_snapshot = $10::jsonb,
 			cancellation_fee_waiver_reason = $11,
 			cancellation_assessed_at = $2,
-			cancellation_fee = $12,
 			updated_at = NOW(),
 			version = version + 1
-		WHERE id = $1 AND status = ANY($13)
+		WHERE id = $1 AND status = ANY($12)
 		RETURNING *`,
 		req.RideID, req.Now, req.Actor, reason.Code, reason.Label, note,
 		assessment.FeeCents, assessment.Currency, policyID, snapshotArg,
-		assessment.WaiverReason, legacyFee, expected); qerr != nil {
+		assessment.WaiverReason, expected); qerr != nil {
 		if errors.Is(qerr, sql.ErrNoRows) {
 			return nil, fmt.Errorf("cancel ride atomic: %w: status changed", ErrConflict)
 		}

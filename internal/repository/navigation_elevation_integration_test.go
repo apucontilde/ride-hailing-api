@@ -25,14 +25,15 @@ func seedElevationTestGraph(t *testing.T) *sqlx.DB {
 		_, _ = db.Exec("DROP TABLE IF EXISTS road_network_edges_pgr")
 	})
 
-	createSingleRegionRoadTables(t, db)
+	createRegionTables(t, db)
 
-	mustExec(t, db, "INSERT INTO road_network_vertices_pgr (id, the_geom, lat, lng, elevation_m, elevation_source) VALUES "+
-		"(1, ST_SetSRID(ST_MakePoint(0, 0.001), 4326), 0.001, 0, 100, 'skadi:N09W085'), "+
-		"(2, ST_SetSRID(ST_MakePoint(0, 0.002), 4326), 0.002, 0, 0,    'skadi:N09W085'), "+
-		"(3, ST_SetSRID(ST_MakePoint(0, 0.003), 4326), 0.003, 0, NULL,  NULL)")
-	mustExec(t, db, "INSERT INTO road_network_edges_pgr (id, source, target, cost) VALUES "+
-		"(1, 1, 2, 100), (2, 2, 3, 100)")
+	const regionID = "cr-sj"
+	mustExec(t, db, "INSERT INTO road_network_vertices_pgr (region_id, id, the_geom, lat, lng, elevation_m, elevation_source) VALUES "+
+		"($1, 1, ST_SetSRID(ST_MakePoint(0, 0.001), 4326), 0.001, 0, 100, 'skadi:N09W085'), "+
+		"($1, 2, ST_SetSRID(ST_MakePoint(0, 0.002), 4326), 0.002, 0, 0,    'skadi:N09W085'), "+
+		"($1, 3, ST_SetSRID(ST_MakePoint(0, 0.003), 4326), 0.003, 0, NULL,  NULL)", regionID)
+	mustExec(t, db, "INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) VALUES "+
+		"($1, 1, 1, 2, 100), ($1, 2, 2, 3, 100)", regionID)
 	return db
 }
 
@@ -46,7 +47,7 @@ func TestNativeRepoElevationLoaded(t *testing.T) {
 	// Explicitly off: no configureElevation on a fresh repo -> elevOn false ->
 	// weights resolve flat.
 	flat := newNativeRepo(db, nil, 0)
-	got, err := flat.GetShortestPath(0.001, 0, 0.003, 0)
+	got, err := flat.RouteInRegion("cr-sj", "", 0.001, 0, 0.003, 0)
 	if err != nil {
 		t.Fatalf("route: %v", err)
 	}
@@ -71,7 +72,7 @@ func TestNativeRepoElevationLoaded(t *testing.T) {
 		routing.CostWeights{AscentW: 1.5, DescentW: 0.3, MaxGrade: 0.15, DeadbandM: 3},
 		true, 0.99,
 	)
-	got, err = gated.GetShortestPath(0.001, 0, 0.003, 0)
+	got, err = gated.RouteInRegion("cr-sj", "", 0.001, 0, 0.003, 0)
 	if err != nil {
 		t.Fatalf("gated route: %v", err)
 	}
@@ -94,7 +95,7 @@ func TestNativeRepoAggCostIsMeters(t *testing.T) {
 		routing.CostWeights{AscentW: 1.5, DescentW: 0.3, MaxGrade: 0.15, DeadbandM: 0},
 		true, 0.99,
 	)
-	got, err := repo.GetShortestPath(0.001, 0, 0.003, 0)
+	got, err := repo.RouteInRegion("cr-sj", "", 0.001, 0, 0.003, 0)
 	if err != nil {
 		t.Fatalf("route: %v", err)
 	}

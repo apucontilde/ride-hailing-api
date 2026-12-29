@@ -32,7 +32,6 @@ func atMetres(d float64) (lat, lng float64) {
 
 func testGeofenceConfig() config.ArrivalGeofence {
 	return config.ArrivalGeofence{
-		Enabled:       true,
 		NearbyRadiusM: 300,
 		ArriveRadiusM: 80,
 		HysteresisM:   30,
@@ -171,8 +170,43 @@ func acceptedArrivalRide() *arrivalRideRepo {
 
 func newArrivalService(repo repository.RideRepository) *RideService {
 	svc := NewRideService(repo, nil, websocket.NewHub(), nil)
-	svc.SetArrivalGeofence(testGeofenceConfig())
+	svc.SetArrivalGeofence(testGeofenceConfig(), true)
 	return svc
+}
+
+// TestEvaluateArrivalDisabledFeatureFlagKeepsLegacyShape: with the global
+// arrival_geofence feature flag off, proximity evaluation is inert — no
+// automatic accepted->driver_arrived advance and no nearby fields/push — even
+// though radius tuning is present.
+func TestEvaluateArrivalDisabledFeatureFlagKeepsLegacyShape(t *testing.T) {
+	repo := acceptedArrivalRide()
+	svc := newArrivalService(repo)
+	svc.SetArrivalGeofence(testGeofenceConfig(), false)
+	notifier := &recordingNotifier{}
+	svc.SetPushNotifier(notifier)
+
+	for _, metres := range []float64{60, 250} {
+		lat, lng := atMetres(metres)
+		near, d := svc.EvaluateArrival(repo.ride, "driver-1", lat, lng)
+		if near || d != 0 {
+			t.Errorf("disabled flag at %.0f m returned (%v, %v), want legacy (false, 0)", metres, near, d)
+		}
+	}
+	if got := repo.updates(); len(got) != 0 {
+		t.Fatalf("disabled flag advanced the ride: %v", got)
+	}
+	if msgs := notifier.snapshot(); len(msgs) != 0 {
+		t.Fatalf("disabled flag emitted %d push(es), want 0", len(msgs))
+	}
+	if got := rideStatusForTest(repo); got != "accepted" {
+		t.Fatalf("status = %q, want accepted", got)
+	}
+}
+
+func rideStatusForTest(repo *arrivalRideRepo) string {
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	return repo.ride.Status
 }
 
 // TestEvaluateArrivalFiresTransitionWithSystemActor: a fix inside the arrive
@@ -277,7 +311,7 @@ func TestEvaluateArrivalMinMoveSuppressesNearbyNeverArrive(t *testing.T) {
 	svc := newArrivalService(repo)
 	cfg := testGeofenceConfig()
 	cfg.MinMoveM = 1e9
-	svc.SetArrivalGeofence(cfg)
+	svc.SetArrivalGeofence(cfg, true)
 
 	lat, lng := atMetres(250)
 	if near, _ := svc.EvaluateArrival(repo.ride, "driver-1", lat, lng); !near {
@@ -309,8 +343,8 @@ func TestEvaluateArrivalClampsArriveToNearby(t *testing.T) {
 	repo := acceptedArrivalRide()
 	svc := NewRideService(repo, nil, websocket.NewHub(), nil)
 	svc.SetArrivalGeofence(config.ArrivalGeofence{
-		Enabled: true, NearbyRadiusM: 300, ArriveRadiusM: 500, HysteresisM: 30, MinMoveM: 10,
-	})
+		NearbyRadiusM: 300, ArriveRadiusM: 500, HysteresisM: 30, MinMoveM: 10,
+	}, true)
 
 	lat, lng := atMetres(350) // inside the raw ARRIVE=500 but outside the clamped NEARBY=300
 	near, _ := svc.EvaluateArrival(repo.ride, "driver-1", lat, lng)

@@ -91,7 +91,7 @@ func TestFareAndRegistryReadCachesIntegration(t *testing.T) {
 	// Registry snapshot: an operator-added region appears after max-age.
 	regStart := time.Now().UTC()
 	regNow := regStart
-	navRepo := NewNavigationRepo(db, 0)
+	navRepo := NewNavigationRepo(db, 50000)
 	navRepo.regionCache.setNow(func() time.Time { return regNow })
 	regions, err := navRepo.RegisteredRegions()
 	if err != nil || len(regions) != 1 {

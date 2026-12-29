@@ -19,14 +19,11 @@ import (
 // keeping the hot path from querying pg_extension on every route.
 const extensionCacheTTL = 30 * time.Second
 
-// regionNavigationBackend is the shared contract satisfied by both the native
-// A* engine and the pgRouting engine, so the composite wrapper can delegate to
-// either while keeping its tests DB-free.
+// regionNavigationBackend is the shared region-scoped contract satisfied by
+// both the native A* engine and the pgRouting engine, so the composite wrapper
+// can delegate to either while keeping its tests DB-free.
 type regionNavigationBackend interface {
 	NavigationRepository
-	RegisteredRegions() ([]model.RegionRef, error)
-	Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool)
-	RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error)
 }
 
 type extensionCacheEntry struct {
@@ -37,7 +34,6 @@ type extensionCacheEntry struct {
 // CompositeNavigationRepo is the region-aware NavigationRepository wrapper
 // (api_plans/STATUS.md [routing]). Native A* remains the default
 // and permanent fallback:
-//   - GetShortestPath stays on native (the frozen pre-region legacy contract);
 //   - RegisteredRegions/Snap come from the native repo and preserve their
 //     region-registry and snap-radius behavior;
 //   - RouteInRegion selects pgRouting per resolved region only when the shared
@@ -136,10 +132,6 @@ func NewRoutingRepositoryWithFlags(db *sqlx.DB, pools *DatasourcePools, cfg *con
 	}
 	pgrouting := NewPGRoutingRepoWithDatasources(db, pools, snapRadiusM)
 	return NewCompositeNavigationRepo(native, pgrouting, flags)
-}
-
-func (r *CompositeNavigationRepo) GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
-	return r.native.GetShortestPath(fromLat, fromLng, toLat, toLng)
 }
 
 func (r *CompositeNavigationRepo) RegisteredRegions() ([]model.RegionRef, error) {

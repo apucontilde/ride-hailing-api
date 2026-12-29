@@ -139,7 +139,7 @@ export default function ReceiptScreen({
             testIDPrefix="rider-rating"
             busy={ratingBusy}
             error={ratingError}
-            submittedScore={ratedScore}
+            submitted={ratedScore !== undefined}
             onSubmit={onSubmitRating}
             textScale={textScale}
           />

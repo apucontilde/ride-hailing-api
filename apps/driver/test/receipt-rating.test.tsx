@@ -197,7 +197,7 @@ describe('driver receipt rating wiring', () => {
   it('keeps Done available and completion errors separate from a failed rating', () => {
     const html = renderToStaticMarkup(
       <ReceiptScreen
-        receipt={{ currency: 'USD', totalMajor: 18.4 }}
+        receipt={{ currency: 'USD', minorUnitExponent: 2, totalMinor: 1840 }}
         earnings={null}
         paymentStatus={null}
         error="Could not load receipt"

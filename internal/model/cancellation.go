@@ -33,8 +33,8 @@ const (
 	CancellationFeeTypeFixedMinor    = "fixed_minor"
 	CancellationFeeTypePercentageBps = "percentage_bps"
 
-	// CancellationReasonOther is the safe legacy default used when an older
-	// client sends no reason_code. The catalog always contains it.
+	// CancellationReasonOther is the canonical catch-all catalog reason. The
+	// catalog always contains it; clients must still send it explicitly.
 	CancellationReasonRiderChangedPlan  = "rider_changed_plan"
 	CancellationReasonDriverUnavailable = "driver_unavailable"
 	CancellationReasonDriverNoShow      = "driver_no_show"
@@ -157,14 +157,13 @@ func IsCancellableStatus(status string) bool {
 }
 
 // NormalizeCancellationReasonCode lower-cases/trims a submitted code. Empty is
-// returned empty so the caller can apply its backwards-compatible default.
+// returned empty so callers reject a missing reason as validation.
 func NormalizeCancellationReasonCode(code string) string {
 	return strings.ToLower(strings.TrimSpace(code))
 }
 
 // DefaultCancellationReasons is the canonical seed catalog. The migration seeds
-// the same rows globally and db-less harnesses fall back to this list when no
-// cancellation repository is wired.
+// the same rows globally; test doubles use it as their in-memory default.
 func DefaultCancellationReasons() []CancellationReason {
 	effectiveFrom := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
 	reasons := []CancellationReason{

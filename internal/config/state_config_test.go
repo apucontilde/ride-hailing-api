@@ -40,18 +40,49 @@ func TestStateConfigDefaultsAreSingleInstanceSafe(t *testing.T) {
 	}
 }
 
-func TestStateConfigUnknownBackendFallsBackToMemory(t *testing.T) {
-	t.Setenv("STATE_BACKEND", "redis")
-	cfg := Load().State
-	if cfg.Backend != state.BackendMemory {
-		t.Errorf("Backend for unknown value = %q, want memory", cfg.Backend)
+func TestStateConfigExplicitMemoryAccepted(t *testing.T) {
+	for _, raw := range []string{"memory", " MEMORY "} {
+		t.Setenv("STATE_BACKEND", raw)
+		cfg := Load()
+		if cfg.State.Backend != state.BackendMemory {
+			t.Errorf("Backend for %q = %q, want memory", raw, cfg.State.Backend)
+		}
+		if cfg.State.BackendError != nil {
+			t.Errorf("BackendError for %q = %v, want nil", raw, cfg.State.BackendError)
+		}
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("Validate for %q = %v, want nil", raw, err)
+		}
 	}
 }
 
-func TestStateConfigSharedAliasNormalizesToPostgres(t *testing.T) {
-	t.Setenv("STATE_BACKEND", "shared")
-	cfg := Load().State
-	if cfg.Backend != state.BackendPostgres {
-		t.Errorf("Backend for shared alias = %q, want postgres", cfg.Backend)
+func TestStateConfigRejectsInvalidBackends(t *testing.T) {
+	// Unknown values and the retired aliases must fail validation, never fall
+	// back to memory or silently enable postgres.
+	for _, raw := range []string{"redis", "shared", "single", "single-instance"} {
+		t.Run(raw, func(t *testing.T) {
+			t.Setenv("STATE_BACKEND", raw)
+			cfg := Load()
+			if cfg.State.BackendError == nil {
+				t.Fatalf("BackendError for %q = nil, want rejection", raw)
+			}
+			if cfg.State.Backend == state.BackendMemory || cfg.State.Backend == state.BackendPostgres {
+				t.Errorf("Backend for invalid %q = %q, want invalid value not a known backend", raw, cfg.State.Backend)
+			}
+			if err := cfg.Validate(); err == nil {
+				t.Errorf("Validate for %q = nil, want startup config error", raw)
+			}
+		})
+	}
+}
+
+func TestConfigValidateRejectsProgrammaticInvalidBackend(t *testing.T) {
+	cfg := &Config{RoutingSnapRadiusM: 50000, State: StateConfig{Backend: "shared"}}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("Validate() = nil for programmatic invalid STATE_BACKEND, want error")
+	}
+	valid := &Config{RoutingSnapRadiusM: 50000, State: StateConfig{Backend: state.BackendPostgres}}
+	if err := valid.Validate(); err != nil {
+		t.Errorf("Validate() for postgres = %v, want nil", err)
 	}
 }

@@ -3,56 +3,10 @@ package repository
 import (
 	"errors"
 	"math"
-	"strings"
 	"testing"
 
 	"ride-hailing-api/internal/routing"
 )
-
-// An uncovered pin is a DATA gap with its own sentinel, not the "no path"
-// error. Before this, routeResults returned routing.ErrNoRoute for it, which
-// was indistinguishable from a graph that was searched and found nothing — and
-// the service only degrades a datasource outage, so the pin reached the handler
-// as a 500 INTERNAL that the rider app then drew as a road-less straight line
-// (known bug #3).
-func TestUncoveredPinIsNotTheNoRouteError(t *testing.T) {
-	g := nativeTestGraph()
-	// A pin the engine measures at 50113 m from the graph: beyond the shipped
-	// 50000 m radius, the same pin PostGIS measures as 49850 m (see the
-	// boundary-band test below and the DB-backed integration test).
-	lat, lng := pinAtSnapDistanceM(g, 9.9300, -84.0800, 50113, -1)
-
-	_, err := routeResults(g, routing.CostWeights{}, 50000, gateIsAuthority, lat, lng, 9.9400, -84.0800)
-	if !errors.Is(err, ErrPinUncovered) {
-		t.Fatalf("err = %v, want ErrPinUncovered for a pin 50113 m out under a 50000 m radius", err)
-	}
-	if errors.Is(err, routing.ErrNoRoute) {
-		t.Errorf("err = %v also matches routing.ErrNoRoute; the two conditions must stay distinguishable", err)
-	}
-	// The debugging numbers support needs are in the message, not just the type.
-	msg := err.Error()
-	if !strings.Contains(msg, "50113") || !strings.Contains(msg, "50000") {
-		t.Errorf("message = %q, want the measured distance and the radius", msg)
-	}
-	if !strings.Contains(msg, "pickup") {
-		t.Errorf("message = %q, want the pin named so a support ticket says WHICH pin", msg)
-	}
-}
-
-// The droppoff side of the same gate: naming only the pickup would leave support
-// guessing which end of the trip fell out of coverage.
-func TestUncoveredDropoffIsNamedInTheError(t *testing.T) {
-	g := nativeTestGraph()
-	lat, lng := pinAtSnapDistanceM(g, 9.9300, -84.0800, 50113, -1)
-
-	_, err := routeResults(g, routing.CostWeights{}, 50000, gateIsAuthority, 9.9400, -84.0800, lat, lng)
-	if !errors.Is(err, ErrPinUncovered) {
-		t.Fatalf("err = %v, want ErrPinUncovered", err)
-	}
-	if !strings.Contains(err.Error(), "dropoff") {
-		t.Errorf("message = %q, want the dropoff named", err)
-	}
-}
 
 // A graph with no path between two pins that are both well inside the radius is
 // a genuine routing failure and must keep its honest error: flattening it into
@@ -74,24 +28,21 @@ func TestGenuineNoPathBetweenCoveredPinsStaysNoRoute(t *testing.T) {
 		}
 	}
 
-	for _, authority := range []coverageAuthority{gateIsAuthority, resolverIsAuthority} {
-		_, err := routeResults(g, routing.CostWeights{}, 50000, authority, 9.9300, -84.0800, 9.9500, -84.0800)
-		if !errors.Is(err, routing.ErrNoRoute) {
-			t.Errorf("authority %d: err = %v, want routing.ErrNoRoute", authority, err)
-		}
-		if errors.Is(err, ErrPinUncovered) {
-			t.Errorf("authority %d: err = %v must not read as an uncovered pin", authority, err)
-		}
+	_, err := routeResults(g, routing.CostWeights{}, 9.9300, -84.0800, 9.9500, -84.0800)
+	if !errors.Is(err, routing.ErrNoRoute) {
+		t.Errorf("err = %v, want routing.ErrNoRoute", err)
+	}
+	if errors.Is(err, ErrPinUncovered) {
+		t.Errorf("err = %v must not read as an uncovered pin", err)
 	}
 }
 
-// An empty network is not a per-pin coverage answer — there is nothing to
-// measure a pin against — so it keeps the honest "no route" error instead of
-// being reported as an uncovered pin.
+// An empty network stays the honest "no route" error rather than being
+// reported as an uncovered pin.
 func TestEmptyGraphIsNotAnUncoveredPin(t *testing.T) {
 	g := routing.NewGraph(nil, nil)
 
-	_, err := routeResults(g, routing.CostWeights{}, 50000, gateIsAuthority, 9.9300, -84.0800, 9.9400, -84.0800)
+	_, err := routeResults(g, routing.CostWeights{}, 9.9300, -84.0800, 9.9400, -84.0800)
 	if errors.Is(err, ErrPinUncovered) {
 		t.Errorf("err = %v; an empty network is an import fault, not a pin that is not covered", err)
 	}
@@ -164,15 +115,6 @@ func TestRadiusBoundaryBandBetweenTheTwoCoveragePredicates(t *testing.T) {
 			if last := nodes[len(nodes)-1]; last.AggCost != 1112 {
 				t.Errorf("AggCost = %v, want 1112 (edge cost in meters)", last.AggCost)
 			}
-
-			// The unscoped path has no resolver, so the gate IS the authority
-			// there — and it reports the gap with its own sentinel, which the
-			// service degrades to an estimate.
-			legacy := NewNavigationRepo(nil, radiusM)
-			legacy.graph, legacy.graphAttempted = g, true
-			if _, err := legacy.GetShortestPath(lat, lng, 9.9400, -84.0800); !errors.Is(err, ErrPinUncovered) {
-				t.Errorf("unscoped path err = %v, want ErrPinUncovered (the service turns it into an estimate)", err)
-			}
 		})
 	}
 }
@@ -201,22 +143,14 @@ func TestRegionPathStillRoutesCoveredPins(t *testing.T) {
 	}
 }
 
-// radiusM <= 0 is the documented always-snap opt-in and it must survive the
-// gate, on the path where the gate is the authority.
-func TestAlwaysSnapOptInSurvivesTheGate(t *testing.T) {
-	g := nativeTestGraph()
-	repo := NewNavigationRepo(nil, 0)
-	repo.graph, repo.graphAttempted = g, true
-
-	farLat, farLng := pinAtSnapDistanceM(g, 9.9300, -84.0800, 66000, -1)
-	if _, err := repo.GetShortestPath(farLat, farLng, 9.9400, -84.0800); err != nil {
-		t.Errorf("radius 0 must always snap, got %v", err)
-	}
-	// Negative is the same opt-in.
-	neg := NewNavigationRepo(nil, -1)
-	neg.graph, neg.graphAttempted = g, true
-	if _, err := neg.GetShortestPath(farLat, farLng, 9.9400, -84.0800); err != nil {
-		t.Errorf("a negative radius must always snap, got %v", err)
+// There is no always-snap opt-in: non-positive radii fail closed and never
+// cover a far pin (the config layer rejects them at boot).
+func TestNonPositiveSnapRadiusNeverCoversAFarPin(t *testing.T) {
+	const farM = 66000
+	for _, radius := range []float64{0, -1} {
+		if WithinSnapRadius(farM, radius) {
+			t.Errorf("radius %v covered a %v m pin; non-positive radii must fail closed", radius, farM)
+		}
 	}
 }
 

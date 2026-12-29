@@ -103,7 +103,8 @@ func TestRideFinalFareRecomputedFromActualsUp(t *testing.T) {
 
 	receipt := ts.DoRequest("GET", "/api/v1/rides/"+rideID+"/receipt", riderToken, nil)
 	receipt.AssertStatus(t, http.StatusOK)
-	receipt.AssertJSONHas(t, "receipt.total", finalTotal)
+	receipt.AssertJSONHas(t, "receipt.breakdown.total_minor", float64(int64(finalTotal*100+0.5)))
+	receipt.AssertJSONMissing(t, "receipt.total")
 
 	// Idempotency: a retried completion is rejected by the status machine and
 	// leaves the finalized fare untouched.
@@ -256,5 +257,6 @@ func TestRideFinalFareFallsBackWithoutTrace(t *testing.T) {
 	getResp.AssertJSONHas(t, "ride.total_fare", quotedTotal)
 	receipt := ts.DoRequest("GET", "/api/v1/rides/"+rideID+"/receipt", riderToken, nil)
 	receipt.AssertStatus(t, http.StatusOK)
-	receipt.AssertJSONHas(t, "receipt.total", quotedTotal)
+	receipt.AssertJSONHas(t, "receipt.breakdown.total_minor", float64(int64(quotedTotal*100+0.5)))
+	receipt.AssertJSONMissing(t, "receipt.total")
 }

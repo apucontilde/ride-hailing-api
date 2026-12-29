@@ -46,6 +46,7 @@ func cancelRegisterUser(t *testing.T, srv *testutil.TestServer, seed int, driver
 
 func cancelSeedRide(t *testing.T, srv *testutil.TestServer, riderID string) string {
 	t.Helper()
+	currency := "USD"
 	ride := &model.Ride{
 		RiderID:        riderID,
 		PickupLat:      40.7128,
@@ -55,10 +56,13 @@ func cancelSeedRide(t *testing.T, srv *testutil.TestServer, riderID string) stri
 		PickupAddress:  "A",
 		DropoffAddress: "B",
 		VehicleType:    "sedan",
+		FareCurrency:   &currency,
+		TotalFare:      12.5,
 	}
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	return ride.ID
 }
 
@@ -88,26 +92,28 @@ func TestCancelRideHandlerOwnership404(t *testing.T) {
 		t.Fatalf("assign driver: %v", err)
 	}
 
+	reason := map[string]string{"reason_code": "other"}
+
 	t.Run("foreign rider", func(t *testing.T) {
-		resp := srv.DoRequest("POST", "/api/v1/rides/"+pendingID+"/cancel", rider2, nil)
+		resp := srv.DoRequest("POST", "/api/v1/rides/"+pendingID+"/cancel", rider2, reason)
 		resp.AssertStatus(t, http.StatusNotFound)
 		resp.AssertJSONHas(t, "error.code", "NOT_FOUND")
 		resp.AssertJSONHas(t, "error.message", "ride not found")
 	})
 	t.Run("unassigned driver", func(t *testing.T) {
-		resp := srv.DoRequest("POST", "/api/v1/driver/rides/"+pendingID+"/cancel", driver1, nil)
+		resp := srv.DoRequest("POST", "/api/v1/driver/rides/"+pendingID+"/cancel", driver1, reason)
 		resp.AssertStatus(t, http.StatusNotFound)
 		resp.AssertJSONHas(t, "error.code", "NOT_FOUND")
 		resp.AssertJSONHas(t, "error.message", "ride not found")
 	})
 	t.Run("other driver", func(t *testing.T) {
-		resp := srv.DoRequest("POST", "/api/v1/driver/rides/"+assignedID+"/cancel", driver2, nil)
+		resp := srv.DoRequest("POST", "/api/v1/driver/rides/"+assignedID+"/cancel", driver2, reason)
 		resp.AssertStatus(t, http.StatusNotFound)
 		resp.AssertJSONHas(t, "error.code", "NOT_FOUND")
 		resp.AssertJSONHas(t, "error.message", "ride not found")
 	})
 	t.Run("missing ride", func(t *testing.T) {
-		resp := srv.DoRequest("POST", "/api/v1/rides/00000000-0000-0000-0000-000000000000/cancel", rider1, nil)
+		resp := srv.DoRequest("POST", "/api/v1/rides/00000000-0000-0000-0000-000000000000/cancel", rider1, reason)
 		resp.AssertStatus(t, http.StatusNotFound)
 		resp.AssertJSONHas(t, "error.code", "NOT_FOUND")
 		resp.AssertJSONHas(t, "error.message", "ride not found")
@@ -120,15 +126,17 @@ func TestCancelRideHandlerRiderSuccessFreshAndRepeat(t *testing.T) {
 	rider, riderID := cancelRegisterUser(t, srv, 1006, false)
 	rideID := cancelSeedRide(t, srv, riderID)
 
-	resp := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, nil)
+	cancelBody := map[string]string{"reason_code": "rider_changed_plan"}
+	resp := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, cancelBody)
 	resp.AssertStatus(t, http.StatusOK)
 	resp.AssertJSONHas(t, "ride.status", "cancelled")
 	resp.AssertJSONHas(t, "ride.cancelled_at")
-	if events := srv.RideRepo.EventsForRide(rideID); len(events) != 1 || events[0].Actor != "rider" || events[0].ToStatus != "cancelled" {
+	resp.AssertJSONHas(t, "ride.cancellation_reason_code", "rider_changed_plan")
+	if events := srv.RideRepo.EventsForRide(rideID); len(events) != 1 || events[0].Actor != "rider" || events[0].ToStatus != "cancelled" || events[0].Reason != "rider_changed_plan" {
 		t.Fatalf("events = %+v, want one rider cancelled event", events)
 	}
 
-	repeat := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, nil)
+	repeat := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, cancelBody)
 	repeat.AssertStatus(t, http.StatusOK)
 	repeat.AssertJSONHas(t, "ride.status", "cancelled")
 	repeat.AssertJSONHas(t, "ride.cancelled_at")
@@ -147,12 +155,15 @@ func TestCancelRideHandlerAssignedDriverSuccess(t *testing.T) {
 		t.Fatalf("assign driver: %v", err)
 	}
 
-	resp := srv.DoRequest("POST", "/api/v1/driver/rides/"+rideID+"/cancel", driver, nil)
+	resp := srv.DoRequest("POST", "/api/v1/driver/rides/"+rideID+"/cancel", driver, map[string]string{
+		"reason_code": "driver_unavailable",
+	})
 	resp.AssertStatus(t, http.StatusOK)
 	resp.AssertJSONHas(t, "ride.status", "cancelled")
 	resp.AssertJSONHas(t, "ride.cancelled_at")
+	resp.AssertJSONHas(t, "ride.cancellation_reason_code", "driver_unavailable")
 	events := srv.RideRepo.EventsForRide(rideID)
-	if len(events) != 1 || events[0].Actor != "driver" || events[0].FromStatus != "accepted" {
+	if len(events) != 1 || events[0].Actor != "driver" || events[0].FromStatus != "accepted" || events[0].Reason != "driver_unavailable" {
 		t.Fatalf("events = %+v, want one driver cancelled event from accepted", events)
 	}
 }
@@ -168,7 +179,9 @@ func TestCancelRideHandlerTerminalIs409(t *testing.T) {
 			if err := srv.RideRepo.UpdateRideStatus(rideID, status, nil); err != nil {
 				t.Fatalf("seed %s (case %d): %v", status, i, err)
 			}
-			resp := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, nil)
+			resp := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{
+				"reason_code": "other",
+			})
 			resp.AssertStatus(t, http.StatusConflict)
 			resp.AssertJSONHas(t, "error.code", "CONFLICT")
 			resp.AssertJSONHas(t, "error.message", "ride can no longer be cancelled")
@@ -186,7 +199,9 @@ func TestCancelRideHandlerRepoFailureIs500(t *testing.T) {
 	rideID := cancelSeedRide(t, srv, riderID)
 	srv.RideRepo.SetFailNext(errors.New("pq: connection reset by peer"))
 
-	resp := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, nil)
+	resp := srv.DoRequest("POST", "/api/v1/rides/"+rideID+"/cancel", rider, map[string]string{
+		"reason_code": "other",
+	})
 	resp.AssertStatus(t, http.StatusInternalServerError)
 	resp.AssertJSONHas(t, "error.code", "INTERNAL")
 	resp.AssertJSONHas(t, "error.message", "failed to cancel ride")

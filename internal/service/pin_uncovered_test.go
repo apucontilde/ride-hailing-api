@@ -86,24 +86,6 @@ func TestGetRouteRadiusBoundaryBandIsAnEstimateNotAnError(t *testing.T) {
 	}
 }
 
-// N2: the legacy path. A repo without RegionSource (every mock, and a
-// deployment whose routing_regions registry cannot be read) has no resolver at
-// all, so the repository's own snap gate is the coverage authority — and it had
-// NO estimate branch, which turned every pin beyond the radius into a 500.
-func TestLegacyRouteUncoveredPinIsAnEstimate(t *testing.T) {
-	repo := &navRepoFake{err: fmt.Errorf("%w: dropoff is 66000 m from the nearest road vertex, beyond the 50000 m snap radius",
-		repository.ErrPinUncovered)}
-
-	got, err := NewNavigationService(repo).GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1])
-	if err != nil {
-		t.Fatalf("an uncovered pin on the unscoped path must be an estimate, not an error: %v", err)
-	}
-	assertStraightLineEstimate(t, got, sjPin, sjDropPin, 1651)
-	if len(repo.pathIDs) != 1 {
-		t.Errorf("expected one GetShortestPath call, got %v", repo.pathIDs)
-	}
-}
-
 // The other half of the rule: only a DATA GAP is an estimate. A pair of pins
 // the radius covers and the network cannot connect is a real routing failure,
 // and the error the handler sees must still be routing.ErrNoRoute — flattening
@@ -126,24 +108,17 @@ func TestCoveredButUnroutablePairStillSurfacesTheRoutingError(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy_path", func(t *testing.T) {
-		repo := &navRepoFake{err: routing.ErrNoRoute}
-
-		got, err := NewNavigationService(repo).GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1])
-		if !errors.Is(err, routing.ErrNoRoute) {
-			t.Fatalf("err = %v, want routing.ErrNoRoute", err)
-		}
-		if got != nil {
-			t.Error("a failed route must return no RouteInfo at all")
-		}
-	})
-
 	t.Run("internal_faults_are_not_estimates", func(t *testing.T) {
-		repo := &navRepoFake{err: errors.New("pq: could not connect to road_network_edges_pgr")}
+		repo := newRouterRepo(registry(), cover(sjPin, "cr-sj"))
+		repo.covered[pinKey(sjDropPin)] = map[string]bool{"cr-sj": true}
+		repo.routesErr = errors.New("pq: could not connect to road_network_edges_pgr")
 
 		got, err := NewNavigationService(repo).GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1])
 		if err == nil {
 			t.Fatalf("an engine fault must stay an error, got %+v", got)
+		}
+		if got != nil {
+			t.Errorf("a failed route must return no RouteInfo at all, got %+v", got)
 		}
 	})
 }

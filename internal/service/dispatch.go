@@ -797,7 +797,8 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 	// Accept-time proximity arrival (api_plans/[arrival]_accept_time_evaluation.md):
 	// evaluate once from the last fresh fix AFTER the accepted broadcast so the
 	// wire order is accepted then driver_arrived (D3=A). Freshness is the
-	// SQL-side AgeS (D2=A); maxAge <= 0 skips evaluation (fail-closed). The
+	// SQL-side AgeS (D2=A); maxAge <= 0 skips evaluation (fail-closed), and the
+	// evaluator itself no-ops when the global arrival_geofence flag is off. The
 	// in-memory ride still holds the pre-assign pending copy, so mirror the
 	// committed accepted state before invoking the evaluator. Best-effort: the
 	// accept is already authoritative and must never fail on evaluation.

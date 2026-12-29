@@ -111,10 +111,10 @@ Proposed response (additive DTO; all money integer minor units in ride/region cu
 
 ### 4. Contract, authorization, docs, observability
 
-- Add annotations/DTOs + regenerate OpenAPI 3.1 `docs/swagger.{json,yaml}` via
-  `swag init -g cmd/server/main.go --parseInternal --parseDependency --output docs --outputTypes
-  json --quiet` + `go run ./cmd/openapi docs/swagger.json` (converts Swagger 2.0 input to OpenAPI
-  3.1.0); regenerate client with `npm run api:generate`; update overlays/check-generated/contract
+- Add annotations/DTOs + regenerate OpenAPI 3.1 `docs/openapi.{json,yaml}` via
+  `scripts/update-openapi.sh` (swag init to a temporary directory + `go run ./cmd/openapi
+  <tmp>/swagger.json docs/openapi.json`, converting Swagger 2.0 input to OpenAPI 3.1.0);
+  regenerate client with `npm run api:generate`; update overlays/check-generated/contract
   tests; `npm run api:check` green.
 - Update `RIDER_API_GUIDE.md` (cancel/preview/fee attempts/receipt/history/admin filters) and
   `api_plans/STATUS.md [rides]`; extend `internal/apicontract` idempotency registry for the new

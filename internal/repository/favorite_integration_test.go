@@ -4,8 +4,6 @@ package repository
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"ride-hailing-api/internal/model"
@@ -175,82 +173,5 @@ func TestFavoriteRepoIntegration(t *testing.T) {
 	}
 	if err = repo.DeleteFavorite(riderA, home.ID); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("repeat delete error = %v, want ErrNotFound", err)
-	}
-}
-
-// TestMigration033EvolvesLegacyRiderFavoritesTable proves the migration's
-// ALTER path upgrades the original migration-007 table shape in place: legacy
-// rows survive with empty provider / NULL place_id / populated updated_at, and
-// the new partial unique index is active.
-func TestMigration033EvolvesLegacyRiderFavoritesTable(t *testing.T) {
-	db := connectPG(t)
-	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS rider_favorites") })
-
-	// Original migration-007 shape (no provider/place_id/updated_at).
-	mustExec(t, db, `CREATE TEMP TABLE rider_favorites (
-		id         UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
-		rider_id   UUID          NOT NULL,
-		name       TEXT          NOT NULL,
-		lat        DOUBLE PRECISION NOT NULL,
-		lng        DOUBLE PRECISION NOT NULL,
-		address    TEXT          NOT NULL DEFAULT '',
-		created_at TIMESTAMPTZ   NOT NULL DEFAULT NOW()
-	)`)
-	mustExec(t, db, `CREATE INDEX idx_rider_favorites_rider ON rider_favorites(rider_id)`)
-
-	const (
-		rider  = "44444444-4444-4444-4444-444444444444"
-		legacy = "55555555-5555-5555-5555-555555555555"
-	)
-	mustExec(t, db, `INSERT INTO rider_favorites (id, rider_id, name, lat, lng, address, created_at)
-		VALUES ($1, $2, 'Legacy home', 9.93, -84.08, 'Old address', '2026-01-01T00:00:00Z')`,
-		legacy, rider)
-
-	migrationSQL, err := os.ReadFile(filepath.Join("..", "database", "migrations", "033_rider_favorites.up.sql"))
-	if err != nil {
-		t.Fatalf("read migration 033: %v", err)
-	}
-	if _, err = db.Exec(string(migrationSQL)); err != nil {
-		t.Fatalf("apply migration 033 to legacy temp table: %v", err)
-	}
-
-	repo := NewFavoriteRepo(db)
-	list, err := repo.ListByRider(rider)
-	if err != nil {
-		t.Fatalf("ListByRider after migration: %v", err)
-	}
-	if len(list) != 1 || list[0].ID != legacy {
-		t.Fatalf("legacy row after migration = %+v, want preserved row", list)
-	}
-	if list[0].Name != "Legacy home" || list[0].Address != "Old address" {
-		t.Fatalf("legacy row fields changed: %+v", list[0])
-	}
-	if list[0].Provider != "" || list[0].PlaceID != nil || list[0].UpdatedAt.IsZero() {
-		t.Fatalf("legacy row evolved columns = provider %q place_id %v updated_at %v",
-			list[0].Provider, list[0].PlaceID, list[0].UpdatedAt)
-	}
-
-	place := "place-after-migration"
-	created := model.Favorite{
-		Name:     "New place",
-		Lat:      9.94,
-		Lng:      -84.09,
-		Provider: "google",
-		PlaceID:  &place,
-	}
-	if err = repo.CreateFavorite(rider, &created); err != nil {
-		t.Fatalf("CreateFavorite after migration: %v", err)
-	}
-	duplicatePlace := "place-after-migration"
-	duplicate := model.Favorite{
-		Name:     "Duplicate",
-		Lat:      9.94,
-		Lng:      -84.09,
-		Provider: "google",
-		PlaceID:  &duplicatePlace,
-	}
-	if err = repo.CreateFavorite(rider, &duplicate); !errors.Is(err, ErrConflict) {
-		t.Fatalf("duplicate after migration error = %v, want ErrConflict", err)
 	}
 }

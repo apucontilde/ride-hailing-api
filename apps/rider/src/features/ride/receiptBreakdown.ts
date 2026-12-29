@@ -1,7 +1,8 @@
-import type { HandlerRideReceiptResponse } from '@ride-hailing/api-client';
-import { formatApiMoney } from './format';
+import { formatMinor, type HandlerRideReceiptResponse } from '@ride-hailing/api-client';
 
 type ReceiptPayload = NonNullable<HandlerRideReceiptResponse['receipt']>;
+type ReceiptBreakdownPayload = NonNullable<ReceiptPayload['breakdown']>;
+const VALID_CURRENCY = /^[A-Za-z]{3}$/;
 
 export type ReceiptRowTestID =
   | 'rider-receipt-base'
@@ -26,14 +27,47 @@ function isFiniteNumber(value: number | undefined): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+function usableCurrency(currency: string | undefined): string | undefined {
+  if (typeof currency !== 'string') return undefined;
+  const trimmed = currency.trim();
+  return VALID_CURRENCY.test(trimmed) ? trimmed : undefined;
+}
+
+function usableExponent(value: number | undefined): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Receipt money is integer minor units; absent/invalid values stay unavailable, never invented. */
+function formatReceiptMinor(
+  minor: number | undefined,
+  currency: string | undefined,
+  exponent: number | undefined,
+): string {
+  const code = usableCurrency(currency);
+  const scale = usableExponent(exponent);
+  if (
+    typeof minor !== 'number'
+    || !Number.isSafeInteger(minor)
+    || code === undefined
+    || scale === undefined
+  ) {
+    return 'Price unavailable';
+  }
+  return formatMinor(minor, code, scale);
+}
+
 function moneyRow(
   testID: ReceiptRowTestID,
   label: string,
   value: number | undefined,
-  currency: string | undefined,
+  breakdown: ReceiptBreakdownPayload | undefined,
 ): ReceiptRow | undefined {
   if (!isFiniteNumber(value)) return undefined;
-  return { testID, label, value: formatApiMoney(value, currency) };
+  return {
+    testID,
+    label,
+    value: formatReceiptMinor(value, breakdown?.currency, breakdown?.minor_unit_exponent),
+  };
 }
 
 /** Conditions are a multiplier (1.25 => "1.25×"); never a currency amount. */
@@ -50,22 +84,24 @@ export function formatUpliftPct(value: number | undefined): string | undefined {
 }
 
 /**
- * Maps the API receipt to row data only. Money stays in API major units with
- * the API currency; absent optional fields are omitted instead of rendered as
- * fabricated zeros, and nothing is summed or rounded client-side.
+ * Maps the API receipt to row data only. All receipt money comes from the
+ * integer-minor-unit `receipt.breakdown` with its declared currency/exponent;
+ * absent optional fields are omitted instead of rendered as fabricated zeros,
+ * and nothing is summed or rounded client-side.
  */
 export function receiptBreakdown(receipt: ReceiptPayload | undefined): ReceiptBreakdown {
   const payload = receipt ?? {};
-  const currency = payload.currency;
+  const breakdown = payload.breakdown;
+  const currency = breakdown?.currency;
 
   const rows: ReceiptRow[] = [];
   const row = (candidate: ReceiptRow | undefined): void => {
     if (candidate !== undefined) rows.push(candidate);
   };
 
-  row(moneyRow('rider-receipt-base', 'Base fare', payload.base_fare, currency));
-  row(moneyRow('rider-receipt-distance', 'Distance fare', payload.distance_fare, currency));
-  row(moneyRow('rider-receipt-time', 'Time fare', payload.time_fare, currency));
+  row(moneyRow('rider-receipt-base', 'Base fare', breakdown?.base_fare_minor, breakdown));
+  row(moneyRow('rider-receipt-distance', 'Distance fare', breakdown?.distance_fare_minor, breakdown));
+  row(moneyRow('rider-receipt-time', 'Time fare', breakdown?.time_fare_minor, breakdown));
 
   const multiplier = formatMultiplier(payload.surge_multiplier);
   if (multiplier !== undefined) {
@@ -88,11 +124,15 @@ export function receiptBreakdown(receipt: ReceiptPayload | undefined): ReceiptBr
   const contextParts: string[] = [];
   const region = payload.region_id?.trim();
   if (region) contextParts.push(`Region ${region}`);
-  const currencyCode = currency?.trim();
+  const currencyCode = usableCurrency(currency);
   if (currencyCode) contextParts.push(currencyCode);
 
   return {
-    total: formatApiMoney(payload.total, currency),
+    total: formatReceiptMinor(
+      breakdown?.grand_total_minor,
+      currency,
+      breakdown?.minor_unit_exponent,
+    ),
     rows,
     context: contextParts.length > 0 ? contextParts.join(' · ') : undefined,
   };

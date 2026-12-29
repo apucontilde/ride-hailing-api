@@ -19,6 +19,8 @@ func TestFlagsResolveGlobalDefaultsOnly(t *testing.T) {
 		{name: "pgrouting_default_on", defaults: config.FeatureFlags{PGRoutingEnabled: true}, feature: FeaturePGRouting, want: true},
 		{name: "promotions_default_off", feature: FeaturePromotions, want: false},
 		{name: "promotions_default_on", defaults: config.FeatureFlags{PromotionsEnabled: true}, feature: FeaturePromotions, want: true},
+		{name: "arrival_geofence_default_off", feature: FeatureArrivalGeofence, want: false},
+		{name: "arrival_geofence_default_on", defaults: config.FeatureFlags{ArrivalGeofenceEnabled: true}, feature: FeatureArrivalGeofence, want: true},
 		{name: "unknown_feature_is_off", feature: "unknown", want: false},
 	}
 	for _, tc := range cases {
@@ -35,10 +37,16 @@ func TestFlagsResolveGlobalDefaultsOnly(t *testing.T) {
 }
 
 func TestFlagsAreIndependent(t *testing.T) {
-	flags := NewFlags(config.FeatureFlags{TipsEnabled: true, PGRoutingEnabled: false, PromotionsEnabled: true})
-	if !flags.IsEnabled(FeatureTips) || flags.IsEnabled(FeaturePGRouting) || !flags.IsEnabled(FeaturePromotions) {
-		t.Fatalf("flags not independent: tips=%v pgrouting=%v promotions=%v",
-			flags.IsEnabled(FeatureTips), flags.IsEnabled(FeaturePGRouting), flags.IsEnabled(FeaturePromotions))
+	flags := NewFlags(config.FeatureFlags{
+		TipsEnabled:            true,
+		PGRoutingEnabled:       false,
+		PromotionsEnabled:      true,
+		ArrivalGeofenceEnabled: false,
+	})
+	if !flags.IsEnabled(FeatureTips) || flags.IsEnabled(FeaturePGRouting) || !flags.IsEnabled(FeaturePromotions) || flags.IsEnabled(FeatureArrivalGeofence) {
+		t.Fatalf("flags not independent: tips=%v pgrouting=%v promotions=%v arrival_geofence=%v",
+			flags.IsEnabled(FeatureTips), flags.IsEnabled(FeaturePGRouting),
+			flags.IsEnabled(FeaturePromotions), flags.IsEnabled(FeatureArrivalGeofence))
 	}
 }
 
@@ -65,7 +73,12 @@ func TestNilResolverFailsClosed(t *testing.T) {
 }
 
 func TestVersionPayloadShapeUsesGlobalEnabledOnly(t *testing.T) {
-	flags := NewFlags(config.FeatureFlags{TipsEnabled: true, PGRoutingEnabled: false, PromotionsEnabled: true})
+	flags := NewFlags(config.FeatureFlags{
+		TipsEnabled:            true,
+		PGRoutingEnabled:       false,
+		PromotionsEnabled:      true,
+		ArrivalGeofenceEnabled: true,
+	})
 	payload := VersionPayload(flags)
 	if len(payload) != len(All) {
 		t.Fatalf("payload len = %d, want %d", len(payload), len(All))
@@ -78,5 +91,13 @@ func TestVersionPayloadShapeUsesGlobalEnabledOnly(t *testing.T) {
 	}
 	if !payload[FeaturePromotions].Enabled {
 		t.Error("promotions.Enabled = false, want true")
+	}
+	if !payload[FeatureArrivalGeofence].Enabled {
+		t.Error("arrival_geofence.Enabled = false, want true")
+	}
+
+	disabled := VersionPayload(NewFlags(config.FeatureFlags{}))
+	if disabled[FeatureArrivalGeofence].Enabled {
+		t.Error("arrival_geofence.Enabled = true for disabled default, want false")
 	}
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Zero-dependency generator: docs/swagger.json -> src/generated/{schemas,types,operations}.ts
+// Zero-dependency generator: docs/openapi.json -> src/generated/{schemas,types,operations}.ts
 //
 // The checked-in output is regenerated with `npm run api:generate`. It is
 // verified byte-for-byte by `npm run api:check`. Do not hand-edit generated
@@ -19,7 +19,7 @@ import {
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, '..', '..', '..');
-const SPEC_PATH = join(ROOT, 'docs', 'swagger.json');
+const SPEC_PATH = join(ROOT, 'docs', 'openapi.json');
 const OVERLAY_PATH = join(HERE, '..', 'src', 'generation', 'overlays.mjs');
 const OUT_DIR = join(HERE, '..', 'src', 'generated');
 const METHODS = new Set(['get', 'post', 'put', 'delete', 'patch']);
@@ -53,7 +53,7 @@ function refName(ref) {
   return pascal(String(ref).split('/').pop());
 }
 
-// MSW (used by @ride-hailing/test-kit) matches ":param" segments; Swagger
+// MSW (used by @ride-hailing/test-kit) matches ":param" segments; OpenAPI
 // paths use "{param}". Descriptors carry the MSW form so handlers can match,
 // while ApiClientBase substitutes both forms before a request is made — the
 // wire path sent to the Go API is unchanged.
@@ -71,10 +71,10 @@ function collectRefs(node, found) {
   for (const value of Object.values(node)) collectRefs(value, found);
 }
 
-// Swagger keys are raw names ("model.DeviceToken"); emitted schemas are
-// PascalCased ("ModelDeviceTokenSchema"). Build the dependency graph in the
-// emitted namespace — comparing raw keys against PascalCase refs drops every
-// edge and leaves forward references that throw at module evaluation time.
+// Spec component keys are canonical PascalCase ("ModelDeviceToken"); emitted
+// schemas append Schema ("ModelDeviceTokenSchema"). Build the dependency graph
+// in the emitted namespace — comparing raw keys against prefixed refs drops
+// every edge and leaves forward references that throw at module evaluation time.
 function definitionDependencies(definitions) {
   const known = new Set(Object.keys(definitions).map(pascal));
   const deps = new Map();
@@ -316,7 +316,7 @@ function applyOverlays(spec) {
           description: 'Error envelope (injected by client generation, not a server change)',
           content: {
             'application/json': {
-              schema: { $ref: '#/components/schemas/handler.ErrorResponse' },
+              schema: { $ref: '#/components/schemas/HandlerErrorResponse' },
             },
           },
         };
@@ -398,7 +398,7 @@ function argsType(parts) {
 function renderSchemas(order, ctx, specHash) {
   const lines = [
     '// GENERATED FILE — DO NOT EDIT.',
-    `// Source: docs/swagger.json (sha256 ${specHash.slice(0, 16)}…).`,
+    `// Source: docs/openapi.json (sha256 ${specHash.slice(0, 16)}…).`,
     '// Regenerate with: npm run api:generate. Verified by: npm run api:check.',
     '',
     "import { z } from 'zod';",
@@ -409,18 +409,6 @@ function renderSchemas(order, ctx, specHash) {
     lines.push(`export const ${name}Schema = ${schemaExpr(schema, ctx)};`);
     lines.push('');
   }
-  // Historical lower-camel imports (handlerEstimateSchema, etc.) are aliases
-  // of the PascalCase exports, never separate schemas with separate state.
-  const canonical = new Set(order.map(({ name }) => `${name}Schema`));
-  for (const { name } of order) {
-    const alias = `${name[0].toLowerCase()}${name.slice(1)}Schema`;
-    if (canonical.has(alias)) throw new Error(`schema alias collides with a generated export: ${alias}`);
-    lines.push(`export const ${alias} = ${name}Schema;`);
-  }
-  lines.push('');
-  lines.push('// Stable alias used by the transport error parser.');
-  lines.push('export const errorResponseSchema = HandlerErrorResponseSchema;');
-  lines.push('');
   return lines.join('\n');
 }
 
@@ -437,46 +425,18 @@ function renderTypes(order) {
     lines.push(`export type ${name} = z.infer<typeof schemas.${name}Schema>;`);
   }
   lines.push('');
-  lines.push('// Convenience aliases for the domain names used by the thin loop.');
-  const aliases = [
-    ['Ride', 'ModelRide'],
-    ['RideStop', 'ModelRideStop'],
-    ['Estimate', 'HandlerEstimate'],
-    ['EstimateLeg', 'HandlerEstimateLeg'],
-    ['ErrorEnvelope', 'HandlerErrorResponse'],
-    ['ErrorDetail', 'HandlerErrorDetail'],
-    ['NavigationRoute', 'HandlerNavigationRouteResponse'],
-    ['Eta', 'HandlerEstimatesETAResponse'],
-    ['Receipt', 'HandlerRideReceiptResponse'],
-    ['RideWithStops', 'HandlerRideWithStopsResponse'],
-    ['Earnings', 'ClientEarnings'],
-    ['EarningsSummary', 'ClientEarningsSummary'],
-    ['WithdrawalResponse', 'ClientWithdrawalResponse'],
-    ['PaymentMethod', 'ModelPaymentMethod'],
-    ['RideTip', 'ModelRideTip'],
-    ['PaymentMethodListResponse', 'HandlerPaymentMethodListResponse'],
-    ['PaymentMethodResponse', 'HandlerPaymentMethodResponse'],
-    ['PreferencesResponse', 'HandlerPreferencesResponse'],
-    ['TipResponse', 'HandlerTipResponse'],
-    ['PaymentAttemptResponse', 'HandlerPaymentAttemptResponse'],
-  ];
-  const names = new Set(order.map((entry) => entry.name));
-  for (const [alias, target] of aliases) {
-    if (names.has(target)) lines.push(`export type ${alias} = ${target};`);
-  }
-  lines.push('');
   return lines.join('\n');
 }
 
 function renderErrors(spec, specHash) {
   const registry = spec['x-error-registry'];
   if (!registry || !Array.isArray(registry.codes) || registry.codes.length === 0) {
-    throw new Error('docs/swagger.json is missing x-error-registry.codes (run: go run ./cmd/openapi docs/swagger.json)');
+    throw new Error('docs/openapi.json is missing x-error-registry.codes (run: scripts/update-openapi.sh or go run ./cmd/openapi docs/openapi.json)');
   }
   const entries = [...registry.codes].sort((a, b) => String(a.code).localeCompare(String(b.code)));
   const lines = [
     '// GENERATED FILE — DO NOT EDIT.',
-    `// Source: docs/swagger.json x-error-registry (version ${registry.version}, sha256 ${specHash.slice(0, 16)}…).`,
+    `// Source: docs/openapi.json x-error-registry (version ${registry.version}, sha256 ${specHash.slice(0, 16)}…).`,
     '// Regenerate with: npm run api:generate. Verified by: npm run api:check.',
     '',
     `export const ERROR_REGISTRY_VERSION = ${str(registry.version)};`,
@@ -644,7 +604,7 @@ export function generate(specText = readFileSync(SPEC_PATH, 'utf8')) {
     'operations.ts': renderOperations(spec, ops, ctx),
     'manifest.json': `${JSON.stringify({
       generator: 'packages/api-client/scripts/generate.mjs',
-      source: 'docs/swagger.json',
+      source: 'docs/openapi.json',
       sourceSha256: specHash,
       overlaysSha256: overlayHash,
       specVersion: parsed.openapi,

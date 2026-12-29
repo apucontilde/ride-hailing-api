@@ -196,12 +196,11 @@ func (h *PlatformHandler) Feedback(c *gin.Context) {
 //	@Success		201		{object}	DeviceResponse
 //	@Failure		422		{object}	ErrorResponse	"Validation error"
 //	@Failure		500		{object}	ErrorResponse	"Device could not be stored"
-//	@Router			/api/v1/devices [post]
 //	@Router			/api/v1/device-tokens [post]
 func (h *PlatformHandler) DeviceRegister(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	var req deviceRegisterRequest
-	if !bindJSON(c, &req, fmt.Sprintf("[devices] register validation error (user=%v)", userID)) {
+	if !bindJSON(c, &req, fmt.Sprintf("[device-tokens] register validation error (user=%v)", userID)) {
 		return
 	}
 
@@ -230,7 +229,6 @@ func (h *PlatformHandler) DeviceRegister(c *gin.Context) {
 //	@Param			token	path	string	true	"Device token"
 //	@Success		204		"No content"
 //	@Failure		500		{object}	ErrorResponse	"Device could not be updated"
-//	@Router			/api/v1/devices/{token} [delete]
 //	@Router			/api/v1/device-tokens/{token} [delete]
 func (h *PlatformHandler) DeviceUnregister(c *gin.Context) {
 	userValue, _ := c.Get("user_id")
@@ -695,8 +693,8 @@ func (h *PlatformHandler) DriverRiderInfo(c *gin.Context) {
 
 // Version godoc
 //
-//	@Summary		Get the API version and opt-in feature capabilities
-//	@Description	Public endpoint. Returns the global env default for each feature flag (flags are global-only; region overrides are not supported).
+//	@Summary		Get the API version and feature capabilities
+//	@Description	Public endpoint. Returns the global env default for each feature flag (global-only; no region overrides). arrival_geofence defaults on; tips/pgrouting/promotions default off.
 //	@Tags			platform
 //	@Produce		json
 //	@Success		200	{object}	VersionResponse

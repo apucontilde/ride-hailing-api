@@ -71,8 +71,9 @@ func TestGetRideReceiptExposesCancellationReasonAndFee(t *testing.T) {
 			PaymentID: "pay-1", Currency: "USD", AmountCents: 350, FeeCents: 350, NetCents: 0,
 		},
 	}
+	rideSvc := receiptRideService(t, ride.ID, simpleReceiptBreakdown(t, currency, 1250, 0, 0))
 	t.Run("owner rider gets reason fee and pending payment summary", func(t *testing.T) {
-		h := NewRideHandler(nil, nil, stubRideFinder{ride: ride}, 8)
+		h := NewRideHandler(rideSvc, nil, stubRideFinder{ride: ride}, 8)
 		h.SetPaymentDomainRepository(paymentRepo)
 		c, w := newTestContext()
 		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/rides/"+ride.ID+"/receipt", nil)
@@ -106,7 +107,7 @@ func TestGetRideReceiptExposesCancellationReasonAndFee(t *testing.T) {
 	})
 
 	t.Run("assigned driver sees reason fee but no payment detail", func(t *testing.T) {
-		h := NewRideHandler(nil, nil, stubRideFinder{ride: ride}, 8)
+		h := NewRideHandler(rideSvc, nil, stubRideFinder{ride: ride}, 8)
 		h.SetPaymentDomainRepository(paymentRepo)
 		c, w := newTestContext()
 		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/rides/"+ride.ID+"/receipt", nil)
@@ -140,9 +141,8 @@ func TestGetRideReceiptExposesCancellationReasonAndFee(t *testing.T) {
 	t.Run("free cancellation exposes zero fee reason and no payment", func(t *testing.T) {
 		free := *ride
 		free.CancellationFeeCents = 0
-		free.CancellationFee = 0
 		free.CancellationFeeWaiverReason = model.CancellationWaiverNoPolicy
-		h := NewRideHandler(nil, nil, stubRideFinder{ride: &free}, 8)
+		h := NewRideHandler(rideSvc, nil, stubRideFinder{ride: &free}, 8)
 		h.SetPaymentDomainRepository(&stubCancellationPaymentRepo{})
 		c, w := newTestContext()
 		c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/rides/"+ride.ID+"/receipt", nil)

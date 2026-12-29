@@ -15,15 +15,13 @@ import (
 	"ride-hailing-api/internal/repository"
 )
 
-// cancelRideRequest is the optional body of POST /rides/:id/cancel and the
-// driver cancel route. Existing clients may still send no body at all; an
-// explicit reason_code is validated against the persisted catalog/service.
+// cancelRideRequest is the body of POST /rides/:id/cancel and the driver cancel
+// route. reason_code is required and validated against the persisted catalog;
+// only {reason_code, note} are accepted (unknown fields such as the removed
+// detail alias are rejected by strict decoding).
 type cancelRideRequest struct {
-	ReasonCode string `json:"reason_code"`
+	ReasonCode string `json:"reason_code" binding:"required"`
 	Note       string `json:"note"`
-	// Detail is an accepted alias for note (the plan calls this an optional
-	// detail/note). When both are supplied note wins.
-	Detail string `json:"detail"`
 }
 
 const maxCancelRequestBytes = 64 * 1024
@@ -35,10 +33,11 @@ func requestContextOrBackground(c *gin.Context) context.Context {
 	return context.Background()
 }
 
-// bindOptionalCancelRequest preserves the pre-reason contract (an absent or
-// empty body is valid) while strictly decoding a supplied JSON body. Malformed
-// JSON/unknown fields follow the standard 400/422 error envelope.
-func bindOptionalCancelRequest(c *gin.Context) (cancelRideRequest, bool) {
+// bindCancelRequest strictly decodes a supplied JSON cancellation body. An
+// absent or empty body binds to the zero value so the service rejects the
+// missing reason_code with the standard 422 validation envelope before any
+// write; malformed JSON/unknown fields follow the standard 400/422 envelope.
+func bindCancelRequest(c *gin.Context) (cancelRideRequest, bool) {
 	var req cancelRideRequest
 	if c.Request == nil || c.Request.Body == nil {
 		return req, true
@@ -59,9 +58,6 @@ func bindOptionalCancelRequest(c *gin.Context) (cancelRideRequest, bool) {
 	c.Request.Body = io.NopCloser(bytes.NewReader(body))
 	if !bindStrictJSON(c, &req, maxCancelRequestBytes, "[rides] cancel") {
 		return req, false
-	}
-	if req.Note == "" {
-		req.Note = req.Detail
 	}
 	return req, true
 }
@@ -85,7 +81,7 @@ func (h *RideHandler) buildRideReceiptCancellation(ctx context.Context, ride *mo
 		return nil, nil
 	}
 	if ride.Status != "cancelled" && ride.CancellationReasonCode == "" &&
-		ride.CancellationFeeCents == 0 && ride.CancellationFee == 0 {
+		ride.CancellationFeeCents == 0 {
 		return nil, nil
 	}
 	currency := strings.TrimSpace(ride.CancellationCurrency)
@@ -96,13 +92,6 @@ func (h *RideHandler) buildRideReceiptCancellation(ctx context.Context, ride *mo
 		currency = receiptCurrency
 	}
 	feeCents := ride.CancellationFeeCents
-	if feeCents == 0 && ride.CancellationFee > 0 {
-		converted, err := model.MajorToCents(ride.CancellationFee)
-		if err != nil {
-			return nil, err
-		}
-		feeCents = converted
-	}
 	out := &RideReceiptCancellation{
 		CancelledBy:  ride.CancelledBy,
 		ReasonCode:   ride.CancellationReasonCode,

@@ -1,4 +1,4 @@
-import type { Estimate } from '@ride-hailing/api-client';
+import type { HandlerEstimate } from '@ride-hailing/api-client';
 import { formatApiMoney } from './format';
 import { formatMultiplier, formatUpliftPct } from './receiptBreakdown';
 
@@ -9,7 +9,7 @@ export interface EstimateBreakdownRow {
 
 /** Selected-tier breakdown; amounts are API major units in the API currency. */
 export function estimateBreakdownRows(
-  estimate: Estimate,
+  estimate: HandlerEstimate,
   fallbackCurrency: string | undefined,
 ): EstimateBreakdownRow[] {
   const currency = estimate.currency ?? fallbackCurrency;

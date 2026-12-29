@@ -1,3 +1,4 @@
+import React from 'react';
 import { SafeAreaView, Text, View } from 'react-native';
 import { Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
 import type { RouteRenderState } from '@poc/mapkit';
@@ -20,6 +21,8 @@ interface OnlineScreenProps {
   readonly offerActive?: boolean;
   readonly driver?: LatLng;
   readonly nearPickup: boolean;
+  /** Global arrival-geofence capability; missing/false hides near-pickup copy. */
+  readonly arrivalGeofenceEnabled?: boolean;
   readonly backgroundActive?: boolean;
   readonly backgroundNotice?: BackgroundNotice;
   readonly onBackgroundNoticeAction?: () => void;
@@ -39,6 +42,7 @@ export function OnlineScreen({
   dropoff,
   driver,
   nearPickup,
+  arrivalGeofenceEnabled = false,
   offerActive = false,
   backgroundActive = false,
   backgroundNotice,
@@ -116,7 +120,9 @@ export function OnlineScreen({
           showEta={etaSeconds !== undefined}
           visible={!offerActive && pickup !== undefined && dropoff !== undefined}
         />
-        {nearPickup && online ? <StatusChip label="Near pickup · advisory" tone="quiet" density="compact" /> : null}
+        {arrivalGeofenceEnabled && nearPickup && online ? (
+          <StatusChip label="Near pickup · advisory" tone="quiet" density="compact" />
+        ) : null}
         {online ? (
           <EmptyState
             title="Waiting for offers"

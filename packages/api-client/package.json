@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Generated TypeScript client and Zod schemas for the Go API (docs/swagger.json). Never hand-edit src/generated.",
+  "description": "Generated TypeScript client and Zod schemas for the Go API (docs/openapi.json). Never hand-edit src/generated.",
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "exports": {

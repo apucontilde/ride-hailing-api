@@ -46,7 +46,6 @@ func TestEveryResourceIDRouteIsPolicyGuarded(t *testing.T) {
 		"PUT /api/v1/driver/rides/:id/status":                  {"RideHandler.AdvanceStatus", "authz.CanModifyRide", ""},
 		"DELETE /api/v1/rider/favorites/:id":                   {"FavoritesHandler.DeleteFavorite", "authz.CanAccessRiderSelf", ""},
 		"DELETE /api/v1/rider/payment-methods/:id":             {"PlatformHandler.DeletePaymentMethod", "authz.CanManagePaymentMethod", ""},
-		"DELETE /api/v1/devices/:token":                        {"PlatformHandler.DeviceUnregister", "authz.CanAccessSelf", ""},
 		"DELETE /api/v1/device-tokens/:token":                  {"PlatformHandler.DeviceUnregister", "authz.CanAccessSelf", ""},
 		"GET /api/v1/drivers/:id/location":                     {"GeoHandler.GetDriverLocation", "authz.CanReadDriverLocation", ""},
 		"GET /api/v1/admin/payments/:id":                       {"AdminHandler.AdminGetPayment", "authz.CanReadAdminPayments", ""},

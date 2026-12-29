@@ -6,7 +6,7 @@ function usableCurrency(currency: string | undefined): string | undefined {
   return currency !== undefined && VALID_CURRENCY.test(currency) ? currency : undefined;
 }
 
-/** Ride/estimate/receipt amounts arrive in major units; never hardcode a symbol. */
+/** Ride and estimate amounts arrive in major units; receipts use `receipt.breakdown` minor units. */
 export function formatApiMoney(major: number | undefined, currency: string | undefined): string {
   const code = usableCurrency(currency);
   if (code === undefined || typeof major !== 'number' || !Number.isFinite(major)) {
@@ -15,7 +15,7 @@ export function formatApiMoney(major: number | undefined, currency: string | und
   return formatMoney(major, code);
 }
 
-/** Earnings-style amounts are cents; the receipt path uses major units instead. */
+/** Earnings-style amounts are cents; receipt money is formatted from integer minor units. */
 export function formatApiCents(cents: number | undefined, currency: string | undefined): string {
   const code = usableCurrency(currency);
   if (code === undefined || typeof cents !== 'number' || !Number.isFinite(cents)) {

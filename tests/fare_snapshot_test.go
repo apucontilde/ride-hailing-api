@@ -8,10 +8,9 @@ import (
 )
 
 // TestRideSnapshotsFareCard proves the created ride records WHICH card priced
-// it (api_plans/STATUS.md [fare]). The db-less harness seeds the
-// default region cr-sj, and the mock navigation repo takes the legacy path
-// (no resolved region), so the documented default-region fallback is what
-// prices this ride.
+// it (api_plans/STATUS.md [fare]). The db-less harness seeds cr-sj and the mock
+// navigation repo resolves every pin to that same region, so the ride snapshot
+// records the cr-sj card that priced it.
 func TestRideSnapshotsFareCard(t *testing.T) {
 	ts.PostJSON("/api/v1/auth/register", map[string]string{
 		"email":    "rider.faresnap@test.com",

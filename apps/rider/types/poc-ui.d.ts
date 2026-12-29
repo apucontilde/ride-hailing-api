@@ -408,7 +408,6 @@ declare module '@poc/ui' {
     readonly busy?: boolean;
     readonly error?: string | undefined;
     readonly submitted?: boolean;
-    readonly submittedScore?: number | undefined;
     readonly onSubmit: (
       score: number,
       comment?: string,

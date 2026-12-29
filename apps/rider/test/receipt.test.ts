@@ -8,64 +8,126 @@ import {
 } from '../src/features/ride/receiptBreakdown';
 import { loadReceipt } from '../src/features/ride/receiptFlow';
 
+type ReceiptPayload = NonNullable<HandlerRideReceiptResponse['receipt']>;
+type BreakdownPayload = NonNullable<ReceiptPayload['breakdown']>;
+
+function breakdown(overrides: Partial<BreakdownPayload> = {}): BreakdownPayload {
+  return {
+    currency: 'USD',
+    minor_unit_exponent: 2,
+    base_fare_minor: 200,
+    distance_fare_minor: 0,
+    time_fare_minor: 0,
+    subtotal_minor: 200,
+    tax_minor: 0,
+    tax_added_minor: 0,
+    tax_included_minor: 0,
+    fees_minor: 0,
+    discount_minor: 0,
+    total_minor: 200,
+    tip_minor: 0,
+    grand_total_minor: 200,
+    lines: [],
+    ...overrides,
+  };
+}
+
 describe('receipt breakdown mapping', () => {
-  it('maps every API fare field with the API currency in major units', () => {
-    const breakdown = receiptBreakdown({
-      base_fare: 2.5,
-      currency: 'EUR',
-      distance_fare: 6.4,
+  it('maps integer-minor breakdown fields with the declared currency/exponent', () => {
+    const result = receiptBreakdown({
+      breakdown: breakdown({
+        currency: 'EUR',
+        base_fare_minor: 250,
+        distance_fare_minor: 640,
+        time_fare_minor: 180,
+        subtotal_minor: 1070,
+        tax_minor: 146,
+        tax_added_minor: 146,
+        total_minor: 1216,
+        grand_total_minor: 1216,
+      }),
       grade_uplift_pct: 0.12,
       region_id: 'cr-san-jose',
       surge_multiplier: 1.25,
-      time_fare: 1.8,
-      total: 12.16,
     });
 
-    expect(breakdown.total).toBe('€12.16');
-    expect(breakdown.rows).toEqual([
+    expect(result.total).toBe('€12.16');
+    expect(result.rows).toEqual([
       { testID: 'rider-receipt-base', label: 'Base fare', value: '€2.50' },
       { testID: 'rider-receipt-distance', label: 'Distance fare', value: '€6.40' },
       { testID: 'rider-receipt-time', label: 'Time fare', value: '€1.80' },
       { testID: 'rider-receipt-conditions', label: 'Conditions', value: '1.25×' },
       { testID: 'rider-receipt-uplift', label: 'Grade uplift', value: '+12%' },
     ]);
-    expect(breakdown.context).toBe('Region cr-san-jose · EUR');
+    expect(result.context).toBe('Region cr-san-jose · EUR');
   });
 
-  it('omits absent optional fields instead of fabricating zeros', () => {
-    const breakdown = receiptBreakdown({
-      currency: 'USD',
-      total: 8,
+  it('uses the breakdown grand_total as the final charge and honors minor_unit_exponent', () => {
+    const result = receiptBreakdown({
+      breakdown: breakdown({
+        currency: 'JPY',
+        minor_unit_exponent: 0,
+        base_fare_minor: 500,
+        distance_fare_minor: 750,
+        time_fare_minor: 378,
+        subtotal_minor: 1628,
+        total_minor: 1628,
+        tip_minor: 100,
+        grand_total_minor: 1728,
+      }),
     });
 
-    expect(breakdown.total).toBe('$8.00');
-    expect(breakdown.rows).toEqual([]);
-    expect(breakdown.context).toBe('USD');
+    expect(result.total).toContain('1,728');
+    expect(result.rows[0]?.value).toContain('500');
+    expect(result.context).toBe('JPY');
+  });
+
+  it('omits absent optional breakdown rows instead of fabricating zeros', () => {
+    const result = receiptBreakdown({
+      breakdown: { currency: 'USD', minor_unit_exponent: 2, grand_total_minor: 800 } as never,
+    });
+
+    expect(result.total).toBe('$8.00');
+    expect(result.rows).toEqual([]);
+    expect(result.context).toBe('USD');
   });
 
   it('omits zero or absent upgrade/conditions values', () => {
-    const breakdown = receiptBreakdown({
-      base_fare: 2,
-      currency: 'USD',
+    const result = receiptBreakdown({
+      breakdown: breakdown(),
       grade_uplift_pct: 0,
       surge_multiplier: 0,
-      total: 2,
     });
 
-    expect(breakdown.rows.map((row) => row.testID)).toEqual(['rider-receipt-base']);
-    expect(breakdown.context).toBe('USD');
+    expect(result.rows.map((row) => row.testID)).toEqual([
+      'rider-receipt-base',
+      'rider-receipt-distance',
+      'rider-receipt-time',
+    ]);
+    expect(result.context).toBe('USD');
   });
 
-  it('does not invent a currency symbol when the API currency is missing or malformed', () => {
-    const breakdown = receiptBreakdown({
-      base_fare: 2,
-      currency: '',
-      total: 2,
+  it('does not invent a currency symbol when the breakdown currency is missing or malformed', () => {
+    const result = receiptBreakdown({
+      breakdown: breakdown({ currency: '', base_fare_minor: 200, grand_total_minor: 200 }),
     });
 
-    expect(breakdown.total).toBe('Price unavailable');
-    expect(breakdown.rows[0]?.value).toBe('Price unavailable');
-    expect(breakdown.context).toBeUndefined();
+    expect(result.total).toBe('Price unavailable');
+    expect(result.rows[0]?.value).toBe('Price unavailable');
+    expect(result.context).toBeUndefined();
+  });
+
+  it('fails closed when minor fields are not integers or exposure is missing', () => {
+    const result = receiptBreakdown({
+      breakdown: breakdown({
+        minor_unit_exponent: -1,
+        base_fare_minor: 2.5,
+        grand_total_minor: 250,
+      }),
+    });
+
+    expect(result.total).toBe('Price unavailable');
+    expect(result.rows[0]?.value).toBe('Price unavailable');
   });
 
   it('handles an undefined receipt payload', () => {
@@ -79,7 +141,7 @@ describe('receipt breakdown mapping', () => {
 
 describe('completion receipt retry loading', () => {
   const receipt: HandlerRideReceiptResponse = {
-    receipt: { base_fare: 2, currency: 'USD', total: 2 },
+    receipt: { currency: 'USD', breakdown: breakdown({ base_fare_minor: 200, grand_total_minor: 200 }) },
   };
 
   it('re-fetches after an API error and keeps the public error message verbatim', async () => {

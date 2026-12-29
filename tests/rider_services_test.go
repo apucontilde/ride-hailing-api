@@ -60,31 +60,36 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	})
 	preferences := testutil.NewMockPreferencesRepo()
 	tips := testutil.NewMockTipRepo(rideRepo, payments)
+	cancellationRepo := testutil.NewMockCancellationRepo(rideRepo)
+	fareRepo := testutil.NewMockFareRepo()
 
 	opts := []router.Option{
 		router.WithDeviceTokenRepository(deviceRepo),
 		router.WithFeedbackRepository(feedbackRepo),
-		router.WithFareRepository(testutil.NewMockFareRepo()),
+		router.WithFareRepository(fareRepo),
 		router.WithEarningsRepository(earningsRepo),
 		router.WithPaymentMethodRepository(payments),
 		router.WithPaymentAttemptRepository(attempts),
 		router.WithPaymentDomainRepository(domain),
 		router.WithPreferencesRepository(preferences),
 		router.WithTipRepository(tips),
+		router.WithCancellationRepository(cancellationRepo),
 	}
 	opts = append(opts, extra...)
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil, opts...)
 	srv := &testutil.TestServer{
-		Server:       httptest.NewServer(r),
-		Config:       cfg,
-		AuthTokens:   map[string]string{},
-		UserRepo:     userRepo,
-		RideRepo:     rideRepo,
-		GeoRepo:      geoRepo,
-		PlacesRepo:   placesRepo,
-		DeviceRepo:   deviceRepo,
-		FeedbackRepo: feedbackRepo,
-		EarningsRepo: earningsRepo,
+		Server:           httptest.NewServer(r),
+		Config:           cfg,
+		AuthTokens:       map[string]string{},
+		UserRepo:         userRepo,
+		RideRepo:         rideRepo,
+		GeoRepo:          geoRepo,
+		PlacesRepo:       placesRepo,
+		DeviceRepo:       deviceRepo,
+		FeedbackRepo:     feedbackRepo,
+		EarningsRepo:     earningsRepo,
+		CancellationRepo: cancellationRepo,
+		FareRepo:         fareRepo,
 	}
 	t.Cleanup(srv.Close)
 	return &riderServicesFixture{
@@ -442,6 +447,7 @@ func seedRide(t *testing.T, srv *riderServicesFixture, riderID, status string) *
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	if status != "pending" {
 		if err := srv.RideRepo.UpdateRideStatus(ride.ID, status, nil); err != nil {
 			t.Fatalf("set ride status %q: %v", status, err)
@@ -482,19 +488,20 @@ func TestTipsEndpoints(t *testing.T) {
 
 	ride := seedRide(t, srv, riderID, "completed")
 	resp := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", riderToken, map[string]any{
-		"amount":            12.5,
+		"amount_cents":      1250,
 		"payment_method_id": pmID,
 	})
 	resp.AssertStatus(t, http.StatusCreated)
 	resp.AssertJSONHas(t, "tip.ride_id", ride.ID)
-	resp.AssertJSONHas(t, "tip.amount", 12.5)
+	resp.AssertJSONHas(t, "tip.amount_cents", float64(1250))
 	resp.AssertJSONHas(t, "tip.currency", "USD")
 	resp.AssertJSONHas(t, "tip.id")
 	resp.AssertJSONHas(t, "tip.created_at")
+	resp.AssertJSONMissing(t, "tip.amount")
 	var tipResult struct {
 		Tip struct {
-			ID     string  `json:"id"`
-			Amount float64 `json:"amount"`
+			ID          string `json:"id"`
+			AmountCents int64  `json:"amount_cents"`
 		} `json:"tip"`
 	}
 	testutil.ParseJSON(t, resp.Body, &tipResult)
@@ -502,24 +509,27 @@ func TestTipsEndpoints(t *testing.T) {
 	// Duplicate tip (even with a different Idempotency-Key and amount) returns
 	// the stored tip rather than writing a second one.
 	dup := doRawRequest(t, srv.TestServer, http.MethodPost, "/api/v1/rides/"+ride.ID+"/tip", riderToken,
-		`{"amount":99,"payment_method_id":"`+pmID+`"}`, map[string]string{"Idempotency-Key": "different-key"})
+		`{"amount_cents":9900,"payment_method_id":"`+pmID+`"}`, map[string]string{"Idempotency-Key": "different-key"})
 	dup.AssertStatus(t, http.StatusOK)
 	var dupResult struct {
 		Tip struct {
-			ID     string  `json:"id"`
-			Amount float64 `json:"amount"`
+			ID          string `json:"id"`
+			AmountCents int64  `json:"amount_cents"`
 		} `json:"tip"`
 	}
 	testutil.ParseJSON(t, dup.Body, &dupResult)
-	if dupResult.Tip.ID != tipResult.Tip.ID || dupResult.Tip.Amount != 12.5 {
-		t.Fatalf("duplicate tip = %+v, want stored id=%s amount=12.5", dupResult.Tip, tipResult.Tip.ID)
+	if dupResult.Tip.ID != tipResult.Tip.ID || dupResult.Tip.AmountCents != 1250 {
+		t.Fatalf("duplicate tip = %+v, want stored id=%s amount_cents=1250", dupResult.Tip, tipResult.Tip.ID)
 	}
 
-	// Receipt carries an additive tip_amount without changing the stored total.
+	// Receipt carries the integer tip_minor without changing the stored total.
 	receipt := srv.DoRequest("GET", "/api/v1/rides/"+ride.ID+"/receipt", riderToken, nil)
 	receipt.AssertStatus(t, http.StatusOK)
-	receipt.AssertJSONHas(t, "receipt.tip_amount", 12.5)
-	receipt.AssertJSONHas(t, "receipt.total", 12.5)
+	receipt.AssertJSONHas(t, "receipt.breakdown.tip_minor", float64(1250))
+	receipt.AssertJSONHas(t, "receipt.breakdown.total_minor", float64(1250))
+	receipt.AssertJSONHas(t, "receipt.breakdown.grand_total_minor", float64(2500))
+	receipt.AssertJSONMissing(t, "receipt.tip_amount")
+	receipt.AssertJSONMissing(t, "receipt.total")
 
 	// Validation 422 cases.
 	validationCases := []struct {
@@ -527,12 +537,13 @@ func TestTipsEndpoints(t *testing.T) {
 		body any
 	}{
 		{"missing amount", map[string]any{}},
-		{"zero amount", map[string]any{"amount": 0}},
-		{"negative amount", map[string]any{"amount": -1}},
-		{"over cap", map[string]any{"amount": 10000.01}},
-		{"wrong type", map[string]any{"amount": "12"}},
-		{"bad payment method id", map[string]any{"amount": 5, "payment_method_id": "nope"}},
-		{"unknown field", map[string]any{"amount": 5, "pan": "4111111111111111"}},
+		{"zero amount", map[string]any{"amount_cents": 0}},
+		{"negative amount", map[string]any{"amount_cents": -1}},
+		{"over cap", map[string]any{"amount_cents": 1000001}},
+		{"wrong type", map[string]any{"amount_cents": "12"}},
+		{"legacy float field rejected", map[string]any{"amount": 12.5}},
+		{"bad payment method id", map[string]any{"amount_cents": 500, "payment_method_id": "nope"}},
+		{"unknown field", map[string]any{"amount_cents": 500, "pan": "4111111111111111"}},
 	}
 	for _, tc := range validationCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -545,20 +556,20 @@ func TestTipsEndpoints(t *testing.T) {
 
 	// Status and ownership rules.
 	pendingRide := seedRide(t, srv, riderID, "pending")
-	notCompleted := srv.DoRequest("POST", "/api/v1/rides/"+pendingRide.ID+"/tip", riderToken, map[string]any{"amount": 5})
+	notCompleted := srv.DoRequest("POST", "/api/v1/rides/"+pendingRide.ID+"/tip", riderToken, map[string]any{"amount_cents": 500})
 	assertErrorCode(t, notCompleted, http.StatusConflict, "CONFLICT")
 
 	otherRide := seedRide(t, srv, riderID, "completed")
-	notOwner := srv.DoRequest("POST", "/api/v1/rides/"+otherRide.ID+"/tip", otherToken, map[string]any{"amount": 5})
+	notOwner := srv.DoRequest("POST", "/api/v1/rides/"+otherRide.ID+"/tip", otherToken, map[string]any{"amount_cents": 500})
 	assertErrorCode(t, notOwner, http.StatusNotFound, "NOT_FOUND")
 
-	missingRide := srv.DoRequest("POST", "/api/v1/rides/44444444-4444-4444-4444-444444444444/tip", riderToken, map[string]any{"amount": 5})
+	missingRide := srv.DoRequest("POST", "/api/v1/rides/44444444-4444-4444-4444-444444444444/tip", riderToken, map[string]any{"amount_cents": 500})
 	assertErrorCode(t, missingRide, http.StatusNotFound, "NOT_FOUND")
 
 	// A payment method owned by another rider is rejected.
 	badPMRide := seedRide(t, srv, riderID, "completed")
 	badPM := srv.DoRequest("POST", "/api/v1/rides/"+badPMRide.ID+"/tip", riderToken, map[string]any{
-		"amount":            5,
+		"amount_cents":      500,
 		"payment_method_id": otherPM,
 	})
 	assertErrorCode(t, badPM, http.StatusNotFound, "NOT_FOUND")
@@ -566,20 +577,20 @@ func TestTipsEndpoints(t *testing.T) {
 	// A failed write never answers success and stores nothing.
 	failRide := seedRide(t, srv, riderID, "completed")
 	srv.tips.SetFailNext(errors.New("pq: connection refused"))
-	writeFail := srv.DoRequest("POST", "/api/v1/rides/"+failRide.ID+"/tip", riderToken, map[string]any{"amount": 3})
+	writeFail := srv.DoRequest("POST", "/api/v1/rides/"+failRide.ID+"/tip", riderToken, map[string]any{"amount_cents": 300})
 	assertErrorCode(t, writeFail, http.StatusInternalServerError, "INTERNAL")
 	if !strings.Contains(string(writeFail.Body), "failed to record tip") {
 		t.Fatalf("tip failure body = %s", writeFail.Body)
 	}
 	receiptAfter := srv.DoRequest("GET", "/api/v1/rides/"+failRide.ID+"/receipt", riderToken, nil)
 	receiptAfter.AssertStatus(t, http.StatusOK)
-	receiptAfter.AssertJSONMissing(t, "receipt.tip_amount")
+	receiptAfter.AssertJSONHas(t, "receipt.breakdown.tip_minor", float64(0))
 
 	// Driver tokens are rejected by the rider-only tip route.
 	driverToken, _ := registerOn(t, srv.TestServer, "tips.driver@test.com", "+12000000008")
 	srv.DoRequest("POST", "/api/v1/driver/register", driverToken, nil).AssertStatus(t, http.StatusCreated)
 	driverToken, _ = loginOn(t, srv.TestServer, "tips.driver@test.com")
-	driverTip := srv.DoRequest("POST", "/api/v1/rides/"+badPMRide.ID+"/tip", driverToken, map[string]any{"amount": 5})
+	driverTip := srv.DoRequest("POST", "/api/v1/rides/"+badPMRide.ID+"/tip", driverToken, map[string]any{"amount_cents": 500})
 	driverTip.AssertStatus(t, http.StatusForbidden)
 
 	_ = otherID

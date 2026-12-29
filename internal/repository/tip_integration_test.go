@@ -52,7 +52,7 @@ func setupTipSchema(t *testing.T) *sqlx.DB {
 		ride_id UUID NOT NULL UNIQUE REFERENCES rides(id) ON DELETE CASCADE,
 		rider_id UUID NOT NULL REFERENCES users(id),
 		payment_method_id UUID REFERENCES rider_payment_methods(id) ON DELETE SET NULL,
-		amount DOUBLE PRECISION NOT NULL CHECK (amount > 0),
+		amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
 		currency TEXT NOT NULL DEFAULT 'USD',
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`)
@@ -75,7 +75,7 @@ func TestTipRepoReplayReturnsStoredTipBeforeMethodValidation(t *testing.T) {
 
 	methodID := tipITMethod
 	created, first, err := repo.CreateTip(&model.RideTip{
-		RideID: tipITRide, RiderID: tipITRider, PaymentMethodID: &methodID, Amount: 5,
+		RideID: tipITRide, RiderID: tipITRider, PaymentMethodID: &methodID, AmountCents: 500,
 	})
 	if err != nil {
 		t.Fatalf("create tip: %v", err)
@@ -83,10 +83,27 @@ func TestTipRepoReplayReturnsStoredTipBeforeMethodValidation(t *testing.T) {
 	if !first {
 		t.Fatalf("first CreateTip created = false, want true")
 	}
+	if created.AmountCents != 500 || created.Currency != "USD" || created.PaymentID == nil {
+		t.Fatalf("created tip = %+v, want amount_cents 500 USD with payment obligation", created)
+	}
+	var ledgerCount int
+	var ledgerKey, ledgerActor string
+	if err := db.Get(&ledgerCount, `SELECT COUNT(*) FROM payment_ledger_entries WHERE ride_id=$1 AND entry_type='tip'`, tipITRide); err != nil {
+		t.Fatalf("count tip ledger: %v", err)
+	}
+	if err := db.Get(&ledgerKey, `SELECT idempotency_key FROM payment_ledger_entries WHERE ride_id=$1 AND entry_type='tip'`, tipITRide); err != nil {
+		t.Fatalf("read tip ledger key: %v", err)
+	}
+	if err := db.Get(&ledgerActor, `SELECT actor FROM payment_ledger_entries WHERE ride_id=$1 AND entry_type='tip'`, tipITRide); err != nil {
+		t.Fatalf("read tip ledger actor: %v", err)
+	}
+	if ledgerCount != 1 || ledgerKey != "tip:"+tipITRide || ledgerActor != tipITRider {
+		t.Fatalf("tip ledger = count:%d key:%q actor:%q, want canonical single tip entry", ledgerCount, ledgerKey, ledgerActor)
+	}
 	mustExec(t, db, `DELETE FROM rider_payment_methods WHERE id = $1`, tipITMethod)
 
 	replay, replayed, err := repo.CreateTip(&model.RideTip{
-		RideID: tipITRide, RiderID: tipITRider, PaymentMethodID: &methodID, Amount: 9,
+		RideID: tipITRide, RiderID: tipITRider, PaymentMethodID: &methodID, AmountCents: 900,
 	})
 	if err != nil {
 		t.Fatalf("replay after method delete: %v", err)
@@ -94,7 +111,7 @@ func TestTipRepoReplayReturnsStoredTipBeforeMethodValidation(t *testing.T) {
 	if replayed {
 		t.Fatalf("replay CreateTip created = true, want false")
 	}
-	if replay.ID != created.ID || replay.Amount != created.Amount {
+	if replay.ID != created.ID || replay.AmountCents != created.AmountCents {
 		t.Fatalf("replay = %+v, want stored tip %+v", replay, created)
 	}
 }
@@ -119,7 +136,7 @@ func TestTipRepoConcurrentPaymentMethodDeleteMapsToPaymentMethodNotFound(t *test
 
 	methodID := tipITMethod2
 	_, _, err := repo.CreateTip(&model.RideTip{
-		RideID: tipITRide2, RiderID: tipITRider, PaymentMethodID: &methodID, Amount: 5,
+		RideID: tipITRide2, RiderID: tipITRider, PaymentMethodID: &methodID, AmountCents: 500,
 	})
 	if !errors.Is(err, ErrPaymentMethodNotFound) {
 		t.Fatalf("FK race error = %v, want ErrPaymentMethodNotFound", err)

@@ -64,7 +64,6 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		pickup_address TEXT NOT NULL DEFAULT '',
 		dropoff_address TEXT NOT NULL DEFAULT '',
 		vehicle_type TEXT NOT NULL DEFAULT 'sedan',
-		cancellation_fee DOUBLE PRECISION NOT NULL DEFAULT 0,
 		idempotency_key TEXT NOT NULL DEFAULT '',
 		base_fare DOUBLE PRECISION NOT NULL DEFAULT 0,
 		distance_fare DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -98,6 +97,15 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		cancelled_at TIMESTAMPTZ,
 		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+	)`)
+	mustExec(t, db, `CREATE TABLE ride_tips (
+		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+		ride_id UUID NOT NULL UNIQUE REFERENCES rides(id) ON DELETE CASCADE,
+		rider_id UUID NOT NULL REFERENCES users(id),
+		payment_method_id UUID REFERENCES rider_payment_methods(id) ON DELETE SET NULL,
+		amount_cents BIGINT NOT NULL CHECK (amount_cents > 0),
+		currency TEXT NOT NULL DEFAULT 'USD',
+		created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	)`)
 
 	for _, file := range []string{

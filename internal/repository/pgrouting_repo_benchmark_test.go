@@ -25,6 +25,7 @@ const (
 	benchOriginLat = 9.9
 	benchOriginLng = -84.2
 	benchStep      = 0.0005
+	benchRegionID  = "cr-sj"
 )
 
 func benchGridID(i, j int) int64 { return int64(i*benchGridN + j) }
@@ -42,13 +43,13 @@ func newBenchPGRDB(b *testing.B) *sqlx.DB {
 		_ = db.Close()
 	})
 
-	createSingleRegionRoadTables(b, db)
+	createRegionTables(b, db)
 
 	vtx, err := db.Beginx()
 	if err != nil {
 		b.Fatal(err)
 	}
-	vstmt, err := vtx.Prepare(pq.CopyIn("road_network_vertices_pgr", "id", "the_geom", "lat", "lng"))
+	vstmt, err := vtx.Prepare(pq.CopyIn("road_network_vertices_pgr", "region_id", "id", "the_geom", "lat", "lng"))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -56,7 +57,7 @@ func newBenchPGRDB(b *testing.B) *sqlx.DB {
 		for j := 0; j < benchGridN; j++ {
 			lat := benchOriginLat + float64(i)*benchStep
 			lng := benchOriginLng + float64(j)*benchStep
-			if _, err := vstmt.Exec(benchGridID(i, j), fmt.Sprintf("SRID=4326;POINT(%f %f)", lng, lat), lat, lng); err != nil {
+			if _, err := vstmt.Exec(benchRegionID, benchGridID(i, j), fmt.Sprintf("SRID=4326;POINT(%f %f)", lng, lat), lat, lng); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -72,7 +73,7 @@ func newBenchPGRDB(b *testing.B) *sqlx.DB {
 	if err != nil {
 		b.Fatal(err)
 	}
-	estmt, err := etx.Prepare(pq.CopyIn("road_network_edges_pgr", "id", "source", "target", "cost"))
+	estmt, err := etx.Prepare(pq.CopyIn("road_network_edges_pgr", "region_id", "id", "source", "target", "cost"))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -82,14 +83,14 @@ func newBenchPGRDB(b *testing.B) *sqlx.DB {
 			lat := benchOriginLat + float64(i)*benchStep
 			lng := benchOriginLng + float64(j)*benchStep
 			if j+1 < benchGridN {
-				if _, err := estmt.Exec(eid, benchGridID(i, j), benchGridID(i, j+1),
+				if _, err := estmt.Exec(benchRegionID, eid, benchGridID(i, j), benchGridID(i, j+1),
 					gridEdgeCost(lat, lng, lat, lng+benchStep)); err != nil {
 					b.Fatal(err)
 				}
 				eid++
 			}
 			if i+1 < benchGridN {
-				if _, err := estmt.Exec(eid, benchGridID(i, j), benchGridID(i+1, j),
+				if _, err := estmt.Exec(benchRegionID, eid, benchGridID(i, j), benchGridID(i+1, j),
 					gridEdgeCost(lat, lng, lat+benchStep, lng)); err != nil {
 					b.Fatal(err)
 				}
@@ -122,7 +123,7 @@ func gridEdgeCost(lat1, lng1, lat2, lng2 float64) float64 {
 
 func BenchmarkRoutePGRouting(b *testing.B) {
 	db := newBenchPGRDB(b)
-	repo := NewPGRoutingRepo(db, 0)
+	repo := NewPGRoutingRepo(db, config.DefaultRoutingSnapRadiusM)
 
 	fromLat, fromLng := benchOriginLat, benchOriginLng
 	toLat := benchOriginLat + float64(benchGridN-1)*benchStep
@@ -134,7 +135,7 @@ func BenchmarkRoutePGRouting(b *testing.B) {
 	b.Run("corner", func(b *testing.B) {
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			if _, err := repo.GetShortestPath(fromLat, fromLng, toLat, toLng); err != nil {
+			if _, err := repo.RouteInRegion(benchRegionID, "", fromLat, fromLng, toLat, toLng); err != nil {
 				b.Fatal(err)
 			}
 		}
@@ -145,7 +146,7 @@ func BenchmarkRoutePGRouting(b *testing.B) {
 		hlng := benchOriginLng + float64(benchGridN/2)*benchStep
 		b.ResetTimer()
 		for i := 0; i < b.N; i++ {
-			if _, err := repo.GetShortestPath(hlat, hlng, hlat+benchStep, hlng); err != nil {
+			if _, err := repo.RouteInRegion(benchRegionID, "", hlat, hlng, hlat+benchStep, hlng); err != nil {
 				b.Fatal(err)
 			}
 		}

@@ -33,8 +33,10 @@ func newAdminOpsFixture(t *testing.T, extra ...router.Option) *adminOpsFixture {
 	cfg.RateLimitGeneral = 99999
 	cfg.RateLimitRide = 99999
 	// Promotions are opt-in and default off; admin catalog tests exercise the
-	// enabled path (feature-flag tests inject an explicit resolver).
+	// enabled path (feature-flag tests inject an explicit resolver). The
+	// arrival geofence feature flag ships default on; pin it explicitly.
 	cfg.Features.PromotionsEnabled = true
+	cfg.Features.ArrivalGeofenceEnabled = true
 
 	userRepo := testutil.NewMockUserRepo()
 	rideRepo := testutil.NewMockRideRepo()
@@ -391,6 +393,7 @@ func TestAdminUsersMaskedProjectionStatusVerificationAndFeatures(t *testing.T) {
 	featuresResp.AssertJSONHas(t, "features.tips.enabled", false)
 	featuresResp.AssertJSONHas(t, "features.pgrouting.enabled", false)
 	featuresResp.AssertJSONHas(t, "features.promotions.enabled", true)
+	featuresResp.AssertJSONHas(t, "features.arrival_geofence.enabled", true)
 	srv.DoRequest("PUT", "/api/v1/admin/features/tips/regions/cr-sj", adminToken,
 		map[string]any{"enabled": true, "reason": "x", "idempotency_key": "ff-1"}).AssertStatus(t, http.StatusNotFound)
 	srv.DoRequest("DELETE", "/api/v1/admin/features/tips/regions/cr-sj?reason=x", adminToken, nil).AssertStatus(t, http.StatusNotFound)
@@ -398,6 +401,7 @@ func TestAdminUsersMaskedProjectionStatusVerificationAndFeatures(t *testing.T) {
 	version.AssertStatus(t, http.StatusOK)
 	version.AssertJSONHas(t, "features.tips.enabled", false)
 	version.AssertJSONHas(t, "features.promotions.enabled", true)
+	version.AssertJSONHas(t, "features.arrival_geofence.enabled", true)
 
 	entries := srv.audit.Entries()
 	for _, action := range []string{

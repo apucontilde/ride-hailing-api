@@ -5,7 +5,7 @@
  *    three explicitly allowed density/mode overrides with their locked values.
  *    Any other raw value (hex, px, ms, radius, ...) is a failure.
  * 2. Every leaf must use `$value`/`$type` (DTCG); legacy `value`/`type` or plain
- *    primitive leaves fail instead of being silently skipped.
+ *    primitive leaves fail closed instead of being silently skipped.
  * 3. The resolved rider and driver token sets must agree on every primitive.
  * 4. Both roles must expose the same semantic paths (no one-sided tokens).
  */
@@ -125,32 +125,33 @@ const EXPECTED_SEMANTICS = {
 
 const failures = [];
 const fail = (message) => failures.push(message);
-const isDtcg = (syntax) => syntax === 'dtcg' || syntax === 'dtcg-inherited-type';
 
-const primitiveLeaves = tokenLeaves(base);
+let primitiveLeaves = [];
+console.log('[base syntax]');
+try {
+  primitiveLeaves = tokenLeaves(base);
+} catch (error) {
+  fail(`base: ${error.message}`);
+}
 const primitivePaths = new Set(primitiveLeaves.map(({ path }) => path));
 const primitiveTypes = new Map(primitiveLeaves.map(({ path, type }) => [path, type]));
 const semanticPaths = {};
-
-console.log('[base syntax]');
-for (const leaf of primitiveLeaves) {
-  if (!isDtcg(leaf.syntax)) {
-    fail(`base: "${leaf.path}" must use DTCG $value/$type syntax, got ${leaf.syntax}`);
-  }
-}
 
 for (const role of Object.keys(roles)) {
   console.log(`\n[${role}]`);
   let rawCount = 0;
   let aliasCount = 0;
-  const leaves = tokenLeaves(roles[role]);
+  let leaves;
+  try {
+    leaves = tokenLeaves(roles[role]);
+  } catch (error) {
+    fail(`${role}: ${error.message}`);
+    semanticPaths[role] = new Set();
+    continue;
+  }
 
   for (const leaf of leaves) {
-    const { path, value, type, syntax } = leaf;
-    if (!isDtcg(syntax)) {
-      fail(`${role}: "${path}" must use DTCG $value/$type syntax, got ${syntax}`);
-      continue;
-    }
+    const { path, value, type } = leaf;
     if (primitivePaths.has(path)) {
       fail(`${role}: role file shadows primitive "${path}"`);
       continue;
@@ -199,12 +200,12 @@ for (const a of roleNames) {
 }
 
 console.log('\n[primitive parity]');
-const baseValues = flattenValues(base);
-const roleValues = Object.fromEntries(
-  roleNames.map((role) => [role, flattenValues(roles[role])]),
-);
 let resolved;
 try {
+  const baseValues = flattenValues(base);
+  const roleValues = Object.fromEntries(
+    roleNames.map((role) => [role, flattenValues(roles[role])]),
+  );
   resolved = Object.fromEntries(
     roleNames.map((role) => [role, resolveAllValues({ ...baseValues, ...roleValues[role] })]),
   );

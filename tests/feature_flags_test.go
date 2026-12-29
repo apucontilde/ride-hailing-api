@@ -24,19 +24,22 @@ func TestVersionEndpointExposesGlobalFeatureFlags(t *testing.T) {
 	resp.AssertJSONHas(t, "features.tips.enabled", false)
 	resp.AssertJSONHas(t, "features.pgrouting.enabled", false)
 	resp.AssertJSONHas(t, "features.promotions.enabled", false)
+	resp.AssertJSONHas(t, "features.arrival_geofence.enabled", false)
 
 	// Feature flags are global-only; a region_id query parameter is ignored.
 	withRegion := srv.DoRequest("GET", "/api/v1/version?region_id=cr-sj", "", nil)
 	withRegion.AssertStatus(t, http.StatusOK)
 	withRegion.AssertJSONHas(t, "features.tips.enabled", false)
 	withRegion.AssertJSONHas(t, "features.promotions.enabled", false)
+	withRegion.AssertJSONHas(t, "features.arrival_geofence.enabled", false)
 }
 
 func TestVersionEndpointReportsGlobalEnabledFlags(t *testing.T) {
 	flags := features.NewFlags(config.FeatureFlags{
-		TipsEnabled:       true,
-		PGRoutingEnabled:  true,
-		PromotionsEnabled: true,
+		TipsEnabled:            true,
+		PGRoutingEnabled:       true,
+		PromotionsEnabled:      true,
+		ArrivalGeofenceEnabled: true,
 	})
 	srv := newRiderServicesFixtureWithOptions(t, router.WithFeatureFlags(flags))
 
@@ -45,6 +48,7 @@ func TestVersionEndpointReportsGlobalEnabledFlags(t *testing.T) {
 	resp.AssertJSONHas(t, "features.tips.enabled", true)
 	resp.AssertJSONHas(t, "features.pgrouting.enabled", true)
 	resp.AssertJSONHas(t, "features.promotions.enabled", true)
+	resp.AssertJSONHas(t, "features.arrival_geofence.enabled", true)
 }
 
 func seedCompletedRideWithRegion(t *testing.T, srv *riderServicesFixture, riderID, regionID string) *model.Ride {
@@ -66,6 +70,7 @@ func seedCompletedRideWithRegion(t *testing.T, srv *riderServicesFixture, riderI
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}
+	testutil.SeedRideBreakdown(srv.FareRepo, ride)
 	if err := srv.RideRepo.UpdateRideStatus(ride.ID, "completed", nil); err != nil {
 		t.Fatalf("complete ride: %v", err)
 	}
@@ -78,7 +83,7 @@ func TestTipsDisabledReturns404BeforeAnyWrite(t *testing.T) {
 	token, riderID := srv.register(t, "flags.tips.off@test.com", "+12000002001")
 
 	ride := seedCompletedRideWithRegion(t, srv, riderID, "")
-	resp := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", token, map[string]any{"amount": 5})
+	resp := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", token, map[string]any{"amount_cents": 500})
 	assertErrorCode(t, resp, http.StatusNotFound, "NOT_FOUND")
 	if _, err := srv.tips.FindTipByRideID(ride.ID); !errors.Is(err, repository.ErrNotFound) {
 		t.Fatalf("disabled tips wrote a tip or returned unexpected error: %v", err)
@@ -91,9 +96,10 @@ func TestTipsGlobalOnAllowsAnyRideRegion(t *testing.T) {
 	token, riderID := srv.register(t, "flags.tips.on@test.com", "+12000002002")
 
 	ride := seedCompletedRideWithRegion(t, srv, riderID, "cr-sj")
-	resp := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", token, map[string]any{"amount": 5})
+	resp := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", token, map[string]any{"amount_cents": 500})
 	resp.AssertStatus(t, http.StatusCreated)
 	resp.AssertJSONHas(t, "tip.ride_id", ride.ID)
+	resp.AssertJSONHas(t, "tip.amount_cents", float64(500))
 }
 
 func newPromotionsFeatureFixture(t *testing.T, flags features.Resolver) *riderServicesFixture {

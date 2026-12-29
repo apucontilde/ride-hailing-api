@@ -15,6 +15,7 @@ import MapView from '../map/MapView';
 import { CancelRideControl } from './CancelRideControl';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
 import { isUnknownEta, riderStatusCopy } from './state';
+import { useArrivalGeofenceCapability } from './useArrivalGeofenceCapability';
 
 export interface TripScreenProps {
   readonly pickup: ApiPoint;
@@ -54,7 +55,13 @@ export default function TripScreen({
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const destinationLabel = dropoff.label ?? 'Destination';
-  const statusCopy = riderStatusCopy(status, { error, etaSeconds, destinationLabel });
+  const arrivalGeofenceEnabled = useArrivalGeofenceCapability();
+  const statusCopy = riderStatusCopy(status, {
+    error,
+    etaSeconds,
+    destinationLabel,
+    arrivalGeofenceEnabled,
+  });
 
   return (
     <ScreenFrame

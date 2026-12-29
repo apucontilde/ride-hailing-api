@@ -11,7 +11,7 @@
 > The rider thin loop is login → quote/search → matching → trip → receipt/rate; the driver thin loop
 > is login → online/location → offer → trip stages → receipt/earnings/rate.
 
-Two companion apps — a **Rider app** (passenger) and a **Driver app** — both talk to the same backend (`ride-hailing-api`). This document walks the full journey of one rider booking a trip and one driver receiving and accepting that trip, expressed as concise user stories. Every API call references the OpenAPI spec at `docs/swagger.json` (browseable at `/docs`), which is the source of truth for request/response schemas.
+Two companion apps — a **Rider app** (passenger) and a **Driver app** — both talk to the same backend (`ride-hailing-api`). This document walks the full journey of one rider booking a trip and one driver receiving and accepting that trip, expressed as concise user stories. Every API call references the OpenAPI spec at `docs/openapi.json` (browseable at `/docs`), which is the source of truth for request/response schemas.
 
 **Version 4** — re-audited against the working tree on top of commit `8a3a13f` (`feat: routing`, 2026-09-11) plus the uncommitted app work that landed since v3 (rider plans 01–11; driver_app_plans 01–03 landed, 04/06 partial, 05/07 design-only). Every story carries a status tag and a *code state* note that points at the exact implementation so the tag is verifiable and stays honest when the code moves. Each story states a **status on all three axes** — backend API, Rider app, and Driver app — per story and per endpoint (legend below; full per-endpoint matrix in the Appendix). App-tier facts were audited against `rider_app/` (build plans 01–11 landed since the v2 audit) and `driver_app/` (bootstrap scaffold + plans 01–03 landed since v3, 04/06 partial, 05/07 pending).
 
@@ -252,7 +252,7 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 - **Notes / gaps [PARTIAL]:**
   - Rating rows are **persisted** in the `ratings` table.
   - No check that the ride is `completed`, and no check that the rater is a party to the ride.
-  - The read-back endpoints `GET /api/v1/rider/ratings` / `GET /api/v1/driver/ratings` are **[IMPLEMENTED]** — rater-scoped, newest-first, 1-based paginated (`RideHandler.GetRatings`, `handler/ride.go:427`; routes `router/router.go:181,203`).
+  - The read-back endpoints `GET /api/v1/rider/ratings` / `GET /api/v1/driver/ratings` are **[IMPLEMENTED]** — rater-scoped, newest-first, cursor-paginated `{ratings,next_cursor?,has_more}` (`RideHandler.GetRatings`, `handler/ride.go`; routes `router/router.go`).
   - `drivers.rating_summary` is **never recalculated**, so aggregate ratings never reflect new ratings.
 - **Code state:** `handler/ride.go:258-293` → `service/ride.go:192-207` → `repository/ride_repo.go:177-183`.
 - **Acceptance:** rating posts `POST /rides/:id/rate` with a double-submit guard (LC-3).
@@ -293,9 +293,9 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
   - `PUT /api/v1/rider/me` — body `{first_name, last_name, photo_url, phone?}` **[IMPLEMENTED]**
   - `PUT /api/v1/rider/me/status` — body `{status}` **[IMPLEMENTED]**
   - `DELETE /api/v1/rider/me` — soft-deletes the account **[IMPLEMENTED]**
-  - `POST /api/v1/devices` (alias `POST /api/v1/device-tokens`) — body `{token, platform}` — **[IMPLEMENTED]**: upserts `device_tokens`; `token` is globally unique, so a token that moves to another account is reassigned and stops delivering to the previous owner
-  - `DELETE /api/v1/devices/:token` (alias `/api/v1/device-tokens/:token`) on app uninstall — **[IMPLEMENTED]**: deactivates the caller's own token; idempotent
-- **Notes:** The profile half is fully real. The API-side push pipeline is landed (`api_plans/STATUS.md` → Landed `[push]`): device persistence, an injectable FCM/APNs/web provider seam whose credential-free default is a log-and-continue no-op, and backgrounded ride notifications. What remains is **app-side**: neither Expo app calls `POST /devices` yet, so no token is registered in practice.
+  - `POST /api/v1/device-tokens` — body `{token, platform}` — **[IMPLEMENTED]**: upserts `device_tokens`; `token` is globally unique, so a token that moves to another account is reassigned and stops delivering to the previous owner
+  - `DELETE /api/v1/device-tokens/:token` on app uninstall — **[IMPLEMENTED]**: deactivates the caller's own token; idempotent
+- **Notes:** The profile half is fully real. The API-side push pipeline is landed (`api_plans/STATUS.md` → Landed `[push]`): device persistence, an injectable FCM/APNs/web provider seam whose credential-free default is a log-and-continue no-op, and backgrounded ride notifications. What remains is **app-side**: neither Expo app calls `POST /device-tokens` yet, so no token is registered in practice.
 - **Code state:** profiles `handler/rider.go`; devices `handler/platform.go` (`DeviceRegister`/`DeviceUnregister`), `repository/device_token_repo.go`, migration `018_push_pipeline.up.sql`; push `service/push/{provider,service}.go`.
 - **Acceptance:** profile renders `GET /rider/me` and persists edits via `PUT /rider/me` (AC-2); the device endpoints persist and reassign tokens; the apps still need to call them (follow-up).
 
@@ -305,9 +305,9 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 
 - **Screen:** History
 - **API:**
-  - `GET /api/v1/rides/history?page=1&per_page=20` → `{rides, total, page, per_page, total_pages}`
-- **Code state:** `handler/ride.go:151-189` (paginated DB query). Covered by `tests/ride_lifecycle_test.go`.
-- **Acceptance:** history is a paginated list from `GET /rides/history` with infinite scroll (LC-5, plan 04).
+  - `GET /api/v1/rides/history?limit=&cursor=` → `{rides, stops, next_cursor?, has_more}`
+- **Code state:** `handler/ride.go` (keyset cursor query; legacy `page`/`per_page` rejected 422). Covered by `tests/ride_lifecycle_test.go`.
+- **Acceptance:** history is a cursor-paginated list from `GET /rides/history` with explicit Load more (LC-5, plan 04).
 
 ## US-15 View the fare receipt **[IMPLEMENTED]**
 - **App status:** Rider app ⚪ not implemented (receipt declared-but-unused; plan `rider_app_plans/[tracking]_ride_detail_receipt_rating.md`) · Driver app — n/a
@@ -337,7 +337,7 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 
 - **Screen:** History
 - **API:**
-  - `GET /api/v1/rides/history?page=1&per_page=20` — each ride carries its `pickup_address`/`dropoff_address`.
+  - `GET /api/v1/rides/history?limit=&cursor=` — each ride carries its `pickup_address`/`dropoff_address`.
 - **Notes:** All data needed already comes from the history endpoint.
 - **Acceptance:** tapping a past ride prefills the booking form (pickup/dropoff) (LC-5).
 
@@ -475,12 +475,12 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 
 - **Screen:** Earnings / History
 - **API:**
-  - `GET /api/v1/driver/rides/history?page=1&per_page=20` → `{rides, total, page, per_page, total_pages}` — **[IMPLEMENTED]** (paginated)
+  - `GET /api/v1/driver/rides/history?limit=&cursor=` → `{rides, stops, next_cursor?, has_more}` — **[IMPLEMENTED]** (cursor paginated)
   - `GET /api/v1/driver/rides/current` → `{ride|null}` — **[IMPLEMENTED]** (check active trip)
   - `GET /api/v1/driver/me/earnings` — **[IMPLEMENTED]** (ledger-derived, integer cents)
   - `GET /api/v1/driver/rides/queue` — **[STUB]** (always `{queue:[]}`)
   - `POST /api/v1/driver/earnings/withdraw` — **[IMPLEMENTED]** (records a pending ledger debit; no external payout transfer)
-- **Notes:** `driver_app_plans/STATUS.md` `[history]` originally specified `limit`/`offset` pagination and was corrected: the handler takes 1-based `page` + `per_page` (clamped to 1..50, and out-of-range values are **silently rewritten**, so a bad one returns a valid-looking page rather than an error). Rows are `SELECT *` ordered `created_at DESC`, so each later page is strictly older and the fare columns are present. ⚠️ Because history is paginated, a **client-side** earnings sum only covers the pages loaded so far — the card says so rather than implying an all-time balance, and there is no withdraw affordance at all.
+- **Notes:** `GET /driver/rides/history` uses the shared cursor contract (`limit` 20 default/max 50; opaque `cursor`; `next_cursor`/`has_more`; ordering `created_at DESC, id DESC`); legacy `page`/`per_page` are rejected 422. ⚠️ Because history is paginated, a **client-side** earnings sum only covers the pages loaded so far — the card says so rather than implying an all-time balance, and there is no withdraw affordance at all.
 - **Code state:** history/current `handler/ride.go:100-189`; earnings/withdraw `handler/earnings.go`, `internal/repository/earnings_repo.go`; queue stub `handler/platform.go:497`.
 - **Acceptance:** history + client-side earnings derived from `GET /driver/rides/history`; withdraw hidden (M9, plan `driver_app_plans/STATUS.md` `[history]` — done).
 
@@ -540,7 +540,7 @@ Backend tier tags: **[STUB]** = endpoint exists but returns placeholders; **[PAR
 | `POST /api/v1/auth/social` | [STUB] | ⚪ | ⚪ | Google/Apple OAuth sign-in (US-1/US-D1) |
 | `POST /api/v1/auth/verify-email` / `verify-phone` | [PARTIAL] | ⚪ | ⚪ | Actually validate the submitted code instead of ignoring it |
 | `GET /api/v1/geo/isochrone`, `GET /api/v1/heatmap` | [STUB] | — n/a | ⚪ | Demand analytics for drivers |
-| Push delivery pipeline | [IMPLEMENTED] server-side (device register/unregister real) | ⚪ app does not call `POST /devices` yet | ⚪ (offers only while `/ws` open) | API delivers the proximity `ride.nearby` and `driver_arrived` pushes plus ride status updates when the app is backgrounded; the apps' token registration is the remaining follow-up |
+| Push delivery pipeline | [IMPLEMENTED] server-side (device register/unregister real) | ⚪ app does not call `POST /device-tokens` yet | ⚪ (offers only while `/ws` open) | API delivers the proximity `ride.nearby` and `driver_arrived` pushes plus ride status updates when the app is backgrounded; the apps' token registration is the remaining follow-up |
 
 ### Cross-cutting gaps
 
@@ -655,7 +655,7 @@ Legend — API tier: ✅ `[IMPLEMENTED]` · 🟡 `[PARTIAL]` · ❌ `[STUB]`. Ap
 | GET | `/api/v1/driver/me/earnings` | ✅ | — | App wiring outside this backend audit | Earnings.GetEarnings | `handler/earnings.go` |
 | GET | `/api/v1/driver/ratings` | ✅ | — | ⚪ | Ride.GetRatings (rater-scoped, paginated) | `handler/ride.go:427` |
 | GET | `/api/v1/driver/rides/current` | ✅ | — | ⚪ declared-but-unused | Ride.GetCurrentRide | `handler/ride.go:100` |
-| GET | `/api/v1/driver/rides/history` | ✅ | — | 🟢 paged `page`/`per_page` list + client-side earnings by month | Ride.GetRideHistory | `handler/ride.go:151` |
+| GET | `/api/v1/driver/rides/history` | ✅ | — | 🟢 cursor-paginated `limit`/`cursor` list + client-side earnings by month | Ride.GetRideHistory | `handler/ride.go` |
 | GET | `/api/v1/driver/rides/queue` | ❌ | — | ⚪ declared-but-unused | Platform.DriverRideQueue | `handler/platform.go:447` |
 | GET | `/api/v1/driver/rides/:id` | ✅ | — | 🟢 offer details (OfferSheet) | Ride.GetRideByID | `handler/ride.go:130` |
 | GET | `/api/v1/driver/rides/:id/rider` | ❌ | — | ⚪ declared-but-unused | Platform.DriverRiderInfo (hardcoded) | `handler/platform.go:460` |
@@ -690,10 +690,8 @@ Legend — API tier: ✅ `[IMPLEMENTED]` · 🟡 `[PARTIAL]` · ❌ `[STUB]`. Ap
 | POST | `/api/v1/promotions/apply` | ❌ | ⚪ | ⚪ | Platform.ApplyPromotion | `handler/platform.go:150` |
 | POST | `/api/v1/sos` | ❌ | ⚪ declared-but-unused | ⚪ declared-but-unused | Platform.SOS (ack only) | `handler/platform.go:52` |
 | POST | `/api/v1/feedback` | ✅ | ⚪ | ⚪ driver safety screen sends `{type, message}` | Platform.Feedback (persists, echoes `type`) | `handler/platform.go` |
-| POST | `/api/v1/devices` | ✅ | ⚪ app does not register a token yet | ⚪ app does not register a token yet | Platform.DeviceRegister (upsert; reassigns a globally-unique token) | `handler/platform.go` |
-| DELETE | `/api/v1/devices/:token` | ✅ | ⚪ | ⚪ | Platform.DeviceUnregister (idempotent, user-scoped) | `handler/platform.go` |
-| POST | `/api/v1/device-tokens` | ✅ | ⚪ | ⚪ | alias of Platform.DeviceRegister | `handler/platform.go` |
-| DELETE | `/api/v1/device-tokens/:token` | ✅ | ⚪ | ⚪ | alias of Platform.DeviceUnregister | `handler/platform.go` |
+| POST | `/api/v1/device-tokens` | ✅ | ⚪ app does not register a token yet | ⚪ app does not register a token yet | Platform.DeviceRegister (upsert; reassigns a globally-unique token) | `handler/platform.go` |
+| DELETE | `/api/v1/device-tokens/:token` | ✅ | ⚪ | ⚪ | Platform.DeviceUnregister (idempotent, user-scoped) | `handler/platform.go` |
 | GET | `/api/v1/heatmap` | ❌ | ⚪ | ⚪ | Platform.Heatmap (placeholder PNG) | `handler/platform.go:435` |
 | GET | `/api/v1/drivers/:id/location` | ✅ | ⚪ declared-but-unused | — | Geo.GetDriverLocation | `handler/geo.go:186` |
 | POST | `/api/v1/driver/earnings/withdraw` | ✅ | — | App wiring outside this backend audit | Earnings.Withdraw | `handler/earnings.go` |
@@ -702,7 +700,7 @@ Legend — API tier: ✅ `[IMPLEMENTED]` · 🟡 `[PARTIAL]` · ❌ `[STUB]`. Ap
 
 **Rider app wiring summary (from `rider_app/lib`, working tree at `8a3a13f`, plans 01–03/08–11 applied):** actually invoked in code: `/auth/register`, `/auth/login`, `/auth/logout`, `/auth/refresh` (401 interceptor single-flight retry), `GET /rider/me` (cold-start auth check), `GET /geo/nearby-drivers` (provider, never rendered → dead), `POST /estimates/price`, `GET /places/autocomplete`, `POST /rides`, `GET /rides/current` (5 s poll + create fallback + splash restore), `POST /rides/:id/cancel`, `GET /navigation/route` (polyline rendered), `/ws` (listens `ride.updated` + `driver.location`). Declared in `endpoints.dart` but never invoked: `eta`, `rideById`, `rateRide`, `tipRide`, `receipt`, `driverLocation`, `paymentMethods`, `ridesHistory`, `sos`. Fake UI instead of real calls: forgot-password screen (local toggle), HistoryScreen ("No rides yet"), PaymentScreen ("coming soon"), SecurityScreen, ProfileScreen (hardcoded "Rider"/"rider@example.com"). Known render gap: `ActiveRideScreen` reads invented flat keys `driver_lat`/`driver_lng`/`driver_name`/`car_model` (`active_ride_screen.dart:109-113,173-174`) instead of the parsed typed state — driver card/marker show "Unknown Driver" on real events (US-7).
 
-**Driver app wiring summary (from `driver_app/`, audited 2026-09-25: plans 01–05 landed, 06 🟠 untested, 07 🟠):** **21 of 31 declared** endpoints actually invoked — `/auth/register`, `/auth/login`, `/auth/refresh` (401 single-flight auto-refresh), `/auth/logout`, `/auth/forgot-password`, `/auth/reset-password`, `POST /driver/register` (promotes to the `driver` role; onboarding name fields are collected but **never sent**), `GET /driver/me` (seeded at login/refresh, rendered in profile + home), `PUT /driver/me` (profile edit, `ProfileNotifier.updateProfile`), `PUT /driver/me/status` (online/offline toggle, double-tap guarded), `PUT /geo/driver/location` (+ `PUT /geo/driver/location/batch` for buffered flushes; ≥5 s throttle, online-only pushes), `GET /driver/rides/:id` (offer detail fetch, 5 s load timeout), `POST /driver/rides/:id/accept` (HTTP fallback when the WS is dead; 409 → "Trip no longer available"), `GET /driver/rides/current` (launch restore — the WS has no replay), `PUT /driver/rides/:id/status` (trip stage transitions), `POST /driver/rides/:id/cancel` (driver-initiated, pre-`in_progress` only, confirm dialog), `GET /driver/rides/history` (1-based `page`/`per_page`, id-deduped, pull-to-refresh + infinite scroll), `POST /driver/rides/:id/rate` (1–5 stars + optional comment from the trip receipt or the history list), `GET /navigation/route` (origin = the driver's live fix, refetched past a 200 m move), `/ws` (connect for the `driver` role; `ride.offer`/`ride.updated`/`driver.location` consumed by `RideStateNotifier` → `TripNotifier`; `ride.accept`/`ride.decline`/`ping` sent; offer expiry from `offerExpiresAt`). ⚠️ Two contract corrections vs. `driver_app_plans/STATUS.md` `[history]` as first written: the rate body field is **`score`**, not `rating` (a `rating` key binds to zero and 400s), and history pagination is `page`/`per_page`, not `limit`/`offset` (out-of-range values are silently rewritten, so a bad one returns a valid-looking page). No endpoint is declared-but-dead any more.
+**Driver app wiring summary (from `driver_app/`, audited 2026-09-25: plans 01–05 landed, 06 🟠 untested, 07 🟠):** **21 of 31 declared** endpoints actually invoked — `/auth/register`, `/auth/login`, `/auth/refresh` (401 single-flight auto-refresh), `/auth/logout`, `/auth/forgot-password`, `/auth/reset-password`, `POST /driver/register` (promotes to the `driver` role; onboarding name fields are collected but **never sent**), `GET /driver/me` (seeded at login/refresh, rendered in profile + home), `PUT /driver/me` (profile edit, `ProfileNotifier.updateProfile`), `PUT /driver/me/status` (online/offline toggle, double-tap guarded), `PUT /geo/driver/location` (+ `PUT /geo/driver/location/batch` for buffered flushes; ≥5 s throttle, online-only pushes), `GET /driver/rides/:id` (offer detail fetch, 5 s load timeout), `POST /driver/rides/:id/accept` (HTTP fallback when the WS is dead; 409 → "Trip no longer available"), `GET /driver/rides/current` (launch restore — the WS has no replay), `PUT /driver/rides/:id/status` (trip stage transitions), `POST /driver/rides/:id/cancel` (driver-initiated, pre-`in_progress` only, confirm dialog), `GET /driver/rides/history` (historically 1-based `page`/`per_page`; now cursor `limit`/`cursor`, id-deduped, pull-to-refresh + explicit Load more), `POST /driver/rides/:id/rate` (1–5 stars + optional comment from the trip receipt or the history list), `GET /navigation/route` (origin = the driver's live fix, refetched past a 200 m move), `/ws` (connect for the `driver` role; `ride.offer`/`ride.updated`/`driver.location` consumed by `RideStateNotifier` → `TripNotifier`; `ride.accept`/`ride.decline`/`ping` sent; offer expiry from `offerExpiresAt`). ⚠️ Contract note: the rate body field is **`score`**, not `rating` (a `rating` key binds to zero and 400s); history now uses the hard-cutover cursor contract (`limit`/`cursor`, legacy `page`/`per_page` rejected 422), not `page`/`per_page`. No endpoint is declared-but-dead any more.
 
 **Still declared-but-unused (API-side status corrected):** `GET /driver/rides/queue`, `GET /driver/rides/:id/rider`, `POST /driver/rides/:id/decline` (HTTP; decline is WS-only), ~~`POST /driver/rides/:id/notify-arrival`~~ (**removed** server-side by the `[arrival]` geofence), `GET /driver/me/earnings`, `POST /driver/earnings/withdraw`, `GET/POST /driver/me/documents`, `POST /sos`; `GET /driver/ratings` and `POST /feedback` are now invoked by the driver app. `GET /driver/me/vehicle` has a call site but is feature-gated off. Note that `/driver/me/earnings` and `/driver/earnings/withdraw` are **stubs**, so the app's earnings card is a client-side sum over the history pages loaded so far and there is no withdraw UI at all; `GET /driver/ratings` is a real paginated read (used by `RatedRidesNotifier`), and `rating_summary` is still never recalculated. Test coverage: **224 driver tests green**, `flutter analyze` clean — the profile/settings suites now exist; the vehicle surface shipped in plan 06 still has **no tests** (its `vehicleFeatureEnabled` flag is false, so the screen is unreachable). Blueprint: `DRIVER_APP_PLAN.md` (M1–M10); per-plan status and the resume point in `driver_app_plans/STATUS.md` (07's safety screen → 06's missing suites).
 

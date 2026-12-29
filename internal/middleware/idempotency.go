@@ -281,11 +281,19 @@ func idempotencyWithOptions(store idempotencyStore, opts idempotencyOptions) gin
 				// out-of-range status would answer a silent, bodyless 200.
 				log.Printf("idempotency: stored response for key %q has implausible status %d; re-running handler", key, status)
 			default:
+				replay, replayErr := replayBody(body)
+				if replayErr != nil {
+					// Legacy raw-JSON or null-sentinel rows (and corrupt
+					// values) are not the canonical JSON-string storage shape
+					// and must not replay a misleading response.
+					log.Printf("idempotency: stored response for key %q has invalid body shape (%v); re-running handler", key, replayErr)
+					break
+				}
 				// Replay under the ORIGINAL Content-Type, not JSON: a
 				// text/plain or HTML body stored as a JSON string must come
 				// back as those bytes, not as a JSON-quoted/escaped document.
 				c.Abort()
-				c.Data(status, replayContentType(contentType), replayBody(body))
+				c.Data(status, replayContentType(contentType), replay)
 				return
 			}
 		}
@@ -418,9 +426,8 @@ func abortIdempotencyValidation(c *gin.Context, message string, cause error) {
 // escapes HTML-significant bytes (<, >, &); replayBody's `json.Unmarshal`
 // reverses that, so the original value survives.
 //
-// An empty capture is stored as the JSON string "" (two bytes) rather than the
-// old `null` sentinel: "" satisfies the NOT NULL column just as well and replays
-// as zero bytes for every content type.
+// An empty capture is stored as the JSON string "" (two bytes), which satisfies
+// the NOT NULL column and replays as zero bytes for every content type.
 func replayableBody(captured []byte) []byte {
 	encoded, _ := json.Marshal(string(captured))
 	return encoded
@@ -436,22 +443,26 @@ func replayContentType(ct string) string {
 	return ct
 }
 
-// replayBody returns the bytes a replay must write. replayableBody stored EVERY
-// body as a JSON string, so it is unwrapped here back to the exact original
-// bytes for every content type, including JSON.
+// replayBody returns the bytes a replay must write. replayableBody stores EVERY
+// body as a canonical JSON string, so it is unwrapped here back to the exact
+// original bytes for every content type, including JSON.
 //
-// Back-compat: a pre-change row persisted a JSON body as a raw JSON *document*
-// in the JSONB column. That does not unmarshal into a string, so it is returned
-// verbatim; the body is then JSONB-canonicalised (key order/whitespace lost),
-// which is acceptable because a JSON client parses it. The old `null` empty
-// sentinel unmarshals to the empty string, so it replays as zero bytes.
-func replayBody(body json.RawMessage) []byte {
-	if len(body) == 0 {
-		return nil
+// Only that canonical JSON-string storage shape is accepted. A pre-change raw
+// JSON document, the old `null` empty sentinel, an empty/NULL value or any other
+// non-string JSON shape returns an error so legacy/corrupt rows never replay.
+// (json.Unmarshal would silently decode `null` into the empty string, hence the
+// explicit leading-quote check.)
+func replayBody(body json.RawMessage) ([]byte, error) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return nil, fmt.Errorf("stored response body is empty")
+	}
+	if trimmed[0] != '"' {
+		return nil, fmt.Errorf("stored response body is not a JSON string")
 	}
 	var s string
-	if err := json.Unmarshal(body, &s); err == nil {
-		return []byte(s)
+	if err := json.Unmarshal(trimmed, &s); err != nil {
+		return nil, fmt.Errorf("stored response body is not a valid JSON string: %w", err)
 	}
-	return body
+	return []byte(s), nil
 }

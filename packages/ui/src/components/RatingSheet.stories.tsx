@@ -35,9 +35,9 @@ export const Submitted: Story = {
   args: { ...commonArgs, submitted: true },
 };
 
-/** Controlled locked state via the `submittedScore` compatibility prop. */
+/** Controlled locked state via the `submitted` prop. */
 export const Locked: Story = {
-  args: { ...commonArgs, submittedScore: 4 },
+  args: { ...commonArgs, submitted: true },
 };
 
 export const TextScale200: Story = {

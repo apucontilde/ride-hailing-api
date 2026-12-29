@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tokenLeaves } from './scripts/token-utils.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url)).replace(/\\/g, '/');
 const src = (name) => `${here}/src/${name}`.replace(/\\/g, '/');
@@ -38,11 +39,23 @@ function deepMerge(target, source) {
 
 function injectRole(build) {
   const roleTokens = JSON.parse(readFileSync(src(build.file), 'utf8'));
-  return (tokens) => deepMerge(structuredClone(tokens), roleTokens);
+  return (tokens) => {
+    const merged = deepMerge(structuredClone(tokens), roleTokens);
+    // Fail closed before Style Dictionary can silently drop legacy leaves.
+    tokenLeaves(merged);
+    return merged;
+  };
 }
 
-/** DTCG v5 leaves resolve into `$value`; legacy `value` is accepted as a fallback. */
-const tokenValue = (token) => (Object.hasOwn(token, '$value') ? token.$value : token.value);
+/** DTCG leaves resolve into `$value`; legacy `value` is not accepted. */
+function tokenValue(token) {
+  if (!Object.hasOwn(token, '$value')) {
+    throw new Error(
+      `Token "${token.key ?? token.name}" must use DTCG $value syntax; legacy value is not accepted`,
+    );
+  }
+  return token.$value;
+}
 
 /** camelCase token paths -> kebab-case CSS custom properties (color.mapBg -> --color-map-bg). */
 function cssVariableName(path) {

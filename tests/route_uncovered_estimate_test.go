@@ -20,9 +20,9 @@ import (
 // the rider app renders as a straight line with no is_estimate flag to say it
 // is not a road route (rider_app .../home_screen.dart:157).
 //
-// The mock repository has no RegionSource, so this drives the LEGACY path, the
-// one that had no estimate branch at all; the region path's mapping is pinned in
-// internal/service/pin_uncovered_test.go. Both share the same degradation.
+// The mock repository resolves a region and its region router returns
+// ErrPinUncovered, the same degraded shape the real repository can report at
+// the snap-radius boundary; the service maps that data gap to a 200 estimate.
 func TestUncoveredPinAnswers200EstimateNot500(t *testing.T) {
 	srv := testutil.NewTestServerWithNav(t, testutil.NewFailingNavigationRepo(
 		fmt.Errorf("%w: pickup is 50113 m from the nearest road vertex, beyond the 50000 m snap radius",

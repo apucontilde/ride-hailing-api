@@ -8,6 +8,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/tests/testutil"
 )
 
@@ -248,8 +249,9 @@ func TestRideFinishes(t *testing.T) {
 
 	receiptResp := ts.DoRequest("GET", "/api/v1/rides/"+rideID+"/receipt", riderToken, nil)
 	receiptResp.AssertStatus(t, http.StatusOK)
-	receiptResp.AssertJSONHas(t, "receipt.base_fare")
-	receiptResp.AssertJSONHas(t, "receipt.total")
+	receiptResp.AssertJSONHas(t, "receipt.breakdown.total_minor")
+	receiptResp.AssertJSONMissing(t, "receipt.base_fare")
+	receiptResp.AssertJSONMissing(t, "receipt.total")
 }
 
 // registerAndLogin creates a rider account and returns its access token.
@@ -416,7 +418,7 @@ func TestRideCancelBeforeAccept(t *testing.T) {
 	}
 	testutil.ParseJSON(t, createResp.Body, &createResult)
 
-	resp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/cancel", token, nil)
+	resp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/cancel", token, map[string]string{"reason_code": "other"})
 	resp.AssertStatus(t, http.StatusOK)
 	resp.AssertJSONHas(t, "ride.status", "cancelled")
 	resp.AssertJSONHas(t, "ride.cancelled_at")
@@ -480,26 +482,143 @@ func TestRideRequestRejectsMissingFields(t *testing.T) {
 }
 
 func TestRideHistoryPagination(t *testing.T) {
-	ts.PostJSON("/api/v1/auth/register", map[string]string{
-		"email":    "rider.pages@test.com",
-		"phone":    "+1515151515",
-		"password": "SecurePass1",
-	})
-	loginResp := ts.PostJSON("/api/v1/auth/login", map[string]string{
-		"email":    "rider.pages@test.com",
-		"password": "SecurePass1",
-	})
-	var loginResult struct {
-		AccessToken string `json:"access_token"`
-	}
-	testutil.ParseJSON(t, loginResp.Body, &loginResult)
+	token := registerAndLogin(t, "rider.pages@test.com", "+1515151515")
 
-	// Request a non-first page so the echoed page actually exercises the
-	// pagination params instead of trivially matching the default.
-	resp := ts.DoRequest("GET", "/api/v1/rides/history?page=2&per_page=10", loginResult.AccessToken, nil)
+	const numRides = 3
+	createdIDs := make([]string, 0, numRides)
+	for i := 0; i < numRides; i++ {
+		createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]float64{
+			"pickup_lat":  40.7128,
+			"pickup_lng":  -74.0060,
+			"dropoff_lat": 40.7580,
+			"dropoff_lng": -73.9855,
+		})
+		createResp.AssertStatus(t, http.StatusCreated)
+		var createResult struct {
+			Ride struct {
+				ID string `json:"id"`
+			} `json:"ride"`
+		}
+		testutil.ParseJSON(t, createResp.Body, &createResult)
+		createdIDs = append(createdIDs, createResult.Ride.ID)
+	}
+
+	type historyResponse struct {
+		Rides []struct {
+			ID string `json:"id"`
+		} `json:"rides"`
+		Stops      map[string]interface{} `json:"stops"`
+		NextCursor string                 `json:"next_cursor"`
+		HasMore    bool                   `json:"has_more"`
+	}
+
+	// Default limit returns all rides newest first, with cursor metadata and
+	// no legacy page fields.
+	resp := ts.DoRequest("GET", "/api/v1/rides/history", token, nil)
 	resp.AssertStatus(t, http.StatusOK)
-	resp.AssertJSONHas(t, "total")
-	resp.AssertJSONHas(t, "page", float64(2))
+	var all historyResponse
+	testutil.ParseJSON(t, resp.Body, &all)
+	if len(all.Rides) != numRides {
+		t.Fatalf("default history returned %d rides, want %d", len(all.Rides), numRides)
+	}
+	if all.Rides[0].ID != createdIDs[numRides-1] {
+		t.Errorf("newest ride = %s, want %s", all.Rides[0].ID, createdIDs[numRides-1])
+	}
+	if all.HasMore || all.NextCursor != "" || len(all.Stops) != numRides {
+		t.Fatalf("default history has_more=%v cursor=%q stops=%d", all.HasMore, all.NextCursor, len(all.Stops))
+	}
+	assertCursorMeta(t, resp.Body, false, false)
+
+	// Walk pages with limit=1: no duplicate or skipped rides, final page omits
+	// next_cursor and sets has_more=false.
+	var cursorValue string
+	seen := map[string]bool{}
+	for page := 1; page <= numRides; page++ {
+		url := "/api/v1/rides/history?limit=1"
+		if cursorValue != "" {
+			url += "&cursor=" + cursorValue
+		}
+		p := ts.DoRequest("GET", url, token, nil)
+		p.AssertStatus(t, http.StatusOK)
+		var body historyResponse
+		testutil.ParseJSON(t, p.Body, &body)
+		if len(body.Rides) != 1 {
+			t.Fatalf("page %d returned %d rides, want 1", page, len(body.Rides))
+		}
+		if seen[body.Rides[0].ID] {
+			t.Fatalf("page %d duplicated ride %s", page, body.Rides[0].ID)
+		}
+		seen[body.Rides[0].ID] = true
+		if page < numRides {
+			if !body.HasMore || body.NextCursor == "" {
+				t.Fatalf("page %d has_more=%v cursor=%q, want more + cursor", page, body.HasMore, body.NextCursor)
+			}
+			assertCursorMeta(t, p.Body, true, true)
+		} else {
+			if body.HasMore || body.NextCursor != "" {
+				t.Fatalf("final page has_more=%v cursor=%q, want false/empty", body.HasMore, body.NextCursor)
+			}
+			assertCursorMeta(t, p.Body, false, false)
+		}
+		cursorValue = body.NextCursor
+	}
+	if len(seen) != numRides {
+		t.Fatalf("walked %d distinct rides, want %d (gap)", len(seen), numRides)
+	}
+
+	// Invalid limit/cursor are 422 VALIDATION_ERROR without the legacy fields.
+	for _, q := range []string{"?limit=0", "?limit=-1", "?limit=abc"} {
+		bad := ts.DoRequest("GET", "/api/v1/rides/history"+q, token, nil)
+		assertValidationError(t, bad, http.StatusUnprocessableEntity, "Invalid limit")
+	}
+	for _, badCursor := range []string{"not-a-cursor", cursor.Encode(time.Now().UTC(), "not-a-uuid")} {
+		bad := ts.DoRequest("GET", "/api/v1/rides/history?cursor="+badCursor, token, nil)
+		assertValidationError(t, bad, http.StatusUnprocessableEntity, "Invalid cursor")
+	}
+
+	// Empty driver history is an empty final page with rides [] (never null)
+	// and stops {} (never null).
+	driverToken := registerDriver(t, "driver.pages@test.com", "+1515151516")
+	driverResp := ts.DoRequest("GET", "/api/v1/driver/rides/history", driverToken, nil)
+	driverResp.AssertStatus(t, http.StatusOK)
+	obj := decodeJSONObject(t, driverResp.Body)
+	if string(obj["rides"]) != "[]" {
+		t.Errorf("empty driver history rides = %s, want []", obj["rides"])
+	}
+	if string(obj["stops"]) != "{}" {
+		t.Errorf("empty driver history stops = %s, want {}", obj["stops"])
+	}
+	assertCursorMeta(t, driverResp.Body, false, false)
+}
+
+// TestRideHistoryLegacyPaginationRejected pins the hard cutover guard on both
+// history routes: page/per_page are always 422 VALIDATION_ERROR, even when
+// supplied alongside valid cursor parameters.
+func TestRideHistoryLegacyPaginationRejected(t *testing.T) {
+	riderToken := registerAndLogin(t, "rider.history.legacy@test.com", "+1515151517")
+	driverToken := registerDriver(t, "driver.history.legacy@test.com", "+1515151518")
+	validCursor := cursor.Encode(time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC), "11111111-1111-1111-1111-111111111111")
+
+	routes := []struct {
+		path  string
+		token string
+	}{
+		{"/api/v1/rides/history", riderToken},
+		{"/api/v1/driver/rides/history", driverToken},
+	}
+	queries := []string{
+		"?page=1",
+		"?per_page=20",
+		"?page=2&limit=1",
+		"?per_page=10&cursor=" + validCursor,
+		"?page=1&per_page=20&limit=5&cursor=" + validCursor,
+	}
+	for _, route := range routes {
+		for _, q := range queries {
+			resp := ts.DoRequest("GET", route.path+q, route.token, nil)
+			assertValidationError(t, resp, http.StatusUnprocessableEntity, "Use limit and cursor for pagination")
+		}
+	}
 }
 
 func TestRideTipWithoutStoreFailsClosed(t *testing.T) {
@@ -530,7 +649,7 @@ func TestRideTipWithoutStoreFailsClosed(t *testing.T) {
 
 	// The shared db-less harness does not inject a tip store; the endpoint must
 	// fail closed instead of claiming the old payment-integration stub.
-	resp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/tip", loginResult.AccessToken, map[string]float64{"amount": 5.0})
+	resp := ts.DoRequest("POST", "/api/v1/rides/"+createResult.Ride.ID+"/tip", loginResult.AccessToken, map[string]int64{"amount_cents": 500})
 	resp.AssertStatus(t, http.StatusInternalServerError)
 	resp.AssertJSONHas(t, "error.code", "INTERNAL")
 }

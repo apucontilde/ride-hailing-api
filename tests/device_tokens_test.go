@@ -33,7 +33,7 @@ func TestDeviceRegisterPersistsAndUnregisterRevokes(t *testing.T) {
 	registerAndLogin(t, email, "+5100000001")
 	token, userID := loginUserID(t, email)
 
-	resp := ts.DoRequest("POST", "/api/v1/devices", token, map[string]string{
+	resp := ts.DoRequest("POST", "/api/v1/device-tokens", token, map[string]string{
 		"token": "tok-device-1", "platform": "android",
 	})
 	resp.AssertStatus(t, http.StatusCreated)
@@ -47,7 +47,7 @@ func TestDeviceRegisterPersistsAndUnregisterRevokes(t *testing.T) {
 		t.Fatalf("persisted tokens = %+v, want one android tok-device-1", active)
 	}
 
-	delResp := ts.DoRequest("DELETE", "/api/v1/devices/tok-device-1", token, nil)
+	delResp := ts.DoRequest("DELETE", "/api/v1/device-tokens/tok-device-1", token, nil)
 	delResp.AssertStatus(t, http.StatusNoContent)
 
 	active, err = ts.DeviceRepo.ListActiveTokens(userID)
@@ -65,7 +65,7 @@ func TestDeviceRegisterSameTokenTwiceDoesNotDuplicate(t *testing.T) {
 	token, userID := loginUserID(t, email)
 
 	for i := 0; i < 2; i++ {
-		resp := ts.DoRequest("POST", "/api/v1/devices", token, map[string]string{
+		resp := ts.DoRequest("POST", "/api/v1/device-tokens", token, map[string]string{
 			"token": "tok-repeat", "platform": "ios",
 		})
 		resp.AssertStatus(t, http.StatusCreated)
@@ -93,12 +93,12 @@ func TestDeviceTokenReassignmentStopsDeliveringToPreviousOwner(t *testing.T) {
 	_, driverID := loginUserID(t, driverEmail)
 
 	shared := "tok-shared-device"
-	ts.DoRequest("POST", "/api/v1/devices", riderToken, map[string]string{
+	ts.DoRequest("POST", "/api/v1/device-tokens", riderToken, map[string]string{
 		"token": shared, "platform": "android",
 	}).AssertStatus(t, http.StatusCreated)
 
 	// The same device signs in as the driver.
-	ts.DoRequest("POST", "/api/v1/devices", driverToken, map[string]string{
+	ts.DoRequest("POST", "/api/v1/device-tokens", driverToken, map[string]string{
 		"token": shared, "platform": "android",
 	}).AssertStatus(t, http.StatusCreated)
 
@@ -134,7 +134,7 @@ func TestDeviceRegisterValidationErrors(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			resp := ts.DoRequest("POST", "/api/v1/devices", token, tt.body)
+			resp := ts.DoRequest("POST", "/api/v1/device-tokens", token, tt.body)
 			resp.AssertStatus(t, http.StatusUnprocessableEntity)
 			if !strings.Contains(string(resp.Body), "VALIDATION_ERROR") {
 				t.Fatalf("body = %s, want a VALIDATION_ERROR envelope", resp.Body)
@@ -149,17 +149,17 @@ func TestDeviceUnregisterIsIdempotent(t *testing.T) {
 	token, _ := loginUserID(t, email)
 
 	// Unregistering a token that was never registered is a 204 no-op.
-	ts.DoRequest("DELETE", "/api/v1/devices/never-there", token, nil).AssertStatus(t, http.StatusNoContent)
+	ts.DoRequest("DELETE", "/api/v1/device-tokens/never-there", token, nil).AssertStatus(t, http.StatusNoContent)
 
-	ts.DoRequest("POST", "/api/v1/devices", token, map[string]string{
+	ts.DoRequest("POST", "/api/v1/device-tokens", token, map[string]string{
 		"token": "tok-idem", "platform": "web",
 	}).AssertStatus(t, http.StatusCreated)
-	ts.DoRequest("DELETE", "/api/v1/devices/tok-idem", token, nil).AssertStatus(t, http.StatusNoContent)
-	ts.DoRequest("DELETE", "/api/v1/devices/tok-idem", token, nil).AssertStatus(t, http.StatusNoContent)
+	ts.DoRequest("DELETE", "/api/v1/device-tokens/tok-idem", token, nil).AssertStatus(t, http.StatusNoContent)
+	ts.DoRequest("DELETE", "/api/v1/device-tokens/tok-idem", token, nil).AssertStatus(t, http.StatusNoContent)
 }
 
-// TestDeviceTokenAliasPath covers the /device-tokens alias sharing the handler.
-func TestDeviceTokenAliasPath(t *testing.T) {
+// TestDeviceTokenCanonicalPath covers the canonical /device-tokens route.
+func TestDeviceTokenCanonicalPath(t *testing.T) {
 	const email = "push.alias@test.com"
 	registerAndLogin(t, email, "+5100000007")
 	token, userID := loginUserID(t, email)
@@ -185,6 +185,19 @@ func TestDeviceTokenAliasPath(t *testing.T) {
 	}
 }
 
+// TestLegacyDeviceAliasesRemoved pins the hard cutover: the historical
+// /devices routes are unmatched (404), with no redirect or alias.
+func TestLegacyDeviceAliasesRemoved(t *testing.T) {
+	const email = "push.legacy@test.com"
+	registerAndLogin(t, email, "+5100000009")
+	token, _ := loginUserID(t, email)
+
+	ts.DoRequest("POST", "/api/v1/devices", token, map[string]string{
+		"token": "tok-legacy", "platform": "android",
+	}).AssertStatus(t, http.StatusNotFound)
+	ts.DoRequest("DELETE", "/api/v1/devices/tok-legacy", token, nil).AssertStatus(t, http.StatusNotFound)
+}
+
 func TestDeviceRegisterWriteFailureIs500(t *testing.T) {
 	const email = "push.outage@test.com"
 	registerAndLogin(t, email, "+5100000008")
@@ -192,7 +205,7 @@ func TestDeviceRegisterWriteFailureIs500(t *testing.T) {
 
 	ts.DeviceRepo.SetFailNextRegister(errors.New("pq: connection reset by peer"))
 
-	resp := ts.DoRequest("POST", "/api/v1/devices", token, map[string]string{
+	resp := ts.DoRequest("POST", "/api/v1/device-tokens", token, map[string]string{
 		"token": "tok-outage", "platform": "android",
 	})
 	resp.AssertStatus(t, http.StatusInternalServerError)

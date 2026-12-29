@@ -186,16 +186,19 @@ go run ./cmd/ridetool cancel --as driver --ride <ride-id> --token "$RIDETOOL_TOK
 
 `--as` is required (`rider` or `driver`). Without `--ride` it loads the current
 ride for that role. Rider uses `POST /api/v1/rides/:id/cancel`; driver uses
-`POST /api/v1/driver/rides/:id/cancel`. Backend errors (404/409/422/500) surface
-with the API's public message and a non-zero exit. Repeat cancels of an already
+`POST /api/v1/driver/rides/:id/cancel`, both with the explicit body
+`{"reason_code":"other"}`. Backend errors (404/409/422/500) surface with the
+API's public message and a non-zero exit. Repeat cancels of an already
 cancelled ride are a no-op.
 
 ## Notes
 
 - Public API only: no backend change, no `ENABLE_DEV_TOOLS`, no `/api/v1/dev/*`
   and no arrival shortcut.
-- The arrival edge requires the server geofence to be enabled (default on) and
-  the authenticated driver to own the ride. Check `GEOFENCE_*` if `step` times
-  out while pushing pickup fixes.
+- The arrival edge requires the server geofence to be enabled (global
+  `FEATURE_ARRIVAL_GEOFENCE_ENABLED`, default on) and the authenticated driver to
+  own the ride. Check that flag and the `GEOFENCE_*` radius/accept knobs if
+  `step` times out while pushing pickup fixes; when the flag is off, advance
+  arrival through `PUT /api/v1/driver/rides/:id/status`.
 - Credentials are never defaulted in code. Seeded local accounts live in
   `scripts/seed.sql`; pass their password via flags/env.

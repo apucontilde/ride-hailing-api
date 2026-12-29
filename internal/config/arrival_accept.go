@@ -22,8 +22,9 @@ const DefaultGeofenceAcceptFixMaxAgeS = 60
 //     evaluation entirely (an ops rollback without a redeploy; never
 //     "trust every fix").
 //
-// It is independent of GEOFENCE_ENABLED: off still disables the whole
-// geofence, and this knob can only narrow the accept-time gate.
+// It is independent of the global FEATURE_ARRIVAL_GEOFENCE_ENABLED flag:
+// disabling that flag still disables the whole geofence, and this knob can only
+// narrow the accept-time gate.
 func GeofenceAcceptFixMaxAgeFromEnv() float64 {
 	v := strings.TrimSpace(os.Getenv("GEOFENCE_ACCEPT_FIX_MAX_AGE_S"))
 	if v == "" {

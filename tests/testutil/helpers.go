@@ -44,6 +44,12 @@ type TestServer struct {
 	// PromotionsRepo is the in-memory region-aware promotions store behind
 	// GET /api/v1/promotions and POST /api/v1/promotions/apply.
 	PromotionsRepo *MockPromotionRepo
+	// CancellationRepo is the in-memory cancellation reason/fee store behind
+	// the atomic cancellation path.
+	CancellationRepo *MockCancellationRepo
+	// FareRepo is the in-memory fare card/breakdown store used when tests seed
+	// rides directly (receipts require a stored integer breakdown).
+	FareRepo *MockFareRepo
 }
 
 type TestResponse struct {
@@ -107,27 +113,32 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 	feedbackRepo := NewMockFeedbackRepo()
 	earningsRepo := NewMockEarningsRepo()
 	promotionsRepo := NewMockPromotionRepo()
+	cancellationRepo := NewMockCancellationRepo(rideRepo)
+	fareRepo := NewMockFareRepo()
 
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
 		router.WithDeviceTokenRepository(deviceRepo),
 		router.WithFeedbackRepository(feedbackRepo),
-		router.WithFareRepository(NewMockFareRepo()),
+		router.WithFareRepository(fareRepo),
 		router.WithEarningsRepository(earningsRepo),
 		router.WithPromotionRepository(promotionsRepo),
+		router.WithCancellationRepository(cancellationRepo),
 	)
 
 	return &TestServer{
-		Server:         httptest.NewServer(r),
-		Config:         cfg,
-		AuthTokens:     make(map[string]string),
-		UserRepo:       userRepo,
-		RideRepo:       rideRepo,
-		GeoRepo:        geoRepo,
-		PlacesRepo:     placesRepo,
-		DeviceRepo:     deviceRepo,
-		FeedbackRepo:   feedbackRepo,
-		EarningsRepo:   earningsRepo,
-		PromotionsRepo: promotionsRepo,
+		Server:           httptest.NewServer(r),
+		Config:           cfg,
+		AuthTokens:       make(map[string]string),
+		UserRepo:         userRepo,
+		RideRepo:         rideRepo,
+		GeoRepo:          geoRepo,
+		PlacesRepo:       placesRepo,
+		DeviceRepo:       deviceRepo,
+		FeedbackRepo:     feedbackRepo,
+		EarningsRepo:     earningsRepo,
+		PromotionsRepo:   promotionsRepo,
+		CancellationRepo: cancellationRepo,
+		FareRepo:         fareRepo,
 	}, nil
 }
 

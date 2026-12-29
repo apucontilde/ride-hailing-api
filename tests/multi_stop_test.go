@@ -480,8 +480,9 @@ func TestRideHistoryCarriesEveryItinerary(t *testing.T) {
 	})
 	second := requestMultiStopRide(t, riderToken, nil)
 
-	resp := ts.DoRequest("GET", "/api/v1/rides/history?page=1&per_page=10", riderToken, nil)
+	resp := ts.DoRequest("GET", "/api/v1/rides/history?limit=10", riderToken, nil)
 	resp.AssertStatus(t, http.StatusOK)
+	assertCursorMeta(t, resp.Body, false, false)
 
 	var body struct {
 		Rides []model.Ride                `json:"rides"`

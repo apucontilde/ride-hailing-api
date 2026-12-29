@@ -102,26 +102,25 @@ func TestRoutingDatasourceConfigFromEnv(t *testing.T) {
 	}
 }
 
-// ROUTING_SNAP_RADIUS_M (api_plans [routing]_estimate_fallback_default, bug #2):
-// the default must be FINITE, or the no-coverage check never runs and every pin
-// however remote snaps to the nearest road — which is what made the honest
-// is_estimate answer unreachable in the shipped configuration. 0 remains a
-// supported always-snap opt-in, and an unparseable value falls back to the
-// default (never to 0, which would silently re-open the bug).
+// ROUTING_SNAP_RADIUS_M (bug #2): the default must be FINITE, or the
+// no-coverage check never runs and every pin however remote snaps to the
+// nearest road. There is no always-snap opt-in: non-positive, non-finite, and
+// unparseable values fail Config.Validate with a clear routing config error.
 func TestRoutingSnapRadiusConfigFromEnv(t *testing.T) {
 	cases := []struct {
-		name string
-		env  map[string]string
-		want float64
+		name    string
+		env     map[string]string
+		want    float64
+		wantErr bool
 	}{
 		{
 			name: "default_is_finite",
 			want: 50000,
 		},
 		{
-			name: "explicit_zero_is_always_snap_opt_in",
-			env:  map[string]string{"ROUTING_SNAP_RADIUS_M": "0"},
-			want: 0,
+			name: "empty_uses_default",
+			env:  map[string]string{"ROUTING_SNAP_RADIUS_M": ""},
+			want: 50000,
 		},
 		{
 			name: "explicit_radius",
@@ -129,11 +128,29 @@ func TestRoutingSnapRadiusConfigFromEnv(t *testing.T) {
 			want: 250,
 		},
 		{
-			// A typo must NOT degrade to "always snap", which is the exact
-			// behavior bug #2 removed.
-			name: "garbage_falls_back_to_default_not_zero",
-			env:  map[string]string{"ROUTING_SNAP_RADIUS_M": "far"},
-			want: 50000,
+			name:    "zero_fails_closed",
+			env:     map[string]string{"ROUTING_SNAP_RADIUS_M": "0"},
+			wantErr: true,
+		},
+		{
+			name:    "negative_fails_closed",
+			env:     map[string]string{"ROUTING_SNAP_RADIUS_M": "-1"},
+			wantErr: true,
+		},
+		{
+			name:    "garbage_fails_closed",
+			env:     map[string]string{"ROUTING_SNAP_RADIUS_M": "far"},
+			wantErr: true,
+		},
+		{
+			name:    "nan_fails_closed",
+			env:     map[string]string{"ROUTING_SNAP_RADIUS_M": "NaN"},
+			wantErr: true,
+		},
+		{
+			name:    "inf_fails_closed",
+			env:     map[string]string{"ROUTING_SNAP_RADIUS_M": "+Inf"},
+			wantErr: true,
 		},
 	}
 
@@ -144,16 +161,43 @@ func TestRoutingSnapRadiusConfigFromEnv(t *testing.T) {
 				t.Setenv(k, v)
 			}
 
-			if got := Load().RoutingSnapRadiusM; got != tc.want {
-				t.Errorf("RoutingSnapRadiusM = %v, want %v", got, tc.want)
+			cfg := Load()
+			if (cfg.RoutingSnapRadiusError != nil) != tc.wantErr {
+				t.Fatalf("RoutingSnapRadiusError = %v, wantErr=%v", cfg.RoutingSnapRadiusError, tc.wantErr)
+			}
+			err := cfg.Validate()
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Validate() = %v, wantErr=%v", err, tc.wantErr)
+			}
+			if !tc.wantErr && cfg.RoutingSnapRadiusM != tc.want {
+				t.Errorf("RoutingSnapRadiusM = %v, want %v", cfg.RoutingSnapRadiusM, tc.want)
+			}
+			if tc.wantErr && cfg.RoutingSnapRadiusM > 0 {
+				t.Errorf("invalid ROUTING_SNAP_RADIUS_M loaded as positive %v; must fail closed", cfg.RoutingSnapRadiusM)
 			}
 		})
 	}
 }
 
+// Validate rejects a programmatic non-positive snap radius too (the repository
+// never receives an invalid radius from a validated boot config).
+func TestConfigValidateRejectsNonPositiveSnapRadiusProgrammatically(t *testing.T) {
+	for _, radius := range []float64{0, -1, math.NaN(), math.Inf(1)} {
+		cfg := &Config{RoutingSnapRadiusM: radius}
+		if err := cfg.Validate(); err == nil {
+			t.Errorf("Validate() with RoutingSnapRadiusM=%v = nil, want error", radius)
+		}
+	}
+	valid := &Config{RoutingSnapRadiusM: DefaultRoutingSnapRadiusM}
+	if err := valid.Validate(); err != nil {
+		t.Errorf("Validate() with the default radius = %v, want nil", err)
+	}
+}
+
 // Shared opt-in feature flags (api_plans/STATUS.md [features]):
-// all flags ship OFF by default, parsing fails CLOSED for unset, empty,
-// garbage, or non-true values, and flags are global-only (no region overrides).
+// tips/pgRouting/promotions ship OFF by default, parsing fails CLOSED for
+// unset, empty, garbage, or non-true values, and flags are global-only (no
+// region overrides).
 func TestFeatureFlagsConfigFromEnv(t *testing.T) {
 	cases := []struct {
 		name           string
@@ -220,6 +264,46 @@ func TestFeatureFlagsConfigFromEnv(t *testing.T) {
 			}
 			if got.PromotionsEnabled != tc.wantPromotions {
 				t.Errorf("Features.PromotionsEnabled = %v, want %v", got.PromotionsEnabled, tc.wantPromotions)
+			}
+		})
+	}
+}
+
+// FEATURE_ARRIVAL_GEOFENCE_ENABLED ships ON to preserve the
+// current behavior, so unset/empty = true; explicit booleans and on/off are
+// accepted; malformed values fail CLOSED to off. The retired GEOFENCE_ENABLED
+// env var is ignored.
+func TestArrivalGeofenceFeatureFlagConfigFromEnv(t *testing.T) {
+	cases := []struct {
+		name string
+		env  map[string]string
+		want bool
+	}{
+		{name: "unset_defaults_on", want: true},
+		{name: "empty_defaults_on", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": ""}, want: true},
+		{name: "whitespace_empty_defaults_on", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "   "}, want: true},
+		{name: "explicit_true", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "true"}, want: true},
+		{name: "explicit_one", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "1"}, want: true},
+		{name: "explicit_on", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "on"}, want: true},
+		{name: "explicit_on_uppercase_trimmed", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": " ON "}, want: true},
+		{name: "explicit_false", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "false"}, want: false},
+		{name: "explicit_zero", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "0"}, want: false},
+		{name: "explicit_off", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "off"}, want: false},
+		{name: "explicit_off_uppercase_trimmed", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": " OFF "}, want: false},
+		{name: "malformed_fails_closed", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "maybe"}, want: false},
+		{name: "garbage_fails_closed", env: map[string]string{"FEATURE_ARRIVAL_GEOFENCE_ENABLED": "yes please"}, want: false},
+		{name: "retired_geofence_enabled_is_ignored", env: map[string]string{"GEOFENCE_ENABLED": "off"}, want: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FEATURE_ARRIVAL_GEOFENCE_ENABLED", "")
+			t.Setenv("GEOFENCE_ENABLED", "")
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			if got := Load().Features.ArrivalGeofenceEnabled; got != tc.want {
+				t.Errorf("Features.ArrivalGeofenceEnabled = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -488,52 +572,23 @@ func TestRideMaxStopsConfigFromEnv(t *testing.T) {
 	}
 }
 
-// Proximity arrival geofence knobs
-// (api_plans/[arrival]_proximity_arrival_geofence.md §2.2): ON by default with
-// the 300/80/30/10 product thresholds, the bool whitelist fails CLOSED (a typo
-// means off, never on), and an unparseable float falls back to the documented
-// default rather than to 0 (which would silently disable a leg).
+// Proximity arrival geofence radius knobs
+// (api_plans/[arrival]_proximity_arrival_geofence.md §2.2): the 300/80/30/10
+// product thresholds are unchanged and remain env-tunable. On/off lives on the
+// global FEATURE_ARRIVAL_GEOFENCE_ENABLED feature flag (covered above), not on
+// the legacy GEOFENCE_ENABLED env toggle. An unparseable float falls back to
+// the documented default rather than to 0 (which would silently disable a leg).
 func TestGeofenceConfigFromEnv(t *testing.T) {
 	cases := []struct {
 		name       string
 		env        map[string]string
-		wantOn     bool
 		wantNearby float64
 		wantArrive float64
 		wantHyst   float64
 		wantMinMov float64
 	}{
 		{
-			name:       "defaults_on",
-			wantOn:     true,
-			wantNearby: 300,
-			wantArrive: 80,
-			wantHyst:   30,
-			wantMinMov: 10,
-		},
-		{
-			name:       "explicit_on",
-			env:        map[string]string{"GEOFENCE_ENABLED": "on"},
-			wantOn:     true,
-			wantNearby: 300,
-			wantArrive: 80,
-			wantHyst:   30,
-			wantMinMov: 10,
-		},
-		{
-			name:       "explicit_off",
-			env:        map[string]string{"GEOFENCE_ENABLED": "off"},
-			wantOn:     false,
-			wantNearby: 300,
-			wantArrive: 80,
-			wantHyst:   30,
-			wantMinMov: 10,
-		},
-		{
-			// A typo must fail CLOSED (off), never open.
-			name:       "typo_fails_closed",
-			env:        map[string]string{"GEOFENCE_ENABLED": "maybe"},
-			wantOn:     false,
+			name:       "defaults",
 			wantNearby: 300,
 			wantArrive: 80,
 			wantHyst:   30,
@@ -547,7 +602,6 @@ func TestGeofenceConfigFromEnv(t *testing.T) {
 				"GEOFENCE_HYSTERESIS_M":    "45",
 				"GEOFENCE_MIN_MOVE_M":      "5",
 			},
-			wantOn:     true,
 			wantNearby: 500,
 			wantArrive: 120,
 			wantHyst:   45,
@@ -560,7 +614,6 @@ func TestGeofenceConfigFromEnv(t *testing.T) {
 				"GEOFENCE_NEARBY_RADIUS_M": "close",
 				"GEOFENCE_ARRIVE_RADIUS_M": "at the kerb",
 			},
-			wantOn:     true,
 			wantNearby: 300,
 			wantArrive: 80,
 			wantHyst:   30,
@@ -571,7 +624,7 @@ func TestGeofenceConfigFromEnv(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, k := range []string{
-				"GEOFENCE_ENABLED", "GEOFENCE_NEARBY_RADIUS_M", "GEOFENCE_ARRIVE_RADIUS_M",
+				"GEOFENCE_NEARBY_RADIUS_M", "GEOFENCE_ARRIVE_RADIUS_M",
 				"GEOFENCE_HYSTERESIS_M", "GEOFENCE_MIN_MOVE_M",
 			} {
 				t.Setenv(k, "")
@@ -581,9 +634,6 @@ func TestGeofenceConfigFromEnv(t *testing.T) {
 			}
 
 			a := Load().Arrival
-			if a.Enabled != tc.wantOn {
-				t.Errorf("Enabled = %v, want %v", a.Enabled, tc.wantOn)
-			}
 			if a.NearbyRadiusM != tc.wantNearby {
 				t.Errorf("NearbyRadiusM = %v, want %v", a.NearbyRadiusM, tc.wantNearby)
 			}

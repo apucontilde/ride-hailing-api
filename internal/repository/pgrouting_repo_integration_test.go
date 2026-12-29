@@ -15,9 +15,10 @@ import (
 
 // These tests need a live PostGIS+pgRouting DB (`docker compose up -d`). They
 // seed the SAME-NAMED tables as TEMP tables on a dedicated single-connection
-// handle, so the session's unqualified table references (snap, route, and the
-// static edges_sql inside pgr_dijkstra) resolve to the tiny fixture instead of
-// the real import. A real SJ graph is never touched.
+// handle, so the session's unqualified table references (region-scoped snap and
+// pgr_dijkstra edges_sql) resolve to the tiny fixture instead of the real
+// import. A real SJ graph is never touched.
+const pgrRegion = "cr-sj"
 
 func connectPG(t *testing.T) *sqlx.DB {
 	t.Helper()
@@ -62,12 +63,12 @@ func seedPGRTestGraph(t *testing.T) *sqlx.DB {
 		_, _ = db.Exec("DROP TABLE IF EXISTS road_network_edges_pgr")
 	})
 
-	createSingleRegionRoadTables(t, db)
+	createRegionTables(t, db)
 
 	for _, id := range []int64{1, 2, 3, 4, 20, 21, 30} {
 		lat := float64(id) * 0.001
-		mustExec(t, db, "INSERT INTO road_network_vertices_pgr (id, the_geom, lat, lng) "+
-			"VALUES ($1, ST_SetSRID(ST_MakePoint(0, $2), 4326), $2, 0)", id, lat)
+		mustExec(t, db, "INSERT INTO road_network_vertices_pgr (region_id, id, the_geom, lat, lng) "+
+			"VALUES ($1, $2, ST_SetSRID(ST_MakePoint(0, $3), 4326), $3, 0)", pgrRegion, id, lat)
 	}
 	edges := []struct {
 		id, s, t int64
@@ -77,22 +78,22 @@ func seedPGRTestGraph(t *testing.T) *sqlx.DB {
 		{4, 20, 21, 50},
 	}
 	for _, e := range edges {
-		mustExec(t, db, "INSERT INTO road_network_edges_pgr (id, source, target, cost) "+
-			"VALUES ($1, $2, $3, $4)", e.id, e.s, e.t, e.cost)
+		mustExec(t, db, "INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) "+
+			"VALUES ($1, $2, $3, $4, $5)", pgrRegion, e.id, e.s, e.t, e.cost)
 	}
 	return db
 }
 
-func TestPGRoutingRepoGetShortestPath(t *testing.T) {
+func TestPGRoutingRepoRouteInRegion(t *testing.T) {
 	db := seedPGRTestGraph(t)
-	repo := NewPGRoutingRepo(db, 0)
+	repo := NewPGRoutingRepo(db, 50000)
 
 	// v1 at lat 0.001, v4 at lat 0.004.
 	pin := func(v int64) (lat, lng float64) { return float64(v) * 0.001, 0 }
 
 	t.Run("same_vid", func(t *testing.T) {
 		lat, lng := pin(2)
-		got, err := repo.GetShortestPath(lat, lng, lat, lng)
+		got, err := repo.RouteInRegion(pgrRegion, "", lat, lng, lat, lng)
 		if err != nil {
 			t.Fatalf("same-vid must not error: %v", err)
 		}
@@ -104,7 +105,7 @@ func TestPGRoutingRepoGetShortestPath(t *testing.T) {
 	t.Run("one_hop", func(t *testing.T) {
 		fLat, fLng := pin(1)
 		tLat, tLng := pin(2)
-		got, err := repo.GetShortestPath(fLat, fLng, tLat, tLng)
+		got, err := repo.RouteInRegion(pgrRegion, "", fLat, fLng, tLat, tLng)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -114,7 +115,7 @@ func TestPGRoutingRepoGetShortestPath(t *testing.T) {
 	t.Run("multi_hop", func(t *testing.T) {
 		fLat, fLng := pin(1)
 		tLat, tLng := pin(4)
-		got, err := repo.GetShortestPath(fLat, fLng, tLat, tLng)
+		got, err := repo.RouteInRegion(pgrRegion, "", fLat, fLng, tLat, tLng)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -124,7 +125,7 @@ func TestPGRoutingRepoGetShortestPath(t *testing.T) {
 	t.Run("no_route_across_components", func(t *testing.T) {
 		fLat, fLng := pin(1)
 		tLat, tLng := pin(20)
-		_, err := repo.GetShortestPath(fLat, fLng, tLat, tLng)
+		_, err := repo.RouteInRegion(pgrRegion, "", fLat, fLng, tLat, tLng)
 		if err != routing.ErrNoRoute {
 			t.Fatalf("want %v, got %v", routing.ErrNoRoute, err)
 		}
@@ -133,7 +134,7 @@ func TestPGRoutingRepoGetShortestPath(t *testing.T) {
 	t.Run("empty_dijkstra_lone_vertex", func(t *testing.T) {
 		fLat, fLng := pin(1)
 		tLat, tLng := pin(30)
-		_, err := repo.GetShortestPath(fLat, fLng, tLat, tLng)
+		_, err := repo.RouteInRegion(pgrRegion, "", fLat, fLng, tLat, tLng)
 		if err != routing.ErrNoRoute {
 			t.Fatalf("want %v, got %v", routing.ErrNoRoute, err)
 		}
@@ -171,24 +172,27 @@ func assertChain(t *testing.T, got []RouteResult, wantNodes []int64, wantAgg flo
 func TestPGRoutingRepoSnapRadius(t *testing.T) {
 	db := seedPGRTestGraph(t)
 
-	// A pin ~1 degree from every vertex is "not covered" when a radius is set.
-	covered := NewPGRoutingRepo(db, 0)
+	// A pin ~1 degree from every vertex is "not covered" under a positive
+	// radius; the engine reports ErrPinUncovered for the service to degrade to
+	// an estimate.
 	uncovered := NewPGRoutingRepo(db, 1000)
-
-	if _, err := uncovered.GetShortestPath(1.0, 1.0, 2.0, 2.0); !errors.Is(err, ErrPinUncovered) {
+	if _, err := uncovered.RouteInRegion(pgrRegion, "", 1.0, 1.0, 2.0, 2.0); !errors.Is(err, ErrPinUncovered) {
 		t.Fatalf("far pin with radius 1000: want %v, got %v", ErrPinUncovered, err)
 	}
 
-	// With the radius disabled the same far pins still snap (to the nearest,
-	// which happens to be the same vertex -> the 0-length path), matching the
-	// native engine's always-snap behavior.
-	got, err := covered.GetShortestPath(1.0, 1.0, 2.0, 2.0)
+	// A non-positive radius fails closed too (no always-snap opt-in).
+	zeroRadius := NewPGRoutingRepo(db, 0)
+	if _, err := zeroRadius.RouteInRegion(pgrRegion, "", 0.001, 0, 0.002, 0); !errors.Is(err, ErrPinUncovered) {
+		t.Fatalf("radius 0: want %v (fail closed), got %v", ErrPinUncovered, err)
+	}
+
+	// Covered pins under a positive radius still route normally.
+	covered := NewPGRoutingRepo(db, 50000)
+	got, err := covered.RouteInRegion(pgrRegion, "", 0.001, 0, 0.002, 0)
 	if err != nil {
-		t.Fatalf("radius disabled should snap, got error: %v", err)
+		t.Fatalf("covered pins under radius 50000 should route, got error: %v", err)
 	}
-	if len(got) != 1 {
-		t.Fatalf("want a single 0-length point from the shared nearest snap, got %+v", got)
-	}
+	assertChain(t, got, []int64{1, 2}, 100)
 }
 
 func TestNewRoutingRepository(t *testing.T) {
@@ -197,7 +201,7 @@ func TestNewRoutingRepository(t *testing.T) {
 
 	// The factory always returns the region-aware composite wrapper; native A*
 	// stays the default and fallback for every region whose flag is off.
-	repo := NewRoutingRepository(db, &config.Config{})
+	repo := NewRoutingRepository(db, &config.Config{RoutingSnapRadiusM: config.DefaultRoutingSnapRadiusM})
 	composite, ok := repo.(*CompositeNavigationRepo)
 	if !ok {
 		t.Fatalf("factory returned %T, want *CompositeNavigationRepo", repo)
@@ -209,7 +213,8 @@ func TestNewRoutingRepository(t *testing.T) {
 	// Enabled feature flag only selects pgRouting when the extension exists on
 	// the region's datasource pool.
 	enabledComposite, ok := NewRoutingRepository(db, &config.Config{
-		Features: config.FeatureFlags{PGRoutingEnabled: true},
+		RoutingSnapRadiusM: config.DefaultRoutingSnapRadiusM,
+		Features:           config.FeatureFlags{PGRoutingEnabled: true},
 	}).(*CompositeNavigationRepo)
 	if !ok {
 		t.Fatal("factory did not return composite for enabled pgRouting")

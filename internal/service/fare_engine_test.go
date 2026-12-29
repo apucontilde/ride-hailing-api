@@ -178,6 +178,13 @@ func legacyNav() *NavigationService {
 	})
 }
 
+// estimateNav returns a NavigationService whose pins resolve to no region, so
+// GetRoute answers a straight-line estimate with an empty RegionID (the path on
+// which the fare layer falls back to the registry default card).
+func estimateNav() *NavigationService {
+	return NewNavigationService(&mockNavRepo{uncovered: true})
+}
+
 // The core equivalence claim: with an empty demand-window table the unified
 // multiplier is just the driver heuristic, so every vehicle class reproduces
 // the pre-[fare] hardcoded card's total exactly.
@@ -297,10 +304,10 @@ func TestFareService_CurrencyMismatchErrors(t *testing.T) {
 	})
 }
 
-// An empty region (estimate / legacy) uses ONLY the registry default row.
+// An empty region (estimate) uses ONLY the registry default row.
 func TestFareService_EmptyRegionUsesDefaultRegion(t *testing.T) {
 	fares := newFakeFareRepo()
-	svc := NewFareService(fixedRouteGeo(10), legacyNav(), fares, testFareConfig())
+	svc := NewFareService(fixedRouteGeo(10), estimateNav(), fares, testFareConfig())
 
 	est, err := svc.CalculateEstimate(9.93, -84.08, 9.94, -84.07, "sedan")
 	if err != nil {
@@ -309,10 +316,13 @@ func TestFareService_EmptyRegionUsesDefaultRegion(t *testing.T) {
 	if est.RegionID != "cr-sj" {
 		t.Errorf("region = %q, want the default cr-sj", est.RegionID)
 	}
+	if !est.IsEstimate {
+		t.Error("an uncovered route must price as an estimate")
+	}
 
 	// No default row at all: fail closed, do not guess.
 	fares.defaultRegion = ""
-	svc = NewFareService(fixedRouteGeo(10), legacyNav(), fares, testFareConfig())
+	svc = NewFareService(fixedRouteGeo(10), estimateNav(), fares, testFareConfig())
 	if _, err := svc.CalculateEstimate(9.93, -84.08, 9.94, -84.07, "sedan"); err == nil {
 		t.Fatal("no default region must be a configuration error")
 	}

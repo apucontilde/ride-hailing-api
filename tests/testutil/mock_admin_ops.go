@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -390,6 +391,9 @@ func (m *MockCancellationRepo) CancelRideAtomic(ctx context.Context, req reposit
 	}
 	reason, err := m.FindCancellationReason(ctx, req.ReasonCode, "", req.Now)
 	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil, fmt.Errorf("cancel ride atomic: reason %q: %w", req.ReasonCode, model.ErrCancellationReasonUnknown)
+		}
 		return nil, err
 	}
 	if req.AdminOverride {
@@ -410,16 +414,16 @@ func (m *MockCancellationRepo) CancelRideAtomic(ctx context.Context, req reposit
 	if !updated {
 		return nil, fmt.Errorf("cancel ride atomic: %w", repository.ErrConflict)
 	}
-	ride, err = m.RideRepo.FindByID(req.RideID)
+	currency := ""
+	if ride.FareCurrency != nil {
+		currency = strings.TrimSpace(*ride.FareCurrency)
+	}
+	ride, err = m.RideRepo.persistCancellationSnapshot(
+		req.RideID, req.Actor, reason.Code, reason.Label, strings.TrimSpace(req.Note), currency, now,
+	)
 	if err != nil {
 		return nil, err
 	}
-	ride.CancelledBy = req.Actor
-	ride.CancellationReasonCode = reason.Code
-	ride.CancellationReasonLabel = reason.Label
-	ride.CancellationNote = strings.TrimSpace(req.Note)
-	ride.CancellationFeeCents = 0
-	ride.CancellationAssessedAt = &now
 	return &repository.CancelRideResult{
 		Ride: ride, Reason: reason, Free: true, WaiverReason: model.CancellationWaiverNoPolicy,
 	}, nil

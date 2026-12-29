@@ -8,7 +8,6 @@ import (
 
 	"github.com/jmoiron/sqlx"
 
-	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/routing"
 )
 
@@ -63,7 +62,7 @@ func dropRegionTables(t *testing.T, db *sqlx.DB, tables ...string) {
 // createRegionTables creates the TEMP road-network pair, shaped like plan 04:
 // composite (region_id, id) PKs (ids collide across regions by design) and a
 // GIST on the vertex geometry for the region-scoped KNN.
-func createRegionTables(t *testing.T, db *sqlx.DB) {
+func createRegionTables(t testing.TB, db *sqlx.DB) {
 	t.Helper()
 	mustExec(t, db, "CREATE TEMP TABLE road_network_vertices_pgr ("+
 		"region_id TEXT NOT NULL, id BIGINT NOT NULL, the_geom GEOMETRY(Point,4326), "+
@@ -173,9 +172,10 @@ func TestRegisteredRegions(t *testing.T) {
 
 func TestSnapIsRegionScoped(t *testing.T) {
 	db := seedRegionTables(t)
-	// Radius 0 (the default): always snap, so a miss can only mean "no vertex
-	// in that region". The snapshot's Lat/Lng — not its id, which is identical
-	// in both regions — is what proves the WHERE region_id filter ran.
+	// The shipped finite default radius covers the on-vertex fixture pins, so a
+	// miss can only mean "no vertex in that region". The snapshot's Lat/Lng —
+	// not its id, which is identical in both regions — is what proves the WHERE
+	// region_id filter ran.
 	repo := NewNavigationRepo(db)
 
 	t.Run("pin_in_cr_sj", func(t *testing.T) {
@@ -397,13 +397,10 @@ func TestValidRegionID(t *testing.T) {
 	}
 }
 
-// The shipped repos must satisfy the frozen NavigationRepository contract AND
-// the two optional region capabilities the service keys its behavior on, for
-// both the single-city and the multi-city constructors. This is the one
+// The shipped repos must satisfy the region-scoped NavigationRepository contract
+// for both the single-city and multi-city constructors. This is the one
 // interface smoke test; per-capability behavior is proven by the suites above.
-// (Consolidated from TestReposStillSatisfyNavigationRepository and
-// datasources_integration_test.go's TestSingleCityRepoStillSatisfiesRegionCapabilities.)
-func TestReposSatisfyNavigationAndRegionCapabilities(t *testing.T) {
+func TestReposSatisfyNavigationContract(t *testing.T) {
 	db := seedRegionTables(t)
 	pools := NewDatasourcePools(db, "disable", 1)
 	t.Cleanup(pools.Close)
@@ -412,19 +409,22 @@ func TestReposSatisfyNavigationAndRegionCapabilities(t *testing.T) {
 		name string
 		repo NavigationRepository
 	}{
-		{"native", NewNavigationRepo(db, 0)},
-		{"native_with_pools", NewNavigationRepoWithDatasources(db, pools, 0, 0)},
-		{"pgrouting", NewPGRoutingRepo(db, 0)},
-		{"pgrouting_with_pools", NewPGRoutingRepoWithDatasources(db, pools, 0)},
+		{"native", NewNavigationRepo(db, 50000)},
+		{"native_with_pools", NewNavigationRepoWithDatasources(db, pools, 50000, 0)},
+		{"pgrouting", NewPGRoutingRepo(db, 50000)},
+		{"pgrouting_with_pools", NewPGRoutingRepoWithDatasources(db, pools, 50000)},
 	}
 	for _, r := range repos {
-		if _, ok := r.repo.(interface {
-			RegisteredRegions() ([]model.RegionRef, error)
-		}); !ok {
-			t.Errorf("%s: lost the RegionSource capability", r.name)
+		if _, err := r.repo.RegisteredRegions(); err != nil {
+			t.Errorf("%s: RegisteredRegions broke: %v", r.name, err)
 		}
-		if _, err := r.repo.GetShortestPath(0.001, 0, 0.004, 0); err != nil {
-			t.Errorf("%s: legacy GetShortestPath broke: %v", r.name, err)
+		if _, ok := r.repo.Snap(0.001, 0, "", regionSJ); !ok {
+			t.Errorf("%s: Snap lost region coverage", r.name)
+		}
+		fLat, fLng := sjPin(1)
+		tLat, tLng := sjPin(4)
+		if _, err := r.repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng); err != nil {
+			t.Errorf("%s: RouteInRegion broke: %v", r.name, err)
 		}
 	}
 }

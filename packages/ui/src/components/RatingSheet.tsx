@@ -29,9 +29,8 @@ export interface RatingSheetProps extends RatingCopyProps {
   readonly busy?: boolean;
   /** Caller-mapped public error copy; never a raw server/internal string. */
   readonly error?: string | undefined;
-  /** Controlled submitted state; `submittedScore` is also accepted for parity. */
+  /** Controlled submitted state; locks the form to the submitted live region. */
   readonly submitted?: boolean;
-  readonly submittedScore?: number | undefined;
   /**
    * Resolve `false` to keep the form open (caller supplies `error`); resolve
    * `true` or nothing, or let the promise settle, to lock the submitted state.
@@ -63,7 +62,6 @@ export function RatingSheet({
   busy = false,
   error,
   submitted: submittedProp = false,
-  submittedScore,
   onSubmit,
   density = 'compact',
   textScale = 1,
@@ -86,7 +84,7 @@ export function RatingSheet({
   const [inFlight, setInFlight] = useState(false);
   const [submittedLocally, setSubmittedLocally] = useState(false);
   const gateRef = useRef<RatingSubmitGate | null>(null);
-  const submitted = submittedProp || submittedScore !== undefined || submittedLocally;
+  const submitted = submittedProp || submittedLocally;
   const submitting = busy || inFlight;
 
   const submitRating = async (): Promise<void> => {

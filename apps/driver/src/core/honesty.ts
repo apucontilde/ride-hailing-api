@@ -1,4 +1,4 @@
-import { formatCents, formatMoney } from '@ride-hailing/api-client';
+import { formatCents, formatMinor, formatMoney } from '@ride-hailing/api-client';
 import { hasKnownEta } from '@ride-hailing/api-client';
 import { routeStateFromResponse, type RouteResponseLike, type RouteRenderState } from '@poc/mapkit';
 
@@ -32,7 +32,7 @@ export function routeState(
   return routeStateFromResponse(response, { failed });
 }
 
-/** Ride/receipt amounts are major units. */
+/** Ride/estimate amounts are major units. */
 export function formatRideAmount(
   major: number | undefined,
   currency: string | undefined,
@@ -40,6 +40,26 @@ export function formatRideAmount(
 ): string {
   if (major === undefined || !currency) return 'Amount unavailable';
   return formatMoney(major, currency, locale);
+}
+
+/** Receipt breakdown amounts are integer minor units with a declared currency exponent. */
+export function formatRideMinor(
+  minor: number | undefined,
+  currency: string | undefined,
+  exponent: number | undefined,
+  locale?: string,
+): string {
+  if (
+    minor === undefined
+    || !Number.isSafeInteger(minor)
+    || !currency
+    || exponent === undefined
+    || !Number.isInteger(exponent)
+    || exponent < 0
+  ) {
+    return 'Amount unavailable';
+  }
+  return formatMinor(minor, currency, exponent, locale);
 }
 
 /** Earnings are INTEGER CENTS; never reuse formatMoney on them. */

@@ -1,6 +1,5 @@
 import { tokens as riderTokens } from '@poc/tokens';
 import { tokens as riderDarkTokens } from '@poc/tokens/rider-dark';
-import { tokens as driverTokens } from '@poc/tokens/driver';
 import { tokens as driverLightTokens } from '@poc/tokens/driver-light';
 import { tokens as driverDarkTokens } from '@poc/tokens/driver-dark';
 
@@ -45,8 +44,6 @@ export const TOKEN_SETS: Readonly<Record<TokenRole, Readonly<Record<ThemeMode, B
   rider: { light: riderTokens, dark: riderDarkTokens },
   driver: { light: driverLightTokens, dark: driverDarkTokens },
 };
-
-export const LEGACY_DRIVER_TOKENS: BuiltTokens = driverTokens;
 
 export function tokensForRole(role: TokenRole, mode: ThemeMode = (role === 'rider' ? 'light' : 'dark')): BuiltTokens {
   return TOKEN_SETS[role][mode];

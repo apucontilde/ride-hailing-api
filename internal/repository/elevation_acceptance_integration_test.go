@@ -96,9 +96,9 @@ func acceptanceGraph(t *testing.T) *routing.Graph {
 		routing.CostWeights{AscentW: 1.5, DescentW: 0.3, MaxGrade: 0.15, DeadbandM: 3},
 		true, 0.99,
 	)
-	g, err := repo.roadGraph()
+	g, _, err := repo.regionGraph("cr-sj", "")
 	if err != nil {
-		t.Fatalf("roadGraph: %v", err)
+		t.Fatalf("regionGraph: %v", err)
 	}
 	return g
 }
@@ -437,7 +437,7 @@ func BenchmarkRouteRealSJ(b *testing.B) {
 		routing.CostWeights{AscentW: 1.5, DescentW: 0.3, MaxGrade: 0.15, DeadbandM: 3},
 		true, 0.99,
 	)
-	g, err := repo.roadGraph()
+	g, _, err := repo.regionGraph("cr-sj", "")
 	if err != nil {
 		b.Skipf("no road network: %v", err)
 	}

@@ -31,8 +31,8 @@ type FeedbackResponse struct {
 	Feedback model.Feedback `json:"feedback"`
 }
 
-// DeviceResponse is returned by POST /api/v1/devices (and its /device-tokens
-// alias). Device is the persisted row after the upsert/reassignment.
+// DeviceResponse is returned by POST /api/v1/device-tokens. Device is the
+// persisted row after the upsert/reassignment.
 type DeviceResponse struct {
 	Message string            `json:"message"`
 	Device  model.DeviceToken `json:"device"`
@@ -96,18 +96,20 @@ type RideWithStopsResponse struct {
 	Stops []model.RideStop `json:"stops"`
 }
 
-// RideListResponse is the paginated ride history envelope.
+// RideListResponse is the cursor-paginated ride history envelope shared by
+// GET /api/v1/rides/history and GET /api/v1/driver/rides/history.
+//
+// Rides is always an array ([] on an empty page). NextCursor is the opaque
+// cursor for the next page and is omitted on the final page; HasMore is always
+// present. Stops is the itinerary of every ride on the page, keyed by ride id
+// and fetched in ONE query. It is a sibling of `rides`, so `rides` stays the
+// flat array clients already parse; a ride with no itinerary maps to an empty
+// array, and an empty page maps to {}.
 type RideListResponse struct {
-	Rides      interface{} `json:"rides"`
-	Total      int         `json:"total"`
-	Page       int         `json:"page"`
-	PerPage    int         `json:"per_page"`
-	TotalPages int         `json:"total_pages"`
-	// Stops is the itinerary of every ride on the page, keyed by ride id and
-	// fetched in ONE query. It is a sibling of `rides`, so `rides` stays the flat
-	// array an older client already parses. A ride with no itinerary maps to an
-	// empty array, never a missing key.
-	Stops map[string][]model.RideStop `json:"stops"`
+	Rides      []model.Ride                `json:"rides"`
+	NextCursor string                      `json:"next_cursor,omitempty"`
+	HasMore    bool                        `json:"has_more"`
+	Stops      map[string][]model.RideStop `json:"stops"`
 }
 
 // RatingItem is the public shape of one submitted rating. Deliberately omits
@@ -121,41 +123,37 @@ type RatingItem struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// RatingListResponse is the paginated submitted-ratings envelope returned by
-// GET /api/v1/rider/ratings and GET /api/v1/driver/ratings.
+// RatingListResponse is the cursor-paginated submitted-ratings envelope
+// returned by GET /api/v1/rider/ratings and GET /api/v1/driver/ratings.
+// Ratings is always an array ([] on an empty page). NextCursor is omitted on
+// the final page; HasMore is always present. Never exposes ratee_id.
 type RatingListResponse struct {
 	Ratings    []RatingItem `json:"ratings"`
-	Total      int          `json:"total"`
-	Page       int          `json:"page"`
-	PerPage    int          `json:"per_page"`
-	TotalPages int          `json:"total_pages"`
+	NextCursor string       `json:"next_cursor,omitempty"`
+	HasMore    bool         `json:"has_more"`
 }
 
 // RideReceiptResponse is returned by GET /api/v1/rides/:id/receipt.
+// All money is carried by the integer-minor-unit Breakdown (and the
+// ledger-derived Payment/Cancellation summaries); there are no legacy
+// major-unit float duplicates on this payload.
 type RideReceiptResponse struct {
 	Receipt struct {
-		BaseFare        float64 `json:"base_fare"`
-		DistanceFare    float64 `json:"distance_fare"`
-		TimeFare        float64 `json:"time_fare"`
 		SurgeMultiplier float64 `json:"surge_multiplier"`
-		Total           float64 `json:"total"`
-		// RegionID names the pricing region; Currency is its IANA-priced
-		// ISO-4217 currency. Both are empty for a ride booked before the pricing
-		// engine landed (SQL NULL).
+		// RegionID names the pricing region; Currency is its priced ISO-4217
+		// currency. Both must be present for a priceable ride; legacy rides
+		// that cannot be reconciled fail closed with 500 instead of guessing.
 		RegionID string `json:"region_id"`
 		Currency string `json:"currency"`
 		// GradeUpliftPct is the climb uplift APPLIED to the charged distance
 		// leg: the booked value before completion, the recomputed final value
-		// after, so it reconciles with DistanceFare.
+		// after, so it reconciles with Breakdown.DistanceFareMinor.
 		GradeUpliftPct float64 `json:"grade_uplift_pct"`
-		// TipAmount is the additive, optional tip recorded on the ride. It is
-		// omitted when no tip exists (and never shown to drivers).
-		TipAmount *float64 `json:"tip_amount,omitempty"`
 		// Payment is the additive, ledger-derived integer-cent payment summary
 		// (api_plans/STATUS.md [payments]). It is omitted when
 		// no payment obligation exists and never exposed to drivers.
 		Payment *RideReceiptPayment `json:"payment,omitempty"`
-		// Breakdown is the additive integer-minor-unit tax/fee/currency
+		// Breakdown is the authoritative integer-minor-unit tax/fee/currency
 		// breakdown (api_plans/[fare]_tax_fees_currency.md). Every value is an
 		// integer in the receipt currency's minor units and reconciles exactly:
 		// base+distance+time == subtotal; subtotal+tax_added+fees-discount ==
@@ -169,9 +167,9 @@ type RideReceiptResponse struct {
 	} `json:"receipt"`
 }
 
-// RideReceiptBreakdown is the additive integer-minor-unit receipt breakdown.
-// Major-unit float fields on the receipt remain the legacy reporting contract;
-// these integer fields are the exact accounting reconciliation surface.
+// RideReceiptBreakdown is the authoritative integer-minor-unit receipt
+// breakdown (currency, exponent, integer components, tax/fee lines, discount,
+// tip and grand total). It is the only money shape on the receipt payload.
 type RideReceiptBreakdown struct {
 	Currency          string                  `json:"currency"`
 	MinorUnitExponent int                     `json:"minor_unit_exponent"`
@@ -408,8 +406,9 @@ type DriverRiderInfoResponse struct {
 }
 
 // VersionResponse is returned by GET /api/v1/version. Features is additive:
-// each global feature reports its env default (enabled); per-region overrides
-// are not supported for now.
+// each global feature reports its env default (enabled; arrival_geofence ships
+// default on, the other opt-in flags default off); per-region overrides are not
+// supported for now.
 type VersionResponse struct {
 	Version  string                           `json:"version"`
 	Commit   string                           `json:"commit"`

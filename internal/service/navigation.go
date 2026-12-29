@@ -29,11 +29,11 @@ type RouteInfo struct {
 	IsEstimate bool
 	// RegionID is the resolved region that OWNS this route (api_plans/STATUS.md
 	// [fare]): the region the fare layer must price
-	// against. It is set on the region-scoped path from fromRegion.RegionID and
-	// is EMPTY on estimateRoute and the legacy/unscoped path — an uncovered or
-	// cross-region pin has no owning region, and an estimate must never invent
-	// one. A consumer that sees "" falls back to the registry's
-	// default_region = TRUE row (never to another region's card).
+	// against. It is set from fromRegion.RegionID on every routed result and is
+	// EMPTY on estimateRoute — an uncovered or cross-region pin has no owning
+	// region, and an estimate must never invent one. A consumer that sees ""
+	// falls back to the registry's default_region = TRUE row (never to another
+	// region's card).
 	RegionID string
 	// AscentM/DescentM are the RAW metres the route climbed/descended
 	// (api_plans [elevation] stage 01), 0 when elevation routing is off or the
@@ -61,45 +61,6 @@ type RouteLeg struct {
 	AscentM        float64
 	DescentM       float64
 }
-
-// RegionSource is the OPTIONAL region-resolution capability of a
-// NavigationRepository. Repos that implement it let the service answer "which
-// region owns this pin?"; repos that don't (mocks, the frozen legacy engine)
-// keep the pre-region behavior verbatim.
-//
-// The interface is declared here, in the layer that consumes it, so
-// `repository` never imports `service`: the shipped repos satisfy it
-// structurally (compile-time assertions at the bottom of this file).
-type RegionSource interface {
-	// RegisteredRegions returns the routing-regions registry rows (bbox,
-	// level, parent, default flag, datasource).
-	RegisteredRegions() ([]model.RegionRef, error)
-	// Snap returns the nearest road vertex to a pin INSIDE regionID, and
-	// whether the pin is covered. A snap beyond ROUTING_SNAP_RADIUS_M (when
-	// configured) is reported as not covered. datasource "" is the local pool.
-	Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool)
-}
-
-// RegionRouter is the optional region-scoped routing capability. A
-// RegionSource that also implements it routes against exactly the region the
-// resolver picked, so one city's graph can never answer for another's pins.
-//
-// The datasource travels with the region id because a region's rows may live in
-// another city database (api_plans/06): the repo must not have to re-read the
-// registry to know which pool to query. "" is the local database.
-type RegionRouter interface {
-	RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error)
-}
-
-// The shipped repos must satisfy both optional capabilities.
-var (
-	_ RegionSource = (*repository.NativeNavigationRepo)(nil)
-	_ RegionSource = (*repository.PGRoutingRepo)(nil)
-	_ RegionSource = (*repository.CompositeNavigationRepo)(nil)
-	_ RegionRouter = (*repository.NativeNavigationRepo)(nil)
-	_ RegionRouter = (*repository.PGRoutingRepo)(nil)
-	_ RegionRouter = (*repository.CompositeNavigationRepo)(nil)
-)
 
 type NavigationService struct {
 	navRepo repository.NavigationRepository
@@ -162,11 +123,13 @@ func NewNavigationService(navRepo repository.NavigationRepository) *NavigationSe
 // GetRoute returns the road-following route between two pins, or a
 // straight-line estimate when the pins are outside every imported region.
 //
-// Resolution order (api_plans/05): the repo must advertise RegionSource; the
-// pickup and dropoff must resolve to the SAME region; then routing runs
-// region-scoped (RegionRouter) or unscoped (legacy). A repo without
-// RegionSource takes the legacy path unchanged, which is what keeps mocks and
-// pre-region deployments byte-for-byte compatible.
+// Resolution order (api_plans/05): the pickup and dropoff must resolve through
+// the routing_regions registry to the SAME region; then routing runs
+// region-scoped against exactly that region (and its datasource). There is no
+// unscoped/pre-region fallback: a repository contract always provides region
+// resolution, and an unreadable registry fails closed as an internal error
+// (HTTP 500) rather than silently flattening every route into an estimate or
+// routing outside a region.
 //
 // With api_plans/06 the region also names a datasource (its own city database),
 // and a datasource that is down degrades this ONE trip to an estimate instead of
@@ -174,9 +137,9 @@ func NewNavigationService(navRepo repository.NavigationRepository) *NavigationSe
 //
 // Every coverage answer ends in an estimate, never in an error: an uncovered pin
 // is decided here, by the resolver, and a coverage decision a repository makes
-// later (an unscoped path, or a pin the radius gate measures differently) is a
-// DATA gap too — see routingDataGap. That is what pins the guarantee "a pin this
-// method accepted through Snap can never 500".
+// later (a pin the radius gate measures differently) is a DATA gap too — see
+// routingDataGap. That is what pins the guarantee "a pin this method accepted
+// through Snap can never 500".
 func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (info *RouteInfo, err error) {
 	defer func() {
 		outcome := "route"
@@ -190,18 +153,13 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 		}
 		s.observeRoute(outcome)
 	}()
-	if _, ok := s.navRepo.(RegionSource); !ok {
-		return s.legacyRoute(fromLat, fromLng, toLat, toLng)
-	}
-
 	fromRegion, _, err := s.resolveRegion(fromLat, fromLng)
 	if err != nil {
 		// The registry itself is unreadable (e.g. a database whose migrations
-		// predate the region schema). Falling back to the unscoped path keeps
-		// routing alive; serving estimates instead would silently flatten every
-		// route in the deployment, so this is logged loudly.
-		log.Printf("[navigation] region registry unavailable, falling back to unscoped routing: %v", err)
-		return s.legacyRoute(fromLat, fromLng, toLat, toLng)
+		// predate the region schema). Fail closed as an internal error rather
+		// than silently routing outside a region or flattening every route to
+		// an estimate.
+		return nil, fmt.Errorf("resolve pickup region: %w", err)
 	}
 	if fromRegion == nil {
 		return estimateRoute(fromLat, fromLng, toLat, toLng), nil
@@ -209,8 +167,7 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 
 	toRegion, _, err := s.resolveRegion(toLat, toLng)
 	if err != nil {
-		log.Printf("[navigation] region registry unavailable, falling back to unscoped routing: %v", err)
-		return s.legacyRoute(fromLat, fromLng, toLat, toLng)
+		return nil, fmt.Errorf("resolve dropoff region: %w", err)
 	}
 	// Uncovered dropoff, or a dropoff owned by another region: the trip is not
 	// a within-region hop. Cross-region planning is the deferred intercity seam
@@ -219,32 +176,22 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 		return estimateRoute(fromLat, fromLng, toLat, toLng), nil
 	}
 
-	var (
-		nodes []repository.RouteResult
-		rerr  error
-	)
-	if rr, ok := s.navRepo.(RegionRouter); ok {
-		nodes, rerr = rr.RouteInRegion(fromRegion.RegionID, fromRegion.Datasource, fromLat, fromLng, toLat, toLng)
-	} else {
-		// RegionSource without RegionRouter: the repo can resolve coverage but
-		// not scope the query, so route the way it always has.
-		nodes, rerr = s.navRepo.GetShortestPath(fromLat, fromLng, toLat, toLng)
-	}
+	nodes, rerr := s.navRepo.RouteInRegion(fromRegion.RegionID, fromRegion.Datasource, fromLat, fromLng, toLat, toLng)
 	if rerr != nil {
-		// Another city's database is down (api_plans/06). That is a data gap
-		// for THAT city, not a broken request, so it degrades to the same
-		// straight-line estimate an uncovered pin gets: HTTP 200, is_estimate,
-		// no other region affected. Any other failure stays an error.
-		if errors.Is(rerr, repository.ErrDatasourceUnavailable) {
-			log.Printf("[navigation] routing datasource unavailable for region %q, serving an estimate: %v", fromRegion.RegionID, rerr)
-			return estimateRoute(fromLat, fromLng, toLat, toLng), nil
-		}
-		// The resolver covered both pins through Snap, so a coverage error
-		// from here is the ~0.5% disagreement between PostGIS geography and
-		// the engine's own haversine near the radius boundary. The resolver's
-		// answer stands; this one must not become a 500.
-		if errors.Is(rerr, repository.ErrPinUncovered) {
-			log.Printf("[navigation] pin beyond the snap radius in region %q, serving an estimate: %v", fromRegion.RegionID, rerr)
+		if routingDataGap(rerr) {
+			if errors.Is(rerr, repository.ErrDatasourceUnavailable) {
+				// Another city's database is down (api_plans/06). That is a
+				// data gap for THAT city, not a broken request, so it degrades
+				// to the same straight-line estimate an uncovered pin gets:
+				// HTTP 200, is_estimate, no other region affected.
+				log.Printf("[navigation] routing datasource unavailable for region %q, serving an estimate: %v", fromRegion.RegionID, rerr)
+			} else {
+				// The resolver covered both pins through Snap, so a coverage
+				// error from here is the ~0.5% disagreement between PostGIS
+				// geography and another measurement near the radius boundary.
+				// The resolver's answer stands; this one must not become a 500.
+				log.Printf("[navigation] pin beyond the snap radius in region %q, serving an estimate: %v", fromRegion.RegionID, rerr)
+			}
 			return estimateRoute(fromLat, fromLng, toLat, toLng), nil
 		}
 		return nil, rerr
@@ -256,7 +203,7 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 	// The region the resolver picked is the ONLY region the fare layer may
 	// price against. It is set here, on the region-scoped path, so the fare
 	// never re-resolves the pin (a second bbox/snapping decision could
-	// disagree). estimateRoute and legacyRoute deliberately leave it empty.
+	// disagree). estimateRoute deliberately leaves it empty.
 	info.RegionID = fromRegion.RegionID
 	return info, nil
 }
@@ -268,10 +215,9 @@ func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (in
 //
 // The region rule is chosen once for the WHOLE itinerary, never per leg:
 //
-//   - every leg resolved to the SAME region (including the all-empty legacy
-//     unscoped path) → the aggregate keeps that RegionID (possibly "") and
-//     IsEstimate=false. ElevationAware is true only when EVERY leg is
-//     elevation-aware; otherwise the aggregate fails flat
+//   - every leg resolved to the SAME region → the aggregate keeps that
+//     RegionID and IsEstimate=false. ElevationAware is true only when EVERY leg
+//     is elevation-aware; otherwise the aggregate fails flat
 //     (AscentM=DescentM=0, ElevationAware=false), because mixing real ascent
 //     with a flat leg would fabricate a climb.
 //   - any leg is itself an estimate, or the legs resolved to different regions
@@ -340,9 +286,7 @@ func (s *NavigationService) GetItineraryRoute(waypoints []model.LatLng) (*RouteI
 		}
 	}
 	// An estimate if any leg was uncovered, or the legs disagree on their
-	// owning region. All-empty legs (the legacy unscoped path, which carries no
-	// region) are NOT mixed: they sum as a real route and fall back to the
-	// default card, exactly as the single-leg path does.
+	// owning region.
 	if anyEstimate || mixedRegions {
 		return itineraryEstimate(waypoints), nil
 	}
@@ -414,8 +358,9 @@ func routingDataGap(err error) bool {
 }
 
 // ResolveRegion returns the single region that serves a pin plus the vertex it
-// snapped to. ok=false means no registered region covers the pin, which the
-// route endpoints turn into a straight-line estimate.
+// snapped to. ok=false means no registered region covers the pin (or the
+// registry could not be read); the route endpoints use resolveRegion directly
+// so a registry failure fails closed instead of reading as no coverage.
 //
 // Snap-first by design: candidates (every registry row) are tried in order of
 // how close their bbox center is to the pin, and the first real snap wins — so
@@ -434,14 +379,9 @@ func (s *NavigationService) ResolveRegion(lat, lng float64) (model.RegionRef, mo
 
 // resolveRegion is ResolveRegion plus the registry read error and a nil ref
 // for "no coverage" — GetRoute needs the error to tell a broken registry from
-// an uncovered pin.
+// an uncovered pin and fails closed on it.
 func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, model.SnapResult, error) {
-	src, ok := s.navRepo.(RegionSource)
-	if !ok {
-		return nil, model.SnapResult{}, nil
-	}
-
-	regions, err := src.RegisteredRegions()
+	regions, err := s.navRepo.RegisteredRegions()
 	if err != nil {
 		return nil, model.SnapResult{}, err
 	}
@@ -451,7 +391,7 @@ func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, m
 	for i := range candidates {
 		ref := candidates[i]
 		attempted[ref.RegionID] = true
-		if snap, snapped := src.Snap(lat, lng, ref.Datasource, ref.RegionID); snapped {
+		if snap, snapped := s.navRepo.Snap(lat, lng, ref.Datasource, ref.RegionID); snapped {
 			return &ref, snap, nil
 		}
 	}
@@ -459,7 +399,7 @@ func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, m
 	// No candidate covered the pin: give the default region its own attempt.
 	fallback, ok := s.defaultRegion(candidates)
 	if ok && !attempted[fallback.RegionID] {
-		if snap, snapped := src.Snap(lat, lng, fallback.Datasource, fallback.RegionID); snapped {
+		if snap, snapped := s.navRepo.Snap(lat, lng, fallback.Datasource, fallback.RegionID); snapped {
 			return &fallback, snap, nil
 		}
 	}
@@ -553,24 +493,6 @@ func bboxCenterDistance(ref model.RegionRef, lat, lng float64) float64 {
 	centerLat := (ref.BBox[1] + ref.BBox[3]) / 2
 	centerLng := (ref.BBox[0] + ref.BBox[2]) / 2
 	return routing.HaversineMeters(centerLat, centerLng, lat, lng)
-}
-
-// legacyRoute is the pre-region path: a repo that cannot resolve regions routes
-// the way it did before api_plans/05, which is what keeps mocks and pre-region
-// deployments byte-for-byte compatible. It has no resolver to decide coverage,
-// so the repository's own snap-radius gate is the authority here — and its
-// answer is a data gap, not a failure, so an uncovered pin is an estimate
-// rather than the 500 that made the rider app draw a road-less route.
-func (s *NavigationService) legacyRoute(fromLat, fromLng, toLat, toLng float64) (*RouteInfo, error) {
-	nodes, err := s.navRepo.GetShortestPath(fromLat, fromLng, toLat, toLng)
-	if err != nil {
-		if routingDataGap(err) {
-			log.Printf("[navigation] unscoped routing data gap, serving an estimate: %v", err)
-			return estimateRoute(fromLat, fromLng, toLat, toLng), nil
-		}
-		return nil, err
-	}
-	return routeInfo(fromLat, fromLng, toLat, toLng, nodes)
 }
 
 // routeInfo turns routed nodes into the wire shape: the polyline is anchored

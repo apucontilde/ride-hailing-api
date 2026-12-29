@@ -25,9 +25,17 @@ type route struct {
 }
 
 func main() {
-	specPath := "docs/swagger.json"
+	// Usage: openapi [input.json [output.json]]
+	// The input defaults to the canonical docs/openapi.json; when an explicit
+	// input is a temporary swag document, pass the canonical output path as the
+	// second argument. The YAML sibling is always written next to the output.
+	specPath := "docs/openapi.json"
 	if len(os.Args) > 1 {
 		specPath = os.Args[1]
+	}
+	outPath := specPath
+	if len(os.Args) > 2 {
+		outPath = os.Args[2]
 	}
 
 	gin.SetMode(gin.ReleaseMode)
@@ -136,17 +144,21 @@ func main() {
 		}
 	}
 
-	// swag --parseDependency qualifies schema keys with the full package
-	// path (e.g. internal_handler, ride-hailing-api_internal_model). Restore
-	// the historical short namespaces (handler./model./features.) used by the
-	// generated client overlays and existing consumers.
-	normalizeDefinitionNamespaces(spec)
+	// swag --parseDependency qualifies schema keys with the provider package
+	// (e.g. internal_handler, ride-hailing-api_internal_model). Canonicalize
+	// every component key to an explicit PascalCase name so the spec and the
+	// generated client have a single stable schema namespace.
+	if canonicalErr := canonicalizeSchemaNames(spec); canonicalErr != nil {
+		fmt.Fprintf(os.Stderr, "openapi: %v\n", canonicalErr)
+		os.Exit(1)
+	}
 
 	// Complete the contract for every operation: explicit success schemas for
 	// previously synthesized handlers, idempotency header/error declarations
 	// from the central registry, and error envelopes for operations that lacked
 	// explicit failure responses. Admin routes added concurrently by their
 	// annotations are preserved and only receive the generic registry metadata.
+	applyContractSchemas(spec)
 	applyContractOverrides(paths)
 	applyErrorContract(spec, paths)
 	applyIdempotencyContract(paths)
@@ -177,12 +189,12 @@ func main() {
 		fmt.Fprintf(os.Stderr, "openapi: %v\n", err)
 		os.Exit(1)
 	}
-	if writeErr := os.WriteFile(specPath, append(out, '\n'), 0o644); writeErr != nil {
+	if writeErr := os.WriteFile(outPath, append(out, '\n'), 0o644); writeErr != nil {
 		fmt.Fprintf(os.Stderr, "openapi: %v\n", writeErr)
 		os.Exit(1)
 	}
 
-	yamlPath := strings.TrimSuffix(specPath, ".json") + ".yaml"
+	yamlPath := strings.TrimSuffix(outPath, ".json") + ".yaml"
 	yamlOut, err := yaml.Marshal(spec)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "openapi: %v\n", err)
@@ -198,7 +210,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	fmt.Printf("openapi: reconciled %d operations into OpenAPI %s (%s and %s)\n", len(runtimeList), openAPIVersion, specPath, yamlPath)
+	fmt.Printf("openapi: reconciled %d operations into OpenAPI %s (%s and %s)\n", len(runtimeList), openAPIVersion, outPath, yamlPath)
 }
 
 var publicRoutes = map[string]bool{
@@ -272,63 +284,145 @@ func tagFor(path string) string {
 	return "default"
 }
 
-// normalizeDefinitionNamespaces restores the legacy short schema prefixes
-// after swag --parseDependency emits fully-qualified package paths.
-func normalizeDefinitionNamespaces(spec map[string]any) {
+// canonicalComponentName maps a swag-emitted definition name (package-
+// qualified or already canonical) to its single canonical PascalCase form:
+//
+//	handler.RideReceiptResponse / internal_handler.RideReceiptResponse -> HandlerRideReceiptResponse
+//	model.Ride / ride-hailing-api_internal_model.Ride                  -> ModelRide
+//	features.FeatureState / ride-hailing-api_internal_features.FeatureState -> FeaturesFeatureState
+//	client.Earnings                                                    -> ClientEarnings
+func canonicalComponentName(name string) (string, error) {
+	dot := strings.IndexByte(name, '.')
+	if dot < 0 {
+		if name == "" {
+			return "", fmt.Errorf("empty schema component name")
+		}
+		if name[0] >= 'A' && name[0] <= 'Z' {
+			return name, nil
+		}
+		return "", fmt.Errorf("schema component %q is not canonical PascalCase", name)
+	}
+	prefix, rest := name[:dot], name[dot+1:]
+	if rest == "" || strings.Contains(rest, ".") {
+		return "", fmt.Errorf("unexpected schema component name %q", name)
+	}
+	var namespace string
+	switch prefix {
+	case "handler", "internal_handler":
+		namespace = "Handler"
+	case "model", "ride-hailing-api_internal_model":
+		namespace = "Model"
+	case "features", "ride-hailing-api_internal_features":
+		namespace = "Features"
+	case "client":
+		namespace = "Client"
+	default:
+		return "", fmt.Errorf("unrecognized schema namespace %q in component %q", prefix, name)
+	}
+	canonical := namespace + strings.ToUpper(rest[:1]) + rest[1:]
+	if canonical[0] < 'A' || canonical[0] > 'Z' {
+		return "", fmt.Errorf("schema component %q is not canonical PascalCase", canonical)
+	}
+	return canonical, nil
+}
+
+// canonicalizeSchemaNames rewrites every components.schemas key and all local
+// schema $refs to the single canonical PascalCase namespace. It is idempotent
+// and fails on unknown namespaces or collisions instead of preserving a legacy
+// dotted alias.
+func canonicalizeSchemaNames(spec map[string]any) error {
 	components, _ := spec["components"].(map[string]any)
 	if components == nil {
-		return
+		return nil
 	}
 	definitions, _ := components["schemas"].(map[string]any)
 	if definitions == nil {
-		return
+		return nil
 	}
-	rename := map[string]string{}
-	normalized := make(map[string]any, len(definitions))
+	rename := make(map[string]string, len(definitions))
+	canonical := make(map[string]any, len(definitions))
+	origin := make(map[string]string, len(definitions))
 	for name, value := range definitions {
-		short := name
-		switch {
-		case strings.HasPrefix(name, "internal_handler."):
-			short = "handler." + strings.TrimPrefix(name, "internal_handler.")
-		case strings.HasPrefix(name, "ride-hailing-api_internal_model."):
-			short = "model." + strings.TrimPrefix(name, "ride-hailing-api_internal_model.")
-		case strings.HasPrefix(name, "ride-hailing-api_internal_features."):
-			short = "features." + strings.TrimPrefix(name, "ride-hailing-api_internal_features.")
+		newName, err := canonicalComponentName(name)
+		if err != nil {
+			return err
 		}
-		if _, exists := normalized[short]; !exists {
-			rename[name] = short
-			normalized[short] = value
+		if previous, exists := origin[newName]; exists && previous != name {
+			return fmt.Errorf("schema name collision after canonicalization: %q and %q -> %q", previous, name, newName)
 		}
+		rename[name] = newName
+		origin[newName] = name
+		canonical[newName] = value
 	}
-	components["schemas"] = normalized
-	var rewrite func(any)
-	rewrite = func(node any) {
+	components["schemas"] = canonical
+
+	var rewrite func(any) error
+	rewrite = func(node any) error {
 		switch v := node.(type) {
 		case map[string]any:
 			for key, child := range v {
 				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/components/schemas/") {
 					old := strings.TrimPrefix(ref, "#/components/schemas/")
-					if short, ok := rename[old]; ok {
-						v[key] = "#/components/schemas/" + short
+					newName, ok := rename[old]
+					if !ok {
+						return fmt.Errorf("schema ref %q targets unknown component %q", ref, old)
 					}
-				} else {
-					rewrite(child)
+					v[key] = "#/components/schemas/" + newName
+				} else if err := rewrite(child); err != nil {
+					return err
 				}
 			}
 		case []any:
 			for i, child := range v {
 				if ref, ok := child.(string); ok && strings.HasPrefix(ref, "#/components/schemas/") {
 					old := strings.TrimPrefix(ref, "#/components/schemas/")
-					if short, ok := rename[old]; ok {
-						v[i] = "#/components/schemas/" + short
+					newName, ok := rename[old]
+					if !ok {
+						return fmt.Errorf("schema ref %q targets unknown component %q", ref, old)
 					}
-				} else {
-					rewrite(child)
+					v[i] = "#/components/schemas/" + newName
+				} else if err := rewrite(child); err != nil {
+					return err
 				}
 			}
 		}
+		return nil
 	}
-	rewrite(spec)
+	return rewrite(spec)
+}
+
+// contractSchemas supplies component definitions referenced by
+// contractOverrides when no swag annotation pulls the Go DTO into the
+// generated document. Canonical PascalCase keys match the canonicalized swag
+// definitions so re-running cmd/openapi over an already reconciled spec stays
+// idempotent.
+var contractSchemas = map[string]any{
+	"HandlerStubResponse": map[string]any{
+		"type":     "object",
+		"required": []any{"status", "message"},
+		"properties": map[string]any{
+			"status":  map[string]any{"type": "string"},
+			"message": map[string]any{"type": "string"},
+		},
+	},
+}
+
+func applyContractSchemas(spec map[string]any) {
+	components, ok := spec["components"].(map[string]any)
+	if !ok {
+		components = map[string]any{}
+		spec["components"] = components
+	}
+	schemas, ok := components["schemas"].(map[string]any)
+	if !ok {
+		schemas = map[string]any{}
+		components["schemas"] = schemas
+	}
+	for name, schema := range contractSchemas {
+		if _, exists := schemas[name]; !exists {
+			schemas[name] = schema
+		}
+	}
 }
 
 // contractOverride supplies the documented success shape for routes whose
@@ -346,31 +440,31 @@ type contractOverride struct {
 
 var contractOverrides = map[string]contractOverride{
 	"GET /api/v1/driver/me/documents": {
-		Summary: "List driver documents (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "List driver documents (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"driver"},
 	},
 	"POST /api/v1/driver/me/documents": {
-		Summary: "Submit driver documents (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "Submit driver documents (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"driver"},
 	},
 	"GET /api/v1/driver/me/vehicle": {
-		Summary: "Get driver vehicle (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "Get driver vehicle (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"driver"},
 	},
 	"PUT /api/v1/driver/me/vehicle": {
-		Summary: "Update driver vehicle (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"driver"},
+		Summary: "Update driver vehicle (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"driver"},
 	},
 	"GET /api/v1/geo/isochrone": {
-		Summary: "Get an isochrone (placeholder)", SchemaRef: "#/components/schemas/handler.StubResponse", Tags: []string{"geo"},
+		Summary: "Get an isochrone (placeholder)", SchemaRef: "#/components/schemas/HandlerStubResponse", Tags: []string{"geo"},
 	},
 	"GET /api/v1/driver/rides/current": {
-		Summary: "Get the driver's current ride", SchemaRef: "#/components/schemas/handler.RideWithStopsResponse", Tags: []string{"rides"},
+		Summary: "Get the driver's current ride", SchemaRef: "#/components/schemas/HandlerRideWithStopsResponse", Tags: []string{"rides"},
 	},
 	"GET /api/v1/driver/rides/history": {
-		Summary: "List driver ride history", SchemaRef: "#/components/schemas/handler.RideListResponse", Tags: []string{"rides"},
+		Summary: "List driver ride history", SchemaRef: "#/components/schemas/HandlerRideListResponse", Tags: []string{"rides"},
 	},
 	"GET /api/v1/driver/rides/{id}": {
-		Summary: "Get a ride for the assigned driver", SchemaRef: "#/components/schemas/handler.RideWithStopsResponse", Tags: []string{"rides"},
+		Summary: "Get a ride for the assigned driver", SchemaRef: "#/components/schemas/HandlerRideWithStopsResponse", Tags: []string{"rides"},
 	},
 	"POST /api/v1/driver/rides/{id}/rate": {
-		Summary: "Rate a completed ride as the driver", SchemaRef: "#/components/schemas/handler.MessageResponse", Tags: []string{"rides"},
+		Summary: "Rate a completed ride as the driver", SchemaRef: "#/components/schemas/HandlerMessageResponse", Tags: []string{"rides"},
 	},
 	"GET /ws": {
 		Summary: "Open a WebSocket connection", Description: "Protocol upgrade to WebSocket (101 Switching Protocols). Message shapes are documented in RIDER_API_GUIDE.md `## WebSocket`.",
@@ -468,7 +562,7 @@ func responseHasSchema(resp map[string]any) bool {
 func applyErrorContract(spec map[string]any, paths map[string]any) {
 	components, _ := spec["components"].(map[string]any)
 	definitions, _ := components["schemas"].(map[string]any)
-	if detail, ok := definitions["handler.ErrorDetail"].(map[string]any); ok {
+	if detail, ok := definitions["HandlerErrorDetail"].(map[string]any); ok {
 		detail["required"] = []any{"code", "message"}
 		if props, ok := detail["properties"].(map[string]any); ok {
 			if codeProp, ok := props["code"].(map[string]any); ok {
@@ -477,7 +571,7 @@ func applyErrorContract(spec map[string]any, paths map[string]any) {
 			}
 		}
 	}
-	if envelope, ok := definitions["handler.ErrorResponse"].(map[string]any); ok {
+	if envelope, ok := definitions["HandlerErrorResponse"].(map[string]any); ok {
 		envelope["required"] = []any{"error"}
 	}
 
@@ -505,7 +599,7 @@ func applyErrorContract(spec map[string]any, paths map[string]any) {
 					continue
 				}
 				if !responseHasSchema(resp) {
-					setJSONResponseSchema(resp, "#/components/schemas/handler.ErrorResponse")
+					setJSONResponseSchema(resp, "#/components/schemas/HandlerErrorResponse")
 				}
 			}
 			hasFailure := false
@@ -519,7 +613,7 @@ func applyErrorContract(spec map[string]any, paths map[string]any) {
 				internal := map[string]any{
 					"description": "Internal failure (standard error envelope)",
 				}
-				setJSONResponseSchema(internal, "#/components/schemas/handler.ErrorResponse")
+				setJSONResponseSchema(internal, "#/components/schemas/HandlerErrorResponse")
 				responses["500"] = internal
 			}
 			auth, _ := op["security"].([]any)
@@ -528,7 +622,7 @@ func applyErrorContract(spec map[string]any, paths map[string]any) {
 					unauthorized := map[string]any{
 						"description": "Authentication required",
 					}
-					setJSONResponseSchema(unauthorized, "#/components/schemas/handler.ErrorResponse")
+					setJSONResponseSchema(unauthorized, "#/components/schemas/HandlerErrorResponse")
 					responses["401"] = unauthorized
 				}
 			}
@@ -581,7 +675,7 @@ func applyIdempotencyContract(paths map[string]any) {
 				validation := map[string]any{
 					"description": "Validation error (including missing/malformed Idempotency-Key)",
 				}
-				setJSONResponseSchema(validation, "#/components/schemas/handler.ErrorResponse")
+				setJSONResponseSchema(validation, "#/components/schemas/HandlerErrorResponse")
 				responses["422"] = validation
 			}
 		}

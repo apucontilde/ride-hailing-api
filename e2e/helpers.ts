@@ -25,7 +25,7 @@ import {
   type Locator,
   type Page,
 } from '@playwright/test';
-import { formatCents, formatMoney } from '@ride-hailing/api-client';
+import { formatCents, formatMinor, formatMoney } from '@ride-hailing/api-client';
 import {
   estimatedRoutePriceResponse,
   estimateOutageError,
@@ -472,11 +472,11 @@ export async function waitForRideStatus(
   throw new Error(`ride never reached ${statuses.join('|')} (last ${last})`);
 }
 
-/** Fetch the authoritative receipt after completion (money comes from the API). */
+/** Fetch the authoritative receipt after completion (integer minor money from the API). */
 export async function fetchReceipt(
   request: APIRequestContext,
   creds: Credentials,
-): Promise<{ total: number; currency: string }> {
+): Promise<{ totalMinor: number; currency: string; minorUnitExponent: number }> {
   const { token } = await apiLogin(request, creds);
   const auth = { Authorization: `Bearer ${token}` };
   const history = await request.get(`${API_BASE_URL}/api/v1/rides/history`, { headers: auth });
@@ -488,9 +488,20 @@ export async function fetchReceipt(
   const res = await request.get(`${API_BASE_URL}/api/v1/rides/${ride.id}/receipt`, { headers: auth });
   if (!res.ok()) throw new Error(`receipt failed: ${res.status()}`);
   const body = (await res.json()) as {
-    receipt: { total: number; currency: string };
+    receipt: {
+      breakdown: {
+        currency: string;
+        minor_unit_exponent: number;
+        grand_total_minor: number;
+      };
+    };
   };
-  return { total: body.receipt.total, currency: body.receipt.currency };
+  const { breakdown } = body.receipt;
+  return {
+    totalMinor: breakdown.grand_total_minor,
+    currency: breakdown.currency,
+    minorUnitExponent: breakdown.minor_unit_exponent,
+  };
 }
 
 /** Fetch the driver's earnings ledger (integer cents, unlike ride money). */
@@ -648,9 +659,13 @@ export function formatApiMoney(currency: string, majorUnits: number): string {
   return normalize(formatMoney(majorUnits, currency, 'en-US'));
 }
 
-/** Earnings are integer cents; rides/receipts are major units. */
+/** Earnings are integer cents; rides/estimates are major units; receipts are minor units. */
 export function formatApiCents(currency: string, cents: number): string {
   return normalize(formatCents(cents, currency, 'en-US'));
+}
+
+export function formatApiMinor(currency: string, minorUnits: number, exponent: number): string {
+  return normalize(formatMinor(minorUnits, currency, exponent, 'en-US'));
 }
 
 // ---------------------------------------------------------------------------
@@ -685,20 +700,33 @@ export type {
 
 /**
  * Assert the visible money string equals the API amount rendered with the API
- * currency. Pass `cents` for the driver earnings ledger, `majorUnits` elsewhere.
+ * currency. Pass `cents` for the driver earnings ledger, `minorUnits` +
+ * `minorUnitExponent` for receipts, and `majorUnits` for rides/estimates.
  */
 export async function expectMoney(
   locator: Locator,
-  expected: { currency: string; majorUnits?: number; cents?: number },
+  expected: {
+    currency: string;
+    majorUnits?: number;
+    cents?: number;
+    minorUnits?: number;
+    minorUnitExponent?: number;
+  },
 ): Promise<void> {
   await expect(locator).toBeVisible();
   let formatted: string;
   if (expected.cents !== undefined) {
     formatted = formatApiCents(expected.currency, expected.cents);
+  } else if (expected.minorUnits !== undefined) {
+    formatted = formatApiMinor(
+      expected.currency,
+      expected.minorUnits,
+      expected.minorUnitExponent ?? 2,
+    );
   } else if (expected.majorUnits !== undefined) {
     formatted = formatApiMoney(expected.currency, expected.majorUnits);
   } else {
-    throw new Error('expectMoney needs majorUnits or cents');
+    throw new Error('expectMoney needs majorUnits, minorUnits or cents');
   }
 
   const actual = normalize(await locator.innerText());

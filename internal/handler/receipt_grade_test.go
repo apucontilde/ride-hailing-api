@@ -25,9 +25,10 @@ func (s stubRideFinder) FindByID(string) (*model.Ride, error) { return s.ride, n
 // TestGetRideReceiptEchoesAppliedGradeUplift proves the receipt reports the
 // uplift APPLIED to the final distance leg, not the booked quote, once a ride is
 // completed. The db-less end-to-end harness can only produce a 0 uplift (its
-// navigation mock takes the legacy, elevation-unaware path), so this drives the
-// handler directly with a completed snapshot whose applied uplift differs from
-// the quoted one (defect 1 of the actuals review).
+// navigation mock returns a regional route fixture with no elevation-aware
+// metadata), so this drives the handler directly with a completed snapshot
+// whose applied uplift differs from the quoted one (defect 1 of the actuals
+// review).
 func TestGetRideReceiptEchoesAppliedGradeUplift(t *testing.T) {
 	finalUplift := 0.0567
 	bookedUplift := 0.1135
@@ -41,12 +42,13 @@ func TestGetRideReceiptEchoesAppliedGradeUplift(t *testing.T) {
 		GradeUpliftPct:       &finalUplift,
 		QuotedGradeUpliftPct: &bookedUplift,
 	}
+	rideSvc := receiptRideService(t, ride.ID, simpleReceiptBreakdown(t, currency, 500, 750, 378))
 
 	c, w := newTestContext()
 	c.Set("user_id", ride.RiderID)
 	c.Set("role", "rider")
 	c.Params = gin.Params{{Key: "id", Value: ride.ID}}
-	NewRideHandler(nil, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
+	NewRideHandler(rideSvc, nil, stubRideFinder{ride: ride}, 8).GetRideReceipt(c)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body: %s)", w.Code, w.Body.String())

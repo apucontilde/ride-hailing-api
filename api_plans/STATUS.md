@@ -15,19 +15,23 @@
 ### [routing]
 - Region-scoped resolution + `is_estimate` fallback: snap-first over `routing_regions` candidates
   ordered by bbox-center distance (defaulting to `ROUTING_DEFAULT_REGION` or the
-  `default_region=TRUE` row); a pin farther than `ROUTING_SNAP_RADIUS_M` (**default 50000** m, `0` =
-  documented always-snap opt-in) from any road, a cross-region trip, or an uncovered pin answers
-  **200** `is_estimate` with the straight-line haversine polyline —
-  `internal/service/navigation.go:134,369,500` (`GetRoute`/`ResolveRegion`/`estimateRoute`),
-  `internal/config/config.go:166` (`defaultRoutingSnapRadiusM`),
-  `internal/handler/platform.go:551` (`NavigationRoute`, registered at
-  `internal/router/router.go:284`).
+  `default_region=TRUE` row); a pin farther than the positive `ROUTING_SNAP_RADIUS_M` (**default
+  50000** m; non-positive/invalid values fail `Config.Validate` at startup) from any road, a
+  cross-region trip, or an uncovered pin answers **200** `is_estimate` with the straight-line
+  haversine polyline — `internal/service/navigation.go` (`GetRoute`/`ResolveRegion`/`estimateRoute`),
+  `internal/config/config.go` (`DefaultRoutingSnapRadiusM`/`routingSnapRadiusFromEnv`),
+  `internal/handler/platform.go` (`NavigationRoute`, registered at `internal/router/router.go`).
+- Region-scoped routing is the ONLY routing seam: the
+  pre-region `legacyRoute`/unscoped `GetShortestPath` graph, `legacyWeights`, and the optional
+  `RegionSource`/`RegionRouter` fallbacks are removed. `NavigationRepository` is
+  `RegisteredRegions` + `Snap` + `RouteInRegion`; an unreadable registry fails closed as internal
+  error (500), never silently routing unscoped or flattening every route to an estimate — pinned by
+  `TestGetRouteRegistryUnreadableFailsClosed` (`internal/service/regions_test.go`).
 - Coverage gate: an uncovered pin is a routing **data gap** with its own sentinel, never an outage —
-  `ErrPinUncovered` (`internal/repository/errors.go:36`), the `coverageAuthority` split so the region
-  path never re-decides coverage the resolver already acted on
-  (`internal/repository/navigation_repo.go:163,749`), and the service mapping to `200 is_estimate`
-  (`internal/service/navigation.go:178`); pinned by
-  `TestRadiusBoundaryBandBetweenTheTwoCoveragePredicates`
+  `ErrPinUncovered` (`internal/repository/errors.go`); the region resolver's `Snap` owns coverage
+  and the native `RouteInRegion` does not re-decide it (the ~0.5% PostGIS/Go boundary band can
+  never 500), and the service maps the gap to `200 is_estimate` (`internal/service/navigation.go`);
+  pinned by `TestRadiusBoundaryBandBetweenTheTwoCoveragePredicates`
   (`internal/repository/pin_uncovered_test.go`) + `tests/route_uncovered_estimate_test.go`.
 - Elevation coverage gate: ingest and runtime share ONE constant
   `DefaultElevationMinCoverage = 0.99` (`internal/config/config.go:240`; `cmd/elevtool/main.go:75`
@@ -45,8 +49,8 @@
 - pgRouting is opt-in via the shared global feature resolver (`FEATURE_PGROUTING_ENABLED`
   default false; global-only, no per-region overrides): `CompositeNavigationRepo` selects native
   or pgRouting when enabled and the region datasource has the extension, caches availability, and
-  falls back to native with a warning; legacy `GetShortestPath` stays native —
-  `internal/repository/composite_routing_repo.go:119-214`,
+  falls back to native with a warning; registry/snap stay on native —
+  `internal/repository/composite_routing_repo.go`,
   `internal/repository/pgrouting_repo.go`, `internal/features/features.go`,
   `internal/router/router.go:132-137`; tests `internal/repository/composite_routing_repo_test.go`.
   The old global `ROUTING_ENGINE` env
@@ -102,9 +106,9 @@
   dispatch goroutine's error is no longer discarded (`internal/handler/ride.go`).
 - Idempotency replay is **byte-faithful for every content type**: the body is stored as a JSON
   *string* of the exact captured bytes (key order/whitespace/numeric formatting survive `JSONB`),
-  `response_content_type` is replayed via `c.Data`, an empty capture replays zero bytes, and a
-  pre-change raw-JSON row replays via the `json.Unmarshal` fallback —
-  `internal/middleware/idempotency.go:48,164,235,259`, migration 017. Closes bugs #16–#18, #22.
+  `response_content_type` is replayed via `c.Data`, and an empty capture replays zero bytes.
+  Corrupt/legacy-shaped stored bodies never replay and migration 047 invalidates pre-fingerprint
+  rows — `internal/middleware/idempotency.go`, migration 017/047. Closes bugs #16–#18, #22.
 
 ### [dispatch]
 - `no_driver_available` persists on a real database: `rideStatusTimestampColumn` +
@@ -198,21 +202,33 @@
   self-healing migration `043` adds region/versioned effective-dated `fare_tax_fee_rules`
   (bps/fixed minor units, taxable base, inclusive/exclusive, caps, rounding mode, currency-match
   trigger) and nullable booked ride breakdown/rule snapshot columns with a reconciliation CHECK;
-  rides snapshot booked rules so completion/receipts never adopt later rules, legacy rides derive
-  a reconciling zero-tax/fee breakdown once at the receipt boundary, and cross-currency mismatches
-  fail closed; additive receipt `breakdown` integer fields + `lines[]` DTO, OpenAPI/client/guide
-  synced (`8700569`) — `internal/model/{fare_money.go,fare_tax_fee.go}`,
-  `internal/repository/{fare_repo.go,fare_tax_fee_repo.go}`, `internal/service/fare.go`,
-  `internal/service/ride.go`, `internal/handler/{responses.go,ride.go}`, migration `043`; tests
-  `fare_money_test.go`, `fare_tax_fee_test.go`, `fare_tax_fee_test.go`,
-  `fare_tax_fee_integration_test.go`, `receipt_breakdown_test.go`.
+  rides snapshot booked rules so completion/receipts never adopt later rules; missing
+  breakdown/currency fails closed with no zero-tax/fee or USD synthesis, and cross-currency
+  mismatches fail closed; receipt money and tips are integer minor units only
+  (`receipt.breakdown`, `ride_tips.amount_cents`) with legacy float mirrors removed from the
+  fresh-start schema (no pre-043/pre-019 compatibility backfill) —
+  `internal/model/{fare_money.go,fare_tax_fee.go}`, `internal/repository/{fare_repo.go,fare_tax_fee_repo.go,tip_repo.go}`,
+  `internal/service/fare.go`, `internal/service/ride.go`, `internal/handler/{responses.go,ride.go,tip.go}`,
+  migrations `005`, `025`, `043`; tests `fare_money_test.go`, `fare_tax_fee_test.go`,
+  `fare_tax_fee_integration_test.go`, `receipt_breakdown_test.go`, `tip_integration_test.go`.
+- Legacy payment seams removed: `PaymentProviderAdapter` + payment-domain repository are the sole
+  production path; `PaymentProcessor`/`ProviderAdapterProcessor` and nil-domain attempt-only
+  fallback are gone; new obligations/tips create canonical ledger entries only (no `legacy:capture`
+  runtime branch) — `internal/service/{payment.go,payment_provider.go}`,
+  `internal/repository/payment_domain_repo.go`, `internal/router/router.go`.
 
 ### [features]
 - Shared default-off **global-only** opt-in flags for **tips**, **pgRouting** and
   **promotions** (`FEATURE_TIPS_ENABLED=false`, `FEATURE_PGROUTING_ENABLED=false`,
-  `FEATURE_PROMOTIONS_ENABLED=false`, fail-closed parse). Per-region `region_features` overrides
-  are removed for now (migration 032 table remains dormant; admin region-override routes removed;
-  to be revisited later). `GET /api/v1/version` exposes `features.<name>.enabled` only;
+  `FEATURE_PROMOTIONS_ENABLED=false`, fail-closed parse). Per-region overrides are not supported
+  for now (admin region-override routes removed; no `region_features` table exists in the
+  fresh-start schema; to be revisited later). `GET /api/v1/version` exposes
+  `features.<name>.enabled` only;
+  `FEATURE_ARRIVAL_GEOFENCE_ENABLED` is global-only and defaults **on** (unset/empty = on;
+  malformed fails closed to off), gating the server proximity arrival geofence and proximity
+  `driver.location` fields while manual `PUT /driver/rides/:id/status` stays available (legacy
+  `GEOFENCE_ENABLED` retired) — `internal/config/config.go`,
+  `internal/features/features.go`, `internal/service/arrival.go`, `internal/handler/geo.go`.
   promotions gates `/api/v1/promotions*` + `/api/v1/admin/promotions*` with `404`, tips gates
   tips (`404` before writes), pgRouting selects globally where extension available with native A*
   permanent/default fallback; admin `GET /admin/features` lists global defaults —
@@ -249,8 +265,9 @@
   `POST /api/v1/rides/:id/payment/attempts` (no body, `Idempotency-Key` honored), old
   `/payment-method` and `/payment/retry` routes removed, tip `201` first create / `200` replay —
   `internal/router/router.go:382-385`, `internal/handler/ride.go`, `internal/handler/tip.go:146-150`;
-  real swag annotations/DTOs, regenerated `docs/swagger.{json,yaml}`, overlays/generated client,
-  typed receipt `tip_amount` + WS `payment_status`, `PAYMENT_UNAVAILABLE` non-retryable in
+  real swag annotations/DTOs, regenerated `docs/openapi.{json,yaml}`, overlays/generated client,
+  integer-minor receipt breakdown/tip (`breakdown.tip_minor`; legacy `tip_amount`/float tips removed)
+  + WS `payment_status`, `PAYMENT_UNAVAILABLE` non-retryable in
   `packages/api-client/src/client.ts:57-62`, and `RIDER_API_GUIDE.md` updated — tests
   `packages/api-client/test/contract.test.ts`, `tests/ride_payment_test.go`,
   `tests/payment_security_stage02_test.go`; `npm run api:check` green.
@@ -282,30 +299,32 @@
   `internal/repository/tip_integration_test.go`.
 
 ### [favorites]
-- Persisted rider-scoped saved places: migration `033` evolves the existing `007` table with
-  `provider`/`place_id`/`updated_at` + partial unique `(rider_id, provider, place_id)`; list/create/
+- Persisted rider-scoped saved places: migration `033` creates the canonical `rider_favorites` table
+  (`provider`/`place_id`/`updated_at`, canonical CHECKs + partial unique
+  `(rider_id, provider, place_id)`); no legacy 007 evolution/backfill path exists; list/create/
   delete are rider-scoped, foreign/unknown delete is `404`, duplicate place is `409`, strict JSON
   binding rejects unknown fields — `internal/repository/favorite_repo.go`,
   `internal/handler/favorites.go`, `internal/router/router.go:326-328`, `tests/favorites_test.go`.
 - Typed contract + DB-backed coverage: real swag annotations/DTOs, regenerated OpenAPI 3.1 and
   generated client (`getRiderFavorites` typed, `postRiderFavorites` body typed, delete typed),
-  and integration tests for SQL ordering/scoping/conflicts plus legacy-`007`-table migration
-  compatibility — `internal/handler/favorites.go`, `internal/handler/responses.go`,
+  and integration tests for SQL ordering/scoping/conflicts —
+  `internal/handler/favorites.go`, `internal/handler/responses.go`,
   `internal/repository/favorite_integration_test.go`,
   `packages/api-client/src/generation/overlays.mjs`, `packages/api-client/test/contract.test.ts`,
-  `docs/swagger.{json,yaml}`, `RIDER_API_GUIDE.md`.
+  `docs/openapi.{json,yaml}`, `RIDER_API_GUIDE.md`.
 
 ### [promotions]
 - **Rider promotions domain (partial — quote/ride/receipt discount integration remaining):**
-  self-healing migration `042` evolves the legacy `promotions` table with region/currency scope,
-  integer-cent fixed/percentage discounts, caps/min-fare/vehicle/new-rider/effective-window and
-  max/per-rider limits, plus a race-safe `promotion_redemptions` ledger with unique ride and
-  idempotency constraints; rider-only `GET /api/v1/promotions` (cursor pagination) and idempotent
-  `POST /api/v1/promotions/apply` (quote evaluation without redemption, or ride redemption with
-  row/advisory locks, outbox event and explicit cents breakdown), standard error envelopes
-  (`404`/`409`/`422`), policy-neutral admin Create/Update/Archive service/repository hooks (no
-  admin routes yet by design), adapted `WELCOME10` seed row (legacy rows inert/empty region), and
-  regenerated OpenAPI/client/overlay docs — `internal/database/migrations/042_rider_promotions.up.sql`,
+  fresh-start canonical `promotions` schema in migration `007` (integer-cent fixed/percentage
+  discounts, region/currency scope, caps/min-fare/vehicle/new-rider/effective-window and
+  max/per-rider limits) plus migration `042` indexes and a race-safe `promotion_redemptions` ledger
+  with unique ride and idempotency constraints; no legacy 007/042 float columns or promotion
+  backfill/audit migration exists; rider-only `GET /api/v1/promotions` (cursor pagination) and
+  idempotent `POST /api/v1/promotions/apply` (quote evaluation without redemption, or ride
+  redemption with row/advisory locks, outbox event and explicit cents breakdown), standard error
+  envelopes (`404`/`409`/`422`), policy-neutral admin Create/Update/Archive service/repository hooks
+  (no admin routes yet by design), adapted `WELCOME10` seed row, and regenerated
+  OpenAPI/client/overlay docs — `internal/database/migrations/{007_create_misc,042_rider_promotions}.up.sql`,
   `internal/model/promotion.go`, `internal/repository/promotion_repo.go`,
   `internal/service/promotion.go`, `internal/handler/promotion.go`, `internal/router/router.go`,
   `scripts/seed.sql`, `packages/api-client/**`, `RIDER_API_GUIDE.md`; tests
@@ -374,13 +393,13 @@
 
 ### [contract]
 - **OpenAPI 3.1 contract + error registry + idempotency fingerprint + cursor policy (landed):**
-  - Canonical `docs/swagger.{json,yaml}` are **OpenAPI 3.1.0**. `swag init` remains the annotation
+  - Canonical `docs/openapi.{json,yaml}` are **OpenAPI 3.1.0**. `swag init` remains the annotation
     parser; `cmd/openapi` converts its Swagger 2.0 document in place (`toOpenAPI31`) and reconciles
     live routes with `components.schemas`, `servers`, `http` bearer `securitySchemes`,
     `requestBody.content`, response `content`, JSON Schema type-union nullability, CSV
     `contentMediaType`, and the `x-error-registry`/`x-idempotency-registry`/`x-cursor-pagination`
     extensions. The zero-dependency generator consumes 3.1 directly and `npm run api:check` rejects
-    Swagger 2.0 fields/content; generated client is in sync (115 operations, 145 schemas) —
+    Swagger 2.0 fields/content; generated client is in sync (113 operations, 146 schemas) —
     `cmd/openapi/{main.go,oas31.go}`, `packages/api-client/scripts/{generate.mjs,check-generated.mjs}`,
     `packages/api-client/src/generation/overlays.mjs`, `internal/apicontract/registry_test.go`.
   - Versioned Go error registry (11 canonical codes/statuses/retryability/message-shape/metadata
@@ -397,13 +416,23 @@
     `internal/middleware/{idempotency.go,idempotency_fingerprint.go}`; unit tests
     `idempotency_fingerprint_test.go`/`idempotency_test.go`/`idempotency_required_test.go`, DB-backed
     `idempotency_integration_test.go` (replay, payload/route conflict, legacy rejection).
-  - **Cursor policy:** shared opaque keyset codec (`internal/cursor`) + handler parser and limit
-    validation power promotions + admin list endpoints. Decision: **no permanent legacy
-    page-based exception** — all list endpoints must use the shared cursor contract; remaining
-    page-based ride history/ratings migrate under open plan
-    [`[cursor]_page_lists_to_cursor.md`]([cursor]_page_lists_to_cursor.md). Shared contract
-    tests/gates — `internal/cursor/**`, `internal/handler/{cursor.go,respond.go}`,
-    `internal/apicontract/**`, `tests/contract_idempotency_test.go`, `RIDER_API_GUIDE.md`.
+  - **Cursor policy (hard cutover landed):** shared opaque keyset codec (`internal/cursor`) +
+    handler parser and limit validation power every list endpoint: promotions, admin lists, and
+    rider/driver ride history + ratings. History/ratings accept only `limit`/`cursor`, reject
+    legacy `page`/`per_page` with `422 VALIDATION_ERROR` (`"Use limit and cursor for pagination"`),
+    and return `next_cursor?`/`has_more` with no page fields; `x-cursor-pagination` has no
+    `legacy_pages` (version `1.1`), keyset ordering is stable `(created_at DESC, id DESC)` with
+    limit+1 `has_more` — `internal/cursor/**`, `internal/handler/{cursor.go,ride.go,respond.go}`,
+    `internal/repository/ride_repo.go`, `internal/apicontract/cursor.go`, `tests/{ratings,ride_lifecycle}_test.go`,
+    `internal/repository/{ratings,ride_history}_integration_test.go`, shared contract
+    `tests/contract_idempotency_test.go`, `RIDER_API_GUIDE.md`.
+  - **OpenAPI naming cleanup:** only `docs/openapi.{json,yaml}` exist; `/docs` serves
+    `docs/openapi.json`; `cmd/openapi` emits canonical PascalCase component names
+    (`Handler*`/`Model*`/`Features*`/`Client*`) with no legacy namespace restoration; generated
+    client emits no lower-camel or convenience domain aliases, and `check-generated.mjs` rejects
+    them — `cmd/openapi/main.go`, `internal/router/router.go`,
+    `packages/api-client/{scripts,src/generated}/**`, `overlays.mjs`; `npm run api:check` green
+    (113 operations, 146 schemas).
 
 ### [admin]
 - **Scoped admin/support operations APIs:** explicit scopes/policies (`rides/users/payments/
@@ -417,7 +446,7 @@
   override routes removed; flags are global-only); promotions and cancellation reason/fee-policy
   catalog CRUD/archive hooks; all reads/mutations/denials/failures audited and high-risk mutations
   idempotent/cursor-paginated; route authz manifest updated, OpenAPI 3.1/client/guide synced
-  (115 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
+  (113 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
   `internal/repository/admin_*_repo.go`/`admin_cursor.go`,
   `internal/features/features.go`, `internal/authz/{actor.go,policy.go}`,
   `internal/router/{router.go,route_authz_test.go}`; tests
@@ -507,9 +536,14 @@
 
 ### [ratings] / [history]
 - `GET /rider/ratings` + `GET /driver/ratings` are real: rater-scoped (JWT role → `rater_role`),
-  newest-first, 1-based paginated, history envelope `{ratings,total,page,per_page,total_pages}` —
-  `internal/handler/ride.go:488`, `internal/repository/ride_repo.go:494`, routes
-  `internal/router/router.go:221,243`, index migration 015.
+  newest-first, cursor-paginated (`limit`/`cursor` → `{ratings,next_cursor?,has_more}`; legacy
+  `page`/`per_page` rejected 422), no page/count metadata —
+  `internal/handler/ride.go`, `internal/repository/ride_repo.go`, routes
+  `internal/router/router.go`, index migration 015; keyset integration coverage in
+  `internal/repository/ratings_integration_test.go`.
+- `GET /rides/history` + `GET /driver/rides/history` share the same cursor envelope
+  (`{rides,stops,next_cursor?,has_more}`, `stops` keyed by ride id, driver-safe projection
+  preserved); no page/per_page compatibility remains.
 - Optional `ride_id` on the same endpoint answers the caller's 0-or-1 row for one ride (a known
   rated ride returns the row; an unrated ride is a definitive `200` empty; malformed id → 422),
   so an app resolves `rated`/`unrated` without walking the 1000-row seed bound —
@@ -528,8 +562,9 @@
 - Multi-stop + real `PUT /rides/:id/destination` (migration 016 `ride_stops`,
   `UNIQUE(ride_id, sequence)`): the top-level `dropoff_*` is always appended as the sole
   `kind='destination'` row (a client stop claiming `kind:"destination"` is rejected 422), so
-  `rides.dropoff_* == last destination row` by construction; `ReplaceDestination` mutates the scalar
-  dropoff + the row in one tx with owner/locked checks (`404`/`409`); `GetCurrentRide` answers
+  `rides.dropoff_* == last destination row` by construction; no legacy-ride destination backfill or
+  read-path synthesis fallback exists in the fresh-start schema; `ReplaceDestination` mutates the
+  scalar dropoff + the row in one tx with owner/locked checks (`404`/`409`); `GetCurrentRide` answers
   `200 {ride:null}` only for `ErrNotFound` — `internal/service/ride.go:641`,
   `internal/repository/ride_repo.go:117,138,185`, `internal/handler/ride.go:240,338`.
 
@@ -560,8 +595,9 @@
   policy, snapshots reason/fee/policy, CAS-transitions to `cancelled`, writes idempotent
   `payments(kind='cancellation_fee', status='pending')` + immutable fee ledger entry only when
   fee > 0, enqueues `ride.updated` outbox; repeat cancel is `200` with no second fee/ledger;
-  optional cancel body `{reason_code,note}` (empty body compatibility → `other`), validation
-  `422`/`400`; ride/history expose additive cancellation fields, receipt exposes
+  cancel body requires explicit `reason_code` (no default `other`, no `detail` alias; malformed →
+  `400`, missing/blank → `422`), db-less legacy cancellation path removed; ride/history expose
+  additive cancellation fields, receipt exposes
   `receipt.cancellation` + owner-rider ledger payment, drivers omit payment detail; policy-neutral
   admin hooks for reason/policy create/version/archive — migration `046_cancellation_fees_and_reasons.up.sql`,
   `internal/model/cancellation.go`, `internal/repository/cancellation_repo.go`,
@@ -577,8 +613,8 @@
 - Push pipeline + device tokens (migration 018): device register/unregister persist
   (upsert/reassign by globally-unique token; user-scoped unregister; list-active),
   `feedback.type` is stored, `push.Provider`/`MultiProvider` + a void `NotifyUser`, real handlers,
-  `/devices` + `/device-tokens` alias, and best-effort non-blocking `PushNotifier` call sites on
-  ride transitions — `internal/repository/device_token_repo.go:47,69,77`,
+  canonical `/device-tokens` routes only (legacy `/devices*` aliases removed), and best-effort
+  non-blocking `PushNotifier` call sites on ride transitions — `internal/repository/device_token_repo.go:47,69,77`,
   `internal/repository/feedback_repo.go:30`, `internal/service/push/provider.go:40,60`,
   `internal/service/push/service.go:43`, `internal/handler/platform.go:158,192`,
   `internal/router/router.go:313`.
@@ -588,13 +624,20 @@
   `[push]_production_provider.md`.
 
 ### [arrival]
-- Server-owned proximity arrival geofence: additive `driver.location` `near_pickup` /
+- Server-owned proximity arrival geofence gated by global-only
+  `FEATURE_ARRIVAL_GEOFENCE_ENABLED` (default **on**; malformed fails closed off; legacy
+  `GEOFENCE_ENABLED` retired): when enabled, additive `driver.location` `near_pickup` /
   `distance_to_pickup_m` (straight-line haversine) + auto `accepted→driver_arrived` via the existing
   state machine (actor `system`) inside the arrive radius, with hysteresis + min-move debounce and a
-  backgrounded `ride.nearby` push; the evaluator never fails the location update and nearby never
-  changes `status` — `internal/service/arrival.go:58,167`, `internal/handler/geo.go:74`,
-  `internal/websocket/messages.go:90-91`, config `GEOFENCE_{ENABLED,NEARBY_RADIUS_M,ARRIVE_RADIUS_M,
-  HYSTERESIS_M,MIN_MOVE_M}` (on/300/80/30/10) `internal/config/config.go:268-272`.
+  backgrounded `ride.nearby` push; disabled = legacy location shape, no auto arrival, manual
+  `PUT /driver/rides/:id/status` fallback remains; `/api/v1/version` and admin features expose
+  `features.arrival_geofence.enabled`; the evaluator never fails the location update and nearby
+  never changes `status` — `internal/service/arrival.go`, `internal/handler/geo.go`,
+  `internal/websocket/messages.go`, config
+  `GEOFENCE_{NEARBY_RADIUS_M,ARRIVE_RADIUS_M,HYSTERESIS_M,MIN_MOVE_M}` (300/80/30/10)
+  `internal/config/config.go`, `internal/features/features.go`; tests
+  `internal/service/arrival_test.go`, `internal/handler/geo_arrival_test.go`,
+  `tests/arrival_geofence_test.go`, `tests/feature_flags_test.go`.
 - The redundant `notify-arrival` route + `ArrivalNotification` handler are **removed**; docs
   regenerated. Closes bug #25.
 
@@ -646,11 +689,11 @@
 - **Deletion:** block while referenced by an active ride or any `pending`/`failed` payment (including completed rides).
 - **Driver:** show read-only rider payment status on the driver receipt (`driver_app_plans/STATUS.md [payments]`).
 - **WebSocket:** HTTP response only; no payment-method/retry broadcasts.
-- **Contract/OpenAPI:** canonical `docs/swagger.{json,yaml}` are OpenAPI 3.1.0 (converted from swag
-  output by `cmd/openapi`); idempotency keys are bound to method+route+path+query+normalized JSON
-  fingerprint and mismatches/legacy rows answer `409 IDEMPOTENCY_KEY_REUSED`; there is no
-  permanent page-based exception — all list endpoints use the shared cursor contract (remaining
-  history/ratings migration is open in `[cursor]_page_lists_to_cursor.md`).
+- **Contract/OpenAPI:** canonical `docs/openapi.{json,yaml}` are OpenAPI 3.1.0 (converted from swag
+  output by `cmd/openapi`) with canonical PascalCase component names and no generated client
+  aliases; idempotency keys are bound to method+route+path+query+normalized JSON fingerprint and
+  mismatches/legacy rows answer `409 IDEMPOTENCY_KEY_REUSED`; all list endpoints use the shared
+  cursor contract with no page-based exception.
   Production rollout checklist: [`docs/production-readiness.md`](../docs/production-readiness.md).
 - **Tips:** accounting-only, immutable one-tip-per-ride policy, `10000` cap, USD fallback;
   **opt-in default off** via global-only `FEATURE_TIPS_ENABLED=false` and `GET /api/v1/version`.
@@ -665,7 +708,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | # | Resolved issue | Where recorded |
 | --- | --- | --- |
 | 1 | pgRouting never ceded the default to `native` (benchmark gate) | Decisions → [routing] |
-| 2 | estimate fallback dead by default (`ROUTING_SNAP_RADIUS_M=0`) | Landed [routing] |
+| 2 | estimate fallback dead by default (snap-radius default was 0) | Landed [routing] |
 | 3 | route-preview honesty residual (client half, rider) | rider `[map]` honesty |
 | 5 | driver-app bug #5: no withdraw UI (server half) | Landed [payout] |
 | 9 | idempotency middleware had no unit tests | `internal/middleware/idempotency_test.go` |
@@ -730,14 +773,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[cursor]_page_lists_to_cursor.md` | cursor | **Open chain head** — hard-cutover page-based history/ratings to shared cursor (`limit`/`cursor`/`next_cursor`/`has_more`), remove legacy page fields/params and `x-cursor-pagination.legacy_pages`, keyset repository/handler/mocks/tests/contract sync |
-| `[legacy]_request_compat_cleanup.md` | legacy | Remove `/devices` aliases, cancel default `other` + `detail` alias + db-less legacy cancellation path; migrate callers/contracts/tests |
-| `[legacy]_money_compat_cleanup.md` | legacy | Remove receipt float legacy fields, legacy ride breakdown/USD fallback, cancellation-fee float mirror, tip float/legacy ledger backfill, and legacy payment seams |
-| `[legacy]_routing_compat_cleanup.md` | legacy | Remove pre-region unscoped routing fallback/frozen `GetShortestPath` path and `ROUTING_SNAP_RADIUS_M=0` always-snap opt-in |
-| `[legacy]_schema_cleanup.md` | legacy | Clean up dormant `region_features` table and legacy 016/033/042 schema/row compatibility after data audit/backfill |
-| `[legacy]_state_idempotency_cleanup.md` | legacy | Remove `STATE_BACKEND` aliases and idempotency raw-JSON/`null` replay fallback |
-| `[legacy]_openapi_cleanup.md` | legacy | Rename `docs/swagger.*` to OpenAPI filenames, remove legacy namespace restoration and generated client compatibility aliases |
-| `[features]_arrival_geofence_flag.md` | features | **Open chain head** — global-only `FEATURE_ARRIVAL_GEOFENCE_ENABLED`, `/version`/admin exposure, replace legacy `GEOFENCE_ENABLED` mode, safe manual fallback contract; app plans `01_`/`02_` |
 | `[cancel]_cancellation_big_picture.md` | cancel | **Open chain head** — end-to-end cancellation experience/architecture, decisions, sequencing and app/API handoff |
 | `01_[cancel]_api_cancellation_fees.md` | cancel | **Open stage 01** — read-only cancellation options/preview endpoint, configured-processor cancellation-fee attempts/retry/late-failure, contract/docs/tests (foundation already landed in `[rides]`) |
 | `[promotions]_rider_promotions.md` | promotions | **Partial** — schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks landed; remaining: pre-booking `promo_code` on estimates/ride creation needs product/DTO/reservation contract (admin HTTP stays in admin plan) |
@@ -763,8 +798,9 @@ The index below keeps every used bug number resolvable for cross-file references
   pgRouting 264 ms — pgRouting is not even faster on the long path, and it is the only engine that
   cannot express the elevation cost model (`road_network_edges_pgr.cost` stays pure metres). The
   earlier "~28,000×" figure did not reproduce; direction unchanged.
-- **`ROUTING_SNAP_RADIUS_M` default is `50000` m** (was 0 = always-snap) so the no-coverage
-  `is_estimate` path can fire; `0` stays as the explicit always-snap opt-in.
+- **`ROUTING_SNAP_RADIUS_M` default is `50000` m** so the no-coverage `is_estimate` path can
+  fire; it must be positive and finite — there is no always-snap opt-in, and non-positive/invalid
+  values fail `Config.Validate` at startup.
 - Route cost stays **meters** (`AggCost == distance`); never "fix"
   `road_network_edges_pgr.cost` into a weighted value.
 
@@ -873,14 +909,18 @@ The index below keeps every used bug number resolvable for cross-file references
 
 ## Invariants
 
-- `NavigationRepository.GetShortestPath(...)` is **frozen**; richer capabilities ride on optional
-  interfaces (`r, ok := repo.(...)`).
+- `NavigationRepository` is **region-scoped only**: `RegisteredRegions` + `Snap` + `RouteInRegion`.
+  The old frozen `GetShortestPath`/unscoped graph contract is retired; an unreadable registry fails
+  closed as 500, never unscoped routing, and uncovered/cross-region trips stay `200 is_estimate`.
+- `ROUTING_SNAP_RADIUS_M` is strictly positive (default 50000 m); non-positive/invalid config fails
+  `Config.Validate`, and `WithinSnapRadius` fails closed on a non-positive radius.
 - Route cost stays **meters** (`AggCost == distance`); pgRouting runs over meter-cost edges — never
   "fix" `road_network_edges_pgr.cost`.
 - The native A\* engine stays alive as the fallback behind the global `pgrouting` feature flag; never delete it.
-- Migrations are **append-only and self-healing for existing tables**: the runner executes only
-  `*.up.sql` (version = numeric prefix before the first `_`); evolve legacy tables with
-  `IF NOT EXISTS`/`ALTER TABLE ... ADD COLUMN IF NOT EXISTS` before adding indexes.
+- **Fresh-start schema policy:** there is no production database yet; the embedded migration chain
+  is canonical from an empty schema, with no legacy upgrade backfills/drop-only compatibility
+  migrations. New schema changes append new `*.up.sql` files (version = numeric prefix before the
+  first `_`); keep the fresh-schema path working.
 - **No assumption that pgRouting is installed**: `pgr_*` is gated behind extension-present and
   every failure degrades gracefully.
 - Success paths and status codes for *valid* requests never change.
@@ -892,8 +932,9 @@ The index below keeps every used bug number resolvable for cross-file references
   authoritative commit; their failure is logged and must never change a response. Do not route them
   through `fail(...)`/`respondRepo`.
 - `[errors]`: idempotency replay is **byte-faithful for every content type** (body stored as a JSON
-  string of the exact bytes; empty body replays zero bytes, never `null`; the one documented
-  exception is a pre-change raw-JSON row). A replay echoes the original `Content-Type`.
+  string of the exact bytes; empty body replays zero bytes, never `null`; corrupt/legacy-shaped
+  rows never replay, and migration 047 invalidates pre-fingerprint rows). A replay echoes the
+  original `Content-Type`.
 - **Fail closed on revocation.** If a token or reset token cannot be revoked, no new pair is minted
   and the password is not changed.
 - Mocks in `tests/testutil` move in lockstep with the repositories: a mock must be able to return
@@ -912,12 +953,16 @@ The index below keeps every used bug number resolvable for cross-file references
 - `[fare]`: on completion the recomputed **actual replaces the quote uncapped** and is the **only**
   charge shown; the booked quote is `quoted_*` audit-only and hidden from JSON; NULL actuals fall
   back to the booked quote; booked card + booked multiplier.
-- `[arrival]`: the geofence **never fails the location update** and never changes its status code; a
+- `[arrival]`: the global-only `FEATURE_ARRIVAL_GEOFENCE_ENABLED` flag gates the server geofence
+  and proximity fields (default on; malformed fails closed off; manual status fallback remains).
+  When enabled the geofence **never fails the location update** and never changes its status code; a
   failed/lost-race `accepted→driver_arrived` transition is logged and swallowed; the arrive gate is
   the **only** auto path to `driver_arrived` and fires only for the ride's own `driver_id`;
   `MIN_MOVE` debounces the nearby crossing only; `near_pickup` is advisory and **never changes
   `ride.status`** — a push must never announce a status the database does not hold.
-- `[payments]`: a ride's `payment_status` is an **accounting state, not fake charge evidence** —
+- `[payments]`: `PaymentProviderAdapter` + the payment-domain repository are the sole production
+  path (legacy `PaymentProcessor`/nil-domain attempt-only fallback removed). A ride's
+  `payment_status` is an **accounting state, not fake charge evidence** —
   `paid` is written only after a processor success, a nil processor leaves rides honestly `pending`,
   and a decline records `failed` + a public-safe reason without undoing completion or the driver
   credit. A failed payment reopens payment-method updates even after completion; active/failed rides

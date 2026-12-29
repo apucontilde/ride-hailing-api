@@ -58,8 +58,8 @@
   earnings/rate — `e2e/maestro/driver-core.yaml:107-113`, `e2e/package.json:10`;
   `npm run test:android` last green with 2/2 flows.
 - **API contract synced:** the generated client boundary now carries the payment/tips/preferences/
-  favorites contract (typed ride payment fields, payment status, receipt `tip_amount`, WS
-  `payment_status`); `go test -count=1 ./...`, `npm run api:check`, lint, unit and visual gates
+  favorites contract (typed ride payment fields, payment status, receipt `breakdown`/`tip_minor`,
+  WS `payment_status`); `go test -count=1 ./...`, `npm run api:check`, lint, unit and visual gates
   last green.
 - **Driver background tracking on Android (bug #18 closed):** coupled background-location +
   foreground-service permissions with runtime `POST_NOTIFICATIONS`, native foreground-service task
@@ -112,10 +112,26 @@
 
 ### [history]
 
-- **Driver trip history:** `driver-menu-item-history` loads `GET /driver/rides/history`, shows
-  loading/error/retry/empty/rows and a read-only receipt detail sheet via `GET /rides/:id/receipt`;
-  uses API major-unit ride amounts (not cents) — `apps/driver/src/features/history/HistoryScreen.tsx`,
-  `apps/driver/src/core/history.ts`, `apps/driver/test/history.test.ts`.
+- **Driver trip history (cursor pagination):** `driver-menu-item-history` loads
+  `GET /driver/rides/history?limit=&cursor=`, shows loading/error/retry/empty/rows and a read-only
+  receipt detail sheet via `GET /rides/:id/receipt`; explicit inline **Load more** appends stable
+  server pages with `next_cursor`/`has_more`, dedupes by ride id, keeps rows on load-more failure
+  with inline retry, preserves the selected receipt sheet, and guards stale/double-tap responses
+  (selectors `driver-history-load-more`, `-loading-more`, `-load-more-error`, `-load-more-retry`) —
+  `apps/driver/src/features/history/HistoryScreen.tsx`, `apps/driver/src/core/history.ts`,
+  `apps/driver/src/api/client.ts`, `design/specs/e2e-contract.md`,
+  `apps/driver/test/history.test.ts`.
+
+### [features]
+
+- **Global arrival-geofence capability + manual fallback:** driver reads only global
+  `GET /api/v1/version` `features.arrival_geofence.enabled` (fail closed on missing/off/malformed);
+  enabled keeps server-geofence/near-pickup flow, disabled hides proximity copy and offers an
+  explicit `driver-trip-mark-arrived` fallback using `PUT /driver/rides/:id/status`, converging on
+  API errors/409 without optimistic stage jumps — `apps/driver/src/core/{features.ts,stage.ts}`,
+  `apps/driver/src/features/trip/TripScreen.tsx`, `apps/driver/App.tsx`,
+  `apps/driver/test/{arrival-geofence.test.ts,trip-manual-arrival.test.tsx}`,
+  `design/specs/e2e-contract.md`.
 
 ### [profile]
 
@@ -133,11 +149,18 @@
 
 ### [payments]
 
+- **Receipt money in integer minor units:** driver receipt parses only `receipt.breakdown` integer
+  components (`total_minor`/`base_fare_minor`/`distance_fare_minor`/`time_fare_minor`) and formats
+  with API currency + `minor_unit_exponent`; legacy receipt float fields are rejected/ignored —
+  `apps/driver/src/core/receipt.ts`, `apps/driver/src/core/honesty.ts`,
+  `apps/driver/src/features/payment/ReceiptScreen.tsx`,
+  `apps/driver/test/{receipt-rating.test.tsx,honesty.test.ts}`.
 - **Shared rating UI on completed receipt:** driver rating now uses the shared `@poc/ui`
   `RatingSheet` via `DriverRating`/`rating.ts` with no default score, explicit `driver-rate-*`
   selectors, in-surface `driver-rating-error`, shared submitted `driver-rating-submitted` live
   region, single-flight submit, and independent `driver-receipt-done` exit; rating failures do not
-  overwrite completion errors — `apps/driver/src/features/payment/{DriverRating.tsx,rating.ts,ReceiptScreen.tsx}`,
+  overwrite completion errors (canonical `submitted` prop; `submittedScore` removed) —
+  `apps/driver/src/features/payment/{DriverRating.tsx,rating.ts,ReceiptScreen.tsx}`,
   `apps/driver/App.tsx`, `apps/driver/test/receipt-rating.test.tsx`,
   `design/specs/e2e-contract.md`.
 - **Read-only rider payment status on completed receipt:** completion fetches ride detail
@@ -232,19 +255,21 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `03_[cancel]_driver_cancellation_fees.md` | cancel | `api_plans/01_[cancel]_api_cancellation_fees.md` | Driver cancellation sheet/reasons/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
-| `02_[cursor]_driver_page_lists_to_cursor.md` | cursor | `api_plans/[cursor]_page_lists_to_cursor.md` | Driver trip-history cursor pagination (`limit`/`cursor`/`has_more`), load-more/error/retry/stale guards, generated schema/facade/tests/selectors; no page params. |
-| `02_[features]_driver_arrival_geofence_flag.md` | features | `api_plans/[features]_arrival_geofence_flag.md` | Consume global `features.arrival_geofence.enabled`; enabled server-geofence flow unchanged, disabled explicit manual arrival fallback, error/race convergence; tests/selectors. |
 
 ## Decisions & invariants
 
-- Arrival is server-owned: no manual "arrived" button; a device fix is never required for arrival.
+- Arrival is server-owned: automatic `accepted → driver_arrived` is gated by global
+  `features.arrival_geofence.enabled` (default on); when the flag is off, the explicit
+  `driver-trip-mark-arrived` manual status fallback is the only arrival path and never synthesizes
+  local GPS arrival. A device fix is never required for arrival.
 - The offer sheet is explicit-dismissal only (Accept / Pass / Dismiss when expired); never dismiss by
   scrim, drag, or back.
 - Accept is WS-first with an HTTP fallback; the open server-confirm work is not a re-litigation of
   this landed behavior.
 - `eta_seconds === 300` (or missing/non-positive) means unknown; never render a fake ETA.
-- Money comes from API major units + returned currency; earnings from integer cents; final charge is
-  the only charge shown — no quoted-vs-charged line and no hardcoded symbol.
+- Receipts/tips/earnings format API integer minor units with returned currency/exponent; any
+  remaining major-unit ride amount follows its documented contract; final charge is the only charge
+  shown — no quoted-vs-charged line and no hardcoded symbol.
 - Earnings come only from `GET /driver/me/earnings`; no client-side sum over loaded rides.
 - The server geofence owns `accepted → driver_arrived`; `near_pickup` is advisory only.
 - An online driver without a fresh location fix is invisible to dispatch by design.

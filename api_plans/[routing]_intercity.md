@@ -90,7 +90,7 @@ added on top, and explicit **ports** — the only legal jump points between laye
 ### Archived B — intercity planner (was plan 07)
 
 Chain region-local `pgr_dijkstra` runs through overlay ports into one polyline. ONE optional
-capability interface keeps `MockNavigationRepo` (only `GetShortestPath`) green:
+capability interface keeps `MockNavigationRepo` (region-scoped `NavigationRepository`) green:
 
 ```go
 type IntercityRouter interface {

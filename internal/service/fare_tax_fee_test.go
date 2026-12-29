@@ -138,7 +138,15 @@ func TestFareService_NonTwoDecimalCurrencyPricing(t *testing.T) {
 		fares.defaultRegion = "jp"
 		tax := svcRule("jtax", model.FareChargeKindTax, "jp", "JPY", model.FareRateTypePercentageBps, 1000, 0, now.Add(-time.Hour))
 		fares.setTaxFeeRules("jp", tax)
-		svc := NewFareService(fixedRouteGeo(10), legacyNav(), fares, &config.Config{
+		svc := NewFareService(fixedRouteGeo(10), NewNavigationService(&mockNavRepo{
+			regionID: "jp",
+			pathFunc: func(_, _, _, _ float64) ([]repository.RouteResult, error) {
+				return []repository.RouteResult{
+					{NodeID: 1, AggCost: 0},
+					{NodeID: 2, AggCost: 5000},
+				}, nil
+			},
+		}), fares, &config.Config{
 			FareCurrency: "JPY", FareMaxMultiplier: 3.0,
 		})
 		svc.now = func() time.Time { return now }
@@ -163,7 +171,15 @@ func TestFareService_NonTwoDecimalCurrencyPricing(t *testing.T) {
 		fares.defaultRegion = "kw"
 		tax := svcRule("ktax", model.FareChargeKindTax, "kw", "KWD", model.FareRateTypePercentageBps, 125, 0, now.Add(-time.Hour))
 		fares.setTaxFeeRules("kw", tax)
-		svc := NewFareService(fixedRouteGeo(10), legacyNav(), fares, &config.Config{
+		svc := NewFareService(fixedRouteGeo(10), NewNavigationService(&mockNavRepo{
+			regionID: "kw",
+			pathFunc: func(_, _, _, _ float64) ([]repository.RouteResult, error) {
+				return []repository.RouteResult{
+					{NodeID: 1, AggCost: 0},
+					{NodeID: 2, AggCost: 5000},
+				}, nil
+			},
+		}), fares, &config.Config{
 			FareCurrency: "KWD", FareMaxMultiplier: 3.0,
 		})
 		svc.now = func() time.Time { return now }

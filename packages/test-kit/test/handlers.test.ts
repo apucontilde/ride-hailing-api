@@ -99,6 +99,37 @@ describe('MSW core loop', () => {
     });
   });
 
+  it('serves the receipt only through integer-minor breakdown fields', async () => {
+    await withMocks({}, async () => {
+      const response = await call('/api/v1/rides/ride-fixture-1/receipt');
+      expect(response.status).toBe(200);
+      const body = await response.json() as {
+        receipt: Record<string, unknown> & {
+          breakdown: {
+            currency: string;
+            minor_unit_exponent: number;
+            base_fare_minor: number;
+            distance_fare_minor: number;
+            time_fare_minor: number;
+            subtotal_minor: number;
+            total_minor: number;
+            grand_total_minor: number;
+          };
+        };
+      };
+      const { breakdown } = body.receipt;
+      expect(breakdown.currency).toBe('USD');
+      expect(breakdown.minor_unit_exponent).toBe(2);
+      expect(breakdown.base_fare_minor + breakdown.distance_fare_minor + breakdown.time_fare_minor)
+        .toBe(breakdown.subtotal_minor);
+      expect(breakdown.subtotal_minor).toBe(breakdown.total_minor);
+      expect(breakdown.grand_total_minor).toBe(breakdown.total_minor);
+      for (const legacy of ['base_fare', 'distance_fare', 'time_fare', 'total', 'tip_amount']) {
+        expect(body.receipt).not.toHaveProperty(legacy);
+      }
+    });
+  });
+
   it('serves earnings in integer cents and stubs the skip list', async () => {
     await withMocks({}, async () => {
       const earnings = await (await call('/api/v1/driver/me/earnings')).json() as {
@@ -117,13 +148,37 @@ describe('MSW core loop', () => {
         ['GET', '/api/v1/geo/isochrone'],
         ['GET', '/api/v1/heatmap'],
         ['POST', '/api/v1/auth/social'],
-        ['POST', '/api/v1/devices'],
+        ['POST', '/api/v1/device-tokens'],
         ['GET', '/api/v1/driver/rides/queue'],
         ['GET', '/api/v1/driver/rides/ride-fixture-1/rider'],
       ]) {
         const response = await call(path, { method });
         expect(response.status).toBe(200);
         await response.json();
+      }
+    });
+  });
+
+  it('serves cursor envelopes for history and ratings with no legacy pagination fields', async () => {
+    await withMocks({}, async () => {
+      const legacyFields = ['page', 'per_page', 'total', 'total_pages'];
+      for (const path of ['/api/v1/rides/history', '/api/v1/driver/rides/history']) {
+        const response = await call(path);
+        expect(response.status).toBe(200);
+        const body = await response.json() as Record<string, unknown>;
+        expect(Array.isArray(body.rides)).toBe(true);
+        expect(body.has_more).toBe(false);
+        expect(body.next_cursor).toBeUndefined();
+        for (const legacy of legacyFields) expect(body).not.toHaveProperty(legacy);
+      }
+      for (const path of ['/api/v1/rider/ratings', '/api/v1/driver/ratings']) {
+        const response = await call(path);
+        expect(response.status).toBe(200);
+        const body = await response.json() as Record<string, unknown>;
+        expect(body.ratings).toEqual([]);
+        expect(body.has_more).toBe(false);
+        expect(body.next_cursor).toBeUndefined();
+        for (const legacy of legacyFields) expect(body).not.toHaveProperty(legacy);
       }
     });
   });

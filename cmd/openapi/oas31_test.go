@@ -21,14 +21,14 @@ func TestToOpenAPI31ConvertsSwaggerDocument(t *testing.T) {
 			},
 		},
 		"definitions": map[string]any{
-			"handler.Nullable": map[string]any{
+			"HandlerNullable": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"name": map[string]any{"type": "string", "x-nullable": true},
-					"ref":  map[string]any{"$ref": "#/definitions/handler.Item", "x-nullable": true},
+					"ref":  map[string]any{"$ref": "#/definitions/HandlerItem", "x-nullable": true},
 				},
 			},
-			"handler.Item": map[string]any{"type": "object"},
+			"HandlerItem": map[string]any{"type": "object"},
 		},
 		"paths": map[string]any{
 			"/thing": map[string]any{
@@ -38,7 +38,7 @@ func TestToOpenAPI31ConvertsSwaggerDocument(t *testing.T) {
 					"parameters": []any{
 						map[string]any{
 							"in": "body", "name": "body", "required": true,
-							"schema": map[string]any{"$ref": "#/definitions/handler.Nullable"},
+							"schema": map[string]any{"$ref": "#/definitions/HandlerNullable"},
 						},
 						map[string]any{
 							"in": "query", "name": "limit", "type": "integer", "default": 20,
@@ -47,7 +47,7 @@ func TestToOpenAPI31ConvertsSwaggerDocument(t *testing.T) {
 					"responses": map[string]any{
 						"200": map[string]any{
 							"description": "OK",
-							"schema":      map[string]any{"$ref": "#/definitions/handler.Item"},
+							"schema":      map[string]any{"$ref": "#/definitions/HandlerItem"},
 						},
 					},
 				},
@@ -77,7 +77,7 @@ func TestToOpenAPI31ConvertsSwaggerDocument(t *testing.T) {
 	}
 	components := got["components"].(map[string]any)
 	schemas := components["schemas"].(map[string]any)
-	nullable := schemas["handler.Nullable"].(map[string]any)
+	nullable := schemas["HandlerNullable"].(map[string]any)
 	props := nullable["properties"].(map[string]any)
 	nameType, ok := props["name"].(map[string]any)["type"].([]any)
 	if !ok || len(nameType) != 2 || nameType[0] != "string" || nameType[1] != "null" {
@@ -116,7 +116,7 @@ func TestToOpenAPI31ConvertsSwaggerDocument(t *testing.T) {
 	okResp := thing["responses"].(map[string]any)["200"].(map[string]any)
 	content := okResp["content"].(map[string]any)["application/json"].(map[string]any)
 	ref := content["schema"].(map[string]any)["$ref"]
-	if ref != "#/components/schemas/handler.Item" {
+	if ref != "#/components/schemas/HandlerItem" {
 		t.Errorf("response ref = %v, want components/schemas ref", ref)
 	}
 

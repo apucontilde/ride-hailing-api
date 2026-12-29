@@ -12,13 +12,7 @@ type fakeRegionBackend struct {
 	name           string
 	routeCalls     []string
 	snapCalls      int
-	shortestCalls  int
 	registeredCall int
-}
-
-func (f *fakeRegionBackend) GetShortestPath(_, _, _, _ float64) ([]RouteResult, error) {
-	f.shortestCalls++
-	return []RouteResult{{NodeID: 1, NodeSeq: 0, Lat: 1, Lng: 2, AggCost: float64(len(f.name))}}, nil
 }
 
 func (f *fakeRegionBackend) RegisteredRegions() ([]model.RegionRef, error) {
@@ -97,16 +91,9 @@ func TestCompositeRoutingFlagOffNeverUsesPGRoutingEvenWhenExtensionPresent(t *te
 	}
 }
 
-func TestCompositeRoutingGetShortestPathAndRegistryStayNative(t *testing.T) {
+func TestCompositeRoutingRegistryAndSnapStayNative(t *testing.T) {
 	flags := features.NewFlags(config.FeatureFlags{PGRoutingEnabled: true})
 	repo, native, pgrouting := newCompositeTestRepo(flags, func(string) bool { return true })
-
-	if _, err := repo.GetShortestPath(1, 2, 3, 4); err != nil {
-		t.Fatal(err)
-	}
-	if native.shortestCalls != 1 || pgrouting.shortestCalls != 0 {
-		t.Fatalf("GetShortestPath calls native=%d pgrouting=%d, want 1/0", native.shortestCalls, pgrouting.shortestCalls)
-	}
 
 	if _, err := repo.RegisteredRegions(); err != nil {
 		t.Fatal(err)

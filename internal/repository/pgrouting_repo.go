@@ -1,8 +1,6 @@
 package repository
 
 import (
-	"database/sql"
-	"errors"
 	"fmt"
 	"time"
 
@@ -12,39 +10,7 @@ import (
 	"ride-hailing-api/internal/routing"
 )
 
-// edgesSQL is the edges_sql handed to pgr_dijkstra. It is a static, constant
-// string — never interpolate any input into it. Binding it as a text parameter
-// ($1) keeps it safe: pgRouting re-executes the constant text.
-const edgesSQL = "SELECT id, source, target, cost FROM road_network_edges_pgr"
-
-// snapSQL finds the road vertex nearest a pin. The ORDER BY <-> term is
-// index-assisted ordering ONLY — on a 4326 geometry column <-> returns
-// Cartesian degrees, not meters — so the true distance is computed geodesically
-// with ST_Distance on ::geography for the single returned row. Param order is
-// lng FIRST in ST_MakePoint(lng, lat), matching the column's lon/lat layout.
-const snapSQL = `
-SELECT id,
-       lat AS lat,
-       lng AS lng,
-       ST_Distance(
-         the_geom::geography,
-         ST_SetSRID(ST_MakePoint($2, $1), 4326)::geography
-       ) AS distance_m
-FROM road_network_vertices_pgr
-ORDER BY the_geom <-> ST_SetSRID(ST_MakePoint($2, $1), 4326)
-LIMIT 1`
-
-// routeSQL runs the real pgRouting dijkstra and joins every path node back to
-// its stored coordinates. The final row's agg_cost is the route total;
-// endpoints are the pinned snap coords, matching the native engine's contract.
-const routeSQL = `
-SELECT p.node AS node_id, p.cost AS cost, p.agg_cost AS agg_cost,
-       v.lat AS lat, v.lng AS lng
-FROM pgr_dijkstra($1, $2::bigint, $3::bigint, false) AS p
-JOIN road_network_vertices_pgr AS v ON v.id = p.node
-ORDER BY p.seq`
-
-// regionEdgesSQLFmt is edgesSQL scoped to ONE region (api_plans/05).
+// regionEdgesSQLFmt is the edges_sql scoped to ONE region (api_plans/05).
 // pgr_dijkstra takes its edges as a STATEMENT TEXT, not a bound table, so the
 // region id has to be interpolated — which is why RouteInRegion validates it
 // against ValidRegionID first. Every other value stays a bound parameter.
@@ -96,7 +62,8 @@ type PGRoutingRepo struct {
 var _ NavigationRepository = (*PGRoutingRepo)(nil)
 
 // NewPGRoutingRepo builds the pgRouting-backed repo against the LOCAL pool only.
-// snapRadiusM <= 0 disables the covered-pin check (always snap).
+// snapRadiusM must be positive in a validated boot config; a non-positive value
+// fails closed (WithinSnapRadius never covers a pin).
 func NewPGRoutingRepo(db *sqlx.DB, snapRadiusM float64) *PGRoutingRepo {
 	return &PGRoutingRepo{db: db, snapRadiusM: snapRadiusM, regionCache: newRegionRegistryCache()}
 }
@@ -107,59 +74,7 @@ func NewPGRoutingRepoWithDatasources(db *sqlx.DB, pools *DatasourcePools, snapRa
 	return &PGRoutingRepo{db: db, pools: pools, snapRadiusM: snapRadiusM, regionCache: newRegionRegistryCache()}
 }
 
-func (r *PGRoutingRepo) GetShortestPath(fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
-	start, err := r.snap(fromLat, fromLng)
-	if err != nil {
-		return nil, err
-	}
-	goal, err := r.snap(toLat, toLng)
-	if err != nil {
-		return nil, err
-	}
-
-	if start.ID == goal.ID {
-		return []RouteResult{{
-			NodeID:  int(start.ID),
-			NodeSeq: 0,
-			Lat:     start.Lat,
-			Lng:     start.Lng,
-		}}, nil
-	}
-
-	var rows []RouteResult
-	if err := r.db.Select(&rows, routeSQL, edgesSQL, start.ID, goal.ID); err != nil {
-		return nil, wrapDB("route via pgrouting", err)
-	}
-	if len(rows) == 0 {
-		return nil, routing.ErrNoRoute
-	}
-	for i := range rows {
-		rows[i].NodeSeq = i
-	}
-	return rows, nil
-}
-
-// snap returns the nearest road vertex and its geodesic distance in meters.
-// A pin farther than snapRadiusM (when configured) is "not covered" and reports
-// ErrPinUncovered, so the service can answer an estimate instead of a 500.
-// Having no vertex at all is the same coverage answer; any other failure (a
-// dropped connection, bad SQL) is an internal error.
-func (r *PGRoutingRepo) snap(lat, lng float64) (snapRow, error) {
-	var row snapRow
-	if err := r.db.Get(&row, snapSQL, lat, lng); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return snapRow{}, fmt.Errorf("%w: the road network has no vertex to snap to", ErrPinUncovered)
-		}
-		return snapRow{}, wrapDB("snap to the nearest road vertex", err)
-	}
-	if !WithinSnapRadius(row.DistanceM, r.snapRadiusM) {
-		return snapRow{}, fmt.Errorf("%w: pin is %.0f m from the nearest road vertex, beyond the %.0f m snap radius",
-			ErrPinUncovered, row.DistanceM, r.snapRadiusM)
-	}
-	return row, nil
-}
-
-// RegisteredRegions satisfies the service's RegionSource capability
+// RegisteredRegions satisfies the region-scoped NavigationRepository contract
 // (structurally — repository never imports service). Like the native repo it
 // serves the operator-owned registry from a bounded immutable snapshot; load
 // failures are never cached.
@@ -186,8 +101,7 @@ func (r *PGRoutingRepo) Snap(lat, lng float64, datasource, regionID string) (mod
 }
 
 // RouteInRegion runs pgr_dijkstra over ONE region's edges, in that region's own
-// pool. It is the region-scoped twin of GetShortestPath, which stays frozen on
-// the naked tables for the pre-region contract.
+// pool. It is the only routing entry point on this engine.
 func (r *PGRoutingRepo) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
 	if !ValidRegionID(regionID) {
 		return nil, fmt.Errorf("invalid region id %q", regionID)

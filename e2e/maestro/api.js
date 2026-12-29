@@ -135,8 +135,10 @@ function advanceCurrent() {
 function receipt() {
   var rider = login(output.riderEmail);
   var result = parsed(get('/api/v1/rides/' + output.rideId + '/receipt', rider.access_token), 'receipt');
-  output.receiptTotal = String(result.receipt.total);
-  output.receiptCurrency = String(result.receipt.currency || 'USD');
+  var breakdown = result.receipt.breakdown || {};
+  output.receiptTotalMinor = String(breakdown.grand_total_minor);
+  output.receiptCurrency = String(breakdown.currency || result.receipt.currency || 'USD');
+  output.receiptMinorUnitExponent = String(breakdown.minor_unit_exponent);
 }
 
 if (action === 'create-user') createUser(role);

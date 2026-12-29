@@ -15,23 +15,14 @@ import (
 	"ride-hailing-api/internal/websocket"
 )
 
-// CancellationInput is the optional, validated cancellation detail accepted by
-// the cancel endpoints. An empty ReasonCode keeps the legacy client contract
-// and defaults to the canonical "other" reason.
+// CancellationInput is the validated cancellation detail accepted by the cancel
+// endpoints. ReasonCode is required on every request, including repeats.
 type CancellationInput struct {
 	ReasonCode string
 	Note       string
 }
 
 const maxCancellationNoteRunes = 500
-
-// legacyCancellationSnapshotRepo is an optional db-less harness capability: the
-// in-memory RideRepository can persist the reason/free-policy snapshot on the
-// mock ride so later history/receipt reads reflect a legacy-path cancel. The
-// production RideRepo uses CancellationRepo.CancelRideAtomic instead.
-type legacyCancellationSnapshotRepo interface {
-	ApplyLegacyCancellationSnapshot(rideID, actor, code, label, note, currency string, at time.Time) error
-}
 
 func cancellationValidationError(err error) error {
 	switch {
@@ -51,27 +42,20 @@ func (s *RideService) validateCancellationReasonForRepeat(ctx context.Context, r
 	if ride == nil {
 		return nil
 	}
-	now := time.Now().UTC()
-	if s.cancellations != nil {
-		regionID := ""
-		if ride.FareRegionID != nil {
-			regionID = strings.TrimSpace(*ride.FareRegionID)
-		}
-		reason, err := s.cancellations.FindCancellationReason(ctx, code, regionID, now)
-		if err != nil {
-			if errors.Is(err, repository.ErrNotFound) {
-				return cancellationValidationError(fmt.Errorf("%w: %w", model.ErrCancellationReasonUnknown, err))
-			}
-			return err
-		}
-		if verr := model.ValidateCancellationReasonForCancel(reason, "", ride.Status, now, false); verr != nil {
-			return cancellationValidationError(verr)
-		}
-		return nil
+	if s.cancellations == nil {
+		return errors.New("cancellation repository is not configured")
 	}
-	reason, ok := model.DefaultCancellationReason(code)
-	if !ok {
-		return cancellationValidationError(model.ErrCancellationReasonUnknown)
+	now := time.Now().UTC()
+	regionID := ""
+	if ride.FareRegionID != nil {
+		regionID = strings.TrimSpace(*ride.FareRegionID)
+	}
+	reason, err := s.cancellations.FindCancellationReason(ctx, code, regionID, now)
+	if err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			return cancellationValidationError(fmt.Errorf("%w: %w", model.ErrCancellationReasonUnknown, err))
+		}
+		return err
 	}
 	if verr := model.ValidateCancellationReasonForCancel(reason, "", ride.Status, now, false); verr != nil {
 		return cancellationValidationError(verr)
@@ -104,29 +88,26 @@ func (s *RideService) CancelRideWithReason(rideID, actor, callerID string, input
 
 	reasonCode := model.NormalizeCancellationReasonCode(input.ReasonCode)
 	note := strings.TrimSpace(input.Note)
+	if reasonCode == "" {
+		return nil, &ValidationError{Message: "Cancellation reason is required"}
+	}
 	if utf8.RuneCountInString(note) > maxCancellationNoteRunes {
 		return nil, &ValidationError{Message: "Cancellation note must be 500 characters or fewer"}
 	}
 
+	if s.cancellations == nil {
+		return nil, errors.New("cancellation repository is not configured")
+	}
+
 	if ride.Status == "cancelled" {
-		if reasonCode != "" {
-			if verr := s.validateCancellationReasonForRepeat(context.Background(), ride, reasonCode); verr != nil {
-				return nil, verr
-			}
+		if verr := s.validateCancellationReasonForRepeat(context.Background(), ride, reasonCode); verr != nil {
+			return nil, verr
 		}
 		// Idempotent repeat: no second event, fee, ledger or outbox row, but
 		// defensively close a phantom parked offer and notify only that new
 		// offered-driver recipient (plan §2.2).
 		s.notifyCancelledFromIdempotentRepeat(ride, actor)
 		return ride, nil
-	}
-
-	if reasonCode == "" {
-		reasonCode = model.CancellationReasonOther
-	}
-
-	if s.cancellations == nil {
-		return s.cancelRideLegacy(ride, actor, reasonCode, note)
 	}
 
 	now := time.Now().UTC()
@@ -177,84 +158,6 @@ func (s *RideService) CancelRideWithReason(rideID, actor, callerID string, input
 	}
 
 	fresh := result.Ride
-	offeredDriverID := ""
-	if s.offerWithdrawer != nil {
-		offeredDriverID = s.offerWithdrawer.WithdrawOffer(rideID, websocket.OfferClosedReasonCancelled)
-	}
-	s.broadcastCancelled(fresh, actor, offeredDriverID)
-	return fresh, nil
-}
-
-// cancelRideLegacy is the pre-046 db-less path: reason validation against the
-// canonical seed catalog, the shared conditional transition, no fee policy (no
-// catalog/policy store is wired), and in-memory decoration of the returned row.
-func (s *RideService) cancelRideLegacy(ride *model.Ride, actor, reasonCode, note string) (*model.Ride, error) {
-	now := time.Now().UTC()
-	reason, ok := model.DefaultCancellationReason(reasonCode)
-	if !ok {
-		return nil, cancellationValidationError(model.ErrCancellationReasonUnknown)
-	}
-	if verr := model.ValidateCancellationReasonForCancel(reason, actor, ride.Status, now, true); verr != nil {
-		return nil, cancellationValidationError(verr)
-	}
-	rideID := ride.ID
-	fromStatus := ride.Status
-	transitioned, updated, err := executeRideTransition(context.Background(), s.rideRepo, rideID,
-		fromStatus, "cancelled", actor, reason.Code, model.ValidCancellationStatuses(), &now, nil)
-	if err != nil {
-		return nil, err
-	}
-	if !updated {
-		fresh, ferr := s.rideRepo.FindByID(rideID)
-		if ferr != nil {
-			return nil, ferr
-		}
-		if fresh.Status == "cancelled" {
-			s.notifyCancelledFromIdempotentRepeat(fresh, actor)
-			return fresh, nil
-		}
-		return nil, fmt.Errorf("%w: status=%s", ErrCannotCancel, fresh.Status)
-	}
-	if eerr := s.rideRepo.CreateEvent(&model.RideEvent{
-		RideID:     rideID,
-		FromStatus: fromStatus,
-		ToStatus:   "cancelled",
-		Actor:      actor,
-		Reason:     reason.Code,
-	}); eerr != nil {
-		log.Printf("ride %s: failed to record cancelled event: %v", rideID, eerr)
-	}
-	currency := ""
-	if ride.FareCurrency != nil {
-		currency = strings.TrimSpace(*ride.FareCurrency)
-	}
-	snapshotApplied := false
-	if repo, ok := s.rideRepo.(legacyCancellationSnapshotRepo); ok {
-		if uerr := repo.ApplyLegacyCancellationSnapshot(rideID, actor, reason.Code, reason.Label, note, currency, now); uerr != nil {
-			log.Printf("ride %s: failed to persist legacy cancellation snapshot: %v", rideID, uerr)
-		} else {
-			snapshotApplied = true
-		}
-	}
-	fresh, err := s.rideRepo.FindByID(rideID)
-	if err != nil {
-		return nil, err
-	}
-	if transitioned != nil && !snapshotApplied {
-		fresh = transitioned
-	}
-	fresh.CancelledBy = actor
-	fresh.CancellationReasonCode = reason.Code
-	fresh.CancellationReasonLabel = reason.Label
-	fresh.CancellationNote = note
-	fresh.CancellationFeeCents = 0
-	if currency != "" {
-		fresh.CancellationCurrency = currency
-	}
-	fresh.CancellationFeeWaiverReason = model.CancellationWaiverNoPolicy
-	assessed := now
-	fresh.CancellationAssessedAt = &assessed
-
 	offeredDriverID := ""
 	if s.offerWithdrawer != nil {
 		offeredDriverID = s.offerWithdrawer.WithdrawOffer(rideID, websocket.OfferClosedReasonCancelled)

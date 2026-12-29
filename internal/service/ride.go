@@ -70,11 +70,15 @@ type RideService struct {
 	paymentMethods repository.PaymentMethodRepository
 	payments       *PaymentService
 
-	// Proximity arrival geofence (api_plans/[arrival]_proximity_arrival_geofence.md).
-	// arrival is the config; the zero value (Enabled=false) is "off". The nearby
-	// map is process-local and mutex-guarded (plan §3 D9): stage 1 is single-pod,
-	// arrival itself is DB-idempotent through the state machine.
+	// Proximity arrival geofence. arrival holds the radius
+	// tuning; arrivalEnabled is the global-only FEATURE_ARRIVAL_GEOFENCE_ENABLED
+	// flag captured at wiring time. When disabled the geofence performs no
+	// automatic accepted->driver_arrived advance and reports no proximity fields
+	// (legacy driver.location shape). The nearby map is process-local and
+	// mutex-guarded (plan §3 D9): stage 1 is single-pod, arrival itself is
+	// DB-idempotent through the state machine.
 	arrival          config.ArrivalGeofence
+	arrivalEnabled   bool
 	arrivalClampOnce sync.Once
 	nearMu           sync.Mutex
 	nearStates       map[string]*nearState
@@ -82,7 +86,7 @@ type RideService struct {
 
 // GetRideFareBreakdown returns a ride's persisted booked/final integer-minor
 // breakdown for the receipt. A missing snapshot yields repository.ErrNotFound
-// so the handler can derive the additive breakdown from legacy ride fields.
+// and the handler fails closed (migration 048 backfills defensible rides).
 func (s *RideService) GetRideFareBreakdown(rideID string) (*model.RideFareBreakdown, error) {
 	if s == nil || s.fareService == nil {
 		return nil, fmt.Errorf("load ride fare breakdown: %w", repository.ErrNotFound)
@@ -160,12 +164,6 @@ func (s *RideService) SetPaymentMethodRepository(repo repository.PaymentMethodRe
 // SetPaymentAttemptRepository installs the durable payment-attempt store.
 func (s *RideService) SetPaymentAttemptRepository(repo repository.PaymentAttemptRepository) {
 	s.payments.SetAttemptRepository(repo)
-}
-
-// SetPaymentProcessor installs the optional external-charge seam. A nil
-// processor leaves every completion payment_status=pending.
-func (s *RideService) SetPaymentProcessor(p PaymentProcessor) {
-	s.payments.SetPaymentProcessor(p)
 }
 
 // SetPaymentDomainRepository installs the first-class payment domain store.
@@ -266,10 +264,10 @@ var ErrPaymentMethodLocked = errors.New("ride payment method can no longer be ch
 // completed, is already paid, or has no payment method to charge.
 var ErrPaymentRetryNotAllowed = errors.New("ride payment cannot be retried")
 
-// ErrPaymentProcessorUnavailable: no external charge processor is configured,
+// ErrPaymentProviderUnavailable: no external payment provider adapter is configured,
 // so a retry cannot be honestly attempted. Handlers answer 503, never a fake
 // success.
-var ErrPaymentProcessorUnavailable = errors.New("payment processor is unavailable")
+var ErrPaymentProviderUnavailable = errors.New("payment provider is unavailable")
 
 // ErrPaymentMethodRepoUnavailable is a wiring/configuration failure: the
 // service was asked to validate a payment method without a payment-method
@@ -501,9 +499,9 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 	}
 	// Snapshot the integer-minor fare breakdown + booked tax/fee rule rows on
 	// the ride (api_plans/[fare]_tax_fees_currency.md). Ancillary like the
-	// pending event: a persistence failure is logged, never turns the already
-	// committed ride creation into a client error; the receipt falls back to
-	// the legacy fields at the boundary if no snapshot exists.
+	// pending event: a persistence failure is logged and never turns the
+	// already committed ride creation into a client error; the receipt will
+	// fail closed if the snapshot is missing (no fabricated fallback).
 	if s.fareService != nil {
 		if berr := s.fareService.SaveRideFareBreakdown(ride.ID, estimate); berr != nil {
 			log.Printf("ride %s: failed to snapshot booked fare breakdown: %v", ride.ID, berr)
@@ -541,21 +539,6 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 	})
 
 	return ride, nil
-}
-
-// CancelRide transitions a ride to cancelled on behalf of its rider owner or
-// assigned driver (api_plans/api_plans/STATUS.md [rides] §2). actor is the
-// JWT role ("rider" or "driver") and is recorded as cancelled_by; callerID is
-// the verified JWT user_id.
-//
-// The write is one conditional transition from any cancellable status
-// (pending, accepted, driver_arrived) so a concurrent accept cannot turn a
-// rider cancel into a conflict. On success the ride is re-read so the response
-// carries the committed cancelled_at/updated_at. An already-cancelled ride is
-// an idempotent 200 for an authorized participant and writes no duplicate
-// event or broadcast.
-func (s *RideService) CancelRide(rideID, actor, callerID string) (*model.Ride, error) {
-	return s.CancelRideWithReason(rideID, actor, callerID, CancellationInput{})
 }
 
 // notifyCancelledFromIdempotentRepeat closes a phantom parked offer for an
@@ -780,7 +763,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 				if bookedTotal, merr := model.MinorToMajor(booked.Breakdown.TotalMinor, booked.Breakdown.Currency); merr == nil {
 					finalTotal = bookedTotal
 				} else {
-					log.Printf("ride %s: completed but booked breakdown total is unusable; keeping legacy quote total: %v", rideID, merr)
+					log.Printf("ride %s: completed but booked breakdown total is unusable; keeping booked quote total: %v", rideID, merr)
 				}
 			}
 		}

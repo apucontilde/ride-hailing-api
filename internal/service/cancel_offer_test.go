@@ -54,7 +54,7 @@ func TestCancelRideWithdrawsParkedOffer(t *testing.T) {
 	withdrawer := &recordingOfferWithdrawer{offeredDriver: "offered-driver"}
 	svc.SetOfferWithdrawer(withdrawer)
 
-	if _, err := svc.CancelRide("ride-1", "rider", riderID); err != nil {
+	if _, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"}); err != nil {
 		t.Fatalf("CancelRide: %v", err)
 	}
 	if got := withdrawer.snapshot(); len(got) != 1 || got[0] != "ride-1:cancelled" {
@@ -72,10 +72,10 @@ func TestCancelRideRepeatDefensivelyWithdrawsPhantomOffer(t *testing.T) {
 	withdrawer := &recordingOfferWithdrawer{offeredDriver: "offered-driver"}
 	svc.SetOfferWithdrawer(withdrawer)
 
-	if _, err := svc.CancelRide("ride-1", "rider", riderID); err != nil {
+	if _, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"}); err != nil {
 		t.Fatalf("first CancelRide: %v", err)
 	}
-	if _, err := svc.CancelRide("ride-1", "rider", riderID); err != nil {
+	if _, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"}); err != nil {
 		t.Fatalf("repeat CancelRide: %v", err)
 	}
 	if got := withdrawer.snapshot(); len(got) != 2 {
@@ -99,7 +99,7 @@ func TestCancelWinsAgainstConcurrentAccept(t *testing.T) {
 		t.Fatalf("AssignDriver: %v", err)
 	}
 
-	got, err := svc.CancelRide("ride-1", "rider", riderID)
+	got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 	if err != nil {
 		t.Fatalf("CancelRide after accept: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestTwoConcurrentCancelsWriteOneEvent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got, err := svc.CancelRide("ride-1", "rider", riderID)
+			got, err := svc.CancelRideWithReason("ride-1", "rider", riderID, CancellationInput{ReasonCode: "other"})
 			errs <- err
 			results <- got
 		}()

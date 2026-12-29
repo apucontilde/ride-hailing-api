@@ -1,7 +1,8 @@
-// Package features resolves opt-in, default-off global feature flags from
-// deployment environment defaults. Flags are global-only (on or off for every
-// region together); per-region overrides are intentionally not supported for
-// now and will be revisited later.
+// Package features resolves global feature flags from deployment environment
+// defaults. Flags are global-only (on or off for every region together);
+// per-region overrides are intentionally not supported for now and will be
+// revisited later. Opt-in flags default off; FeatureArrivalGeofence ships ON and
+// can be disabled explicitly.
 package features
 
 import "ride-hailing-api/internal/config"
@@ -15,10 +16,14 @@ const (
 	// FeaturePromotions gates the rider promotions list/apply API and the
 	// admin promotion catalog routes.
 	FeaturePromotions = "promotions"
+	// FeatureArrivalGeofence gates the server-owned proximity arrival geofence
+	// on the geo hot path (automatic accepted -> driver_arrived and the additive
+	// driver.location proximity fields). It ships default ON.
+	FeatureArrivalGeofence = "arrival_geofence"
 )
 
 // All lists the feature keys exposed on GET /api/v1/version.
-var All = []string{FeatureTips, FeaturePGRouting, FeaturePromotions}
+var All = []string{FeatureTips, FeaturePGRouting, FeaturePromotions, FeatureArrivalGeofence}
 
 // Resolver resolves whether a global feature flag is enabled. A nil resolver
 // is safe and resolves every feature to disabled (fail-closed).
@@ -30,7 +35,7 @@ type Resolver interface {
 }
 
 // Flags is the shared Resolver implementation over deployment-wide env
-// defaults. region_features rows are not consulted (global-only flags).
+// defaults. Flags are global-only; no per-region override table is consulted.
 type Flags struct {
 	defaults config.FeatureFlags
 }
@@ -54,6 +59,8 @@ func (f *Flags) DefaultEnabled(feature string) bool {
 		return f.defaults.PGRoutingEnabled
 	case FeaturePromotions:
 		return f.defaults.PromotionsEnabled
+	case FeatureArrivalGeofence:
+		return f.defaults.ArrivalGeofenceEnabled
 	default:
 		return false
 	}

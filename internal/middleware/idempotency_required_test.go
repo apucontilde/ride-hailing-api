@@ -97,13 +97,14 @@ func TestRequiredIdempotencyKeyValidRunsAndReplays(t *testing.T) {
 	}
 
 	// With a store: replay semantics are unchanged (original status/body).
-	stored := json.RawMessage(`{"ride":{"id":"r-1"}}`)
+	const storedBody = `{"ride":{"id":"r-1"}}`
 	store := &fakeStore{
-		count: 1, loadStatus: http.StatusCreated, loadContentType: "application/json; charset=utf-8", loadBody: stored,
+		count: 1, loadStatus: http.StatusCreated, loadContentType: "application/json; charset=utf-8",
+		loadBody:        replayableBody([]byte(storedBody)),
 		loadFingerprint: testRequestFingerprint(http.MethodPost, "/api/v1/rides", "/api/v1/rides", ""),
 	}
 	w2, ran2 := runRequiredIdempotency(t, store, http.MethodPost, "/api/v1/rides", "idem-key-1")
-	if *ran2 != 0 || w2.Code != http.StatusCreated || w2.Body.String() != string(stored) {
+	if *ran2 != 0 || w2.Code != http.StatusCreated || w2.Body.String() != storedBody {
 		t.Fatalf("replay: ran=%d status=%d body=%s", *ran2, w2.Code, w2.Body.String())
 	}
 	if store.countUser != "user-1" {

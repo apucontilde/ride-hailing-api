@@ -192,10 +192,10 @@ func TestIdempotencyNilStoreIsInert(t *testing.T) {
 // existing key with a fully readable pair is answered from storage, and the
 // handler must NOT run (running it would double-charge a retry).
 func TestIdempotencyReplaysStoredResponse(t *testing.T) {
-	stored := json.RawMessage(`{"ride":{"id":"r-1"},"stored":true}`)
+	const storedBody = `{"ride":{"id":"r-1"},"stored":true}`
 	store := &fakeStore{
 		count: 1, loadStatus: http.StatusCreated, loadContentType: "application/json; charset=utf-8",
-		loadBody: stored, loadFingerprint: testRequestFingerprint(http.MethodPost, "/x", "/x", ""),
+		loadBody: replayableBody([]byte(storedBody)), loadFingerprint: testRequestFingerprint(http.MethodPost, "/x", "/x", ""),
 	}
 	w, ran := runIdempotency(t, store, "key-1", "ok", `{"ride":{"id":"r-2"}}`)
 
@@ -205,8 +205,8 @@ func TestIdempotencyReplaysStoredResponse(t *testing.T) {
 	if w.Code != http.StatusCreated {
 		t.Errorf("status = %d, want the stored %d", w.Code, http.StatusCreated)
 	}
-	if got := w.Body.String(); got != string(stored) {
-		t.Errorf("body = %q, want the stored %q", got, stored)
+	if got := w.Body.String(); got != storedBody {
+		t.Errorf("body = %q, want the stored %q", got, storedBody)
 	}
 	if got := w.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
 		t.Errorf("Content-Type = %q, want the stored application/json", got)
@@ -527,8 +527,7 @@ func TestIdempotencyCapturesWriteStringBodies(t *testing.T) {
 // (whitespace, key order and numeric formatting are lost), so the EXACT
 // captured bytes are stored as a JSON string for every content type — JSON,
 // non-JSON, whitespace-only and empty alike. An empty capture becomes the JSON
-// string "" rather than the old `null` sentinel, and replayBody unwraps every
-// type uniformly.
+// string "", and replayBody unwraps every type uniformly.
 func TestReplayableBodyStoresEveryContentTypeAsAJSONString(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -562,26 +561,77 @@ func TestReplayableBodyStoresEveryContentTypeAsAJSONString(t *testing.T) {
 			if got != tc.captured {
 				t.Errorf("stored value = %q, want the exact captured bytes %q", got, tc.captured)
 			}
-			if back := string(replayBody(json.RawMessage(stored))); back != tc.captured {
+			back, err := replayBody(json.RawMessage(stored))
+			if err != nil {
+				t.Fatalf("replayBody(stored) error = %v", err)
+			}
+			if string(back) != tc.captured {
 				t.Errorf("round-trip = %q, want the exact original %q", back, tc.captured)
 			}
 		})
 	}
 }
 
-// TestReplayBodyOldRawJSONRowFallsBack returns a pre-change row that stored a
-// JSON document raw instead of a JSON string. It cannot unmarshal into a string,
-// so replayBody must hand it back rather than fail. This is the back-compat
-// branch; the body is JSONB-canonicalised, which a JSON client tolerates.
-func TestReplayBodyOldRawJSONRowFallsBack(t *testing.T) {
-	raw := json.RawMessage(`{"ride":{"id":"old"}}`)
-	if got := string(replayBody(raw)); got != string(raw) {
-		t.Errorf("replayBody(old raw JSON row) = %q, want it returned verbatim %q", got, raw)
+// TestReplayBodyRejectsLegacyAndCorruptShapes pins that only the canonical
+// JSON-string storage shape written by replayableBody is accepted. A pre-change
+// raw JSON document, the old `null` empty sentinel, empty/NULL, or any other
+// JSON shape must return an error rather than replay a misleading response.
+func TestReplayBodyRejectsLegacyAndCorruptShapes(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"legacy raw json document", `{"ride":{"id":"old"}}`},
+		{"legacy null sentinel", `null`},
+		{"legacy json array", `[1,2,3]`},
+		{"legacy json number", `42`},
+		{"legacy json bool", `true`},
+		{"empty value", ``},
+		{"malformed string", `"unterminated`},
 	}
-	// The old `null` empty sentinel replays as zero bytes, never the four bytes
-	// "null".
-	if got := string(replayBody(json.RawMessage(`null`))); got != "" {
-		t.Errorf("replayBody(old null sentinel) = %q, want zero bytes", got)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := replayBody(json.RawMessage(tc.body))
+			if err == nil {
+				t.Fatalf("replayBody(%q) = (%q, nil), want rejection of non-canonical stored body", tc.body, got)
+			}
+		})
+	}
+}
+
+// TestIdempotencyLegacyStoredBodyReRunsHandler verifies the middleware-level
+// contract: a stored row with a matching fingerprint but a legacy/corrupt body
+// shape is never replayed. It re-runs the handler and returns the fresh
+// response instead of a JSONB-canonicalised or null-sentinel body.
+func TestIdempotencyLegacyStoredBodyReRunsHandler(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		loadBody json.RawMessage
+	}{
+		{"legacy raw json document", json.RawMessage(`{"ride":{"id":"old"}}`)},
+		{"legacy null sentinel", json.RawMessage(`null`)},
+		{"empty stored body", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &fakeStore{
+				count:           1,
+				loadStatus:      http.StatusCreated,
+				loadContentType: "application/json; charset=utf-8",
+				loadBody:        tc.loadBody,
+				loadFingerprint: testRequestFingerprint(http.MethodPost, "/x", "/x", ""),
+			}
+			w, ran := runIdempotency(t, store, "key-legacy", "ok", `{"fresh":true}`)
+
+			if *ran != 1 {
+				t.Errorf("handler ran %d times, want 1: legacy/corrupt stored body must re-run, not replay", *ran)
+			}
+			if w.Code != http.StatusOK {
+				t.Errorf("status = %d, want the handler's 200", w.Code)
+			}
+			if got := w.Body.String(); got != `{"fresh":true}` {
+				t.Errorf("body = %q, want the freshly handled body", got)
+			}
+		})
 	}
 }
 
@@ -611,9 +661,12 @@ func TestNonJSONReplayRoundTripsExactBytes(t *testing.T) {
 			if !json.Valid(stored) {
 				t.Fatalf("stored %q is not valid JSONB and the INSERT would fail", stored)
 			}
-			got := string(replayBody(json.RawMessage(stored)))
-			if got != tc.body {
-				t.Errorf("round-trip = %q, want the exact original %q", got, tc.body)
+			back, err := replayBody(json.RawMessage(stored))
+			if err != nil {
+				t.Fatalf("replayBody(stored) error = %v", err)
+			}
+			if string(back) != tc.body {
+				t.Errorf("round-trip = %q, want the exact original %q", back, tc.body)
 			}
 		})
 	}

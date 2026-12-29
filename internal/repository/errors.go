@@ -59,7 +59,7 @@ func staleVersionError(op string) error {
 }
 
 // ErrPinUncovered is a routing DATA gap: this pin's nearest road vertex is
-// farther than ROUTING_SNAP_RADIUS_M, so no region covers it. It is not part of
+// farther than the positive ROUTING_SNAP_RADIUS_M gate, so no region covers it. It is not part of
 // the taxonomy above because no handler maps it to a status — the service
 // catches it and degrades the trip to the straight-line estimate (HTTP 200 +
 // is_estimate). Letting it propagate is what turned a data gap into a 500
