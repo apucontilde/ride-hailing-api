@@ -170,7 +170,7 @@ type RideReceiptResponse struct {
 		// no payment obligation exists and never exposed to drivers.
 		Payment *RideReceiptPayment `json:"payment,omitempty"`
 		// Breakdown is the authoritative integer-minor-unit tax/fee/currency
-		// breakdown (api_plans/[fare]_tax_fees_currency.md). Every value is an
+		// breakdown (api_plans/STATUS.md [fare]). Every value is an
 		// integer in the receipt currency's minor units and reconciles exactly:
 		// base+distance+time == subtotal; subtotal+tax_added+fees-discount ==
 		// total; total+tip == grand_total. tax_minor == tax_added + tax_included
@@ -336,7 +336,7 @@ type Estimate struct {
 	// IsEstimate is true when the itinerary was priced from a straight-line
 	// estimate rather than a road-following route (a pin outside every region,
 	// or a mixed/cross-region itinerary). It is additive and false for a
-	// covered trip (api_plans/[fare]_waypoint_fare.md §3.5).
+	// covered trip (api_plans/STATUS.md [fare] §3.5).
 	IsEstimate bool `json:"is_estimate"`
 	// Legs is the additive per-leg breakdown, one entry per itinerary leg
 	// (stops+1), always at least one. Per-leg distance_fare/time_fare EXCLUDE
@@ -346,7 +346,7 @@ type Estimate struct {
 }
 
 // EstimateLeg is one informational slice of a summed itinerary estimate
-// (api_plans/[fare]_waypoint_fare.md §3.3, §3.5). Money is major units and is
+// (api_plans/STATUS.md [fare] §3.3, §3.5). Money is major units and is
 // pre-base, pre-conditions-multiplier.
 type EstimateLeg struct {
 	DistanceMeters int     `json:"distance_m"`
@@ -377,7 +377,7 @@ type PolylinePoint struct {
 
 // NavigationRouteResponse is returned by GET /api/v1/navigation/route (two
 // points) and POST /api/v1/navigation/route (ordered pickup/stops/dropoff
-// waypoints; api_plans/[routing]_waypoint_route_contract.md). IsEstimate is
+// waypoints; api_plans/STATUS.md [routing]). IsEstimate is
 // true when the whole itinerary is a straight-line estimate rather than a road
 // path (api_plans/05); a mixed/estimated leg collapses the whole response to
 // one straight-line estimate. Polyline endpoints are pinned to every waypoint

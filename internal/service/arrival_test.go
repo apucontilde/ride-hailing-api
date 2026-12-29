@@ -14,7 +14,7 @@ import (
 )
 
 // These are the unit proofs for
-// api_plans/[arrival]_proximity_arrival_geofence.md §2–§3. The handler half and
+// api_plans/STATUS.md [arrival] §2–§3. The handler half and
 // the end-to-end half live in internal/handler/geo_arrival_test.go and
 // tests/arrival_geofence_test.go.
 

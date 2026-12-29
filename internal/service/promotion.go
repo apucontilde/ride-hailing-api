@@ -480,7 +480,7 @@ func mapPromotionRepoError(err error) error {
 // CreatePromotion is the admin-management hook. It validates and normalizes
 // operator input and enforces the promotion currency == region currency
 // invariant when fare pricing is wired. Transport/authz/audit enforcement for
-// admin promotion management belongs to api_plans/01_[admin]_admin_ops_apis.md;
+// admin promotion management belongs to api_plans/STATUS.md [admin];
 // this method must only be called from that policy-guarded admin layer.
 func (s *PromotionService) CreatePromotion(ctx context.Context, p *model.Promotion) (*model.Promotion, error) {
 	if s == nil || s.repo == nil {

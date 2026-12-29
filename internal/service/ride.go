@@ -44,16 +44,16 @@ type RideService struct {
 	// no-op (see OfferWithdrawer).
 	offerWithdrawer OfferWithdrawer
 	// cancellations is the persisted reason catalog + versioned fee-policy +
-	// atomic cancellation transaction (api_plans/01_[cancel]_api_cancellation_fees.md).
+	// atomic cancellation transaction (api_plans/STATUS.md [cancel]).
 	// Nil keeps the pre-046 conditional transition path for db-less harnesses.
 	cancellations   repository.CancellationRepository
 	cancellationNow func() time.Time
 	// outbox is the optional transactional outbox producer/relay service
-	// (api_plans/[consistency]_conditional_transitions_and_outbox.md). Nil is
+	// (api_plans/STATUS.md [consistency]). Nil is
 	// the documented no-outbox harness mode.
 	outbox *OutboxService
 
-	// Earnings ledger (api_plans/[payout]_driver_earnings_and_withdraw.md).
+	// Earnings ledger (api_plans/STATUS.md [payout]).
 	// A completed ride credits the driver's ledger ONCE, net of the payout
 	// commission. Unlike ride_events this is NOT best-effort: a failed credit
 	// fails the completion request with a 5xx (a failed money write never
@@ -85,7 +85,7 @@ type RideService struct {
 	nearStates       map[string]*nearState
 
 	// Stop-progress geofence assist (migration 048,
-	// api_plans/[rides]_pending_stop_progress.md). It reuses the same global
+	// api_plans/STATUS.md [rides]). It reuses the same global
 	// arrival flag and radius/debounce tuning plus the shared fresh-fix
 	// constraint (GEOFENCE_ACCEPT_FIX_MAX_AGE_S); a stale/missing fix leaves
 	// every stop pending and the manual pass endpoint always remains available.
@@ -397,7 +397,7 @@ func CoordinateOutOfRange(lat, lng float64) string {
 //
 // maxStops is the shared cap (config RIDE_MAX_STOPS) on the number of
 // INTERMEDIATE stops. It is enforced here, in the one place both the create and
-// the estimate paths build an itinerary (api_plans/[fare]_waypoint_fare.md §5).
+// the estimate paths build an itinerary (api_plans/STATUS.md [fare] §5).
 // A non-positive maxStops falls back to config.DefaultRideMaxStops, the same
 // consumer-side fallback FareMaxMultiplier uses.
 //
@@ -471,7 +471,7 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 
 	// Price the ordered itinerary pickup → intermediate stops… → dropoff, so a
 	// rider who adds waypoints is quoted the trip the driver actually drives
-	// (api_plans/[fare]_waypoint_fare.md §3.4). The final kind='destination' row
+	// (api_plans/STATUS.md [fare] §3.4). The final kind='destination' row
 	// is excluded: it IS the top-level dropoff. With no intermediate stops this
 	// reduces to the exact pre-existing CalculateEstimate call.
 	waypoints := make([]model.LatLng, 0, len(stops))
@@ -534,7 +534,7 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 		s.flowOutboxEventBestEffort(context.Background(), &event)
 	}
 	// Snapshot the integer-minor fare breakdown + booked tax/fee rule rows on
-	// the ride (api_plans/[fare]_tax_fees_currency.md). Ancillary like the
+	// the ride (api_plans/STATUS.md [fare]). Ancillary like the
 	// pending event: a persistence failure is logged and never turns the
 	// already committed ride creation into a client error; the receipt will
 	// fail closed if the snapshot is missing (no fabricated fallback).
@@ -726,7 +726,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 	var creditErr error
 	var paymentErr error
 	if newStatus == "completed" {
-		// Actuals (migration 021, api_plans/[tracking]_actual_trip_distance.md).
+		// Actuals (migration 021, api_plans/STATUS.md [tracking]).
 		// Duration is derived from the status timestamps; driven distance is
 		// summed from the in_progress location trace with a noise/teleport gate.
 		//
@@ -753,7 +753,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 		}
 
 		// Final charge (migrations 022/023,
-		// api_plans/01_[fare]_actuals_recompute_on_completion.md): recompute from
+		// api_plans/STATUS.md [fare]): recompute from
 		// the ACTUALS against the BOOKED card and overwrite the money columns
 		// with it, snapshotting the quote into quoted_*. Product decision
 		// (2026-10-06): the recomputed actual REPLACES the quote uncapped and is
@@ -926,7 +926,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 }
 
 // PassStop is the explicit driver authority for pending stop progression
-// (api_plans/[rides]_pending_stop_progress.md). Only the assigned driver may
+// (api_plans/STATUS.md [rides]). Only the assigned driver may
 // pass the next pending intermediate stop of an in_progress ride; a repeat on an
 // already-passed stop is idempotent (changed=false) and broadcasts nothing.
 func (s *RideService) PassStop(rideID string, sequence int, actorRole, callerID string) (*model.RideStop, bool, error) {

@@ -62,7 +62,7 @@ type AuditLogPage struct {
 }
 
 // AuditRepository is the append-only audit-log persistence boundary
-// (migration 029, api_plans/[ops]_observability_and_audit.md). There is
+// (migration 029, api_plans/STATUS.md [ops]). There is
 // intentionally no Update/Delete method: rows are immutable history.
 type AuditRepository interface {
 	AuditRecorder

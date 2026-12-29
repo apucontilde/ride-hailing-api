@@ -10,7 +10,7 @@ import (
 )
 
 // Tests for accept-time proximity arrival evaluation in the single accept
-// write (api_plans/[arrival]_accept_time_evaluation.md).
+// write (api_plans/STATUS.md [arrival]).
 
 type recordingArrivalEvaluator struct {
 	mu         sync.Mutex

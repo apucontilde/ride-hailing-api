@@ -19,8 +19,7 @@ import (
 
 // largeNavigationRepo returns a polyline long enough to cross the 2048-byte
 // compression threshold, exercising the real GET /api/v1/navigation/route
-// handler through the production middleware chain (api_plans/
-// [perf]_response_compression_and_pools.md G1-G3).
+// handler through the production middleware chain (api_plans/STATUS.md [perf] G1-G3).
 type largeNavigationRepo struct {
 	points []repository.RouteResult
 }

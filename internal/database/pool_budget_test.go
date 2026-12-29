@@ -6,7 +6,7 @@ import (
 	"ride-hailing-api/internal/config"
 )
 
-// G4 of api_plans/[perf]_response_compression_and_pools.md: the aggregate
+// G4 of api_plans/STATUS.md [perf]: the aggregate
 // connection arithmetic is documented and pinned. With the shipped defaults
 // (main 25, ROUTING_DATASOURCE_MAX_CONNS 10) adding a city fits up to the
 // documented 6-datasource ceiling and the 7th is rejected rather than silently

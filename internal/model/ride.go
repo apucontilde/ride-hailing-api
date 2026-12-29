@@ -45,7 +45,7 @@ type Ride struct {
 	// columns.
 	GradeAscentM *float64 `db:"grade_ascent_m" json:"grade_ascent_m"`
 
-	// Actual trip actuals (migration 021, api_plans/[tracking]_actual_trip_distance.md).
+	// Actual trip actuals (migration 021, api_plans/STATUS.md [tracking]).
 	// Both are pointers because SQL NULL means "no usable actual", never a
 	// fabricated 0: a missing trace leaves ActualDistanceM nil and a missing
 	// timestamp pair leaves ActualDurationS nil, and the later fare recompute
@@ -67,7 +67,7 @@ type Ride struct {
 	PaymentFailureReason string     `db:"payment_failure_reason" json:"payment_failure_reason"`
 
 	// Quote-vs-final split (migration 022,
-	// api_plans/01_[fare]_actuals_recompute_on_completion.md). On completion the
+	// api_plans/STATUS.md [fare]). On completion the
 	// pre-completion money columns (BaseFare/…/TotalFare) are copied here and
 	// then overwritten with the recomputed FINAL charge, so the plain money
 	// columns always hold what the rider is charged and these hold what was
@@ -86,7 +86,7 @@ type Ride struct {
 	QuotedGradeUpliftPct *float64 `db:"quoted_grade_uplift_pct" json:"-"`
 
 	// Cancellation reason + fee snapshot (migration 046,
-	// api_plans/01_[cancel]_api_cancellation_fees.md). CancellationFeeCents
+	// api_plans/STATUS.md [cancel]). CancellationFeeCents
 	// is the authoritative integer-minor fee; legacy float mirrors are no
 	// longer read or written (migration 048/049).
 	CancelledBy                   string     `db:"cancelled_by" json:"cancelled_by"`
@@ -191,7 +191,7 @@ const (
 )
 
 // RideStop progress statuses (migration 048,
-// api_plans/[rides]_pending_stop_progress.md). Intermediate stops start pending
+// api_plans/STATUS.md [rides]). Intermediate stops start pending
 // and transition once to passed with passed_at set; the destination sentinel
 // stays pending/passed_at nil and is excluded by kind.
 const (

@@ -153,7 +153,7 @@ func registerJSONFieldNames() {
 // rider Home preview now surfaces the message + Retry and draws a grey dashed
 // line (rider_app/lib/features/home/presentation/home_screen.dart:179-195,440-474),
 // so it is no longer silent; its residual honesty gap is tracked by
-// rider_app_plans/[map]_route_failure_honesty.md.
+// rider_app_plans/STATUS.md [map].
 func respondRepo(c *gin.Context, err error, notFound, conflict, internal string) {
 	switch {
 	case errors.Is(err, repository.ErrNotFound):

@@ -3,7 +3,7 @@
 package service
 
 // Live-database regression for the ordered-waypoint route contract
-// (api_plans/[routing]_waypoint_route_contract.md). It reuses the shape of the
+// (api_plans/STATUS.md [routing]). It reuses the shape of the
 // repository fixture TestSelfLoopAndDanglingVerticesAreNotSnapTargets (a
 // self-loop-only vertex and a dangling-endpoint vertex sitting next to a
 // routable vertex), but places the network around the reported San Pedro stop

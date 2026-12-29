@@ -2,8 +2,7 @@
 
 package repository
 
-// DB-backed proofs for the driver earnings ledger (api_plans/
-// [payout]_driver_earnings_and_withdraw.md). What a mock cannot prove lives
+// DB-backed proofs for the driver earnings ledger (api_plans/STATUS.md [payout]). What a mock cannot prove lives
 // here: the real CHECK/unique constraints of migration 024, the
 // advisory-locked balance re-check under genuine multi-connection contention,
 // and the month-bucket SQL running against a real Postgres.

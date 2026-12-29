@@ -23,7 +23,7 @@ import (
 )
 
 // Handler-level proofs for
-// api_plans/[arrival]_proximity_arrival_geofence.md: the geo hot path runs the
+// api_plans/STATUS.md [arrival]: the geo hot path runs the
 // geofence, fills the additive driver.location fields, and never fails the
 // location update when the ride lookup or the evaluator does. The service rules
 // live in internal/service/arrival_test.go; the full router wiring and push

@@ -10,7 +10,7 @@ import (
 )
 
 // Cancellation reason catalog + cancellation fee policy
-// (api_plans/01_[cancel]_api_cancellation_fees.md).
+// (api_plans/STATUS.md [cancel]).
 //
 // The reason catalog is a persisted, effective-dated, optionally region-scoped
 // list of operator-defined codes. The fee policy is a persisted, versioned,

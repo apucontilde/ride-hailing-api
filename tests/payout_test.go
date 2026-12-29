@@ -1,8 +1,8 @@
 package tests
 
-// Payout contract tests (api_plans/[payout]_driver_earnings_and_withdraw.md).
+// Payout contract tests (api_plans/STATUS.md [payout]).
 // The response shapes asserted here are the CROSS-APP CONTRACT with
-// driver_app_plans/01_[payout]_withdraw_ui.md: GET /driver/me/earnings answers
+// driver_app_plans/STATUS.md [payout]: GET /driver/me/earnings answers
 // {"earnings": {...}} (envelope key `earnings`, never `summary`) and every
 // money field is INTEGER CENTS.
 

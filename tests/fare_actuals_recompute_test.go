@@ -9,7 +9,7 @@ import (
 )
 
 // These end-to-end tests pin the completion fare recompute
-// (api_plans/01_[fare]_actuals_recompute_on_completion.md) through the real
+// (api_plans/STATUS.md [fare]) through the real
 // handler -> service -> repository wiring on the db-less harness: the booked
 // quote is captured, the final charge is recomputed from the actuals, and every
 // read path (ride JSON, receipt, completion WS) resolves to the final. The
@@ -162,7 +162,7 @@ func TestRideFinalFareRecomputedFromActualsDown(t *testing.T) {
 
 // TestWaypointRideFinalFareRecomputedFromActualsNotSummedLegs proves the
 // completion charge still prices the DRIVEN trace, not the itinerary's summed
-// legs (api_plans/[fare]_waypoint_fare.md §3.4, §6): a one-stop trip books the
+// legs (api_plans/STATUS.md [fare] §3.4, §6): a one-stop trip books the
 // summed quote, but a shorter actual drive charges less.
 func TestWaypointRideFinalFareRecomputedFromActualsNotSummedLegs(t *testing.T) {
 	riderConn, _, driverToken, rideID, _ := setupAcceptedRideWithStops(t, 963,

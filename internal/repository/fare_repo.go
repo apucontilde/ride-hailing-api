@@ -25,7 +25,7 @@ type FareRepository interface {
 	GetActiveFareRate(regionID, vehicleType string, at time.Time) (*model.FareRate, error)
 	// GetFareRateByID returns a card by its primary key, ignoring the
 	// effective window. It is the completion recompute seam
-	// (api_plans/01_[fare]_actuals_recompute_on_completion.md): a finished ride
+	// (api_plans/STATUS.md [fare]): a finished ride
 	// prices against the card it BOOKED (rides.fare_rate_id), so a rate change
 	// between booking and completion cannot retroactively reprice it. A card
 	// row is immutable, so this is deterministic; a missing row is ErrNotFound.

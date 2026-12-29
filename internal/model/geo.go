@@ -33,7 +33,7 @@ type NearbyDriverResult struct {
 	DistanceM float64 `db:"distance_m" json:"distance_m"`
 	// UpdatedAt and AgeS are populated only by GetDriverLocation (not by
 	// FindNearbyDrivers) and are internal to the accept-time arrival freshness
-	// gate (api_plans/[arrival]_accept_time_evaluation.md D2/D6). They are
+	// gate (api_plans/STATUS.md [arrival] D2/D6). They are
 	// json:"-" so GET /drivers/:id/location keeps its existing response shape.
 	UpdatedAt time.Time `db:"updated_at" json:"-"`
 	AgeS      float64   `db:"age_s" json:"-"`

@@ -3,7 +3,7 @@ package model
 import "time"
 
 // DriverEarning is one row of the driver earnings ledger
-// (api_plans/[payout]_driver_earnings_and_withdraw.md, migration 024). The
+// (api_plans/STATUS.md [payout], migration 024). The
 // ledger is the wallet: credits are positive, debits negative, everything is
 // integer cents — there is no float money and no balance column.
 type DriverEarning struct {

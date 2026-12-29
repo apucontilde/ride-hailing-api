@@ -11,7 +11,7 @@ import (
 	"ride-hailing-api/internal/service/push"
 )
 
-// Proximity arrival geofence — api_plans/[arrival]_proximity_arrival_geofence.md.
+// Proximity arrival geofence — api_plans/STATUS.md [arrival].
 //
 // The service owns the proximity evaluation on the geo driver-location hot
 // path. For the caller's active ride while it is status "accepted" it:
@@ -99,7 +99,7 @@ func (s *RideService) EvaluateArrival(ride *model.Ride, driverID string, lat, ln
 }
 
 // EvaluateArrivalAtAccept is the arrive-only accept-time entry point
-// (api_plans/[arrival]_accept_time_evaluation.md D4=A). It advances
+// (api_plans/STATUS.md [arrival] D4=A). It advances
 // accepted -> driver_arrived through the same shared AdvanceStatus CAS when
 // the accept-time fix is inside the arrive radius. It never runs the nearby
 // branch, fires ride.nearby, or mutates nearby hysteresis state (including

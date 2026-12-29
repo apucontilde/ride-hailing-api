@@ -1,5 +1,5 @@
 // Package state defines the small shared-coordination abstraction used when
-// the API runs as more than one replica (api_plans/[ops]_multi_instance_state.md).
+// the API runs as more than one replica (api_plans/STATUS.md [ops]).
 //
 // Redis is intentionally NOT a dependency. The shared implementation is
 // PostgreSQL-first (tables + advisory locks + LISTEN/NOTIFY) because Postgres

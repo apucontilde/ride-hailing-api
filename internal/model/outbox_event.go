@@ -11,7 +11,7 @@ import (
 )
 
 // Outbox event lifecycle states (migration 030,
-// api_plans/[consistency]_conditional_transitions_and_outbox.md).
+// api_plans/STATUS.md [consistency]).
 //
 //	pending    -> available for a relay to claim once available_at <= now
 //	processing -> claimed by a worker until lease_until; reclaimable after expiry

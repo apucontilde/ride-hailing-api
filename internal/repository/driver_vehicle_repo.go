@@ -10,7 +10,7 @@ import (
 )
 
 // DriverVehicleRepository persists the authenticated driver's single active
-// vehicle row (api_plans/[vehicles]_driver_vehicle_details.md). Every query is
+// vehicle row (api_plans/STATUS.md [vehicles]). Every query is
 // scoped by the driver id from the verified actor; there is no cross-driver
 // lookup.
 type DriverVehicleRepository interface {

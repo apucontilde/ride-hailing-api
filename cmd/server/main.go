@@ -50,8 +50,7 @@ func run() error {
 		return fmt.Errorf("failed to seed places: %w", err)
 	}
 
-	// Transactional outbox relay (api_plans/
-	// [consistency]_conditional_transitions_and_outbox.md): claims due events
+	// Transactional outbox relay (api_plans/STATUS.md [consistency]): claims due events
 	// with SKIP LOCKED/leases, dispatches idempotently and retries with
 	// backoff. One shared service is injected into the router so producer and
 	// relay use the same instance; shutdown cancels the loop and waits for it.
@@ -110,8 +109,7 @@ func run() error {
 
 	addr := ":" + cfg.ServerPort
 	log.Printf("server starting on %s", addr)
-	// HTTP/1.1 only: cleartext h2c is deliberately deferred (api_plans/
-	// [perf]_response_compression_and_pools.md D3); re-evaluate when a TLS
+	// HTTP/1.1 only: cleartext h2c is deliberately deferred (api_plans/STATUS.md [perf] D3); re-evaluate when a TLS
 	// terminator exists, since Go enables HTTP/2 automatically over TLS.
 	if err := r.Run(addr); err != nil {
 		return fmt.Errorf("server failed: %w", err)

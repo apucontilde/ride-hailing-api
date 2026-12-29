@@ -1,5 +1,5 @@
 // Package main implements elevtool, the DEM sampler that writes SRTM-class
-// elevation onto the routing vertices (api_plans/[elevation]_dem_ingest_and_noise_control.md).
+// elevation onto the routing vertices (api_plans/STATUS.md [elevation]).
 //
 // This file is the SRTM ".hgt" reader: it is deliberately stdlib-only (gzip +
 // encoding/binary), separable from the DB writer so it can be unit-tested with

@@ -109,7 +109,7 @@ type Config struct {
 
 	// RideMaxStops is the shared cap on the number of INTERMEDIATE stops a
 	// trip may have, enforced by BuildItinerary on both the create path and
-	// the price-estimate path (api_plans/[fare]_waypoint_fare.md §5). It bounds
+	// the price-estimate path (api_plans/STATUS.md [fare] §5). It bounds
 	// the worst-case fan-out to RideMaxStops+1 two-point route calls per
 	// request. Loaded from RIDE_MAX_STOPS; a non-positive value falls back to
 	// DefaultRideMaxStops at the consumer (BuildItinerary), the same pattern as
@@ -137,11 +137,11 @@ type Config struct {
 	PaymentChargeTimeout time.Duration
 
 	// Auth configures email/phone verification codes and provider-backed social
-	// login (api_plans/[auth]_verification_and_social.md).
+	// login (api_plans/STATUS.md [auth]).
 	Auth AuthConfig
 
 	// State configures multi-instance shared coordination
-	// (api_plans/[ops]_multi_instance_state.md). STATE_BACKEND=memory (default)
+	// (api_plans/STATUS.md [ops]). STATE_BACKEND=memory (default)
 	// is the single-instance in-memory hub/rate limiter; STATE_BACKEND=postgres
 	// shares rate limits, leases, WebSocket presence and LISTEN/NOTIFY fan-out
 	// through the existing Postgres database (no Redis dependency). JWT access
@@ -150,7 +150,7 @@ type Config struct {
 	State StateConfig
 
 	// Observability configures structured logging and safe trace sampling
-	// (api_plans/[ops]_observability_and_audit.md). LOG_FORMAT=text (default)
+	// (api_plans/STATUS.md [ops]). LOG_FORMAT=text (default)
 	// preserves the historical local log shape; LOG_FORMAT=json emits one JSON
 	// object per record. TRACE_SAMPLE_RATIO bounds root-trace sampling; an
 	// upstream traceparent sampled decision is always honored.
@@ -323,7 +323,7 @@ const (
 	// DefaultRideMaxStops is RIDE_MAX_STOPS's shipped default: a practical
 	// per-car waypoint count that bounds the worst-case fan-out to 9 two-point
 	// route calls per request (× up to 3 vehicle classes = 27), where the
-	// create path was previously unbounded (api_plans/[fare]_waypoint_fare.md
+	// create path was previously unbounded (api_plans/STATUS.md [fare]
 	// §5). Configurable for regions with larger vehicles.
 	DefaultRideMaxStops = 8
 )
@@ -348,7 +348,7 @@ const DefaultRoutingSnapRadiusM = 50000
 // default (the env parser and historical docs point here).
 const defaultRoutingSnapRadiusM = DefaultRoutingSnapRadiusM
 
-// Payout defaults (api_plans/[payout]_driver_earnings_and_withdraw.md). USD is
+// Payout defaults (api_plans/STATUS.md [payout]). USD is
 // the documented default ledger currency; 500 cents ($5.00) is a practical
 // minimum withdrawal; commission defaults to 0 so dev credits the driver the
 // full fare.
@@ -414,7 +414,7 @@ const (
 
 	// DefaultElevationMinCoverage is the ONE elevation coverage gate, shared by
 	// BOTH ends of the backfill pipeline (api_plans bug #24,
-	// [routing]_gate_correctness.md §A5): the runtime gate (ROUTING_ELEV_MIN_COVERAGE's
+	// api_plans/STATUS.md [routing] §A5): the runtime gate (ROUTING_ELEV_MIN_COVERAGE's
 	// default in Load below) and elevtool's -min-coverage ingest default
 	// (cmd/elevtool imports this constant). They used to drift — ingest shipped
 	// 0.98 while runtime demanded 0.99, so a region backfilled at 0.98–0.989
@@ -447,7 +447,7 @@ const (
 const defaultElevationDeadbandM = 3.8
 
 // ArrivalGeofence configures the radius/debounce tuning of the proximity
-// arrival geofence (api_plans/[arrival]_proximity_arrival_geofence.md). Whether
+// arrival geofence (api_plans/STATUS.md [arrival]). Whether
 // the geofence is active is controlled by the global-only feature flag
 // FEATURE_ARRIVAL_GEOFENCE_ENABLED (FeatureFlags.ArrivalGeofenceEnabled, default
 // on); a region with no active ride or no accepted ride is unaffected.

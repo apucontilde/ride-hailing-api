@@ -17,7 +17,7 @@ import (
 )
 
 // This file is the end-to-end proof of
-// api_plans/[arrival]_proximity_arrival_geofence.md. It replaces the old
+// api_plans/STATUS.md [arrival]. It replaces the old
 // notify-arrival test (D5 removed that route): the server now owns arrival on
 // the geo driver-location hot path, so the assertions live on that path.
 //

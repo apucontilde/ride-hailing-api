@@ -1,6 +1,6 @@
 // Package authz implements the centralized, pure object-authorization policy
 // for ride, receipt, payment, and payment-method resources
-// (api_plans/[auth]_object_authorization.md).
+// (api_plans/STATUS.md [auth]).
 //
 // The package has no side effects and no request/response dependencies: a
 // handler loads the authenticated Actor and the target resource from storage,

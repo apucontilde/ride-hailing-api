@@ -3,7 +3,7 @@
 package service
 
 // Real-database proof for the completion recompute's card seam
-// (api_plans/01_[fare]_actuals_recompute_on_completion.md, defect 2 of the
+// (api_plans/STATUS.md [fare], defect 2 of the
 // actuals review): a ride is repriced against the card it BOOKED, even when that
 // card was closed/superseded after booking. This is the test the comment on
 // fakeFareRepo.GetFareRateByID refers to — the fake scans a map, so only the

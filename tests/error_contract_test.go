@@ -161,7 +161,7 @@ func TestRegisterDuplicateEmailBodyIsStable(t *testing.T) {
 }
 
 // TestRouteCalculationFailureIs500Not4xx pins the API half of the
-// "confident road-less route" hazard (api_plans/[errors]_route_outage_contract_test.md,
+// "confident road-less route" hazard (api_plans/STATUS.md [errors],
 // the chain head the rider/driver route-fallback plans depend on).
 //
 // Both Flutter apps draw a straight-line fallback on EVERY error status

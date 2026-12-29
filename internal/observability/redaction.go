@@ -1,7 +1,7 @@
 // Package observability provides the API's dependency-free observability
 // primitives: centralized redaction, structured logging, W3C trace-context
 // compatible tracing, and an in-process Prometheus-text metrics registry
-// (api_plans/[ops]_observability_and_audit.md).
+// (api_plans/STATUS.md [ops]).
 //
 // The package intentionally depends only on the standard library so it can be
 // imported by middleware, services, repositories, workers and the router

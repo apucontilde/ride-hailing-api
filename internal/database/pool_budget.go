@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// Connection-pool sizing (api_plans/[perf]_response_compression_and_pools.md
+// Connection-pool sizing (api_plans/STATUS.md [perf]
 // D4).
 //
 // The main pool stays at 25 open / 10 idle with a 5-minute lifetime: the plan's

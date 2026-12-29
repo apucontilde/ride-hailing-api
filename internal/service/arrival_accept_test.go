@@ -10,7 +10,7 @@ import (
 )
 
 // Tests for the arrive-only accept-time evaluator
-// (api_plans/[arrival]_accept_time_evaluation.md D4=A).
+// (api_plans/STATUS.md [arrival] D4=A).
 
 func TestEvaluateArrivalAtAcceptInsideRadiusAdvancesOnce(t *testing.T) {
 	repo := acceptedArrivalRide()

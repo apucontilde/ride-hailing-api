@@ -18,7 +18,7 @@ type routeAuthzSpec struct {
 }
 
 // TestEveryResourceIDRouteIsPolicyGuarded is the CI adoption checklist for
-// api_plans/[auth]_object_authorization.md: every registered route that accepts
+// api_plans/STATUS.md [auth]: every registered route that accepts
 // a path resource id must be classified here, and policy routes must actually
 // invoke the named authz policy (directly or through a handler helper). Adding
 // a new :id route fails this test until its object-authorization path (or an

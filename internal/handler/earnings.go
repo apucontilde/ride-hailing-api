@@ -11,8 +11,8 @@ import (
 )
 
 // EarningsHandler serves the driver earnings ledger endpoints
-// (api_plans/[payout]_driver_earnings_and_withdraw.md). The response shapes
-// are a CROSS-APP CONTRACT with driver_app_plans/01_[payout]_withdraw_ui.md —
+// (api_plans/STATUS.md [payout]). The response shapes
+// are a CROSS-APP CONTRACT with driver_app_plans/STATUS.md [payout] —
 // change them only with a coordinated client change.
 //
 // Every money field on these endpoints is INTEGER CENTS (the *_cents keys).

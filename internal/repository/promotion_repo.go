@@ -321,7 +321,7 @@ func (r *PromotionRepo) RedeemPromotion(ctx context.Context, req RedeemPromotion
 	}
 
 	// Lock ordering: ride first, then promotion, then redemption rows/counts
-	// (api_plans/[consistency]_conditional_transitions_and_outbox.md).
+	// (api_plans/STATUS.md [consistency]).
 	var ride promotionRideLockRow
 	if err := tx.GetContext(ctx, &ride, `
 		SELECT id, rider_id, status, vehicle_type, fare_region_id, fare_currency,

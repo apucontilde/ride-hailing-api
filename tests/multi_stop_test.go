@@ -213,7 +213,7 @@ func TestCreateRideStopsValidation(t *testing.T) {
 
 // TestUpdateDestinationMutatesTheRide is the endpoint that used to be a stub
 // returning "destination updated" without touching anything
-// (api_plans/[multi]_add_stops_change_destination.md).
+// (api_plans/STATUS.md [multi]).
 func TestUpdateDestinationMutatesTheRide(t *testing.T) {
 	riderToken := registerAndLogin(t, "rider.changedest@test.com", "+7903000104")
 

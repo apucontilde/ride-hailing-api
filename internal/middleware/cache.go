@@ -19,8 +19,7 @@ const (
 	etagHeader                 = "ETag"
 )
 
-// CacheControl implements the HTTP cache semantics from api_plans/
-// [cache]_http_cache_semantics.md.
+// CacheControl implements the HTTP cache semantics from api_plans/STATUS.md [cache].
 //
 // D1: every response defaults to Cache-Control: no-store. Only responses that
 // explicitly opt in (the larger per-user GET payloads in D3) may receive
@@ -93,7 +92,7 @@ func isAuthPath(path string) bool {
 	return path == authPathPrefix || strings.HasPrefix(path, authPathPrefix+"/")
 }
 
-// isETagRoute mirrors D3/D4 in api_plans/[cache]_http_cache_semantics.md:
+// isETagRoute mirrors D3/D4 in api_plans/STATUS.md [cache]:
 // opt-in only for the specified per-user GET payloads, never for the polled
 // realtime or state-machine routes.
 func isETagRoute(method, path string) bool {

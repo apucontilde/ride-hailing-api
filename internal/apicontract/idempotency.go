@@ -58,7 +58,7 @@ var mutationPolicies = []MutationPolicy{
 	{Method: "PATCH", Path: "/api/v1/admin/payments/{id}/disputes/{disputeId}", Required: false, Category: "admin-payments", Note: "dispute resolution is state-CAS guarded"},
 	{Method: "POST", Path: "/api/v1/admin/payments/reconciliation", Required: false, Category: "admin-payments", Note: "provider batch id makes reconciliation naturally idempotent"},
 
-	// Admin operations writes (01_[admin]_admin_ops_apis.md): handlers require
+	// Admin operations writes (api_plans/STATUS.md [admin]): handlers require
 	// an operator reason and accept the key from the header OR body
 	// idempotency_key, so the header stays optional at the middleware layer.
 	{Method: "POST", Path: "/api/v1/admin/rides/{id}/cancel", Required: false, Category: "admin-rides", Note: "admin high-risk cancel requires reason + header/body idempotency_key"},

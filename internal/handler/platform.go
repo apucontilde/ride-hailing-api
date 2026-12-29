@@ -30,7 +30,7 @@ type PlatformHandler struct {
 	maxRadiusM     float64
 	defaultLimit   int
 	// maxStops is config RIDE_MAX_STOPS, shared with the create path via
-	// service.BuildItinerary (api_plans/[fare]_waypoint_fare.md §5).
+	// service.BuildItinerary (api_plans/STATUS.md [fare] §5).
 	maxStops int
 	// featureFlags resolves the shared opt-in feature flags for /version.
 	featureFlags features.Resolver
@@ -406,7 +406,7 @@ func (h *PlatformHandler) PlacesDetails(c *gin.Context) {
 
 // estimatePriceRequest is the POST body of /api/v1/estimates/price. It embeds
 // the shared coordinate/stops shape so its JSON tags cannot drift from
-// POST /rides (api_plans/[fare]_waypoint_fare.md §3.5).
+// POST /rides (api_plans/STATUS.md [fare] §3.5).
 type estimatePriceRequest struct {
 	coordinateStopsRequest
 	// VehicleType is optional; omitted means all of sedan|suv|luxury. Anything
@@ -677,7 +677,7 @@ func (h *PlatformHandler) NavigationRoute(c *gin.Context) {
 
 // waypointRouteRequest is the POST body of /api/v1/navigation/route. It
 // embeds the shared coordinate/ordered-stops shape so its JSON tags cannot
-// drift from POST /rides and POST /estimates/price (api_plans/[routing]_waypoint_route_contract.md).
+// drift from POST /rides and POST /estimates/price (api_plans/STATUS.md [routing]).
 type waypointRouteRequest struct {
 	coordinateStopsRequest
 }

@@ -10,7 +10,7 @@ import (
 )
 
 // TestBuildItinerary pins the itinerary contract of
-// api_plans/[multi]_add_stops_change_destination.md.
+// api_plans/STATUS.md [multi].
 //
 // The invariant under test is the one the adversarial review broke: the final
 // destination is defined SOLELY by the top-level dropoff, so the last row must
@@ -176,7 +176,7 @@ func TestBuildItineraryErrorNamesTheOffendingStop(t *testing.T) {
 }
 
 // TestBuildItineraryStopCap pins the shared stop cap (api_plans
-// [fare]_waypoint_fare.md §5): above maxStops the itinerary is rejected with the
+// api_plans/STATUS.md [fare] §5): above maxStops the itinerary is rejected with the
 // public sentence naming the cap, at maxStops it is accepted, and a
 // non-positive maxStops falls back to the shipped default.
 func TestBuildItineraryStopCap(t *testing.T) {

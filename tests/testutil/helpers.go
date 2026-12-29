@@ -76,7 +76,7 @@ func NewStrictTestServer(t *testing.T) *TestServer {
 
 // NewTestServerWithNav builds a server with a caller-supplied navigation
 // repository so route-failure paths are reachable without a live road network
-// (api_plans/[errors]_route_outage_contract_test.md). The geo repo is strict, so
+// (api_plans/STATUS.md [errors]). The geo repo is strict, so
 // this server keeps the dispatch suites' "no invented driver" guarantee.
 func NewTestServerWithNav(t *testing.T, navRepo *MockNavigationRepo) *TestServer {
 	t.Helper()

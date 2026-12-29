@@ -20,7 +20,7 @@ const (
 )
 
 // RideStopProgressData is the data payload of a ride.stop_progress frame
-// (migration 048, api_plans/[rides]_pending_stop_progress.md). Broadcast to the
+// (migration 048, api_plans/STATUS.md [rides]). Broadcast to the
 // rider and assigned driver when a stop transitions pending -> passed. It never
 // bumps rides.version; GET /rides/current remains authoritative on reconnect.
 type RideStopProgressData struct {
@@ -103,7 +103,7 @@ type RideUpdateData struct {
 	Fare        *FareInfo   `json:"fare,omitempty"`
 
 	// Additive actuals on the completion event (migration 021,
-	// api_plans/[tracking]_actual_trip_distance.md). Omitted while absent so an
+	// api_plans/STATUS.md [tracking]). Omitted while absent so an
 	// older client sees the payload it always did; a nil pointer means SQL NULL
 	// ("no usable actual"), never a fabricated 0.
 	ActualDurationS *int     `json:"actual_duration_s,omitempty"`
@@ -171,7 +171,7 @@ type DriverLocationData struct {
 	Heading  float64 `json:"heading"`
 	Speed    float64 `json:"speed"`
 
-	// Additive proximity fields (api_plans/[arrival]_proximity_arrival_geofence.md
+	// Additive proximity fields (api_plans/STATUS.md [arrival]
 	// §2.4). Present only while the caller's active ride is status "accepted";
 	// the legacy shape is unchanged otherwise (omitempty). DistanceToPickupM is
 	// straight-line (haversine) metres to the pickup — deliberately not road

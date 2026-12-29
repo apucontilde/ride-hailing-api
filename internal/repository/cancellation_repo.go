@@ -16,7 +16,7 @@ import (
 
 // CancellationRepository owns the persisted cancellation reason catalog,
 // versioned region-scoped fee policies, and the atomic cancellation mutation
-// (api_plans/01_[cancel]_api_cancellation_fees.md).
+// (api_plans/STATUS.md [cancel]).
 //
 // CancelRideAtomic is the single money/cancellation transaction: the ride
 // status CAS, reason/fee snapshot, payment obligation + fee ledger entry (only

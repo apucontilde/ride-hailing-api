@@ -17,7 +17,7 @@ func Connect(cfg *config.Config) (*sqlx.DB, error) {
 	}
 
 	// Pool sizing and the aggregate datasource budget are documented in
-	// internal/database/pool_budget.go (api_plans/[perf]_response_compression_and_pools.md D4).
+	// internal/database/pool_budget.go (api_plans/STATUS.md [perf] D4).
 	db.SetMaxOpenConns(MainPoolMaxOpenConns)
 	db.SetMaxIdleConns(MainPoolMaxIdleConns)
 	db.SetConnMaxLifetime(MainPoolConnMaxLifetime)

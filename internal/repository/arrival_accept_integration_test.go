@@ -15,7 +15,7 @@ import (
 )
 
 // TestGetDriverLocationReportsSQLSideAge pins D1/D2 of
-// api_plans/[arrival]_accept_time_evaluation.md against real Postgres: AgeS is
+// api_plans/STATUS.md [arrival] against real Postgres: AgeS is
 // computed in the same SELECT from NOW() - updated_at, not from an app clock.
 func TestGetDriverLocationReportsSQLSideAge(t *testing.T) {
 	db := integrationDB(t)

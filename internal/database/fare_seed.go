@@ -42,7 +42,7 @@ type fareSeedClass struct {
 
 const fareSeedFuelPriceUSDPerL = 1.20
 
-// Grade uplift derivation (api_plans/[fare]_grade_fuel_cost.md). The factor is
+// Grade uplift derivation (api_plans/STATUS.md [fare]). The factor is
 // the extra fuel cost of climbing ONE metre, expressed as a fraction of the
 // fuel-inclusive per-km tariff; the cap bounds the rider's exposure so a
 // pathological ascent can never price an absurd fare. Both are authored into

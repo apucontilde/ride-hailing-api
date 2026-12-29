@@ -34,7 +34,7 @@ var _ DriverHub = (*websocket.Hub)(nil)
 
 // AcceptArrivalEvaluator is the narrow seam DispatchService uses to evaluate
 // proximity arrival once at accept time from the last fresh driver fix
-// (api_plans/[arrival]_accept_time_evaluation.md). *RideService implements it.
+// (api_plans/STATUS.md [arrival]). *RideService implements it.
 type AcceptArrivalEvaluator interface {
 	// EvaluateArrivalAtAccept advances accepted -> driver_arrived when the fix
 	// is inside the arrive radius. It never runs the nearby branch or mutates
@@ -127,7 +127,7 @@ type DispatchService struct {
 	// outcomes (no_candidates, accepted, search_failed, ...).
 	outcomeObserver func(rideID, outcome string, candidates int)
 	// areaLabeler resolves coarse pre-accept area labels from seeded places
-	// (api_plans/[offer]_driver_offer_snapshot.md). Nil omits both labels.
+	// (api_plans/STATUS.md [offer]). Nil omits both labels.
 	areaLabeler AreaLabeler
 	// payoutCommissionRate is PAYOUT_COMMISSION_RATE, used to compute the
 	// offer snapshot's server-owned estimated driver payout.
@@ -457,7 +457,7 @@ func (s *DispatchService) sendRequestsSequentially(ride *model.Ride, drivers []m
 }
 
 // offerAttemptPlan caches the per-ride offer snapshot base across candidates
-// within one dispatch attempt (api_plans/[offer]_driver_offer_snapshot.md).
+// within one dispatch attempt (api_plans/STATUS.md [offer]).
 type offerAttemptPlan struct {
 	ready bool
 	base  OfferSnapshotBase
@@ -845,7 +845,7 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 	s.hub.SendToUser(ride.RiderID, msg)
 	s.hub.SendToUser(driverID, msg)
 
-	// Accept-time proximity arrival (api_plans/[arrival]_accept_time_evaluation.md):
+	// Accept-time proximity arrival (api_plans/STATUS.md [arrival]):
 	// evaluate once from the last fresh fix AFTER the accepted broadcast so the
 	// wire order is accepted then driver_arrived (D3=A). Freshness is the
 	// SQL-side AgeS (D2=A); maxAge <= 0 skips evaluation (fail-closed), and the

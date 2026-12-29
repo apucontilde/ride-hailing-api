@@ -74,7 +74,7 @@ func (h *RideHandler) SetPaymentDomainRepository(repo repository.PaymentDomainRe
 
 // coordinateStopsRequest is the shared coordinate + ordered-stops shape of the
 // create-ride and price-estimate bodies, so the two endpoints cannot drift on a
-// JSON tag (api_plans/[fare]_waypoint_fare.md §3.5).
+// JSON tag (api_plans/STATUS.md [fare] §3.5).
 type coordinateStopsRequest struct {
 	// The four coordinates are pointers so an ABSENT value is distinguishable
 	// from a legitimate 0 (the equator / prime meridian, and the value a Go

@@ -8,7 +8,7 @@ import (
 )
 
 // Actuals are captured fare-agnostically on the completed transition
-// (api_plans/[tracking]_actual_trip_distance.md): duration from the status
+// (api_plans/STATUS.md [tracking]): duration from the status
 // timestamps, driven distance from the raw location fixes recorded while the
 // ride was in_progress (migration 021). Nothing here prices anything.
 

@@ -13,7 +13,7 @@ import (
 
 // offerAreaLabelRadiusM is the locked radius (1.5 km) for the coarse
 // pre-accept area label derived from the nearest named seeded place
-// (api_plans/[offer]_driver_offer_snapshot.md). No street-address fallback.
+// (api_plans/STATUS.md [offer]). No street-address fallback.
 const offerAreaLabelRadiusM = 1500
 
 // AreaLabeler resolves a coarse area label for a coordinate before the driver
@@ -60,7 +60,7 @@ func (l *PlacesAreaLabeler) LabelArea(lat, lng float64) (string, error) {
 }
 
 // OfferSnapshot is the additive, privacy-safe `data` payload of a `ride.offer`
-// WebSocket frame (api_plans/[offer]_driver_offer_snapshot.md). It deliberately
+// WebSocket frame (api_plans/STATUS.md [offer]). It deliberately
 // carries no exact addresses, coordinates or route geometry: those remain
 // available only after accept through the existing ride read. Every optional
 // field is a pointer/omitempty so unavailable values are omitted rather than

@@ -9,7 +9,7 @@ import (
 )
 
 // These are the unit-level proofs for the completion fare recompute
-// (api_plans/01_[fare]_actuals_recompute_on_completion.md). They drive
+// (api_plans/STATUS.md [fare]). They drive
 // FareService.RecomputeActualFare directly against the db-free fakeFareRepo, so
 // the exact cents, the uncapped-both-directions policy, the booked-conditions
 // reuse, the uplift-on-actual-distance rule, and every fallback branch are

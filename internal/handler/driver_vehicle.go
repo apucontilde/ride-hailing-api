@@ -46,7 +46,7 @@ type PutDriverVehicleRequest struct {
 }
 
 // DriverVehicleHandler serves the authenticated driver's own active vehicle
-// (api_plans/[vehicles]_driver_vehicle_details.md). Identity always comes from
+// (api_plans/STATUS.md [vehicles]). Identity always comes from
 // the verified JWT actor, never from the request body or path.
 type DriverVehicleHandler struct {
 	userRepo    repository.UserRepository

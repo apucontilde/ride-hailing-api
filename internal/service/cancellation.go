@@ -358,7 +358,7 @@ func (s *RideService) cancellationRideCurrency(ride *model.Ride, regionID string
 
 // CancellationService exposes policy-neutral admin/catalog management hooks for
 // the cancellation reason catalog and versioned fee policies. HTTP transport,
-// admin authz and audit routing belong to api_plans/01_[admin]_admin_ops_apis.md;
+// admin authz and audit routing belong to api_plans/STATUS.md [admin];
 // callers must only invoke these behind that policy-guarded admin layer.
 type CancellationService struct {
 	repo     repository.CancellationRepository

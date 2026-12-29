@@ -8,7 +8,7 @@ import (
 	"ride-hailing-api/internal/config"
 )
 
-// Bug #24 ([routing]_gate_correctness.md §A5): elevtool's -min-coverage default
+// Bug #24 (api_plans/STATUS.md [routing] §A5): elevtool's -min-coverage default
 // must be the SAME shared constant the runtime ROUTING_ELEV_MIN_COVERAGE gate
 // defaults to (config.DefaultElevationMinCoverage), so ingest and runtime
 // cannot drift again — a region that passes ingest must not silently degrade to

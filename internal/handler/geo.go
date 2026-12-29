@@ -16,7 +16,7 @@ import (
 )
 
 // ArrivalEvaluator is the narrow seam the geo hot path uses to run the
-// proximity arrival geofence (api_plans/[arrival]_proximity_arrival_geofence.md).
+// proximity arrival geofence (api_plans/STATUS.md [arrival]).
 // *service.RideService implements it. It returns the additive nearby fields to
 // carry on the driver.location event; it never returns an error, because a
 // geofence failure must not fail the location update.
@@ -92,7 +92,7 @@ func (h *GeoHandler) UpdateDriverLocation(c *gin.Context) {
 	activeRide := h.findActiveRide(driverID.(string))
 	if activeRide != nil {
 		// Actual driven distance seam (migration 021,
-		// api_plans/[tracking]_actual_trip_distance.md): while the ride is
+		// api_plans/STATUS.md [tracking]): while the ride is
 		// in_progress, persist the fix as part of the ride's trace. Only
 		// started→completed counts; the accepted/driver_arrived legs (en route
 		// to pickup) are deliberately not part of the trip distance. The append

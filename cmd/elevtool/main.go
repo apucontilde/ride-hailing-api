@@ -1,6 +1,6 @@
 // Command elevtool samples an SRTM-class DEM onto the road-network vertices and
 // writes the result into road_network_vertices_pgr.elevation_m /
-// .elevation_source (api_plans/[elevation]_dem_ingest_and_noise_control.md).
+// .elevation_source (api_plans/STATUS.md [elevation]).
 //
 // It is deliberately one thing: "sample this DEM onto whatever vertices exist".
 // No smoothing, no resampling, no OSM import — those live elsewhere (the cost

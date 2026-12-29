@@ -57,7 +57,7 @@ type OutboxFailureRequest struct {
 }
 
 // OutboxRepository is the durable outbox boundary (migration 030,
-// api_plans/[consistency]_conditional_transitions_and_outbox.md).
+// api_plans/STATUS.md [consistency]).
 //
 // EnqueueTx is the transactional producer entry point: callers write the
 // authoritative state change and enqueue the event in one *sqlx.Tx so the

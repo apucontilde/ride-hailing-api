@@ -147,7 +147,7 @@ func WithPromotionRepository(r repository.PromotionRepository) Option {
 }
 
 // WithCancellationRepository injects the persisted cancellation reason catalog
-// + versioned fee-policy store (api_plans/01_[cancel]_api_cancellation_fees.md).
+// + versioned fee-policy store (api_plans/STATUS.md [cancel]).
 // Production builds the DB-backed store; db-less harnesses may inject a fake or
 // leave it nil to keep the legacy conditional-transition path.
 func WithCancellationRepository(r repository.CancellationRepository) Option {
@@ -155,7 +155,7 @@ func WithCancellationRepository(r repository.CancellationRepository) Option {
 }
 
 // WithDriverVehicleRepository injects the driver self-service vehicle store
-// (api_plans/[vehicles]_driver_vehicle_details.md). Production builds the
+// (api_plans/STATUS.md [vehicles]). Production builds the
 // DB-backed store in SetupWithRepos; db-less harnesses inject an in-memory
 // implementation.
 func WithDriverVehicleRepository(r repository.DriverVehicleRepository) Option {
@@ -174,7 +174,7 @@ func WithFeatureFlags(r features.Resolver) Option {
 }
 
 // WithOutboxService injects the transactional outbox service/relay
-// (api_plans/[consistency]_conditional_transitions_and_outbox.md). Production
+// (api_plans/STATUS.md [consistency]). Production
 // builds one over the database pool by default; tests may inject a stub or
 // share the runtime that main starts.
 func WithOutboxService(outbox *service.OutboxService) Option {
@@ -346,7 +346,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 
 	// Allow all origins for dev and explicitly permit the Authorization header,
 	// otherwise browser CORS preflights (Flutter Web) block authed GETs.
-	// api_plans/[cache]_http_cache_semantics.md G4 also expects the exposed
+	// api_plans/STATUS.md [cache] G4 also expects the exposed
 	// cache headers to be visible on the preflight response; gin-contrib/cors
 	// only emits ExposeHeaders on normal responses, so mirror them here before
 	// CORS handles and aborts the OPTIONS request.
@@ -372,14 +372,14 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// in production; must run before DebugLogger so they share the request_id.
 	r.Use(middleware.ErrorLoggerWith(obsRuntime))
 
-	// HTTP cache semantics (api_plans/[cache]_http_cache_semantics.md): default
+	// HTTP cache semantics (api_plans/STATUS.md [cache]): default
 	// Cache-Control: no-store, mandatory no-store on /auth/* and 429, opt-in
 	// private, no-cache + strong ETag/304 on the listed per-user GETs. Registered
 	// before Compression so buffered responses preserve gzip/Vary semantics.
 	r.Use(middleware.CacheControl())
 
 	// Gzip responses >= 2048 bytes (Vary: Accept-Encoding enforced) per
-	// api_plans/[perf]_response_compression_and_pools.md D1/D2. Registered
+	// api_plans/STATUS.md [perf] D1/D2. Registered
 	// before DebugLogger so debug logs still capture the uncompressed body.
 	// Cleartext HTTP/2 (h2c) stays deliberately off (D3).
 	r.Use(middleware.Compression())
@@ -388,7 +388,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		r.Use(middleware.DebugLogger())
 	}
 
-	// Multi-instance shared state (api_plans/[ops]_multi_instance_state.md).
+	// Multi-instance shared state (api_plans/STATUS.md [ops]).
 	// State memory is the default single-instance path; STATE_BACKEND=postgres
 	// opts into shared rate limits, leases, WS presence and LISTEN/NOTIFY
 	// fan-out using the existing database (no Redis). An explicit
@@ -471,7 +471,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	}
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	dispatchService.SetOutcomeObserver(dispatchOutcomeObserverFor(obsRuntime))
-	// Rich ride.offer snapshot (api_plans/[offer]_driver_offer_snapshot.md):
+	// Rich ride.offer snapshot (api_plans/STATUS.md [offer]):
 	// server-computed payout uses the completion-credit commission, and the
 	// coarse area labels come from the nearest named seeded place within 1.5 km.
 	dispatchService.SetPayoutCommissionRate(cfg.Payout.CommissionRate)
@@ -481,7 +481,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	wsHub.SetDispatchHandler(dispatchService)
 	rideService.SetOfferWithdrawer(dispatchService)
 	// Accept-time proximity arrival uses the same geofence evaluator and the
-	// fail-closed SQL-side fix-age gate (api_plans/[arrival]_accept_time_evaluation.md).
+	// fail-closed SQL-side fix-age gate (api_plans/STATUS.md [arrival]).
 	dispatchService.SetArrivalEvaluator(rideService)
 	dispatchService.SetAcceptFixMaxAgeS(config.GeofenceAcceptFixMaxAgeFromEnv())
 
@@ -674,7 +674,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	adminAudit.GET("", auditHandler.ListAuditLogs)
 	adminAudit.GET("/export", auditHandler.ExportAuditLogs)
 
-	// Scoped admin/support operations APIs (01_[admin]_admin_ops_apis.md).
+	// Scoped admin/support operations APIs (api_plans/STATUS.md [admin]).
 	// Every handler enforces explicit authz scopes (support read-only, admin
 	// writes) and records audit rows; high-risk mutations require a reason and
 	// Idempotency-Key (header or body) and are wired through idempotencyMw.
@@ -706,7 +706,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 
 	// Navigation: bearer auth + the general API rate limiter. GET is the
 	// legacy two-point route; POST accepts the shared ordered-waypoint body
-	// (api_plans/[routing]_waypoint_route_contract.md) and is read-only.
+	// (api_plans/STATUS.md [routing]) and is read-only.
 	nav := r.Group("/api/v1/navigation")
 	nav.Use(authMw, generalRL.Middleware())
 	nav.GET("/route", platformHandler.NavigationRoute)
@@ -722,7 +722,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	// Estimates
 	estimates := r.Group("/api/v1/estimates")
 	estimates.Use(authMw)
-	// Hard cutover (api_plans/[fare]_waypoint_fare.md §4): POST is the only
+	// Hard cutover (api_plans/STATUS.md [fare] §4): POST is the only
 	// estimate endpoint; the GET route is removed with no alias and no
 	// Deprecation header, so a stale GET answers Gin's 404.
 	estimates.POST("/price", platformHandler.EstimatesPrice)

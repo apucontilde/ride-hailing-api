@@ -56,7 +56,7 @@ type FareEstimate struct {
 
 	// IsEstimate is true when the itinerary did not follow roads (a pin outside
 	// every region, or a mixed/cross-region itinerary) and the price is over a
-	// straight-line estimate (api_plans/[fare]_waypoint_fare.md §3.5). It is
+	// straight-line estimate (api_plans/STATUS.md [fare] §3.5). It is
 	// additive; a covered trip is false.
 	IsEstimate bool
 	// Legs is the additive per-leg breakdown of a summed itinerary, in visit
@@ -178,7 +178,7 @@ func (s *FareService) CalculateEstimate(pickupLat, pickupLng, dropoffLat, dropof
 // CalculateItineraryEstimate prices the ordered itinerary
 // pickup → stops… → dropoff against ONE card, with ONE base, ONE conditions
 // multiplier, ONE capped grade uplift and ONE final half-up round
-// (api_plans/[fare]_waypoint_fare.md §3.1, §3.3). The route is composed by
+// (api_plans/STATUS.md [fare] §3.1, §3.3). The route is composed by
 // GetItineraryRoute and priced once over the summed distance/duration/ascent.
 //
 // With no stops it delegates straight to CalculateEstimate, so the zero-stop
@@ -423,7 +423,7 @@ func fareLegs(route *RouteInfo, rate *model.FareRate, gradeUpliftPct float64, cu
 }
 
 // RecomputeActualFare prices a COMPLETED ride from its stored actuals
-// (api_plans/01_[fare]_actuals_recompute_on_completion.md). It is the stage-02
+// (api_plans/STATUS.md [fare]). It is the stage-02
 // entry point: the quote made at booking is not trusted for the final charge,
 // the driven distance and elapsed time are.
 //
@@ -591,7 +591,7 @@ func (s *FareService) GetRideFareBreakdown(rideID string) (*model.RideFareBreakd
 }
 
 // gradeUpliftPct computes the capped climb uplift FRACTION for one leg
-// (api_plans/[fare]_grade_fuel_cost.md):
+// (api_plans/STATUS.md [fare]):
 //
 //	ascent_per_km = ascent_m / max(km, epsilon)
 //	uplift        = min(ascent_per_km * factor, cap)

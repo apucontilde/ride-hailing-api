@@ -8,8 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// CompressionMinLength is the gzip threshold from api_plans/
-// [perf]_response_compression_and_pools.md D1: responses below 2048 bytes keep
+// CompressionMinLength is the gzip threshold from api_plans/STATUS.md [perf] D1: responses below 2048 bytes keep
 // their identity framing because the gzip header/trailer can cost more than it
 // saves, while the navigation polyline (the API's largest payload) and other
 // large JSON envelopes are compressed.
@@ -17,8 +16,7 @@ const CompressionMinLength = 2048
 
 const acceptEncoding = "Accept-Encoding"
 
-// Compression returns the response-compression middleware (api_plans/
-// [perf]_response_compression_and_pools.md D1/D2).
+// Compression returns the response-compression middleware (api_plans/STATUS.md [perf] D1/D2).
 //
 // Gzip itself is delegated to gin-contrib/gzip with WithMinLength(2048).
 // Brotli/zstd are deliberately not enabled (D1). HTTP/2 is deliberately not

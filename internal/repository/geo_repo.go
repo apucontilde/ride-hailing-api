@@ -171,7 +171,7 @@ func (r *GeoRepo) CountNearbyDrivers(lat, lng float64, radiusM float64) (int, er
 // nothing reports a position (GetDriverLocation selects no status column at
 // all).
 func (r *GeoRepo) MarkStaleDriversOffline() error {
-	// Single-writer guard across replicas (api_plans/[ops]_multi_instance_state.md):
+	// Single-writer guard across replicas (api_plans/STATUS.md [ops]):
 	// one transaction-scoped advisory lock means only one API instance runs the
 	// sweep at a time. A replica that loses the lock skips this tick; the next
 	// tick retries, and the lock releases automatically on commit/rollback/crash

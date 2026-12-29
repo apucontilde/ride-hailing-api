@@ -411,7 +411,7 @@ func TestRoutingElevationConfigFromEnv(t *testing.T) {
 	}
 }
 
-// Bug #24 ([routing]_gate_correctness.md §A5): the elevation coverage gate is
+// Bug #24 (api_plans/STATUS.md [routing] §A5): the elevation coverage gate is
 // ONE shared constant — DefaultElevationMinCoverage — used by BOTH the ingest
 // gate (elevtool's -min-coverage default imports it; cmd/elevtool pins that
 // half in TestMinCoverageFlagDefaultIsTheSharedConfigConstant) and the runtime
@@ -456,7 +456,7 @@ func TestElevationMinCoverageIsOneSharedIngestRuntimeGate(t *testing.T) {
 	}
 }
 
-// Fare knobs (api_plans/STATUS.md [fare], [fare]_tax_fees_currency.md):
+// Fare knobs (api_plans/STATUS.md [fare]):
 // FARE_CURRENCY is the deployment-wide expected currency (default USD) and
 // FARE_MAX_MULTIPLIER the cap on the unified conditions multiplier (default
 // 3.0). Supported ISO-4217 codes are canonicalized and accepted; unsupported
@@ -533,7 +533,7 @@ func TestFareConfigFromEnv(t *testing.T) {
 	}
 }
 
-// RIDE_MAX_STOPS (api_plans/[fare]_waypoint_fare.md §5) is the shared itinerary
+// RIDE_MAX_STOPS (api_plans/STATUS.md [fare] §5) is the shared itinerary
 // cap. Load pins the default (8) and the env override; the non-positive
 // fallback lives at the consumer (BuildItinerary), so Load passes a negative
 // through verbatim.
@@ -573,7 +573,7 @@ func TestRideMaxStopsConfigFromEnv(t *testing.T) {
 }
 
 // Proximity arrival geofence radius knobs
-// (api_plans/[arrival]_proximity_arrival_geofence.md §2.2): the 300/80/30/10
+// (api_plans/STATUS.md [arrival] §2.2): the 300/80/30/10
 // product thresholds are unchanged and remain env-tunable. On/off lives on the
 // global FEATURE_ARRIVAL_GEOFENCE_ENABLED feature flag (covered above), not on
 // the legacy GEOFENCE_ENABLED env toggle. An unparseable float falls back to
@@ -650,7 +650,7 @@ func TestGeofenceConfigFromEnv(t *testing.T) {
 	}
 }
 
-// Payout knobs (api_plans/[payout]_driver_earnings_and_withdraw.md): the
+// Payout knobs (api_plans/STATUS.md [payout]): the
 // withdrawal floor, the ledger currency and the platform commission.
 // MinWithdrawCents and Currency fall back to their documented defaults through
 // getInt/getEnv; the commission parser is the load-bearing one — it FAILS

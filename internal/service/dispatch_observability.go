@@ -222,7 +222,7 @@ var (
 // The driver-side requirements this gate implements (one live socket per online
 // session, presence refreshed at least every repository.DriverLivenessWindow,
 // no reliance on a server ping) live in
-// driver_app_plans/01_[dispatch]_keepalive_and_offer_reliability.md, which
+// driver_app_plans/STATUS.md [dispatch], which
 // driver-planner owns.
 
 // waitForSocket polls the hub briefly instead of offering a DB-fresh driver on

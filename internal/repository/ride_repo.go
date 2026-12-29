@@ -58,14 +58,14 @@ type RideRepository interface {
 	// is still in one of expectedFrom and reports whether this caller won. A
 	// false result is a lost race/idempotent outcome, never a silent overwrite.
 	UpdateRideStatusFrom(rideID string, expectedFrom []string, status string, timestamp *time.Time) (bool, error)
-	// Actuals (migration 021, api_plans/[tracking]_actual_trip_distance.md).
+	// Actuals (migration 021, api_plans/STATUS.md [tracking]).
 	InsertRideTrackPoint(rideID string, lat, lng float64, at time.Time) error
 	FindRideTrackPoints(rideID string) ([]model.RideTrackPoint, error)
 	SetRideActuals(rideID string, durationS *int, distanceM *float64) error
 	// FinalizeRideFare captures the current money columns AND the booked climb
 	// uplift as the quote and overwrites them with the recomputed final charge
 	// (migrations 022/023,
-	// api_plans/01_[fare]_actuals_recompute_on_completion.md). gradeUpliftPct is
+	// api_plans/STATUS.md [fare]). gradeUpliftPct is
 	// the uplift APPLIED to the final distance leg (nil for a legacy ride with
 	// no uplift); the booked value is preserved in quoted_grade_uplift_pct. It
 	// is once-only: the UPDATE is guarded on quoted_total_fare IS NULL, so a
@@ -108,7 +108,7 @@ type UpdateRidePaymentMethodRequest struct {
 }
 
 // RideTransitionRequest is the shared expected-state transition contract for
-// rides (api_plans/[consistency]_conditional_transitions_and_outbox.md): the
+// rides (api_plans/STATUS.md [consistency]): the
 // UPDATE only matches a ride still in ExpectedFrom (and optional
 // ExpectedVersion), bumps rides.version, and enqueues OutboxEvents in the same
 // transaction so an event exists iff the transition committed.
@@ -126,7 +126,7 @@ type RideRepo struct {
 }
 
 // StopProgressRepository is the atomic stop-progression capability
-// (migration 048, api_plans/[rides]_pending_stop_progress.md). It is an
+// (migration 048, api_plans/STATUS.md [rides]). It is an
 // optional capability so existing db-less RideRepository fakes keep compiling;
 // the production *RideRepo and the test MockRideRepo implement it.
 //

@@ -11,7 +11,7 @@ import (
 )
 
 // TestOfferSnapshotPrivacyAndRESTAuthorizationBoundary pins the locked
-// api_plans/[offer]_driver_offer_snapshot.md contract end to end:
+// api_plans/STATUS.md [offer] contract end to end:
 //   - the WS ride.offer data payload is the rich privacy-safe snapshot (expiry,
 //     timeout, distances/ETAs, stops_count, payout) with no exact addresses,
 //     coordinates or legacy eta_seconds;

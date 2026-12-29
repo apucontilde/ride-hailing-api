@@ -11,8 +11,7 @@ import (
 	"ride-hailing-api/internal/model"
 )
 
-// EarningsRepository is the driver earnings ledger (api_plans/
-// [payout]_driver_earnings_and_withdraw.md). Money writes here are NEVER
+// EarningsRepository is the driver earnings ledger (api_plans/STATUS.md [payout]). Money writes here are NEVER
 // best-effort: a failed credit or withdrawal is an error the caller must turn
 // into a 5xx (api_plans/STATUS.md Invariants — a failed write never answers
 // success). Mocks in tests/testutil move in lockstep with this interface.

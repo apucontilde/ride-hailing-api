@@ -60,7 +60,7 @@ func newAcceptTimeTestServer(t *testing.T, provider push.Provider) (*testutil.Te
 	return srv, deviceRepo
 }
 
-// End-to-end coverage for api_plans/[arrival]_accept_time_evaluation.md:
+// End-to-end coverage for api_plans/STATUS.md [arrival]:
 // accept-time arrival evaluates once from the last fresh driver_positions fix
 // after the accepted broadcast, never fails the accept, and never duplicates
 // driver_arrived against the landed CAS.

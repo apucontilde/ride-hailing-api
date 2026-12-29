@@ -12,7 +12,7 @@ import (
 )
 
 // Audit log outcomes (migration 029,
-// api_plans/[ops]_observability_and_audit.md). Outcome is a closed set so
+// api_plans/STATUS.md [ops]). Outcome is a closed set so
 // support/compliance queries never have to guess whether a write succeeded,
 // was denied by policy, failed operationally, or was emitted by a system job.
 const (

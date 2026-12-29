@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-// Money policy (api_plans/[fare]_tax_fees_currency.md).
+// Money policy (api_plans/STATUS.md [fare]).
 //
 // Every persisted/accounted fare, tax, fee, discount, tip and ledger amount is
 // an INTEGER number of currency minor units (USD cents, JPY yen, KWD fils)

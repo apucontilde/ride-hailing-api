@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// Fare tax/fee policy (api_plans/[fare]_tax_fees_currency.md).
+// Fare tax/fee policy (api_plans/STATUS.md [fare]).
 //
 // Rules are region-scoped, versioned rows (migration 043). A rule is either a
 // tax or a platform/regulatory fee, expressed as basis points of a taxable base
