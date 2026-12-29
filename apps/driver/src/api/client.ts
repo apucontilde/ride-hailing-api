@@ -17,8 +17,10 @@ import type {
   HandlerFeedbackRequest,
   HandlerNavigationRouteResponse,
   HandlerRideListResponse,
+  HandlerRideStopProgressResponse,
   HandlerUpdateDriverRequest,
   HandlerUpdateStatusRequest,
+  HandlerWaypointRouteRequest,
 } from '@ride-hailing/api-client';
 import type { LatLng, PositionFix } from '../core/model';
 import type { PushPlatform } from '../services/pushCore';
@@ -72,9 +74,13 @@ export async function callConditionalApi<T>(
   }
 }
 
-function newIdempotencyKey(): string {
+export function createIdempotencyKey(): string {
   const random = globalThis.crypto?.randomUUID?.();
   return random ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function newIdempotencyKey(): string {
+  return createIdempotencyKey();
 }
 
 export interface DriverHistoryArgs {
@@ -202,6 +208,21 @@ export const driverApi = {
       headers: { 'Idempotency-Key': newIdempotencyKey() },
     });
   },
+  /** Explicit manual authority for the next pending stop; Idempotency-Key is required. */
+  passStop(
+    id: string,
+    sequence: number,
+    idempotencyKey: string,
+  ): Promise<HandlerRideStopProgressResponse> {
+    const key = idempotencyKey.trim();
+    if (key.length === 0) {
+      return Promise.reject(new Error('Idempotency-Key is required to pass a stop'));
+    }
+    return callApi(OPERATIONS.postDriverRidesByIdStopsByIdPass, {
+      path: { id, sequence },
+      headers: { 'Idempotency-Key': key },
+    });
+  },
   getReceipt(id: string) {
     return callConditionalApi(OPERATIONS.getRidesByIdReceipt, { path: { id } })
       .then((result) => result.data);
@@ -231,12 +252,38 @@ export const driverApi = {
       headers: { 'Idempotency-Key': idempotencyKey ?? newIdempotencyKey() },
     });
   },
+  /**
+   * One server waypoint route request over origin → ordered waypoints. The
+   * final waypoint is the explicit destination; any earlier waypoints are the
+   * ordered intermediate stops. Route `total_duration_s` is the ETA source.
+   */
+  getWaypointRoute(
+    from: LatLng,
+    waypoints: readonly LatLng[],
+  ): Promise<HandlerNavigationRouteResponse> {
+    const destination = waypoints[waypoints.length - 1];
+    if (!destination) {
+      return Promise.reject(new Error('A route destination is required'));
+    }
+    const intermediate = waypoints.slice(0, -1);
+    const body: HandlerWaypointRouteRequest = {
+      pickup_lat: from.lat,
+      pickup_lng: from.lng,
+      dropoff_lat: destination.lat,
+      dropoff_lng: destination.lng,
+      ...(intermediate.length > 0
+        ? { stops: intermediate.map((stop) => ({ lat: stop.lat, lng: stop.lng })) }
+        : {}),
+    };
+    return callApi(OPERATIONS.postNavigationRoute, { body });
+  },
+  /** Legacy two-point GET route (kept for non-trip compatibility checks only). */
   getRoute(from: LatLng, to: LatLng): Promise<HandlerNavigationRouteResponse> {
     return callApi(OPERATIONS.getNavigationRoute, {
       query: { from_lat: from.lat, from_lng: from.lng, to_lat: to.lat, to_lng: to.lng },
     });
   },
-  /** The API's ETA read is the authority for the 300 "unknown" sentinel. */
+  /** Legacy two-point ETA read (300 is the API's unknown sentinel). */
   getEta(from: LatLng, to: LatLng): Promise<HandlerEstimatesETAResponse> {
     return callApi(OPERATIONS.getGeoEta, {
       query: { from_lat: from.lat, from_lng: from.lng, to_lat: to.lat, to_lng: to.lng },

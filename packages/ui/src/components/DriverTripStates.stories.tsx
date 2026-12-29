@@ -8,6 +8,11 @@ import { StoryVehicleMarker } from './RiderCompositionFixtures';
 import { Sheet } from './Sheet';
 import { TripStateRail, type TripStateRailStage } from './TripStateRail';
 
+interface DriverTripStopView {
+  readonly sequence: number;
+  readonly address?: string;
+}
+
 interface DriverTripStateProps {
   readonly stage: TripStateRailStage;
   readonly estimate?: boolean;
@@ -15,9 +20,24 @@ interface DriverTripStateProps {
   readonly nearPickup?: boolean;
   /** Flag-off fallback: explicit manual arrival instead of server-geofence-only flow. */
   readonly manualArrival?: boolean;
+  /** In-progress pending intermediate stops (destination sentinel excluded). */
+  readonly stops?: readonly DriverTripStopView[];
+  readonly stopsUnavailable?: boolean;
+  readonly stopPassBusy?: boolean;
+  readonly stopPassError?: string;
 }
 
-function DriverTripState({ stage, estimate, error, nearPickup, manualArrival }: DriverTripStateProps) {
+function DriverTripState({
+  stage,
+  estimate,
+  error,
+  nearPickup,
+  manualArrival,
+  stops = [],
+  stopsUnavailable = false,
+  stopPassBusy = false,
+  stopPassError,
+}: DriverTripStateProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
@@ -72,6 +92,41 @@ function DriverTripState({ stage, estimate, error, nearPickup, manualArrival }: 
           ) : (
             <Sheet density="comfortable" variant="flat">
               <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>Pickup · San Pedro</Text>
+              {stage === 'in_progress' && stops.length > 0 ? (
+                <View testID="driver-trip-stops" style={{ gap: theme.space[2] }}>
+                  {stops.map((stop, index) => (
+                    <View
+                      key={stop.sequence}
+                      testID={`driver-trip-stop-${stop.sequence}`}
+                      style={{
+                        gap: theme.space[1],
+                        paddingLeft: theme.space[3],
+                        borderLeftWidth: theme.border.width,
+                        borderLeftColor: index === 0 ? theme.color.action : theme.color.line,
+                      }}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}>
+                        <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+                          Stop {stop.sequence}
+                        </Text>
+                        {index === 0 ? (
+                          <Text style={{ color: theme.color.action, ...bodyText(theme) }}>Next stop</Text>
+                        ) : null}
+                      </View>
+                      {stop.address ? (
+                        <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                          {stop.address}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+              {stage === 'in_progress' && stopsUnavailable ? (
+                <Text testID="driver-trip-stops-error" style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                  Ride stops could not be loaded.
+                </Text>
+              ) : null}
               <Text style={{ color: theme.color.muted, ...bodyText(theme) }}>Dropoff · Escazú</Text>
             </Sheet>
           )}
@@ -93,7 +148,26 @@ function DriverTripState({ stage, estimate, error, nearPickup, manualArrival }: 
             <Button label="Mark arrived" icon="check" density="comfortable" />
           </View>
         ) : (
-          <Button label={actionLabel} icon={actionIcon} density="comfortable" />
+          <View style={{ gap: theme.space[2] }}>
+            {stage === 'in_progress' ? (
+              <>
+                <Button
+                  label={stopPassBusy ? 'Passing stop…' : 'Pass next stop'}
+                  icon="chevron-right"
+                  variant="secondary"
+                  disabled={stops.length === 0 || stopsUnavailable || stopPassBusy}
+                  density="comfortable"
+                  testID="driver-trip-pass-stop"
+                />
+                {stopPassError ? (
+                  <Text testID="driver-trip-pass-stop-error" style={{ color: theme.color.muted, ...bodyText(theme) }}>
+                    {stopPassError}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+            <Button label={actionLabel} icon={actionIcon} density="comfortable" />
+          </View>
         )}
       </View>
     </View>
@@ -112,6 +186,15 @@ export const Enroute: Story = { args: { stage: 'enroute' } };
 export const ManualArrivalFallback: Story = { args: { stage: 'enroute', manualArrival: true } };
 export const Arrived: Story = { args: { stage: 'arrived', nearPickup: true } };
 export const InProgress: Story = { args: { stage: 'in_progress' } };
+export const InProgressWithStops: Story = {
+  args: {
+    stage: 'in_progress',
+    stops: [
+      { sequence: 1, address: 'San Pedro centro' },
+      { sequence: 2, address: 'Escazú village' },
+    ],
+  },
+};
 export const Completed: Story = { args: { stage: 'completed' } };
 export const EstimatedInProgress: Story = { args: { stage: 'in_progress', estimate: true } };
 export const RouteErrorArrived: Story = { args: { stage: 'arrived', error: true } };

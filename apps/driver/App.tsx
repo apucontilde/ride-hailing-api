@@ -13,6 +13,7 @@ import {
 import type {
   DriverLocationMessage,
   RideOfferMessage,
+  RideStopProgressMessage,
   RideUpdatedMessage,
 } from '@ride-hailing/api-client';
 import {
@@ -26,7 +27,7 @@ import {
 } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, useTheme } from '@poc/ui';
-import { conditionalCache, driverApi, session } from './src/api/client';
+import { conditionalCache, createIdempotencyKey, driverApi, session } from './src/api/client';
 import { pushAdapter } from './src/services/push';
 import {
   activateDriverPush,
@@ -49,7 +50,13 @@ import {
 } from './src/features/cancel/cancellationShared';
 import { retainOnNotModified } from './src/core/conditional';
 import { publicMessage } from './src/core/errors';
-import { applyRideVersion, asRecord, optionalNumber, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
+import { applyRideVersion, asRecord, optionalNumber, optionalString, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
+import {
+  applyStopProgressToRide,
+  mergeAuthoritativeRide,
+  parseStopProgressMessage,
+  STOPS_UNAVAILABLE_MESSAGE,
+} from './src/core/stops';
 import { offerFromMessage, secondsRemaining } from './src/core/offer';
 import { driverAvailabilityFrom } from './src/core/profile';
 import { resolveArrivalGeofenceCapability } from './src/core/features';
@@ -107,8 +114,9 @@ import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
 import { ProfileScreen } from './src/features/profile/ProfileScreen';
 import { FeedbackScreen } from './src/features/support/FeedbackScreen';
 import { TripScreen } from './src/features/trip/TripScreen';
-import { routeEndpointsForStage } from './src/features/trip/routeTargets';
+import { routeTargetsForStage } from './src/features/trip/routeTargets';
 import { submitRideStatusTransition, type DriverRideStatus } from './src/features/trip/rideStatusFlow';
+import { submitPassNextStop } from './src/features/trip/stopPassFlow';
 import { useDriverRoute } from './src/features/trip/useDriverRoute';
 
 // Local GPS sample/heartbeat cadence; network publishes are throttled by the shared controller.
@@ -144,6 +152,8 @@ function DriverApp() {
   const [completionError, setCompletionError] = useState<string | undefined>(undefined);
   const [ratingError, setRatingError] = useState<string | undefined>(undefined);
   const [appError, setAppError] = useState<string | undefined>(undefined);
+  const [stopPassBusy, setStopPassBusy] = useState(false);
+  const [stopPassError, setStopPassError] = useState<string | undefined>(undefined);
   const [offerAnnouncement, setOfferAnnouncement] = useState<string>('');
   const [backgroundPermissions, setBackgroundPermissions] = useState<BackgroundTrackingPermissions>(() =>
     unsupportedBackgroundPermissions('web'));
@@ -174,6 +184,7 @@ function DriverApp() {
   const signOutInProgressRef = useRef(false);
   const onlineToggleGuardRef = useRef(createAttemptGuard());
   const rideStatusGuardRef = useRef(createAttemptGuard());
+  const stopPassGuardRef = useRef(createAttemptGuard());
   const cancelGuardRef = useRef(createAttemptGuard());
   const cancelPreviewRequestRef = useRef(0);
   const cancelSubmittingRideRef = useRef<string | undefined>(undefined);
@@ -236,9 +247,11 @@ function DriverApp() {
       });
   }, [publisher]);
 
-  const routeEndpoints = routeEndpointsForStage(stage, driver, ride);
-  const routeInfo = useDriverRoute(routeEndpoints?.from, routeEndpoints?.to);
-  const etaSeconds = messageEta ?? routeInfo.etaSeconds;
+  const routeTarget = routeTargetsForStage(stage, driver, ride);
+  const routeInfo = useDriverRoute(routeTarget?.from, routeTarget?.waypoints);
+  // The stop-aware waypoint route's total_duration_s is authoritative while it
+  // is available; legacy WS eta_seconds remains only a fallback.
+  const etaSeconds = routeInfo.etaSeconds ?? messageEta;
   const remaining = offer?.expiresAtMs === undefined
     ? undefined
     : secondsRemaining(offer.expiresAtMs, nowMs);
@@ -246,6 +259,47 @@ function DriverApp() {
   const applyStage = useCallback((next: DriverStage) => {
     stageRef.current = next;
     setStage(next);
+  }, []);
+
+  /**
+   * Load the post-accept ride detail (including the typed stops sibling). A
+   * failure or missing/malformed stops marks the ride's stops unavailable so
+   * in-progress routing/markers fail honestly instead of drawing a direct
+   * pickup → dropoff route.
+   */
+  const loadAuthoritativeRideDetail = useCallback(async (rideId: string): Promise<void> => {
+    const generation = lifecycleRef.current.generation;
+    const isCurrent = (): boolean =>
+      isCurrentRideGeneration(lifecycleRef.current, generation)
+      && rideIdRef.current === rideId
+      && !isExitedRide(lifecycleRef.current, rideId);
+    try {
+      const response = await driverApi.getRideById(rideId);
+      if (!isCurrent()) return;
+      const current = rideRef.current;
+      if (!current || current.id !== rideId) return;
+      const parsed = parseRideResponse(response);
+      if (!parsed || parsed.id !== rideId) {
+        const next = { ...current, stopsUnavailable: true, stopsError: STOPS_UNAVAILABLE_MESSAGE };
+        rideRef.current = next;
+        setRide(next);
+        return;
+      }
+      if (!shouldApplyDriverRestoreSnapshot(current, stageRef.current, parsed)) return;
+      let merged = mergeAuthoritativeRide(current, parsed);
+      if (merged.stopsUnavailable) {
+        merged = { ...merged, stopsUnavailable: true, stopsError: STOPS_UNAVAILABLE_MESSAGE };
+      }
+      rideRef.current = merged;
+      setRide(merged);
+    } catch (cause) {
+      if (!isCurrent()) return;
+      const current = rideRef.current;
+      if (!current || current.id !== rideId) return;
+      const next = { ...current, stopsUnavailable: true, stopsError: publicMessage(cause) };
+      rideRef.current = next;
+      setRide(next);
+    }
   }, []);
 
   // A stage change (including an incoming offer) never leaves a drawer open
@@ -283,8 +337,13 @@ function DriverApp() {
         if (parsed && parsed.id === rideId) {
           setRide((current) => {
             if (result.notModified && current && current.id === rideId) return current;
-            if (!current) return parsed;
-            return applyRideVersion(current, rideId, parsed.version);
+            if (!current) {
+              return parsed.stopsUnavailable
+                ? { ...parsed, stopsError: parsed.stopsError ?? STOPS_UNAVAILABLE_MESSAGE }
+                : parsed;
+            }
+            const merged = mergeAuthoritativeRide(current, parsed);
+            return applyRideVersion(merged, rideId, parsed.version) ?? merged;
           });
         }
       })
@@ -324,17 +383,26 @@ function DriverApp() {
           restoredIdRef.current = undefined;
           rideIdRef.current = undefined;
           setRide(null);
+          setStopPassBusy(false);
+          setStopPassError(undefined);
           applyStage('none');
         }
         return;
       }
       if (isExitedRide(lifecycleRef.current, parsed.id)) return;
+      const restored = mergeAuthoritativeRide(null, parsed.stopsUnavailable
+        ? { ...parsed, stopsError: parsed.stopsError ?? STOPS_UNAVAILABLE_MESSAGE }
+        : parsed);
       if (restoredIdRef.current === parsed.id && rideIdRef.current === parsed.id) {
         // Same active ride: converge only when the GET is not older than the
         // confirmed WS/HTTP state (a stale reconnect must not roll back).
         if (!shouldApplyDriverRestoreSnapshot(rideRef.current, stageRef.current, parsed)) return;
-        rideRef.current = parsed;
-        setRide(parsed);
+        const merged = mergeAuthoritativeRide(rideRef.current, parsed);
+        const next = merged.stopsUnavailable
+          ? { ...merged, stopsUnavailable: true, stopsError: merged.stopsError ?? STOPS_UNAVAILABLE_MESSAGE }
+          : merged;
+        rideRef.current = next;
+        setRide(next);
         applyStage(stageForStatus(parsed.status));
         if (parsed.status === 'completed') void loadCompletion(parsed.id);
         return;
@@ -343,8 +411,8 @@ function DriverApp() {
       rideIdRef.current = parsed.id;
       offerIdRef.current = undefined;
       setOffer(null);
-      rideRef.current = parsed;
-      setRide(parsed);
+      rideRef.current = restored;
+      setRide(restored);
       applyStage(stageForStatus(parsed.status));
       if (parsed.status === 'completed') void loadCompletion(parsed.id);
     } catch (cause) {
@@ -359,7 +427,9 @@ function DriverApp() {
     if (result.kind === 'ignored') return;
     if ('message' in result && result.message) setAppError(result.message);
     if (result.kind === 'ride') {
-      setRide(result.ride);
+      const merged = mergeAuthoritativeRide(rideRef.current, result.ride);
+      rideRef.current = merged;
+      setRide(merged);
       applyStage(stageForStatus(result.ride.status));
       if (result.ride.status === 'completed') void loadCompletion(result.ride.id);
     } else if (result.kind === 'cleared') {
@@ -393,6 +463,8 @@ function DriverApp() {
     setAppError(reset.appError);
     setBusy(reset.busy);
     setRatingBusy(reset.ratingBusy);
+    setStopPassBusy(false);
+    setStopPassError(undefined);
     setOfferAnnouncement(reset.offerAnnouncement);
   }, [applyStage]);
 
@@ -684,6 +756,25 @@ function DriverApp() {
       if (message.status === 'completed' && frameRideId) void loadCompletion(frameRideId);
     });
 
+    const offStopProgress = rideSocket.on(
+      'ride.stop_progress',
+      (message: RideStopProgressMessage) => {
+        const update = parseStopProgressMessage(message);
+        if (!update) return;
+        const frameRideId = update.rideId ?? optionalString(asRecord(message)?.ride_id);
+        if (!frameRideId) return;
+        if (isExitedRide(lifecycleRef.current, frameRideId)) return;
+        if (rideIdRef.current !== frameRideId && rideRef.current?.id !== frameRideId) return;
+        const current = rideRef.current;
+        if (!current || current.id !== frameRideId) return;
+        const next = applyStopProgressToRide(current, update);
+        if (!next) return;
+        rideRef.current = next;
+        setRide(next);
+        setStopPassError(undefined);
+      },
+    );
+
     const offLocation = rideSocket.on('driver.location', (message: DriverLocationMessage) => {
       setDriver({
         lat: message.lat,
@@ -706,6 +797,7 @@ function DriverApp() {
     return () => {
       offOffer();
       offUpdated();
+      offStopProgress();
       offLocation();
       offStatus();
       rideSocket.stop();
@@ -1034,33 +1126,23 @@ function DriverApp() {
       offerIdRef.current = undefined;
       setOfferAnnouncement('Ride offer accepted.');
       setRatingError(undefined);
+      setStopPassBusy(false);
+      setStopPassError(undefined);
       setOffer(null);
       rideIdRef.current = current.rideId;
       restoredIdRef.current = current.rideId;
-      // Exact addresses/coordinates are fetched only after accept.
+      // Exact addresses/coordinates/stops are fetched only after accept; until
+      // they load, stops are explicitly unavailable so no direct route is drawn.
       const acceptedSnapshot: RideSnapshot = {
         id: current.rideId,
         status: 'accepted',
         stops: [],
+        stopsUnavailable: true,
       };
       rideRef.current = acceptedSnapshot;
       setRide(acceptedSnapshot);
       applyStage('enroute');
-      void driverApi.getRideById(current.rideId)
-        .then((response) => {
-          const parsed = parseRideResponse(response);
-          if (
-            !parsed
-            || rideIdRef.current !== current.rideId
-            || rideRef.current?.id !== current.rideId
-            || !shouldApplyDriverRestoreSnapshot(rideRef.current, stageRef.current, parsed)
-          ) {
-            return;
-          }
-          rideRef.current = parsed;
-          setRide(parsed);
-        })
-        .catch(() => undefined);
+      void loadAuthoritativeRideDetail(current.rideId);
     } catch (cause) {
       setOfferAnnouncement('Unable to accept ride offer.');
       setAppError(publicMessage(cause));
@@ -1121,6 +1203,51 @@ function DriverApp() {
     await transitionRideStatus(ride.id, 'completed');
   };
 
+  const passNextStop = async (): Promise<void> => {
+    const current = rideRef.current;
+    if (!current || stageRef.current !== 'in_progress') return;
+    if (!stopPassGuardRef.current.begin()) return;
+    const generation = lifecycleRef.current.generation;
+    const rideId = current.id;
+    const isCurrent = (): boolean =>
+      isCurrentRideGeneration(lifecycleRef.current, generation)
+      && rideIdRef.current === rideId
+      && !isExitedRide(lifecycleRef.current, rideId);
+    setStopPassBusy(true);
+    setStopPassError(undefined);
+    try {
+      const outcome = await submitPassNextStop({
+        passStop: (id, sequence, idempotencyKey) =>
+          driverApi.passStop(id, sequence, idempotencyKey),
+        nextKey: createIdempotencyKey,
+      }, { ride: current, isCurrent });
+      if (outcome.kind === 'ignored' || outcome.kind === 'unavailable') return;
+      if (outcome.kind === 'error') {
+        const latest = rideRef.current;
+        const stillPending = latest?.id === rideId
+          && latest.stops.some((stop) => stop.sequence === outcome.sequence && stop.status !== 'passed');
+        if (stillPending) setStopPassError(outcome.message);
+        return;
+      }
+      if (!isCurrent()) return;
+      const latest = rideRef.current;
+      if (!latest || latest.id !== rideId) return;
+      // Prefer the latest local ride so a concurrently arrived WS frame is kept.
+      const reconciled = applyStopProgressToRide(latest, {
+        rideId,
+        sequence: outcome.sequence,
+        status: 'passed',
+      });
+      const nextRide = reconciled ?? latest;
+      rideRef.current = nextRide;
+      setRide(nextRide);
+      setStopPassError(undefined);
+    } finally {
+      stopPassGuardRef.current.end();
+      setStopPassBusy(false);
+    }
+  };
+
   const submitRating = async (score: number, comment?: string): Promise<boolean> => {
     if (!ride) return false;
     setBusy(true);
@@ -1165,6 +1292,8 @@ function DriverApp() {
     setAppError(reset.appError);
     setBusy(reset.busy);
     setRatingBusy(reset.ratingBusy);
+    setStopPassBusy(false);
+    setStopPassError(undefined);
     setOfferAnnouncement(reset.offerAnnouncement);
   }, [applyStage, ride]);
 
@@ -1198,6 +1327,8 @@ function DriverApp() {
     setRatingError(undefined);
     setBusy(false);
     setRatingBusy(false);
+    setStopPassBusy(false);
+    setStopPassError(undefined);
     setAppError(undefined);
     setOfferAnnouncement('');
     getPushController().reset();
@@ -1348,6 +1479,10 @@ function DriverApp() {
                     onMarkArrived={() => void markArrived()}
                     onLocationStatus={publishOnlineFix}
                     onRetryRoute={routeInfo.retry}
+                    onPassStop={() => void passNextStop()}
+                    stopPassBusy={stopPassBusy}
+                    stopPassError={stopPassError}
+                    onRetryStops={ride ? () => void loadAuthoritativeRideDetail(ride.id) : undefined}
                     onOpenCancel={canOpenCancel ? openCancelSheet : undefined}
                   />
                 ) : null}

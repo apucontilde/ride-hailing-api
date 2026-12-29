@@ -46,6 +46,7 @@ declare module '@poc/ui' {
   export function themeFor(mode: TokenMode): UiTheme;
   export function numericText(theme: UiTheme): TextStyle;
   export function microLabelText(theme: UiTheme): TextStyle;
+  export function metaText(theme: UiTheme): TextStyle;
   export function bodyText(theme: UiTheme): TextStyle;
 
   export type AppearancePreference = 'system' | 'light' | 'dark';

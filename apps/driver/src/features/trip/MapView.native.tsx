@@ -6,9 +6,9 @@ import {
   firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
+  itineraryFramingPoints,
   locatorBounds,
   locatorCopy,
-  locatorItineraryPoints,
   markerLayout,
   markerSpec,
   resolveLocatorPress,
@@ -54,7 +54,8 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
 
   const centerPoint = firstValidLocation(driver, pickup, dropoff);
   const center: [number, number] = [centerPoint?.lng ?? 0, centerPoint?.lat ?? 0];
-  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
+  const stopsKey = stops?.map((stop) => `${stop.sequence}:${stop.lat},${stop.lng}`).join(';') ?? '';
+  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}|${stopsKey}`;
   const lastEndpointKey = useRef(endpointKey);
   const initialCameraSyncedRef = useRef(centerPoint !== undefined);
   useEffect(() => {
@@ -75,7 +76,7 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
     setLocatorFocus('idle');
   }, [hasLocation, locatorFocus, setLocatorFocus]);
 
-  const markerView = (kind: MarkerKind, markerOptions: MarkerSpecOptions) => {
+  const markerView = (kind: MarkerKind, markerOptions: MarkerSpecOptions, testID?: string) => {
     const spec = markerSpec(kind, tokens, markerOptions);
     const layout = markerLayout(spec, theme);
     const rotation = layout.transformDegrees === null
@@ -84,6 +85,7 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
     const iconOnly = spec.shape === 'person' || spec.shape === 'car';
     return (
       <View
+        testID={testID}
         accessible
         accessibilityRole="image"
         accessibilityLabel={spec.label}
@@ -129,13 +131,13 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
       return;
     }
     if (result.action === 'fit-itinerary') {
-      const points = locatorItineraryPoints({
+      const points = itineraryFramingPoints({
         pickup,
         stops,
         dropoff,
-        driver,
         route: route.status === 'error' ? [] : route.coordinates,
       });
+      if (isValidLocation(driver)) points.push({ lat: driver.lat, lng: driver.lng });
       const bounds = locatorBounds(points);
       if (!bounds) return;
       if (bounds.west === bounds.east && bounds.south === bounds.north) {
@@ -192,16 +194,33 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
             <Layer id="driver-route-line" source="driver-route-source" type="line" paint={routeLinePaint(line)} />
           </GeoJSONSource>
         ) : null}
-        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView('pickup', {})}</Marker> : null}
-        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView('destination', {})}</Marker> : null}
-        {stops?.map((stop, index) => (
-          <Marker key={`stop-${index}`} lngLat={[stop.lng, stop.lat]}>
-            {markerView('stop', { stopIndex: index })}
+        {pickup ? (
+          <Marker lngLat={[pickup.lng, pickup.lat]}>
+            {markerView('pickup', {}, 'driver-map-marker-pickup')}
           </Marker>
-        ))}
+        ) : null}
+        {dropoff ? (
+          <Marker lngLat={[dropoff.lng, dropoff.lat]}>
+            {markerView('destination', {}, 'driver-map-marker-destination')}
+          </Marker>
+        ) : null}
+        {stops?.map((stop, index) => {
+          const stopIndex = Number.isFinite(stop.sequence) && stop.sequence > 0
+            ? Math.trunc(stop.sequence) - 1
+            : index;
+          return (
+            <Marker key={`stop-${stop.sequence}-${index}`} lngLat={[stop.lng, stop.lat]}>
+              {markerView(
+                'stop',
+                { stopIndex },
+                `driver-map-marker-stop-${stop.sequence}`,
+              )}
+            </Marker>
+          );
+        })}
         {driver ? (
           <Marker lngLat={[driver.lng, driver.lat]}>
-            {markerView('vehicle', { heading: driver.heading })}
+            {markerView('vehicle', { heading: driver.heading }, 'driver-map-marker-vehicle')}
           </Marker>
         ) : null}
       </Map>

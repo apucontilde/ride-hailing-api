@@ -7,8 +7,8 @@ import {
   firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
+  itineraryFramingPoints,
   locatorCopy,
-  locatorItineraryPoints,
   mapFraming,
   markerSpec,
   resolveLocatorPress,
@@ -54,7 +54,8 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
   const currentPoint = hasLocation ? driver : undefined;
   const hasItinerary = hasLocatorItinerary(pickup, dropoff);
   const initialPoint = firstValidLocation(driver, pickup, dropoff);
-  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}`;
+  const stopsKey = stops?.map((stop) => `${stop.sequence}:${stop.lat},${stop.lng}`).join(';') ?? '';
+  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}|${stopsKey}`;
   const lastEndpointKeyRef = useRef(endpointKey);
 
   const coordinateKey = route.status === 'error'
@@ -182,17 +183,28 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
       point: { lat: number; lng: number },
       kind: MarkerKind,
       markerOptions: MarkerSpecOptions,
+      markerTestID?: string,
     ): void => {
       const spec = markerSpec(kind, tokens, markerOptions);
-      const element = createWebMarkerElement(spec, theme);
+      const element = createWebMarkerElement(spec, theme, markerTestID);
       markerRefs.current.push(
         new maplibregl.Marker({ element }).setLngLat([point.lng, point.lat]).addTo(map),
       );
     };
-    if (pickup) addMarker(pickup, 'pickup', {});
-    if (dropoff) addMarker(dropoff, 'destination', {});
-    stops?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
-    if (driver) addMarker(driver, 'vehicle', { heading: driver.heading });
+    if (pickup) addMarker(pickup, 'pickup', {}, 'driver-map-marker-pickup');
+    if (dropoff) addMarker(dropoff, 'destination', {}, 'driver-map-marker-destination');
+    stops?.forEach((stop, index) => {
+      const stopIndex = Number.isFinite(stop.sequence) && stop.sequence > 0
+        ? Math.trunc(stop.sequence) - 1
+        : index;
+      addMarker(
+        stop,
+        'stop',
+        { stopIndex },
+        `driver-map-marker-stop-${stop.sequence}`,
+      );
+    });
+    if (driver) addMarker(driver, 'vehicle', { heading: driver.heading }, 'driver-map-marker-vehicle');
     return () => {
       markerRefs.current.forEach((marker) => marker.remove());
       markerRefs.current = [];
@@ -226,13 +238,13 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
       return;
     }
     if (result.action === 'fit-itinerary') {
-      const points = locatorItineraryPoints({
+      const points = itineraryFramingPoints({
         pickup,
         stops,
         dropoff,
-        driver,
         route: route.status === 'error' ? [] : route.coordinates,
       });
+      if (isValidLocation(driver)) points.push({ lat: driver.lat, lng: driver.lng });
       const framing = mapFraming(points);
       if (!framing) return;
       if (framing.kind === 'center') {

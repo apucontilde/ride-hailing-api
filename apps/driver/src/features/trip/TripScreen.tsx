@@ -2,14 +2,17 @@ import React from 'react';
 import { SafeAreaView, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import {
   Button,
+  ErrorRow,
   Icon,
   Sheet,
+  StatusChip,
   TripStateRail,
   bodyText,
+  metaText,
   useTheme,
   type TripStateRailStage,
 } from '@poc/ui';
-import type { RouteRenderState } from '@poc/mapkit';
+import { markerStops, pendingStops, type RouteRenderState } from '@poc/mapkit';
 import type { DriverStage, LatLng, RideSnapshot } from '../../core/model';
 import { canMarkArrivedManually } from '../../core/stage';
 import MapView from './MapView';
@@ -32,6 +35,12 @@ interface TripScreenProps {
   readonly onMarkArrived: () => void;
   readonly onLocationStatus: () => void;
   readonly onRetryRoute: () => void;
+  /** Explicit manual stop-pass authority; never triggered by client GPS. */
+  readonly onPassStop?: () => void;
+  readonly stopPassBusy?: boolean;
+  readonly stopPassError?: string;
+  /** Retry an honest post-accept stops-load failure. */
+  readonly onRetryStops?: () => void;
   /** Present only while the server preview permits driver cancellation in this stage. */
   readonly onOpenCancel?: () => void;
 }
@@ -58,6 +67,10 @@ export function TripScreen({
   onMarkArrived,
   onLocationStatus,
   onRetryRoute,
+  onPassStop,
+  stopPassBusy = false,
+  stopPassError,
+  onRetryStops,
   onOpenCancel,
 }: TripScreenProps) {
   const theme = useTheme();
@@ -65,6 +78,24 @@ export function TripScreen({
   const portrait = height >= width;
   const railStage: TripStateRailStage = stage;
   const stageTestID = `driver-trip-stage-${stage === 'in_progress' ? 'in-progress' : stage}`;
+  const inProgress = stage === 'in_progress';
+  // Both surfaces use the shared pending-only selectors so trip-card rows and
+  // map markers cannot drift. No stop previews exist before `in_progress`.
+  const pendingStopList = React.useMemo(
+    () => (inProgress ? pendingStops(ride?.stops) : []),
+    [inProgress, ride?.stops],
+  );
+  const mapStopMarkers = React.useMemo(
+    () => (inProgress ? markerStops(ride?.stops) : []),
+    [inProgress, ride?.stops],
+  );
+  const nextPendingStop = pendingStopList[0];
+  const stopsUnavailable = inProgress && ride?.stopsUnavailable === true;
+  const passStopDisabled = busy
+    || stopPassBusy
+    || nextPendingStop === undefined
+    || stopsUnavailable
+    || onPassStop === undefined;
 
   return (
     <SafeAreaView
@@ -83,6 +114,7 @@ export function TripScreen({
             route={route}
             pickup={ride?.pickup}
             dropoff={ride?.dropoff}
+            stops={mapStopMarkers}
             driver={driver}
             locatorTestID="driver-map-locator"
           />
@@ -124,6 +156,53 @@ export function TripScreen({
                     Pickup · {ride?.pickupAddress ?? 'Pickup unavailable'}
                   </Text>
                 </View>
+                {inProgress && pendingStopList.length > 0 ? (
+                  <View testID="driver-trip-stops" style={{ gap: theme.space[2] }}>
+                    {pendingStopList.map((stop, index) => {
+                      const isNext = index === 0;
+                      const address = stop.address ?? '';
+                      const accessibilityLabel = `Stop ${String(stop.sequence)}${address.length > 0 ? `: ${address}` : ''}${isNext ? ', Next stop' : ''}`;
+                      return (
+                        <View
+                          key={`${String(stop.sequence)}-${stop.kind}`}
+                          testID={`driver-trip-stop-${String(stop.sequence)}`}
+                          accessible
+                          accessibilityLabel={accessibilityLabel}
+                          style={{
+                            gap: theme.space[1],
+                            paddingLeft: theme.space[3],
+                            borderLeftWidth: theme.border.width,
+                            borderLeftColor: isNext ? theme.color.action : theme.color.line,
+                          }}
+                        >
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}>
+                            <Text style={{ color: theme.color.fg, ...bodyText(theme) }}>
+                              Stop {stop.sequence}
+                            </Text>
+                            {isNext ? (
+                              <StatusChip label="Next stop" tone="accent" density="compact" />
+                            ) : null}
+                          </View>
+                          {address.length > 0 ? (
+                            <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                              {address}
+                            </Text>
+                          ) : null}
+                        </View>
+                      );
+                    })}
+                  </View>
+                ) : null}
+                {stopsUnavailable ? (
+                  <View testID="driver-trip-stops-error">
+                    <ErrorRow
+                      message={ride?.stopsError ?? 'Ride stops could not be loaded.'}
+                      onRetry={onRetryStops}
+                      retryLabel="Retry"
+                      density="compact"
+                    />
+                  </View>
+                ) : null}
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}>
                   <Icon name="map-pin" size={theme.font.heading} color={theme.color.muted} />
                   <Text style={{ color: theme.color.muted, ...bodyText(theme), flex: 1 }}>
@@ -189,15 +268,35 @@ export function TripScreen({
               </View>
             ) : null}
             {stage === 'in_progress' ? (
-              <View testID="driver-trip-complete">
-                <Button
-                  label={busy ? 'Completing…' : 'Complete trip'}
-                  icon="flag"
-                  onPress={onComplete}
-                  disabled={busy}
-                  density="comfortable"
-                />
-              </View>
+              <>
+                <View>
+                  <Button
+                    label={stopPassBusy ? 'Passing stop…' : 'Pass next stop'}
+                    icon="chevron-right"
+                    onPress={onPassStop}
+                    variant="secondary"
+                    disabled={passStopDisabled}
+                    density="comfortable"
+                    testID="driver-trip-pass-stop"
+                  />
+                </View>
+                {stopPassError ? (
+                  <View testID="driver-trip-pass-stop-error">
+                    <Text style={{ color: theme.color.muted, ...metaText(theme) }}>
+                      {stopPassError}
+                    </Text>
+                  </View>
+                ) : null}
+                <View testID="driver-trip-complete">
+                  <Button
+                    label={busy ? 'Completing…' : 'Complete trip'}
+                    icon="flag"
+                    onPress={onComplete}
+                    disabled={busy}
+                    density="comfortable"
+                  />
+                </View>
+              </>
             ) : null}
             {onOpenCancel && (stage === 'enroute' || stage === 'arrived') ? (
               <View testID="driver-cancel-open">

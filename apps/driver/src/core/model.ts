@@ -113,13 +113,6 @@ export function applyRideVersion(
   return current.version === parsed ? current : { ...current, version: parsed };
 }
 
-function latLng(value: unknown): LatLng | undefined {
-  const record = asRecord(value);
-  const lat = optionalNumber(record?.lat);
-  const lng = optionalNumber(record?.lng);
-  return lat === undefined || lng === undefined ? undefined : { lat, lng };
-}
-
 function coordPair(record: Record<string, unknown>, prefix: 'pickup' | 'dropoff'): LatLng | undefined {
   const lat = optionalNumber(record[`${prefix}_lat`]);
   const lng = optionalNumber(record[`${prefix}_lng`]);

@@ -301,12 +301,24 @@ describe('driver offer sheet snapshot rendering', () => {
       pickup: { lat: 9.9333, lng: -84.0833 },
       dropoff: { lat: 9.95, lng: -84.05 },
       polyline: [{ lat: 9.9333, lng: -84.0833 }],
+      stops: [
+        {
+          sequence: 1,
+          kind: 'stop',
+          lat: 9.94,
+          lng: -84.06,
+          address: 'Exact Hidden Stop',
+          status: 'pending',
+        },
+      ],
     });
     const html = renderSheet({ offer, secondsRemaining: 24 });
     expect(html).not.toContain('Exact Pickup Street');
     expect(html).not.toContain('Exact Dropoff Avenue');
+    expect(html).not.toContain('Exact Hidden Stop');
     expect(html).not.toContain('9.9333');
     expect(html).not.toContain('84.0833');
+    expect(html).not.toContain('9.94');
     expect(html).not.toContain('route-source');
     expect(hasTestID(html, 'driver-route-retry')).toBe(false);
     expect(hasTestID(html, 'driver-route-banner')).toBe(false);

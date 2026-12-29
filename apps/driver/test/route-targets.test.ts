@@ -3,12 +3,46 @@ import { routeStateFromResponse } from '@poc/mapkit';
 import { nativePolylineProps } from '@poc/mapkit/react-native';
 import { webRouteLine } from '@poc/mapkit/web';
 import { routeLineFeature } from '../src/features/trip/routeGeoJson';
-import { routeEndpointsForStage } from '../src/features/trip/routeTargets';
+import { routeTargetsForStage } from '../src/features/trip/routeTargets';
+import type { RideStopSnapshot, RideSnapshot } from '../src/core/model';
 
 const DRIVER = { lat: 9.93, lng: -84.08 };
 const PICKUP = { lat: 9.94, lng: -84.07 };
 const DROPOFF = { lat: 9.95, lng: -84.06 };
-const RIDE = { pickup: PICKUP, dropoff: DROPOFF };
+const STOP_1 = { lat: 9.935, lng: -84.065 };
+const STOP_2 = { lat: 9.945, lng: -84.073 };
+
+function stop(
+  sequence: number,
+  coords: { lat: number; lng: number },
+  overrides: Partial<RideStopSnapshot> = {},
+): RideStopSnapshot {
+  return {
+    id: `stop-${sequence}`,
+    sequence,
+    kind: 'stop',
+    lat: coords.lat,
+    lng: coords.lng,
+    status: 'pending',
+    passed_at: null,
+    ...overrides,
+  };
+}
+
+function ride(overrides: Partial<RideSnapshot> = {}): RideSnapshot {
+  return {
+    id: 'ride-1',
+    status: 'in_progress',
+    pickup: PICKUP,
+    dropoff: DROPOFF,
+    stops: [
+      stop(1, STOP_1, { address: 'Stop one' }),
+      stop(2, STOP_2, { address: 'Stop two' }),
+      stop(3, DROPOFF, { kind: 'destination' }),
+    ],
+    ...overrides,
+  };
+}
 
 const tokens = {
   color: {
@@ -24,44 +58,84 @@ const tokens = {
   motion: { ease: 'ease-out' },
 };
 
-describe('driver route endpoints by stage', () => {
-  it('uses driver → dropoff while a trip is in progress', () => {
-    expect(routeEndpointsForStage('in_progress', DRIVER, RIDE)).toEqual({
+describe('driver route targets by stage (ordered waypoints)', () => {
+  it('routes in_progress driver → pending stops in sequence order → destination', () => {
+    expect(routeTargetsForStage('in_progress', DRIVER, ride())).toEqual({
       from: DRIVER,
-      to: DROPOFF,
+      waypoints: [STOP_1, STOP_2, DROPOFF],
     });
   });
 
-  it('keeps enroute and arrived on driver → pickup', () => {
-    expect(routeEndpointsForStage('enroute', DRIVER, RIDE)).toEqual({
-      from: DRIVER,
-      to: PICKUP,
-    });
-    expect(routeEndpointsForStage('arrived', DRIVER, RIDE)).toEqual({
-      from: DRIVER,
-      to: PICKUP,
-    });
+  it('drops passed stops from the in-progress route and never duplicates the destination sentinel', () => {
+    const target = routeTargetsForStage('in_progress', DRIVER, ride({
+      stops: [
+        stop(2, STOP_2, { status: 'passed', passed_at: '2026-12-29T10:00:00Z' }),
+        stop(1, STOP_1),
+        stop(3, DROPOFF, { kind: 'destination' }),
+      ],
+    }));
+    expect(target?.waypoints).toEqual([STOP_1, DROPOFF]);
+    expect(target?.waypoints).toHaveLength(2);
+  });
+
+  it('ignores invalid-coordinate stop rows and sequence-sorts the rest', () => {
+    const target = routeTargetsForStage('in_progress', DRIVER, ride({
+      stops: [
+        stop(2, { lat: 0, lng: 0 }),
+        stop(3, { lat: Number.NaN, lng: -84.07 }),
+        stop(4, STOP_2),
+        stop(1, STOP_1),
+        stop(5, DROPOFF, { kind: 'destination' }),
+      ],
+    }));
+    expect(target?.waypoints).toEqual([STOP_1, STOP_2, DROPOFF]);
+  });
+
+  it('keeps enroute and arrived on driver → pickup with no intermediate stop preview', () => {
+    for (const stage of ['enroute', 'arrived'] as const) {
+      expect(routeTargetsForStage(stage, DRIVER, ride())).toEqual({
+        from: DRIVER,
+        waypoints: [PICKUP],
+      });
+    }
   });
 
   it('never fabricates an origin from pickup/offer when the driver fix is missing or invalid', () => {
-    expect(routeEndpointsForStage('in_progress', undefined, RIDE)).toBeUndefined();
-    expect(routeEndpointsForStage('enroute', undefined, RIDE)).toBeUndefined();
-    expect(routeEndpointsForStage('arrived', null, RIDE)).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', { lat: 0, lng: 0 }, RIDE)).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', { lat: Number.NaN, lng: -84.08 }, RIDE)).toBeUndefined();
+    expect(routeTargetsForStage('in_progress', undefined, ride())).toBeUndefined();
+    expect(routeTargetsForStage('enroute', undefined, ride())).toBeUndefined();
+    expect(routeTargetsForStage('arrived', null, ride())).toBeUndefined();
+    expect(routeTargetsForStage('in_progress', { lat: 0, lng: 0 }, ride())).toBeUndefined();
+    expect(routeTargetsForStage('in_progress', { lat: Number.NaN, lng: -84.08 }, ride())).toBeUndefined();
   });
 
   it('leaves the target unset when the stage destination is missing or invalid', () => {
-    expect(routeEndpointsForStage('in_progress', DRIVER, { pickup: PICKUP })).toBeUndefined();
-    expect(routeEndpointsForStage('enroute', DRIVER, { dropoff: DROPOFF })).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', DRIVER, null)).toBeUndefined();
-    expect(routeEndpointsForStage('in_progress', DRIVER, RIDE)).toEqual({ from: DRIVER, to: DROPOFF });
+    expect(routeTargetsForStage('in_progress', DRIVER, ride({ dropoff: undefined }))).toBeUndefined();
+    expect(routeTargetsForStage('enroute', DRIVER, ride({ pickup: undefined }))).toBeUndefined();
+    expect(routeTargetsForStage('in_progress', DRIVER, null)).toBeUndefined();
+  });
+
+  it('fails honestly (no direct route) when post-accept stops failed to load', () => {
+    expect(routeTargetsForStage('in_progress', DRIVER, ride({
+      stops: [],
+      stopsUnavailable: true,
+    }))).toBeUndefined();
+    // Enroute still targets pickup: stops are not previewed before in_progress.
+    expect(routeTargetsForStage('enroute', DRIVER, ride({
+      stops: [],
+      stopsUnavailable: true,
+    }))).toEqual({ from: DRIVER, waypoints: [PICKUP] });
+  });
+
+  it('still allows a direct ride with only the destination sentinel', () => {
+    expect(routeTargetsForStage('in_progress', DRIVER, ride({
+      stops: [stop(1, DROPOFF, { kind: 'destination' })],
+    }))?.waypoints).toEqual([DROPOFF]);
   });
 
   it('never draws a pre-accept route preview on stage none', () => {
-    expect(routeEndpointsForStage('none', DRIVER, null)).toBeUndefined();
-    expect(routeEndpointsForStage('none', DRIVER, RIDE)).toBeUndefined();
-    expect(routeEndpointsForStage('completed', DRIVER, RIDE)).toBeUndefined();
+    expect(routeTargetsForStage('none', DRIVER, null)).toBeUndefined();
+    expect(routeTargetsForStage('none', DRIVER, ride())).toBeUndefined();
+    expect(routeTargetsForStage('completed', DRIVER, ride())).toBeUndefined();
   });
 });
 
