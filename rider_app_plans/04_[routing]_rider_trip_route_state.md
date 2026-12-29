@@ -1,6 +1,6 @@
 ---
 tag: routing
-depends_on: ["03_[routing]_rider_pending_stop_markers.md", "01_[routing]_shared_route_response_helpers.md"]
+depends_on: ["03_[routing]_rider_pending_stop_markers.md", "shared route response validation + framing helpers (rider_app_plans/STATUS.md)"]
 status: open
 ---
 

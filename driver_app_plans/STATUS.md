@@ -174,6 +174,15 @@
   suspends refresh during teardown — `packages/core/src/api.ts`,
   `apps/driver/src/api/client.ts`, `apps/driver/App.tsx`,
   `apps/driver/test/session-expiry.test.ts`.
+- **Driver login map value chips:** driver login map composes the shared `@poc/ui` `MapValueChips`
+  + `useReducedMotion` primitive with locked sentence-case copy (`Ride offers near you` /
+  `See earnings at a glance` / `Go online in one tap`), selector `driver-login-map-chips`, new
+  four-mode `Compositions/DriverAuthStates` story/baselines + a11y/unit tests; existing login
+  behavior/selectors unchanged — `apps/driver/src/features/auth/{LoginScreen.tsx:104,loginChips.ts:2}`,
+  `packages/ui/src/components/{MapValueChips.tsx:149,DriverAuthStates.stories.tsx:15,84}`,
+  `packages/ui/src/a11y/useReducedMotion.ts:88`, `design/specs/e2e-contract.md:71`,
+  `apps/driver/test/login-map-chips.test.ts`, `packages/ui/test/driver-login-a11y.test.tsx`,
+  `packages/ui/baselines/compositions-driverauthstates/`; landed 2026-12-29.
 
 ### [profile]
 
@@ -244,10 +253,27 @@
 
 ### [offer]
 
-- **Honest offer-expiry copy:** no protocol-facing “awaiting API/waiting for server” strings; fixed
-  `Offer expiry unavailable` visible copy and accessible announcement, progress bar hidden when
-  expiry is absent, and Accept/Pass stay enabled — `packages/ui/src/components/OfferCountdown.ts`,
-  `packages/ui/src/components/OfferCard.tsx`, `apps/driver/test/offer-countdown.test.ts`.
+- **Driver offer snapshot card (stage 01 driver half; contract-driven):** `ride.offer` is parsed as
+  the privacy-safe snapshot (`expires_at`, `offer_timeout_seconds`, coarse area labels, distances,
+  pickup/trip ETAs, intermediate stop count, server integer-minor payout + currency/exponent) with
+  defensive omission and legacy address/coordinate/`eta_seconds` fields ignored; pending-offer
+  `getRideById` fallback removed and no pre-accept route preview/endpoints; server expiry drives
+  countdown/progress (absent expiry hides the row), absent values collapse with a loading skeleton
+  and no unavailable placeholders, stops chip only when `> 0`, expired is explicit Dismiss-only, and
+  Accept/Pass keep accessible labels + 56 px driver targets. Selectors/contract, stories/baselines,
+  unit/UI tests and contract-driven E2E fixtures updated — `apps/driver/src/core/{model,offer}.ts`,
+  `apps/driver/src/features/offer/OfferSheet.tsx`, `apps/driver/src/features/trip/routeTargets.ts`,
+  `apps/driver/App.tsx`, `packages/ui/src/components/{OfferCard.tsx,OfferCountdown.ts}`,
+  `packages/ui/src/components/OfferCard.stories.tsx`,
+  `apps/driver/test/{offer-countdown.test.ts,offer-sheet.test.tsx,route-targets.test.ts}`,
+  `packages/ui/test/offer-card.test.tsx`,
+  `design/specs/{e2e-contract.md,flows.md}`, `e2e/{helpers.ts,specs/driver-core.spec.ts}`.
+  Verified 2026-12-29: `npm run test:unit`, `npm run lint`, `npm run design:check`,
+  `npm run design:parity`, `npm run build:apps`, offer-card visual baselines, and isolated-port
+  driver-core Playwright (`offer-snapshot`, `offer-missing`, `unknown-eta`, pass targets, main
+  loop) pass. Remaining: live `cmd/e2eserver` integration waits on the open API plan
+  `api_plans/[offer]_driver_offer_snapshot.md`; Android Maestro + adversarial landing review still
+  required before the plan file is removed.
 
 ### [theme]
 
@@ -318,12 +344,11 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`STATUS.md`) | **Open (shared, driver impact)** — car/vehicle marker too small + window cutout not visible; shared mapkit/Icon aspect-aware layout + mask-free window, driver `MapView` web/native parity, tests/baselines. |
-| `01_[auth]_driver_login_map_chips.md` | auth | `../rider_app_plans/[auth]_rider_login_map_chips.md`, landed driver login screen + shared `@poc/ui` primitives (`STATUS.md`) | **Open stage 01** — non-interactive rotating value chips (`Ride offers near you` / `See today's earnings` / `Go online in one tap`) over the driver login map via the shared `MapValueChips` + reduced-motion primitive from the rider plan; selector/new driver auth story/baseline/a11y tests, login behavior unchanged. |
+| `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; remaining: regenerate affected visual baselines (driver trip composition baseline lacks the new marker) and Android manual check. |
 | `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app, driver composition phase): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |
 | `01_[vehicles]_driver_vehicle_menu.md` | vehicles | `api_plans/[vehicles]_driver_vehicle_details.md` | **Open stage 01** — new authenticated sidebar “Vehicle” screen for first setup/editing of make/model/color/year/plate/type with versioned saves and stale-conflict recovery; selector/story/a11y updates and tests. |
-| `01_[offer]_ride_offer_snapshot.md` | offer | `api_plans/[offer]_driver_offer_snapshot.md` | **Open stage 01** — consume WS offer snapshot: countdown from server expiry, pickup/dropoff area + distances, both ETAs, trip distance/duration, stop count, estimated earnings; hide missing rows instead of unavailable copy; remove pending-offer REST fallback; selectors/stories/baselines/E2E/Maestro/tests. |
-| `01_[routing]_driver_stop_route.md` | routing | `api_plans/[routing]_waypoint_route_contract.md`, `api_plans/[rides]_pending_stop_progress.md`, `../rider_app_plans/01_[routing]_shared_route_response_helpers.md`, `../rider_app_plans/03_[routing]_rider_pending_stop_markers.md` | **Open stage 01** — show every pending stop post-accept in `in_progress` (ordered trip-card stop rows + one map marker per pending stop, passed removed, destination excluded; none before `in_progress`), post-accept waypoint route through pending stops (pre-accept `stops_count` only/no stop fetch), shared `packages/mapkit` helper reuse, route-duration ETA honesty, framing, tests/Playwright/Maestro; coordinate `01_[offer]_ride_offer_snapshot.md`. |
+| `01_[offer]_ride_offer_snapshot.md` | offer | `api_plans/[offer]_driver_offer_snapshot.md` | **Open stage 01 (driver half implemented + fixture-verified)** — wait for the API WS `ride.offer` snapshot to land in `cmd/e2eserver`, then run live E2E + native Windows `npm run test:android` and adversarial review before condensing/removing this plan. |
+| `01_[routing]_driver_stop_route.md` | routing | `api_plans/[routing]_waypoint_route_contract.md`, `api_plans/[rides]_pending_stop_progress.md`, landed shared route/framing/stop helpers (`../rider_app_plans/STATUS.md`), `../rider_app_plans/03_[routing]_rider_pending_stop_markers.md` | **Open stage 01** — show every pending stop post-accept in `in_progress` (ordered trip-card stop rows + one map marker per pending stop, passed removed, destination excluded; none before `in_progress`), post-accept waypoint route through pending stops (pre-accept `stops_count` only/no stop fetch), shared `packages/mapkit` helper reuse, route-duration ETA honesty, framing, tests/Playwright/Maestro; coordinate `01_[offer]_ride_offer_snapshot.md`. |
 
 ## Decisions & invariants
 
@@ -333,6 +358,11 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
   local GPS arrival. A device fix is never required for arrival.
 - The offer sheet is explicit-dismissal only (Accept / Pass / Dismiss when expired); never dismiss by
   scrim, drag, or back.
+- The pre-accept offer is WS-snapshot-only: no pending-offer REST fallback, no exact address,
+  coordinate or route preview before accept; only coarse area labels, distances, ETAs, stop count
+  and server-computed integer-minor estimated earnings. Missing/unknown snapshot values hide their
+  rows (loading skeleton only while initialising) with no permanent unavailable placeholders; the
+  legacy `eta_seconds` offer field is ignored and `driver-eta-unavailable` stays route/trip-only.
 - Accept is WS-first with an HTTP fallback; the open server-confirm work is not a re-litigation of
   this landed behavior.
 - `eta_seconds === 300` (or missing/non-positive) means unknown; never render a fake ETA.

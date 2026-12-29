@@ -9,8 +9,11 @@ status: open
 # Rider: typed stop selectors, pending-only on-trip route and markers
 
 > **Stage 03 of the rider `routing` chain** — depends on the open pending-stop
-> API plan and rider stage 02. Delivers the shared stop-selector module consumed
-> by driver.
+> API plan and rider stage 02. The shared stop-selector module consumed by
+> driver is already landed in `packages/mapkit/src/routeStops.ts` (see
+> `rider_app_plans/STATUS.md`); remaining work is the rider app integration
+> below (state kind/status, destination-excluded markers, pending-only route,
+> WS stop-progress reconciliation and tests).
 
 ## Scope
 

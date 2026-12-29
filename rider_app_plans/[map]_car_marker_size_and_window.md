@@ -6,6 +6,12 @@ status: open
 
 # Map markers: car marker size + visible window (rider + driver, web + native)
 
+> **Partial (2026-12-29):** the shared implementation is landed — aspect-aware marker layout,
+> mask-free `evenodd` compound window path, `Icon` car width/height, web adapter, rider/driver
+> native maps, story fixture/story usage and unit tests (see `rider_app_plans/STATUS.md` `[map]`).
+> Remaining before closing this plan: regenerate the affected visual baselines (the driver trip
+> composition baseline currently lacks the new marker) and complete the Android manual check.
+
 Fix the vehicle/car marker in the shared map marker system so it is visibly larger on
 rider and driver maps and its window cutout is clearly visible in both themes and on both
 web and native.

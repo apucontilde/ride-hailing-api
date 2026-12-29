@@ -3,7 +3,7 @@ tag: routing
 depends_on:
   - "api_plans/[routing]_waypoint_route_contract.md"
   - "api_plans/[rides]_pending_stop_progress.md"
-  - "../rider_app_plans/01_[routing]_shared_route_response_helpers.md"
+  - "shared route/framing + stop-selector helpers (../rider_app_plans/STATUS.md)"
   - "../rider_app_plans/03_[routing]_rider_pending_stop_markers.md"
 status: open
 ---

@@ -2,7 +2,7 @@
 tag: routing
 depends_on:
   - "api_plans/[routing]_waypoint_route_contract.md"
-  - "01_[routing]_shared_route_response_helpers.md"
+  - "shared route response validation + framing helpers (rider_app_plans/STATUS.md)"
 status: open
 ---
 
