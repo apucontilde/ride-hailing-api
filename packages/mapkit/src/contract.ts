@@ -48,18 +48,20 @@ export interface MarkerColors {
   readonly destination: string;
   readonly stop: string;
   readonly vehicle: string;
+  readonly rider: string;
   readonly outline: string;
 }
 
 /** Every marker color is an alias into the built role token set. */
 export function markerColors(tokens: MapKitTokenSource): MarkerColors {
   const destination = tokens.color.fg ?? tokens.color.route;
-  const vehicle = tokens.color.route;
+  const vehicle = tokens.color.action;
   return {
     pickup: tokens.color.action,
     destination,
     stop: tokens.color.fg ?? tokens.color.route,
     vehicle,
+    rider: tokens.color.action,
     outline: tokens.color.surface,
   };
 }

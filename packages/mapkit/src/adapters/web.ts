@@ -2,6 +2,7 @@ import { mapStyleContract, type MapKitTokenSource } from '../contract.js';
 import {
   carGlyphMarkup,
   markerLayout,
+  personGlyphMarkup,
   type MarkerLayoutTokens,
   type MarkerSpec,
 } from '../markers.js';
@@ -106,16 +107,17 @@ export function webMarkerPresentation(
   testID?: string,
 ): WebMarkerPresentation {
   const layout = markerLayout(spec, tokens);
+  const iconOnly = spec.shape === 'person' || spec.shape === 'car';
   const style: Record<string, string> = {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'center',
     width: `${layout.width}px`,
     height: `${layout.height}px`,
-    backgroundColor: spec.fill,
+    backgroundColor: iconOnly ? 'transparent' : spec.fill,
     borderColor: spec.border,
     borderWidth: `${layout.borderWidth}px`,
-    borderStyle: 'solid',
+    borderStyle: iconOnly ? 'none' : 'solid',
     borderRadius: `${layout.borderRadius}px`,
     color: spec.ink,
     fontSize: `${layout.fontSize}px`,
@@ -131,8 +133,10 @@ export function webMarkerPresentation(
     style,
     ...(spec.badge === undefined ? {} : { textContent: spec.badge }),
     ...(spec.icon === 'car'
-      ? { html: carGlyphMarkup(spec.ink, layout.iconSize) }
-      : {}),
+      ? { html: carGlyphMarkup(spec.fill, layout.iconSize) }
+      : spec.icon === 'person'
+        ? { html: personGlyphMarkup(spec.fill, layout.iconSize) }
+        : {}),
   };
 }
 

@@ -1,11 +1,11 @@
 import type { MapKitTokenSource } from './contract.js';
 import { markerColors } from './contract.js';
 
-export const MARKER_KINDS = ['pickup', 'destination', 'stop', 'vehicle'] as const;
+export const MARKER_KINDS = ['pickup', 'destination', 'stop', 'vehicle', 'rider'] as const;
 
 export type MarkerKind = (typeof MARKER_KINDS)[number];
 
-export type MarkerShape = 'ring' | 'dot' | 'badge' | 'car';
+export type MarkerShape = 'ring' | 'dot' | 'badge' | 'car' | 'person';
 
 /** Size roles resolve through the role token set (`size.marker` / `size.vehicle`). */
 export type MarkerSizeRole = 'compact' | 'marker' | 'vehicle';
@@ -16,7 +16,7 @@ export type MarkerTone = 'action' | 'ink' | 'neutral' | 'route';
 /** Strong outlines double the theme border width for primary pickup emphasis. */
 export type MarkerOutlineRole = 'regular' | 'emphasized';
 
-export type MarkerIcon = 'car';
+export type MarkerIcon = 'car' | 'person';
 
 export interface MarkerSpecOptions {
   /** Only used by the vehicle kind; invalid/missing values mean no rotation. */
@@ -153,6 +153,21 @@ export function markerSpec(
         rotatesWithHeading: true,
         heading: normalizeMarkerHeading(options.heading),
       };
+    case 'rider':
+      return {
+        kind,
+        shape: 'person',
+        size: 'vehicle',
+        tone: 'action',
+        outline: 'regular',
+        fill: colors.rider,
+        border: colors.rider,
+        ink: colors.rider,
+        icon: 'person',
+        label: options.label ?? 'Rider',
+        rotatesWithHeading: false,
+        heading: null,
+      };
   }
 }
 
@@ -164,9 +179,13 @@ export function markerLayout(spec: MarkerSpec, tokens: MarkerLayoutTokens): Mark
       : spec.size === 'compact'
         ? tokens.size.marker / 2
         : tokens.size.marker;
-  const borderWidth = tokens.border.width * (spec.outline === 'emphasized' ? 2 : 1);
-  const borderRadius =
-    spec.shape === 'ring' || spec.shape === 'dot'
+  const iconOnly = spec.shape === 'person' || spec.shape === 'car';
+  const borderWidth = iconOnly
+    ? 0
+    : tokens.border.width * (spec.outline === 'emphasized' ? 2 : 1);
+  const borderRadius = iconOnly
+    ? 0
+    : spec.shape === 'ring' || spec.shape === 'dot'
       ? box / 2
       : spec.shape === 'badge'
         ? tokens.radius.sm
@@ -179,20 +198,59 @@ export function markerLayout(spec: MarkerSpec, tokens: MarkerLayoutTokens): Mark
     borderWidth,
     borderRadius,
     fontSize: tokens.font.meta,
-    iconSize: tokens.size.marker,
+    iconSize: iconOnly ? box : tokens.size.marker,
     transformDegrees,
   };
 }
 
-/** Simple top-down car glyph on the shared 24×24 icon grid, pointing north. */
-export const CAR_GLYPH_PATH =
-  'M7 2.5h10A2.5 2.5 0 0 1 19.5 5v14a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 19V5A2.5 2.5 0 0 1 7 2.5Z M8.5 8.5 10 5.5h4l1.5 3Z M8.5 16.5h7';
+/**
+ * Little side-view car glyph from the supplied artwork: 120×84 canvas with a
+ * roof/window cutout, body, and wheels. The silhouette is filled with the
+ * caller's token color (the app accent for vehicle markers).
+ */
+export const CAR_GLYPH_VIEW_BOX = '0 0 120 84';
+export const CAR_GLYPH_PATH = 'M22 40 L34 14 Q36 10 41 10 H77 Q82 10 85 14 L100 40 Z';
+export const CAR_WINDOW_CUTOUT_PATH =
+  'M60 18 H72 Q74.8 18 76.2 20.4 L84.3 34.6 Q86 37.5 82.6 37.5 H60 Q57 37.5 57 34.5 V21 Q57 18 60 18 Z';
+export const CAR_BODY_RECT = { x: 6, y: 36, width: 108, height: 32, rx: 7 } as const;
+export const CAR_WHEELS = [
+  { cx: 33, cy: 66, r: 14 },
+  { cx: 87, cy: 66, r: 14 },
+] as const;
+export const CAR_GLYPH_MASK_ID = 'poc-car-window-mask';
 
-/** Inline SVG markup for the web adapter; the native icon system uses the same path. */
+/** Inline SVG markup for the web adapter; the native icon system uses the same shapes. */
 export function carGlyphMarkup(color: string, size: number): string {
   return (
+    `<svg width="${size}" height="${size}" viewBox="${CAR_GLYPH_VIEW_BOX}" fill="none" aria-hidden="true">` +
+    `<defs><mask id="${CAR_GLYPH_MASK_ID}" maskUnits="userSpaceOnUse" x="0" y="0" width="120" height="84">` +
+    '<rect width="120" height="84" fill="white"/>' +
+    `<path fill="black" d="${CAR_WINDOW_CUTOUT_PATH}"/>` +
+    '</mask></defs>' +
+    `<g fill="${color}" mask="url(#${CAR_GLYPH_MASK_ID})">` +
+    `<path d="${CAR_GLYPH_PATH}"/>` +
+    `<rect x="${CAR_BODY_RECT.x}" y="${CAR_BODY_RECT.y}" width="${CAR_BODY_RECT.width}" height="${CAR_BODY_RECT.height}" rx="${CAR_BODY_RECT.rx}"/>` +
+    CAR_WHEELS.map((wheel) => `<circle cx="${wheel.cx}" cy="${wheel.cy}" r="${wheel.r}"/>`).join('') +
+    '</g></svg>'
+  );
+}
+
+/** Filled little-person silhouette on the shared 24×24 icon grid. */
+export const PERSON_GLYPH_PATH =
+  'M8.3 12.8 Q8.3 9 12 9 Q15.7 9 15.7 12.8 L15.88 17.2 Q15.8 18.2 14.4 18.2 H9.6 Q8.2 18.2 8.12 17.2 Z';
+
+/**
+ * Inline SVG markup for the rider person marker; filled with the role accent
+ * color on a 24×24 canvas (source artwork scaled by 0.2 and centered).
+ */
+export function personGlyphMarkup(color: string, size: number): string {
+  return (
     `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" aria-hidden="true">` +
-    `<path d="${CAR_GLYPH_PATH}" stroke="${color}" stroke-width="2" ` +
-    'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    `<g fill="${color}" stroke="${color}" stroke-linecap="round">` +
+    `<circle cx="12" cy="5.4" r="4.6" stroke="none"/>` +
+    `<path stroke="none" d="${PERSON_GLYPH_PATH}"/>` +
+    `<path fill="none" stroke-width="2.9" d="M9.6 11 L7.2 14.4 M14.4 11 L16.8 14.4"/>` +
+    `<path fill="none" stroke-width="3.3" d="M9.8 17.2 V20.8 M14.2 17.2 V20.8"/>` +
+    '</g></svg>'
   );
 }

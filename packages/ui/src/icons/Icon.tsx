@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import Svg, { Circle, Line, Path, Polygon, Polyline, Rect } from 'react-native-svg';
+import Svg, { Circle, Defs, G, Line, Mask, Path, Polygon, Polyline, Rect } from 'react-native-svg';
 import { useTheme } from '../theme/TokenProvider';
 import type { TokenMode } from '../theme/types';
 
@@ -29,6 +29,7 @@ export const ICON_NAMES = [
   'message-square',
   'monitor',
   'moon',
+  'person',
   'play',
   'power',
   'refresh',
@@ -43,7 +44,17 @@ export const ICON_NAMES = [
 
 export type IconName = (typeof ICON_NAMES)[number];
 
-type Glyph = (stroke: string, strokeWidth: number, filled: boolean) => ReactNode;
+interface GlyphMaskColors {
+  readonly on: string;
+  readonly off: string;
+}
+
+type Glyph = (
+  stroke: string,
+  strokeWidth: number,
+  filled: boolean,
+  maskColors: GlyphMaskColors,
+) => ReactNode;
 
 const glyphs: Record<IconName, Glyph> = {
   'alert-circle': (stroke, strokeWidth) => (
@@ -66,15 +77,24 @@ const glyphs: Record<IconName, Glyph> = {
       />
     </>
   ),
-  car: (stroke, strokeWidth) => (
-    <Path
-      d="M7 2.5h10A2.5 2.5 0 0 1 19.5 5v14a2.5 2.5 0 0 1-2.5 2.5H7A2.5 2.5 0 0 1 4.5 19V5A2.5 2.5 0 0 1 7 2.5Z M8.5 8.5 10 5.5h4l1.5 3Z M8.5 16.5h7"
-      stroke={stroke}
-      strokeWidth={strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      fill="none"
-    />
+  car: (stroke, _strokeWidth, _filled, maskColors) => (
+    <>
+      <Defs>
+        <Mask id="poc-car-window-mask" maskUnits="userSpaceOnUse" x={0} y={0} width={120} height={84}>
+          <Rect width={120} height={84} fill={maskColors.on} />
+          <Path
+            fill={maskColors.off}
+            d="M60 18 H72 Q74.8 18 76.2 20.4 L84.3 34.6 Q86 37.5 82.6 37.5 H60 Q57 37.5 57 34.5 V21 Q57 18 60 18 Z"
+          />
+        </Mask>
+      </Defs>
+      <G fill={stroke} mask="url(#poc-car-window-mask)">
+        <Path d="M22 40 L34 14 Q36 10 41 10 H77 Q82 10 85 14 L100 40 Z" />
+        <Rect x={6} y={36} width={108} height={32} rx={7} />
+        <Circle cx={33} cy={66} r={14} />
+        <Circle cx={87} cy={66} r={14} />
+      </G>
+    </>
   ),
   card: (stroke, strokeWidth) => (
     <>
@@ -268,6 +288,30 @@ const glyphs: Record<IconName, Glyph> = {
       fill="none"
     />
   ),
+  person: (stroke) => (
+    <>
+      <Circle cx={12} cy={5.4} r={4.6} fill={stroke} />
+      <Path
+        d="M8.3 12.8 Q8.3 9 12 9 Q15.7 9 15.7 12.8 L15.88 17.2 Q15.8 18.2 14.4 18.2 H9.6 Q8.2 18.2 8.12 17.2 Z"
+        fill={stroke}
+        stroke="none"
+      />
+      <Path
+        d="M9.6 11 L7.2 14.4 M14.4 11 L16.8 14.4"
+        fill="none"
+        stroke={stroke}
+        strokeWidth={2.9}
+        strokeLinecap="round"
+      />
+      <Path
+        d="M9.8 17.2 V20.8 M14.2 17.2 V20.8"
+        fill="none"
+        stroke={stroke}
+        strokeWidth={3.3}
+        strokeLinecap="round"
+      />
+    </>
+  ),
   play: (stroke, strokeWidth) => (
     <Polygon
       points="6 3 20 12 6 21 6 3"
@@ -425,9 +469,18 @@ export function Icon({
   const t = useTheme(mode);
   const dimension = size ?? t.size.marker;
   const stroke = color ?? t.color.fg;
+  const maskColors: GlyphMaskColors = t.appearance === 'light'
+    ? { on: t.color.surface, off: t.color.fg }
+    : { on: t.color.fg, off: t.color.surface };
   return (
-    <Svg width={dimension} height={dimension} viewBox="0 0 24 24" fill="none" testID={testID}>
-      {glyphs[name](stroke, strokeWidth, filled)}
+    <Svg
+      width={dimension}
+      height={dimension}
+      viewBox={name === 'car' ? '0 0 120 84' : '0 0 24 24'}
+      fill="none"
+      testID={testID}
+    >
+      {glyphs[name](stroke, strokeWidth, filled, maskColors)}
     </Svg>
   );
 }

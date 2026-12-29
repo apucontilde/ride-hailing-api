@@ -45,6 +45,7 @@ export default function MapView({
   locatorTestID,
   testID,
   driverMarkerTestID,
+  rider,
 }: RiderMapProps) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -231,6 +232,7 @@ export default function MapView({
     if (dropoff) addMarker(dropoff, 'destination', {});
     stops?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
     if (driver) addMarker(driver, 'vehicle', { heading: driver.heading }, driverMarkerTestID);
+    if (rider) addMarker(rider, 'rider', { label: rider.label });
 
     return () => {
       markerRefs.current.forEach((marker) => marker.remove());
@@ -245,6 +247,9 @@ export default function MapView({
     driver?.lat,
     driver?.lng,
     driver?.heading,
+    rider?.lat,
+    rider?.lng,
+    rider?.label,
     stops,
     driverMarkerTestID,
     theme,

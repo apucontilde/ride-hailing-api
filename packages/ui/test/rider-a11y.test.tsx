@@ -602,6 +602,7 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     ]);
     expectNoTestID(login, 'rider-login-error');
     expect(loginTags.filter((tag) => tag.attrs['aria-label'] === 'Pickup')).toHaveLength(1);
+    expect(loginTags.filter((tag) => tag.attrs['aria-label'] === 'You')).toHaveLength(1);
 
     const loginError = renderStory(authMeta, LoginError);
     const errorToast = findTag(parseTags(loginError), 'rider-login-error');

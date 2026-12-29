@@ -81,6 +81,7 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
     const rotation = layout.transformDegrees === null
       ? {}
       : { transform: [{ rotate: `${layout.transformDegrees}deg` }] };
+    const iconOnly = spec.shape === 'person' || spec.shape === 'car';
     return (
       <View
         accessible
@@ -91,7 +92,7 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
           height: layout.height,
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: spec.fill,
+          ...(iconOnly ? {} : { backgroundColor: spec.fill }),
           borderColor: spec.border,
           borderWidth: layout.borderWidth,
           borderRadius: layout.borderRadius,
@@ -99,7 +100,10 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
         }}
       >
         {spec.icon === 'car' ? (
-          <Icon name="car" size={layout.iconSize} color={spec.ink} />
+          <Icon name="car" size={layout.iconSize} color={spec.fill} />
+        ) : null}
+        {spec.icon === 'person' ? (
+          <Icon name="person" size={layout.iconSize} color={spec.fill} />
         ) : null}
         {spec.badge !== undefined ? (
           <Text style={{ color: spec.ink, fontSize: layout.fontSize }}>{spec.badge}</Text>

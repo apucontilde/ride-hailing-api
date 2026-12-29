@@ -106,7 +106,7 @@ export default function LoginScreen({
           key={`rider-login-map-${mapKey}`}
           testID="rider-login-map"
           route={NO_ROUTE}
-          driver={{ ...mapCenter, label: 'You' }}
+          rider={{ ...mapCenter, label: 'You' }}
         />
       </View>
       <ScrollView

@@ -44,7 +44,7 @@ function RiderAuthState({
           <StoryMapCanvas
             testID="rider-login-map"
             routeState="ready"
-            driver
+            rider
             showEstimateBanner={false}
             textScale={textScale}
           />

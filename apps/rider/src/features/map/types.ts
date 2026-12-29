@@ -10,6 +10,8 @@ export interface RiderMapProps {
   readonly pickup?: MapPoint;
   readonly dropoff?: MapPoint;
   readonly driver?: MapPoint;
+  /** The rider's own position/person marker (e.g. login "You"). */
+  readonly rider?: MapPoint;
   readonly stops?: readonly MapPoint[];
   /** Optional real current-location fix; when absent the map resolves it via location.ts. */
   readonly currentLocation?: MapPoint | null;

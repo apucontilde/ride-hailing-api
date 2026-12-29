@@ -95,13 +95,15 @@ export function StoryTopBar({ variant = 'home', textScale = 1 }: StoryTopBarProp
       eyebrow="RIDE HAILING"
       textScale={textScale}
       leading={
-        variant === 'search' ? (
-          <BackButton testID="rider-place-back" label="Back" />
-        ) : variant === 'section' ? (
-          <BackButton testID="rider-section-back" label="Back" />
-        ) : undefined
+        <>
+          <MenuButton testID="rider-menu-open" onPress={() => undefined} />
+          {variant === 'search' ? (
+            <BackButton testID="rider-place-back" label="Back" />
+          ) : variant === 'section' ? (
+            <BackButton testID="rider-section-back" label="Back" />
+          ) : null}
+        </>
       }
-      trailing={<MenuButton testID="rider-menu-open" onPress={() => undefined} />}
     />
   );
 }
@@ -159,6 +161,7 @@ export interface StoryMapCanvasProps {
   readonly locatorTestID?: string;
   readonly routeState: StoryRouteState;
   readonly driver?: boolean;
+  readonly rider?: boolean;
   readonly etaUnavailable?: boolean;
   readonly showEstimateBanner?: boolean;
   readonly textScale?: number;
@@ -180,6 +183,7 @@ export function StoryMapCanvas({
   locatorTestID = 'rider-map-locator',
   routeState,
   driver = false,
+  rider = false,
   etaUnavailable = false,
   showEstimateBanner = true,
   textScale = 1,
@@ -246,16 +250,27 @@ export function StoryMapCanvas({
             style={{
               width: t.size.vehicle,
               height: t.size.vehicle,
-              borderRadius: t.radius.md,
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: t.color.route,
-              borderWidth: t.border.width,
-              borderColor: t.color.surface,
             }}
           >
-            <Icon name="car" size={t.font.heading} color={t.color.actionInk} />
+            <Icon name="car" size={t.size.vehicle} color={t.color.action} />
           </View>
+        </View>
+      ) : null}
+      {rider ? (
+        <View
+          accessible
+          accessibilityRole="image"
+          accessibilityLabel="You"
+          style={{
+            width: t.size.vehicle,
+            height: t.size.vehicle,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <Icon name="person" size={t.size.vehicle} color={t.color.action} />
         </View>
       ) : null}
       {routeState === 'estimate' && showEstimateBanner ? (
