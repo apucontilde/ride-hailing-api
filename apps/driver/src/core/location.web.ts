@@ -38,7 +38,11 @@ export async function currentPosition(): Promise<PositionFix | undefined> {
     geolocation.getCurrentPosition(
       (position) => resolve(toFix(position)),
       () => resolve(undefined),
-      { enableHighAccuracy: true, timeout: POSITION_TIMEOUT_MS, maximumAge: 0 },
+      // A polling read must not fight an active watchPosition request in
+      // Chromium/Edge, which can leave maximumAge:0 reads waiting until
+      // timeout; a fix up to this poll window old is still current for the
+      // throttled publisher.
+      { enableHighAccuracy: true, timeout: POSITION_TIMEOUT_MS, maximumAge: POSITION_TIMEOUT_MS },
     );
   });
 }

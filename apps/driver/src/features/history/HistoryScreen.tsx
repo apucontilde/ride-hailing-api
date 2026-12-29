@@ -21,6 +21,7 @@ import {
 } from '../../core/history';
 import { formatRideAmount, formatRideMinor } from '../../core/honesty';
 import { receiptFrom, type ReceiptSnapshot } from '../../core/receipt';
+import { CancellationSummary } from '../cancel/CancellationSummary';
 
 const INITIAL_PAGE: HistoryPageState = {
   rides: [],
@@ -130,6 +131,7 @@ export function HistoryScreen() {
   };
 
   const selectedRide = page.rides.find((ride) => ride.id === selectedId);
+  const selectedCancellation = selectedRide?.cancellation ?? receipt?.cancellation;
   const showEmpty = page.loaded && !loading && error === undefined && page.rides.length === 0;
   const pagination = historyPaginationView({
     hasMore: page.hasMore,
@@ -273,6 +275,15 @@ export function HistoryScreen() {
 
         {selectedRide ? (
           <Sheet title="Fare breakdown" density="comfortable" variant="flat">
+            {selectedCancellation ? (
+              <CancellationSummary
+                snapshot={selectedCancellation}
+                currency={selectedCancellation.currency ?? receipt?.currency ?? selectedRide.currency}
+                exponent={receipt?.minorUnitExponent}
+                testID="driver-history-cancellation"
+                feeTestID="driver-history-cancel-fee"
+              />
+            ) : null}
             {receiptLoading && receipt === null ? (
               <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Loading receipt…</Text>
             ) : receiptError ? (

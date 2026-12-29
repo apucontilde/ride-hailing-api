@@ -643,7 +643,10 @@
   `internal/handler/cancellation_test.go`, `internal/repository/cancellation_integration_test.go`,
   `tests/{cancel_contract_test.go,cancel_fees_reasons_test.go,cancellation_options_test.go}`.
   OpenAPI/client regenerated (`api:check` green). Admin catalog HTTP exposure belongs to the
-  admin plan; app cancel sheets remain open in rider/driver plans.
+  admin plan; rider/driver cancellation sheets, result/receipt/history UX and required mutation
+  idempotency facades landed in `rider_app_plans/STATUS.md` `[cancel]` /
+  `driver_app_plans/STATUS.md` `[cancel]` (no app cancellation plan remains open). Production fee
+  policy seeding/rollout remains a product decision (`docs/production-readiness.md`).
 
 ### [push]
 - Push pipeline + device tokens (migration 018): device register/unregister persist
@@ -812,7 +815,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | **Open** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[auth]_web_session_token_contract.md` | auth | **Contract record, no API change** — Bearer refresh contract (15 m access / 720 h refresh, rotate-and-revoke, 401-vs-5xx, `AllowAllOrigins` rules out cookies) + client obligations (cold-start exchange, atomic rotated-token persist, single-flight refresh) |
-| `[cancel]_cancellation_big_picture.md` | cancel | **Open chain head** — end-to-end cancellation experience/architecture; API stage 01 is landed in `[rides]`, remaining work is the rider/driver app cancellation plans |
 | `[promotions]_rider_promotions.md` | promotions | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
 
 **Deferred follow-ups (no plan file yet):**

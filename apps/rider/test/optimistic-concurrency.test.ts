@@ -137,6 +137,7 @@ describe('destination helpers and flow', () => {
         args: {
           body: { lat: 1, lng: 2, address: 'Cafe', expected_version: 5 },
           path: { id: 'ride-1' },
+          headers: { 'Idempotency-Key': expect.any(String) },
         },
       },
       {
@@ -144,6 +145,7 @@ describe('destination helpers and flow', () => {
         args: {
           body: { lat: 1, lng: 2 },
           path: { id: 'ride-1' },
+          headers: { 'Idempotency-Key': expect.any(String) },
         },
       },
       {

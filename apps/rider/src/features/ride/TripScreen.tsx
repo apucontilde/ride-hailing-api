@@ -13,7 +13,8 @@ import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
 import type { MapPoint } from '../map/types';
 import MapView from '../map/MapView';
-import { CancelRideControl } from './CancelRideControl';
+import { CancelRideControl, type CancelRideConfirmInput } from './CancelRideControl';
+import type { CancellationSubmitOutcome } from './cancelFlow';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
 import { isUnknownEta, riderStatusCopy } from './state';
 import { useArrivalGeofenceCapability } from './useArrivalGeofenceCapability';
@@ -24,12 +25,14 @@ export interface TripScreenProps {
   readonly stops: readonly MapPoint[];
   readonly driver?: MapPoint;
   readonly routeState: RouteRenderState;
+  readonly rideId?: string | undefined;
   readonly status: string | undefined;
   readonly etaSeconds: number | undefined;
   readonly error: string | undefined;
   readonly cancelBusy: boolean;
   readonly cancelError: string | undefined;
-  readonly onCancel: () => void;
+  readonly onConfirmCancel: (input: CancelRideConfirmInput) => Promise<CancellationSubmitOutcome>;
+  readonly onRefreshRide?: (() => void) | undefined;
   readonly onChangeDestination: () => void;
   readonly onRetryRoute: () => void;
   readonly payment?: RidePaymentSectionProps;
@@ -42,12 +45,14 @@ export default function TripScreen({
   stops,
   driver,
   routeState,
+  rideId,
   status,
   etaSeconds,
   error,
   cancelBusy,
   cancelError,
-  onCancel,
+  onConfirmCancel,
+  onRefreshRide,
   onChangeDestination,
   onRetryRoute,
   payment,
@@ -131,10 +136,12 @@ export default function TripScreen({
           {payment ? <RidePaymentSection {...payment} /> : null}
           {promo}
           <CancelRideControl
+            rideId={rideId}
             status={status}
             busy={cancelBusy}
             error={cancelError}
-            onCancel={onCancel}
+            onConfirmCancel={onConfirmCancel}
+            onRefreshRide={onRefreshRide}
           />
         </ScrollView>
         {!error ? (

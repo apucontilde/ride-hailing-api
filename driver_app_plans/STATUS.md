@@ -259,6 +259,25 @@
   `scripts/visual-baselines.mjs:22-23,215-225,227-247,271-280`,
   `e2e/specs/driver-core.spec.ts:133-160`.
 
+### [cancel]
+
+- **Cancellation sheet + fault/fee disclosure:** accepted/enroute/arrived trips open the shared
+  role-agnostic `@poc/ui` `CancellationSheet` fed by fresh
+  `GET /driver/rides/:id/cancellation-options` (loading/retry, server driver reason options, exact
+  fee/fault/waiver/deadline disclosure, optional 500-char note, no `detail`/default `other`);
+  one idempotency key per explicit confirm with no auto-retry, conflict/network authoritative
+  reconcile, and terminal ride/rider-cancel WS convergence that closes the sheet and returns to
+  online/trip-cleared state while preserving online socket/location; cancelled history/receipt show
+  driver-safe cancellation/fee/fault/waiver summaries (never rider payment method/provider/tip
+  fields), with required idempotency keys on mutation facades — evidence
+  `packages/ui/src/components/{CancellationSheet.tsx:21,cancellation.ts:47}`, `packages/ui/test/cancellation.test.ts`,
+  `apps/driver/src/core/cancellation.ts`, `apps/driver/src/features/cancel/{driverCancellationFlow.ts:100,cancellationShared.ts:21,DriverCancelSheet.tsx:26,CancellationSummary.tsx:101}`,
+  `apps/driver/src/features/{trip/TripScreen.tsx,history/HistoryScreen.tsx,payment/ReceiptScreen.tsx}`,
+  `apps/driver/src/api/client.ts`, `apps/driver/App.tsx`,
+  `apps/driver/test/{cancellation.test.ts,cancellation-ui.test.tsx,history.test.ts,receipt-rating.test.tsx}`,
+  composed states `packages/ui/src/components/DriverCancellationStates.stories.tsx`,
+  `design/specs/e2e-contract.md:75`, `e2e/specs/driver-core.spec.ts:316`; landed 2026-12-29.
+
 ### [menu]
 
 - **Always-visible sidebar menu scaffold (authenticated stages):** role-agnostic `MenuButton` /
@@ -287,9 +306,7 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 ## Open plans
 
-| File | Tag | Depends on | What remains |
-| --- | --- | --- | --- |
-| `[cancel]_driver_cancellation_fees.md` | cancel | landed API cancellation stage 01 (`api_plans/STATUS.md` `[rides]`) | Driver cancellation sheet with explicit server reason_code/fault-fee disclosure, convergence to online, history/receipt disclosure + selectors/tests. |
+No open plans.
 
 ## Decisions & invariants
 
@@ -321,8 +338,8 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 Vehicle documents/data writes, driver queue/rider stubs, HTTP decline fallback, real push
 delivery, social login, verify-email/phone, iOS verification, store signing/background-location
 declaration, and full parity with the retired Flutter screens. Driver push token registration,
-optimistic concurrency, conditional GET and receipt breakdown lines are landed above; only the
-cancellation-fee sheet remains open in this domain. Re-verify against
+optimistic concurrency, conditional GET, receipt breakdown and the cancellation-fee sheet are
+landed above; no open plans remain in this domain. Re-verify against
 `internal/router/router.go` before loosening any row.
 
 ## Verification

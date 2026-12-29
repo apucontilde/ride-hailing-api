@@ -19,6 +19,15 @@ import ProfileScreen from './src/features/profile/ProfileScreen';
 import MatchingScreen from './src/features/ride/MatchingScreen';
 import ReceiptScreen from './src/features/ride/ReceiptScreen';
 import TripScreen from './src/features/ride/TripScreen';
+import { CancelRideSuccess } from './src/features/ride/CancelRideSuccess';
+import type { CancelRideConfirmInput } from './src/features/ride/CancelRideControl';
+import {
+  cancellationResultFromRide,
+  submitCancellation,
+  type CancellationReconcileResult,
+  type CancellationResultView,
+  type CancellationSubmitOutcome,
+} from './src/features/ride/cancelFlow';
 import SafetyScreen from './src/features/safety/SafetyScreen';
 import FeedbackScreen from './src/features/support/FeedbackScreen';
 import { tierIdFor } from './src/features/ride/format';
@@ -194,6 +203,7 @@ function RiderApp() {
   const [locationAddressError, setLocationAddressError] = useState<string | undefined>(undefined);
   const locationGeocodeRef = useRef(0);
   const [receiptVersion, setReceiptVersion] = useState(0);
+  const [cancelResult, setCancelResult] = useState<CancellationResultView | undefined>(undefined);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -450,16 +460,21 @@ function RiderApp() {
       // When a create response was lost, an authoritative WS event still lets
       // the app recover: terminal events converge directly in the reducer,
       // while active statuses re-read GET /rides/current for full ride data.
+      // Existing active rides also refresh on forward status transitions so
+      // optimistic-concurrency writes (destination/payment) carry the new
+      // server version the transition advanced.
       const missingLocalRide = before.ride === null;
       const staleForMissing = missingLocalRide && (
         messageRideId === undefined
         || before.terminalRideId === messageRideId
         || before.stage === 'login'
       );
-      const needsRestore = missingLocalRide
-        && !staleForMissing
-        && status !== undefined
-        && !isTerminalRideStatus(status);
+      const activeTransition = status === 'accepted'
+        || status === 'driver_arrived'
+        || status === 'in_progress';
+      const needsRestore = status !== undefined
+        && !isTerminalRideStatus(status)
+        && (missingLocalRide ? !staleForMissing : activeTransition);
       dispatch({ type: 'rideUpdated', message });
       if (needsRestore) void restoreCurrentRide();
     });
@@ -763,6 +778,7 @@ function RiderApp() {
     }
     requestBusyRef.current = true;
     setRequestBusy(true);
+    setCancelResult(undefined);
     dispatch({ type: 'setRequestError', message: undefined });
     const authEpoch = authEpochRef.current;
     const isCurrent = (): boolean =>
@@ -1092,26 +1108,79 @@ function RiderApp() {
     }
   };
 
-  const handleCancelRide = async (): Promise<void> => {
-    const rideId = ride?.id;
-    if (!rideId || cancelBusyRef.current) return;
+  const handleCancelRide = async (input: CancelRideConfirmInput): Promise<CancellationSubmitOutcome> => {
+    const rideId = input.rideId;
+    if (!rideId || cancelBusyRef.current) return { kind: 'stale' };
     cancelBusyRef.current = true;
+    const authEpoch = authEpochRef.current;
     dispatch({ type: 'cancelStarted', rideId });
-    try {
-      await riderApi.cancelRide(rideId);
-      dispatch({ type: 'cancelSucceeded', rideId });
-    } catch (cause) {
-      const failure = toApiFailure(cause);
+    const stateMatches = (): boolean => {
       const current = lifecycleRef.current;
-      if ((current.ride?.id ?? current.terminalRideId) !== rideId) return;
-      dispatch({ type: 'cancelFailed', rideId, message: failure.message });
-      if (failure.status === 409 || failure.status === 400) {
-        // A state conflict means the server ride moved on; re-reading the
-        // authoritative current ride converges the screen instead of keeping
-        // a stale cancelable matching/trip UI. 400 tolerates the legacy
-        // conflict mapping until the 409 contract lands everywhere.
-        await restoreCurrentRide({ cancelError: failure.message });
+      return (current.ride?.id ?? current.terminalRideId) === rideId;
+    };
+    const isCurrent = (): boolean =>
+      authEpoch === authEpochRef.current
+      && session.current() !== null
+      && stateMatches();
+    const reconcile = async (): Promise<CancellationReconcileResult> => {
+      let current: Awaited<ReturnType<typeof riderApi.currentRide>> | undefined;
+      let currentLoaded = false;
+      try {
+        current = await riderApi.currentRide();
+        currentLoaded = true;
+      } catch {
+        current = undefined;
       }
+      if (currentLoaded && current?.ride?.id === rideId) {
+        return { ride: current.ride, stops: current.stops };
+      }
+      try {
+        const detail = await riderApi.getRide(rideId);
+        if (detail?.ride) return { ride: detail.ride, stops: detail.stops };
+      } catch {
+        // Fall through to the current-ride answer when detail lookup fails.
+      }
+      if (currentLoaded) {
+        if (current?.ride) return { ride: current.ride, stops: current.stops };
+        return { ride: null, stops: current?.stops };
+      }
+      throw new Error('Could not reconcile cancellation state');
+    };
+    try {
+      const outcome = await submitCancellation({
+        rideId,
+        reasonCode: input.reasonCode,
+        ...(input.note !== undefined ? { note: input.note } : {}),
+        idempotencyKey: input.idempotencyKey,
+        cancel: (id, body, key) => riderApi.cancelRide(id, body, key),
+        reconcile,
+        isCurrent,
+        failureFrom: (cause) => toApiFailure(cause),
+      });
+      if (outcome.kind === 'stale') return outcome;
+      if (outcome.kind === 'cancelled') {
+        setCancelResult(outcome.result);
+        dispatch({ type: 'rideSynced', ride: outcome.ride });
+        dispatch({ type: 'cancelSucceeded', rideId });
+        return outcome;
+      }
+      dispatch({ type: 'cancelFailed', rideId, message: outcome.message });
+      if (outcome.kind === 'conflict' || outcome.kind === 'ambiguous') {
+        if (outcome.reconciled !== undefined) {
+          const refreshedRide = outcome.reconciled.ride;
+          if (refreshedRide && refreshedRide.status === 'cancelled') {
+            setCancelResult(outcome.result ?? cancellationResultFromRide(refreshedRide));
+          }
+          if (refreshedRide) applyRideEndpoints(refreshedRide);
+          dispatch({
+            type: 'rideRestored',
+            ride: refreshedRide,
+            stops: outcome.reconciled.stops,
+            cancelError: outcome.message,
+          });
+        }
+      }
+      return outcome;
     } finally {
       cancelBusyRef.current = false;
     }
@@ -1293,6 +1362,7 @@ function RiderApp() {
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
     paymentBusyRef.current = false;
+    setCancelResult(undefined);
     setReceiptVersion(0);
     setSelectedTier(undefined);
     setSelectedPaymentMethodId(undefined);
@@ -1369,6 +1439,7 @@ function RiderApp() {
       setLocationAddressStatus('idle');
       setLocationAddressError(undefined);
       setReceiptVersion(0);
+      setCancelResult(undefined);
       pickupRef.current = null;
       setPickup(null);
       dropoffRef.current = null;
@@ -1478,6 +1549,12 @@ function RiderApp() {
                 onSelectTier={setSelectedTier}
                 onRetryQuote={handleRetryRoute}
                 onRequest={handleRequest}
+                cancelSuccess={cancelResult ? (
+                  <CancelRideSuccess
+                    result={cancelResult}
+                    onDismiss={() => setCancelResult(undefined)}
+                  />
+                ) : undefined}
                 paymentMethods={paymentMethodList.methods}
                 paymentMethodsLoading={paymentMethodList.loading}
                 paymentMethodsError={paymentMethodList.error}
@@ -1537,12 +1614,14 @@ function RiderApp() {
                 pickup={pickup}
                 dropoff={dropoff}
                 routeState={quote.routeState}
+                rideId={ride?.id}
                 status={rideStatus}
                 etaSeconds={etaSeconds}
                 error={displayedRouteError}
                 cancelBusy={cancelBusy}
                 cancelError={cancelError}
-                onCancel={() => void handleCancelRide()}
+                onConfirmCancel={handleCancelRide}
+                onRefreshRide={() => void restoreCurrentRide()}
                 onRetryRoute={handleRetryRoute}
                 payment={ridePaymentProps}
                 promo={promotionsEnabled && ride !== null ? (
@@ -1563,12 +1642,14 @@ function RiderApp() {
                 stops={rideStops}
                 driver={driver}
                 routeState={quote.routeState}
+                rideId={ride?.id}
                 status={rideStatus}
                 etaSeconds={etaSeconds}
                 error={displayedRouteError}
                 cancelBusy={cancelBusy}
                 cancelError={cancelError}
-                onCancel={() => void handleCancelRide()}
+                onConfirmCancel={handleCancelRide}
+                onRefreshRide={() => void restoreCurrentRide()}
                 onChangeDestination={() => {
                   setSearchMode('destination');
                   setDestinationError(undefined);
@@ -1612,7 +1693,11 @@ function RiderApp() {
             ) : (
               <>
                 {menuSection === 'profile' ? <ProfileScreen /> : null}
-                {menuSection === 'history' ? <HistoryScreen /> : null}
+                {menuSection === 'history' ? (
+                  <HistoryScreen
+                    onOpenPaymentMethods={() => dispatch({ type: 'setMenuSection', section: 'profile' })}
+                  />
+                ) : null}
                 {menuSection === 'safety' ? (
                   <SafetyScreen
                     rideId={ride?.id}

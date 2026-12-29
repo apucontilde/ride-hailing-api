@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   appendHistoryRides,
   beginHistoryLoadMore,
@@ -18,6 +18,37 @@ import {
   resolveHistoryReceiptResult,
   resolveHistoryResetResult,
 } from '../src/features/history/history';
+
+vi.mock('react-native', async () => {
+  const React = await import('react');
+  const View = () => React.createElement('div');
+  return {
+    Platform: { OS: 'web' },
+    View,
+    Text: View,
+    Pressable: View,
+    TextInput: View,
+    ScrollView: View,
+    SafeAreaView: View,
+  };
+});
+
+vi.mock('react-native-svg', async () => {
+  const React = await import('react');
+  const Svg = ({ children }: { children?: import('react').ReactNode }) =>
+    React.createElement('svg', null, children);
+  const shape = (name: string) => (props: Record<string, unknown>) =>
+    React.createElement(name, props);
+  return {
+    default: Svg,
+    Circle: shape('circle'),
+    Line: shape('line'),
+    Path: shape('path'),
+    Polygon: shape('polygon'),
+    Polyline: shape('polyline'),
+    Rect: shape('rect'),
+  };
+});
 
 describe('ride history parsing', () => {
   it('extracts only ride objects with ids from the untyped rides array', () => {

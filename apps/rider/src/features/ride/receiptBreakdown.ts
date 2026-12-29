@@ -1,8 +1,21 @@
-import { formatMinor, type HandlerRideReceiptResponse } from '@ride-hailing/api-client';
+import {
+  currencyMinorUnitExponent,
+  formatMinor,
+  type HandlerCancellationFeeAttemptResponse,
+  type HandlerRideReceiptResponse,
+} from '@ride-hailing/api-client';
+import {
+  cancellationSnapshotView,
+  type CancellationSnapshotView,
+} from './cancelFlow';
 
 type ReceiptPayload = NonNullable<HandlerRideReceiptResponse['receipt']>;
 type ReceiptBreakdownPayload = NonNullable<ReceiptPayload['breakdown']>;
 type ReceiptPaymentPayload = NonNullable<ReceiptPayload['payment']>;
+type ReceiptPaymentBreakdownContext = {
+  readonly currency?: string | undefined;
+  readonly minor_unit_exponent?: number | undefined;
+};
 const VALID_CURRENCY = /^[A-Za-z]{3}$/;
 
 export type ReceiptRowTestID =
@@ -48,11 +61,18 @@ export interface ReceiptPaymentSummary {
   readonly rows: readonly ReceiptPaymentRow[];
 }
 
+export interface ReceiptCancellationSummary extends CancellationSnapshotView {
+  readonly payment?: ReceiptPaymentSummary;
+  readonly paymentAmountLabel?: string;
+  readonly canRetryPayment: boolean;
+}
+
 export interface ReceiptBreakdown {
   readonly total: string;
   readonly rows: readonly ReceiptRow[];
   readonly context: string | undefined;
   readonly payment: ReceiptPaymentSummary | undefined;
+  readonly cancellation?: ReceiptCancellationSummary;
 }
 
 function isFiniteNumber(value: number | undefined): value is number {
@@ -235,7 +255,7 @@ function paymentMoneyRow(
  */
 export function receiptPaymentSummary(
   payment: ReceiptPaymentPayload | undefined,
-  breakdown: ReceiptBreakdownPayload | undefined,
+  breakdown: ReceiptPaymentBreakdownContext | undefined,
 ): ReceiptPaymentSummary | undefined {
   if (typeof payment !== 'object' || payment === null || Array.isArray(payment)) return undefined;
   const currency = usableCurrency(breakdown?.currency) ?? usableCurrency(payment.currency);
@@ -256,6 +276,111 @@ export function receiptPaymentSummary(
     statusLabel: status.label,
     rows,
   };
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Owner-rider `receipt.cancellation` section. Fee/payment values are formatted
+ * only from server integer minor units and the cancellation currency exponent;
+ * a driver-safe payload naturally has no `payment` and is rendered as absent.
+ */
+export function receiptCancellationSummary(
+  cancellation: unknown,
+  breakdown: ReceiptPaymentBreakdownContext | undefined,
+): ReceiptCancellationSummary | undefined {
+  if (!isPlainRecord(cancellation)) return undefined;
+  const rawCurrency = typeof cancellation.currency === 'string'
+    ? cancellation.currency.trim()
+    : '';
+  const breakdownCurrency = usableCurrency(breakdown?.currency);
+  const fallbackCurrency = usableCurrency(rawCurrency) ?? breakdownCurrency;
+  const snapshot = cancellationSnapshotView(
+    {
+      cancelledBy: cancellation.cancelled_by,
+      reasonCode: cancellation.reason_code,
+      reasonLabel: cancellation.reason_label,
+      note: cancellation.note,
+      feeCents: cancellation.fee_cents,
+      currency: rawCurrency || breakdown?.currency,
+      waiverReason: cancellation.waiver_reason,
+    },
+  );
+
+  const rawPayment = cancellation.payment;
+  let payment: ReceiptPaymentSummary | undefined;
+  let paymentAmountLabel: string | undefined;
+  let canRetryPayment = false;
+  if (isPlainRecord(rawPayment)) {
+    const paymentCurrency = usableCurrency(
+      typeof rawPayment.currency === 'string' ? rawPayment.currency : undefined,
+    ) ?? fallbackCurrency;
+    let paymentExponent: number | undefined;
+    if (paymentCurrency !== undefined) {
+      if (paymentCurrency === breakdownCurrency) {
+        paymentExponent = usableExponent(breakdown?.minor_unit_exponent);
+      }
+      if (paymentExponent === undefined) {
+        paymentExponent = currencyMinorUnitExponent(paymentCurrency);
+      }
+    }
+    payment = receiptPaymentSummary(
+      rawPayment as ReceiptPaymentPayload,
+      { currency: paymentCurrency, minor_unit_exponent: paymentExponent },
+    );
+    const amountCents = typeof rawPayment.amount_cents === 'number'
+      && Number.isSafeInteger(rawPayment.amount_cents)
+      ? rawPayment.amount_cents
+      : undefined;
+    if (amountCents !== undefined && paymentCurrency !== undefined && paymentExponent !== undefined) {
+      const formatted = formatReceiptMinor(amountCents, paymentCurrency, paymentExponent);
+      if (formatted !== 'Price unavailable') paymentAmountLabel = formatted;
+    }
+    const paymentStatus = typeof rawPayment.status === 'string'
+      ? rawPayment.status.trim().toLowerCase()
+      : '';
+    canRetryPayment = snapshot.feeCents !== undefined
+      && snapshot.feeCents > 0
+      && (paymentStatus === 'failed' || paymentStatus === 'pending')
+      && amountCents !== undefined
+      && amountCents > 0;
+  }
+
+  return {
+    ...snapshot,
+    ...(payment !== undefined ? { payment } : {}),
+    ...(paymentAmountLabel !== undefined ? { paymentAmountLabel } : {}),
+    canRetryPayment,
+  };
+}
+
+export interface CancellationFeeRetryErrorState {
+  readonly message: string;
+  readonly nonRetryable: boolean;
+}
+
+/** 503 PAYMENT_UNAVAILABLE is intentionally non-retryable; keep public text verbatim. */
+export function cancellationFeeRetryErrorState(failure: {
+  readonly code: string;
+  readonly message: string;
+}): CancellationFeeRetryErrorState {
+  return {
+    message: failure.message,
+    nonRetryable: failure.code === 'PAYMENT_UNAVAILABLE',
+  };
+}
+
+/** Apply the updated owner-rider cancellation snapshot from a fee attempt response. */
+export function receiptCancellationFromFeeAttemptResponse(
+  response: HandlerCancellationFeeAttemptResponse | unknown,
+  breakdown?: ReceiptPaymentBreakdownContext,
+): ReceiptCancellationSummary | undefined {
+  if (!isPlainRecord(response)) return undefined;
+  const receipt = response.receipt;
+  if (!isPlainRecord(receipt)) return undefined;
+  return receiptCancellationSummary(receipt.cancellation, breakdown);
 }
 
 /**
@@ -332,6 +457,8 @@ export function receiptBreakdown(receipt: ReceiptPayload | undefined): ReceiptBr
   const currencyCode = usableCurrency(currency);
   if (currencyCode) contextParts.push(currencyCode);
 
+  const cancellation = receiptCancellationSummary(payload.cancellation, breakdown);
+
   return {
     total: formatReceiptMinor(
       breakdown?.grand_total_minor,
@@ -341,5 +468,6 @@ export function receiptBreakdown(receipt: ReceiptPayload | undefined): ReceiptBr
     rows,
     context: contextParts.length > 0 ? contextParts.join(' · ') : undefined,
     payment: receiptPaymentSummary(payload.payment, breakdown),
+    ...(cancellation !== undefined ? { cancellation } : {}),
   };
 }

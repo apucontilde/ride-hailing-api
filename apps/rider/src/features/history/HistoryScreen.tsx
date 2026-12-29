@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import type { HandlerRideReceiptResponse, ModelRide } from '@ride-hailing/api-client';
 import {
@@ -16,7 +16,11 @@ import {
 import { apiFailureMessage, riderApi } from '../../services/api';
 import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
-import { receiptBreakdown } from '../ride/receiptBreakdown';
+import { CancellationReceiptSection } from '../ride/CancellationReceiptSection';
+import {
+  receiptBreakdown,
+  type ReceiptCancellationSummary,
+} from '../ride/receiptBreakdown';
 import {
   HISTORY_PAGE_LIMIT,
   appendHistoryRides,
@@ -36,17 +40,23 @@ import {
 } from './history';
 
 function ReceiptDetail({
+  rideId,
   ride,
   receipt,
   loading,
   error,
   onRetry,
+  onOpenPaymentMethods,
+  onCancellationUpdated,
 }: {
+  readonly rideId: string | undefined;
   readonly ride: RideHistoryRowView | undefined;
   readonly receipt: HandlerRideReceiptResponse | undefined;
   readonly loading: boolean;
   readonly error: string | undefined;
   readonly onRetry: () => void;
+  readonly onOpenPaymentMethods?: (() => void) | undefined;
+  readonly onCancellationUpdated?: (summary: ReceiptCancellationSummary) => void;
 }) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -134,6 +144,15 @@ function ReceiptDetail({
               {breakdown.context}
             </Text>
           ) : null}
+          {breakdown.cancellation ? (
+            <CancellationReceiptSection
+              rideId={rideId}
+              cancellation={breakdown.cancellation}
+              hasPaymentMethod={ride?.hasPaymentMethod}
+              onOpenPaymentMethods={onOpenPaymentMethods}
+              onCancellationUpdated={onCancellationUpdated}
+            />
+          ) : null}
         </>
       ) : null}
     </View>
@@ -141,7 +160,11 @@ function ReceiptDetail({
 }
 
 /** Read-only ride history with a per-row receipt detail fetched on demand. */
-export default function HistoryScreen() {
+export default function HistoryScreen({
+  onOpenPaymentMethods,
+}: {
+  readonly onOpenPaymentMethods?: (() => void) | undefined;
+} = {}) {
   const theme = useTheme();
   const textScale = useTextScale();
   const [rides, setRides] = useState<readonly ModelRide[]>([]);
@@ -157,9 +180,13 @@ export default function HistoryScreen() {
   const [receiptLoading, setReceiptLoading] = useState(false);
   const [receiptError, setReceiptError] = useState<string | undefined>(undefined);
   const [receiptVersion, setReceiptVersion] = useState(0);
+  const [cancellationByRide, setCancellationByRide] = useState<
+    Readonly<Record<string, ReceiptCancellationSummary>>
+  >({});
   const requestStateRef = useRef(createHistoryRequestState());
   const hasPageRef = useRef(false);
   const receiptLoadedIdRef = useRef<string | undefined>(undefined);
+  const cancellationFetchRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const requests = requestStateRef.current;
@@ -225,6 +252,10 @@ export default function HistoryScreen() {
         }
         // 200, or a cache-hit 304 on a fresh screen, materializes the data.
         setReceipt(application.receipt);
+        const loadedCancellation = receiptBreakdown(application.receipt.receipt).cancellation;
+        if (loadedCancellation !== undefined) {
+          setCancellationByRide((current) => ({ ...current, [selectedId]: loadedCancellation }));
+        }
         receiptLoadedIdRef.current = selectedId;
       })
       .catch((cause: unknown) => {
@@ -238,9 +269,45 @@ export default function HistoryScreen() {
     };
   }, [selectedId, receiptVersion]);
 
+  // Owner-rider fee payment summaries live on receipt.cancellation, so fetch
+  // them lazily for charged cancelled rows (never for free rows) and cache the
+  // result for the list row and the receipt detail.
+  useEffect(() => {
+    let alive = true;
+    for (const ride of rides) {
+      const id = ride.id;
+      if (!id || ride.status !== 'cancelled') continue;
+      const feeCents = ride.cancellation_fee_cents;
+      if (typeof feeCents !== 'number' || feeCents <= 0) continue;
+      if (cancellationByRide[id] !== undefined || cancellationFetchRef.current.has(id)) continue;
+      cancellationFetchRef.current.add(id);
+      riderApi.receiptResult(id)
+        .then((result) => {
+          if (!alive) return;
+          const summary = receiptBreakdown(result.data.receipt).cancellation;
+          if (summary === undefined) return;
+          setCancellationByRide((current) => (
+            current[id] !== undefined ? current : { ...current, [id]: summary }
+          ));
+        })
+        .catch(() => {
+          // The dedicated receipt detail fetch still surfaces receipt errors on tap.
+        });
+    }
+    return () => {
+      alive = false;
+    };
+  }, [rides, cancellationByRide]);
+
   const rows = useMemo(
-    () => rides.map((ride) => ({ ride, row: historyRowFromRide(ride) })),
-    [rides],
+    () => rides.map((ride) => ({
+      ride,
+      row: historyRowFromRide(
+        ride,
+        ride.id !== undefined ? cancellationByRide[ride.id] : undefined,
+      ),
+    })),
+    [rides, cancellationByRide],
   );
   const selectedRow = rows.find((entry) => entry.row.id === selectedId)?.row;
   const retry = useCallback(() => setVersion((value) => value + 1), []);
@@ -303,11 +370,17 @@ export default function HistoryScreen() {
               textScale={textScale}
             />
             <ReceiptDetail
+              rideId={selectedId}
               ride={selectedRow}
               receipt={receipt}
               loading={receiptLoading}
               error={receiptError}
               onRetry={() => setReceiptVersion((value) => value + 1)}
+              onOpenPaymentMethods={onOpenPaymentMethods}
+              onCancellationUpdated={(summary) => {
+                if (selectedId === undefined) return;
+                setCancellationByRide((current) => ({ ...current, [selectedId]: summary }));
+              }}
             />
           </>
         ) : (
@@ -384,6 +457,64 @@ export default function HistoryScreen() {
                           {row.dropoff}
                         </Text>
                       </View>
+                      {row.cancellation ? (
+                        <View
+                          testID="rider-history-cancel-fee"
+                          style={{ gap: theme.space[1] }}
+                        >
+                          <View
+                            style={{
+                              flexDirection: 'row',
+                              flexWrap: 'wrap',
+                              alignItems: 'center',
+                              gap: theme.space[2],
+                            }}
+                          >
+                            {row.cancellation.reasonLabel ? (
+                              <Text
+                                style={{
+                                  color: theme.color.fg,
+                                  ...bodyText(theme),
+                                  fontSize: theme.font.body * textScale,
+                                  flexShrink: 1,
+                                }}
+                              >
+                                {row.cancellation.reasonLabel}
+                              </Text>
+                            ) : null}
+                            <StatusChip
+                              label={row.cancellation.free ? 'Free' : row.cancellation.feeLabel}
+                              tone={row.cancellation.free ? 'neutral' : 'accent'}
+                              density="compact"
+                              textScale={textScale}
+                            />
+                          </View>
+                          {row.cancellation.cancelledByLabel ? (
+                            <Text
+                              style={{
+                                color: theme.color.muted,
+                                ...metaText(theme),
+                                fontSize: theme.font.meta * textScale,
+                              }}
+                            >
+                              {row.cancellation.cancelledByLabel}
+                            </Text>
+                          ) : null}
+                          {row.cancellation.payment ? (
+                            <Text
+                              style={{
+                                color: theme.color.muted,
+                                ...metaText(theme),
+                                fontSize: theme.font.meta * textScale,
+                              }}
+                            >
+                              {row.cancellation.payment.amountLabel
+                                ? `${row.cancellation.payment.statusLabel} · ${row.cancellation.payment.amountLabel}`
+                                : row.cancellation.payment.statusLabel}
+                            </Text>
+                          ) : null}
+                        </View>
+                      ) : null}
                       <Text
                         style={{
                           color: theme.color.fg,

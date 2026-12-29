@@ -324,21 +324,30 @@ describe('rider payment API facade and idempotency', () => {
       'postRides',
     ]);
     expect(api.calls[0]?.args).toEqual({});
-    expect(api.calls[1]?.args.body).toEqual({
-      method_type: 'card', brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030,
+    expect(api.calls[1]?.args).toEqual({
+      body: {
+        method_type: 'card', brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030,
+      },
+      headers: { 'Idempotency-Key': expect.any(String) },
     });
-    expect(api.calls[2]?.args).toEqual({ path: { id: 'pm-1' } });
+    expect(api.calls[2]?.args).toEqual({
+      path: { id: 'pm-1' },
+      headers: { 'Idempotency-Key': expect.any(String) },
+    });
     expect(api.calls[3]?.args).toEqual({
       body: { payment_method_id: 'pm-1' },
       path: { id: 'ride-1' },
+      headers: { 'Idempotency-Key': expect.any(String) },
     });
     expect(api.calls[4]?.args).toEqual({
       body: { payment_method_id: null },
       path: { id: 'ride-1' },
+      headers: { 'Idempotency-Key': expect.any(String) },
     });
     expect(api.calls[5]?.args).toEqual({
       body: { payment_method_id: 'pm-1', expected_version: 3 },
       path: { id: 'ride-1' },
+      headers: { 'Idempotency-Key': expect.any(String) },
     });
     expect(api.calls[6]?.args).toEqual({
       path: { id: 'ride-1' },

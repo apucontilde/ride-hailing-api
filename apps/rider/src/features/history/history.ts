@@ -1,6 +1,21 @@
 import type { HandlerRideReceiptResponse, ModelRide } from '@ride-hailing/api-client';
+import {
+  cancellationSnapshotView,
+  type CancellationSnapshotView,
+} from '../ride/cancelFlow';
+import type { ReceiptCancellationSummary } from '../ride/receiptBreakdown';
 import { formatApiMoney } from '../ride/format';
 import { riderStatusCopy } from '../ride/state';
+
+export interface HistoryCancellationPaymentView {
+  readonly statusKey: string;
+  readonly statusLabel: string;
+  readonly amountLabel?: string;
+}
+
+export interface HistoryCancellationView extends CancellationSnapshotView {
+  readonly payment?: HistoryCancellationPaymentView;
+}
 
 export interface RideHistoryRowView {
   readonly id: string;
@@ -10,6 +25,8 @@ export interface RideHistoryRowView {
   readonly pickup: string;
   readonly dropoff: string;
   readonly fare: string;
+  readonly hasPaymentMethod: boolean;
+  readonly cancellation?: HistoryCancellationView;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -216,11 +233,54 @@ export function formatHistoryDate(raw: string | undefined): string {
   });
 }
 
-export function historyRowFromRide(ride: ModelRide): RideHistoryRowView {
+function historyCancellationFromRide(
+  ride: ModelRide,
+  receiptCancellation?: ReceiptCancellationSummary,
+): HistoryCancellationView | undefined {
+  const cancelled = clean(ride.status) === 'cancelled';
+  const hasSnapshot = clean(ride.cancelled_by).length > 0
+    || clean(ride.cancellation_reason_code).length > 0
+    || clean(ride.cancellation_reason_label).length > 0
+    || clean(ride.cancellation_note).length > 0
+    || clean(ride.cancellation_fee_waiver_reason).length > 0
+    || typeof ride.cancellation_fee_cents === 'number';
+  if (!cancelled && !hasSnapshot) return undefined;
+  const cancellationCurrency = clean(ride.cancellation_currency)
+    || clean(ride.fare_currency ?? undefined)
+    || undefined;
+  const snapshot = cancellationSnapshotView({
+    cancelledBy: ride.cancelled_by,
+    reasonCode: ride.cancellation_reason_code,
+    reasonLabel: ride.cancellation_reason_label,
+    note: ride.cancellation_note,
+    feeCents: ride.cancellation_fee_cents,
+    currency: cancellationCurrency,
+    waiverReason: ride.cancellation_fee_waiver_reason,
+  });
+  const payment = receiptCancellation?.payment !== undefined
+    ? {
+        statusKey: receiptCancellation.payment.statusKey,
+        statusLabel: receiptCancellation.payment.statusLabel,
+        ...(receiptCancellation.paymentAmountLabel !== undefined
+          ? { amountLabel: receiptCancellation.paymentAmountLabel }
+          : {}),
+      }
+    : undefined;
+  return {
+    ...snapshot,
+    ...(payment !== undefined ? { payment } : {}),
+  };
+}
+
+export function historyRowFromRide(
+  ride: ModelRide,
+  receiptCancellation?: ReceiptCancellationSummary,
+): RideHistoryRowView {
   const dateTime = historyRideDate(ride);
   const pickup = clean(ride.pickup_address) || 'Pickup';
   const dropoff = clean(ride.dropoff_address) || 'Dropoff';
   const currency = typeof ride.fare_currency === 'string' ? ride.fare_currency : undefined;
+  const cancellation = historyCancellationFromRide(ride, receiptCancellation);
   return {
     id: clean(ride.id),
     status: historyStatusLabel(ride.status),
@@ -229,5 +289,7 @@ export function historyRowFromRide(ride: ModelRide): RideHistoryRowView {
     pickup,
     dropoff,
     fare: formatApiMoney(ride.total_fare, currency),
+    hasPaymentMethod: clean(ride.payment_method_id).length > 0,
+    ...(cancellation !== undefined ? { cancellation } : {}),
   };
 }

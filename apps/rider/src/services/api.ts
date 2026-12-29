@@ -14,6 +14,8 @@ import {
   type ConditionalResult,
   type HandlerApplyPromotionRequest,
   type HandlerApplyPromotionResponse,
+  type HandlerCancellationFeeAttemptResponse,
+  type HandlerCancellationOptionsResponse,
   type HandlerDeviceResponse,
   type HandlerEstimatesPriceResponse,
   type HandlerFavoriteListResponse,
@@ -51,6 +53,7 @@ import {
 import type { RatingRequestBody } from '@poc/ui';
 import { expectationFromVersion } from '../features/consistency/version';
 import { stopsForApi } from '../features/ride/itinerary';
+import { newIdempotencyKey } from './idempotency';
 import type { PushPlatform } from './pushCore';
 import { session } from './session';
 
@@ -606,18 +609,31 @@ export class RiderApi {
     return this.call(OPERATIONS.getRiderPaymentMethods);
   }
 
-  addPaymentMethod(body: HandlerPaymentMethodRequest): Promise<HandlerPaymentMethodResponse> {
-    return this.call(OPERATIONS.postRiderPaymentMethods, { body });
+  addPaymentMethod(
+    body: HandlerPaymentMethodRequest,
+    idempotencyKey: string = newIdempotencyKey(),
+  ): Promise<HandlerPaymentMethodResponse> {
+    return this.call(OPERATIONS.postRiderPaymentMethods, {
+      body,
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
   }
 
-  deletePaymentMethod(id: string): Promise<HandlerMessageResponse> {
-    return this.call(OPERATIONS.deleteRiderPaymentMethodsById, { path: { id } });
+  deletePaymentMethod(
+    id: string,
+    idempotencyKey: string = newIdempotencyKey(),
+  ): Promise<HandlerMessageResponse> {
+    return this.call(OPERATIONS.deleteRiderPaymentMethodsById, {
+      path: { id },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
   }
 
   updateRidePaymentMethod(
     rideId: string,
     paymentMethodId: string | null,
     expectedVersion?: number,
+    idempotencyKey: string = newIdempotencyKey(),
   ): Promise<HandlerRideResponse> {
     const expected = expectationFromVersion(expectedVersion);
     const body: Record<string, unknown> = { payment_method_id: paymentMethodId };
@@ -625,15 +641,18 @@ export class RiderApi {
     return this.call(OPERATIONS.putRidesByIdPayment, {
       body,
       path: { id: rideId },
+      headers: { 'Idempotency-Key': idempotencyKey },
     });
   }
 
-  retryRidePayment(rideId: string, idempotencyKey?: string): Promise<HandlerPaymentAttemptResponse> {
-    const args: CallArgs = { path: { id: rideId } };
-    if (idempotencyKey !== undefined && idempotencyKey.length > 0) {
-      args.headers = { 'Idempotency-Key': idempotencyKey };
-    }
-    return this.call(OPERATIONS.postRidesByIdPaymentAttempts, args);
+  retryRidePayment(
+    rideId: string,
+    idempotencyKey: string = newIdempotencyKey(),
+  ): Promise<HandlerPaymentAttemptResponse> {
+    return this.call(OPERATIONS.postRidesByIdPaymentAttempts, {
+      path: { id: rideId },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
   }
 
   currentRide(): Promise<HandlerRideWithStopsResponse> {
@@ -652,6 +671,7 @@ export class RiderApi {
     rideId: string,
     destination: ApiPoint,
     expectedVersion?: number,
+    idempotencyKey: string = newIdempotencyKey(),
   ): Promise<HandlerRideWithStopsResponse> {
     const expected = expectationFromVersion(expectedVersion);
     const body: Record<string, unknown> = { lat: destination.lat, lng: destination.lng };
@@ -660,6 +680,7 @@ export class RiderApi {
     return this.call(OPERATIONS.putRidesByIdDestination, {
       body,
       path: { id: rideId },
+      headers: { 'Idempotency-Key': idempotencyKey },
     });
   }
 
@@ -671,17 +692,47 @@ export class RiderApi {
     return (await this.receiptResult(rideId)).data;
   }
 
-  cancelRide(rideId: string): Promise<HandlerRideResponse> {
-    return this.call(OPERATIONS.postRidesByIdCancel, {
-      body: { reason_code: 'other' },
+  cancellationOptions(rideId: string): Promise<HandlerCancellationOptionsResponse> {
+    return this.call(OPERATIONS.getRidesByIdCancellationOptions, {
       path: { id: rideId },
     });
   }
 
-  rate(rideId: string, body: RatingRequestBody): Promise<HandlerMessageResponse> {
+  cancelRide(
+    rideId: string,
+    input: { readonly reasonCode: string; readonly note?: string } = { reasonCode: 'other' },
+    idempotencyKey?: string,
+  ): Promise<HandlerRideResponse> {
+    const note = input.note?.trim();
+    const body: Record<string, unknown> = { reason_code: input.reasonCode };
+    if (note !== undefined && note.length > 0) body.note = note;
+    const key = idempotencyKey?.trim();
+    return this.call(OPERATIONS.postRidesByIdCancel, {
+      body,
+      path: { id: rideId },
+      headers: { 'Idempotency-Key': key && key.length > 0 ? key : newIdempotencyKey() },
+    });
+  }
+
+  retryCancellationFee(
+    rideId: string,
+    idempotencyKey: string,
+  ): Promise<HandlerCancellationFeeAttemptResponse> {
+    return this.call(OPERATIONS.postRidesByIdCancellationFeeAttempts, {
+      path: { id: rideId },
+      headers: { 'Idempotency-Key': idempotencyKey.trim() },
+    });
+  }
+
+  rate(
+    rideId: string,
+    body: RatingRequestBody,
+    idempotencyKey: string = newIdempotencyKey(),
+  ): Promise<HandlerMessageResponse> {
     return this.call(OPERATIONS.postRidesByIdRate, {
       body,
       path: { id: rideId },
+      headers: { 'Idempotency-Key': idempotencyKey },
     });
   }
 
@@ -690,14 +741,12 @@ export class RiderApi {
     body: HandlerTipRequest,
     idempotencyKey?: string,
   ): Promise<HandlerTipResponse> {
-    const args: CallArgs = {
+    const key = idempotencyKey?.trim();
+    return this.call(OPERATIONS.postRidesByIdTip, {
       body,
       path: { id: rideId },
-    };
-    if (idempotencyKey !== undefined && idempotencyKey.length > 0) {
-      args.headers = { 'Idempotency-Key': idempotencyKey };
-    }
-    return this.call(OPERATIONS.postRidesByIdTip, args);
+      headers: { 'Idempotency-Key': key && key.length > 0 ? key : newIdempotencyKey() },
+    });
   }
 
   promotions(args: PromotionListArgs = {}): Promise<HandlerPromotionsResponse> {

@@ -20,8 +20,10 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
 import {
+  API_BASE_URL,
   DRIVER_URL,
   VIEWPORT,
+  apiLogin,
   createAccount,
   expectEtaUnavailable,
   expectMapAttribution,
@@ -45,6 +47,9 @@ import {
 const PICKUP: LatLng = { latitude: 40.7128, longitude: -74.006 };
 const PICKUP_FIX: LatLng = { latitude: 40.71281, longitude: -74.00601 };
 const DRIVER_SPOT: LatLng = { latitude: 40.713, longitude: -74.006 };
+// Inside dispatch's 500 m search radius but outside the 80 m arrival gate, so
+// accepting an offer starts enroute and only the later pickup fix arrives.
+const DISPATCH_SPOT: LatLng = { latitude: 40.7155, longitude: -74.006 };
 // Kept well outside the rider specs' dispatch radius so this test's delivered
 // fixture cannot become a stale dispatch candidate for the shared e2eserver.
 const LOCATOR_DRIVER_SPOT: LatLng = { latitude: 40.8, longitude: -74.2 };
@@ -73,8 +78,10 @@ async function goOnlineThroughUi(
   await tid(page, 'driver-online-toggle').click();
   await waitForDriverOnline(request, driver);
   // A stationary driver still needs a fresh driver_positions row for dispatch.
-  await nudgeLocation(context, PICKUP);
-  await waitForDriverLocation(request, driver);
+  // Wait for DISPATCH_SPOT itself (not the earlier DRIVER_SPOT row), so the
+  // accepted ride starts enroute outside the arrival gate.
+  await nudgeLocation(context, DISPATCH_SPOT);
+  await waitForDriverLocation(request, driver, 30_000, DISPATCH_SPOT);
 }
 
 test.describe('driver core loop — Expo web', () => {
@@ -303,6 +310,128 @@ test.describe('driver core loop — Expo web', () => {
       } finally {
         await context.close();
       }
+    }
+  });
+
+  test('driver cancellation uses server reasons and returns online with no payment leakage', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      await goOnlineThroughUi(page, context, driver, request);
+      await requestRideViaApi(request, rider);
+
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      const accepted = await waitForRideStatus(
+        request,
+        driver,
+        ['accepted', 'driver_arrived'],
+        45_000,
+      );
+      const rideId = accepted.id;
+
+      const cancelOpen = tid(page, 'driver-cancel-open');
+      await expect(cancelOpen).toBeVisible();
+      const cancelButton = cancelOpen.getByRole('button');
+      const cancelButtonBox = await cancelButton.boundingBox();
+      expect(cancelButtonBox?.height ?? 0).toBeGreaterThanOrEqual(48);
+      await cancelButton.click();
+
+      await expect(tid(page, 'driver-cancel-sheet')).toBeVisible();
+      const reason = tid(page, 'driver-cancel-reason-driver_unavailable');
+      await expect(reason).toBeVisible({ timeout: 20_000 });
+      await reason.click();
+      await expect(tid(page, 'driver-cancel-fee')).toContainText(/No cancellation fee/i, {
+        timeout: 20_000,
+      });
+      await tid(page, 'driver-cancel-note').fill('Vehicle issue');
+
+      const cancelResponsePromise = page.waitForResponse((response) =>
+        response.url().includes(`/api/v1/driver/rides/${rideId}/cancel`)
+        && response.request().method() === 'POST',
+      );
+      await tid(page, 'driver-cancel-confirm').click();
+      const cancelResponse = await cancelResponsePromise;
+      expect(cancelResponse.status()).toBe(200);
+      const cancelRequest = cancelResponse.request();
+      expect(cancelRequest.headers()['idempotency-key']).toBeTruthy();
+      expect(cancelRequest.postDataJSON()).toEqual({
+        reason_code: 'driver_unavailable',
+        note: 'Vehicle issue',
+      });
+      const responseText = await cancelResponse.text();
+      const responseBody = JSON.parse(responseText) as {
+        ride?: { payment_method_id?: string | null };
+      };
+      expect(responseBody.ride?.payment_method_id ?? null).toBeNull();
+      expect(responseText).not.toMatch(
+        /card_last4|card_brand|provider_reference|tip_cents|rider_payment/i,
+      );
+
+      const success = tid(page, 'driver-cancel-success');
+      await expect(success).toBeVisible({ timeout: 30_000 });
+      await expect(success).toContainText('Driver unavailable');
+      await expect(success).not.toContainText(/payment|tip|card/i);
+      await expect(tid(page, 'driver-online')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'driver-trip')).toHaveCount(0);
+      await expect(tid(page, 'driver-cancel-sheet')).toHaveCount(0);
+      await expect(tid(page, 'driver-online-toggle')).toContainText('Go offline');
+      await waitForDriverOnline(request, driver);
+      await waitForRideStatus(request, rider, ['cancelled'], 20_000, rideId);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('driver converges online when the rider cancels while the sheet is open', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      await goOnlineThroughUi(page, context, driver, request);
+      await requestRideViaApi(request, rider);
+
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      const accepted = await waitForRideStatus(
+        request,
+        driver,
+        ['accepted', 'driver_arrived'],
+        45_000,
+      );
+
+      await tid(page, 'driver-cancel-open').getByRole('button').click();
+      await expect(tid(page, 'driver-cancel-sheet')).toBeVisible();
+      await expect(tid(page, 'driver-cancel-reason-driver_unavailable')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      const { token } = await apiLogin(request, rider);
+      const cancelled = await request.post(`${API_BASE_URL}/api/v1/rides/${accepted.id}/cancel`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': `e2e-rider-cancel-${Date.now()}`,
+        },
+        data: { reason_code: 'rider_changed_plan' },
+      });
+      if (!cancelled.ok()) {
+        throw new Error(`rider cancel failed: ${cancelled.status()} ${await cancelled.text()}`);
+      }
+      await waitForRideStatus(request, rider, ['cancelled'], 20_000, accepted.id);
+
+      await expect(tid(page, 'driver-cancel-sheet')).toHaveCount(0, { timeout: 20_000 });
+      await expect(tid(page, 'driver-trip')).toHaveCount(0);
+      await expect(tid(page, 'driver-online')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'driver-online-toggle')).toContainText('Go offline');
+    } finally {
+      await context.close();
     }
   });
 

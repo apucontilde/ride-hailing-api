@@ -63,6 +63,23 @@ import accountMeta, {
   TextScale200Payments,
   TextScale200Preferences,
 } from '../src/components/RiderAccountStates.stories';
+import cancellationMeta, {
+  Chargeable as CancellationChargeable,
+  DriverFaultDisclosure as CancellationDriverFault,
+  Free as CancellationFree,
+  Loading as CancellationLoading,
+  PreviewError as CancellationPreviewError,
+  SubmitError as CancellationSubmitError,
+  TextScale200 as CancellationTextScale200,
+} from '../src/components/CancellationSheet.stories';
+import riderCancellationMeta, {
+  HistoryCancelled as RiderCancellationHistory,
+  ReceiptFailed as RiderCancellationReceiptFailed,
+  ReceiptPaid as RiderCancellationReceiptPaid,
+  ReceiptPending as RiderCancellationReceiptPending,
+  Success as RiderCancellationSuccess,
+  TextScale200 as RiderCancellationTextScale200,
+} from '../src/components/RiderCancellationStates.stories';
 
 vi.mock('../src/icons/Icon', async () => {
   const React = await import('react');
@@ -542,6 +559,19 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'account/text-scale-200', meta: accountMeta, story: AccountTextScale200 },
   { id: 'account/text-scale-200-preferences', meta: accountMeta, story: TextScale200Preferences },
   { id: 'account/text-scale-200-payments', meta: accountMeta, story: TextScale200Payments },
+  { id: 'cancellation/free', meta: cancellationMeta, story: CancellationFree },
+  { id: 'cancellation/chargeable', meta: cancellationMeta, story: CancellationChargeable },
+  { id: 'cancellation/driver-fault', meta: cancellationMeta, story: CancellationDriverFault },
+  { id: 'cancellation/loading', meta: cancellationMeta, story: CancellationLoading },
+  { id: 'cancellation/preview-error', meta: cancellationMeta, story: CancellationPreviewError },
+  { id: 'cancellation/submit-error', meta: cancellationMeta, story: CancellationSubmitError },
+  { id: 'cancellation/text-scale-200', meta: cancellationMeta, story: CancellationTextScale200 },
+  { id: 'cancellation/success', meta: riderCancellationMeta, story: RiderCancellationSuccess },
+  { id: 'cancellation/receipt-failed', meta: riderCancellationMeta, story: RiderCancellationReceiptFailed },
+  { id: 'cancellation/receipt-pending', meta: riderCancellationMeta, story: RiderCancellationReceiptPending },
+  { id: 'cancellation/receipt-paid', meta: riderCancellationMeta, story: RiderCancellationReceiptPaid },
+  { id: 'cancellation/history', meta: riderCancellationMeta, story: RiderCancellationHistory },
+  { id: 'cancellation/composed-text-scale-200', meta: riderCancellationMeta, story: RiderCancellationTextScale200 },
 ];
 
 describe('composed rider Storybook states cover the planned surfaces', () => {

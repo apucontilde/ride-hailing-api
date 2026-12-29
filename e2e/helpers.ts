@@ -36,6 +36,7 @@ import {
   unknownEtaResponse,
   etaResponse,
 } from '@ride-hailing/test-kit';
+import { geoDistanceMeters } from './web-geo';
 
 export const API_BASE_URL = process.env.E2E_API_BASE_URL ?? 'http://127.0.0.1:8099';
 export const DRIVER_URL = process.env.E2E_DRIVER_URL ?? 'http://127.0.0.1:8091';
@@ -245,7 +246,7 @@ export async function requestRideViaApi(
     data: { lat: ride.pickup.lat, lng: ride.pickup.lng },
   });
   const res = await request.post(`${API_BASE_URL}/api/v1/rides`, {
-    headers: auth,
+    headers: { ...auth, 'Idempotency-Key': `e2e-ride-${Date.now()}-${Math.random()}` },
     data: {
       pickup_lat: ride.pickup.lat,
       pickup_lng: ride.pickup.lng,
@@ -268,10 +269,22 @@ export async function acceptRideAsDriver(
   rideId: string,
 ): Promise<void> {
   const { token } = await apiLogin(request, creds);
-  const res = await request.post(`${API_BASE_URL}/api/v1/driver/rides/${rideId}/accept`, {
-    headers: { Authorization: `Bearer ${token}` },
-  });
-  if (!res.ok()) throw new Error(`accept failed: ${res.status()} ${await res.text()}`);
+  const deadline = Date.now() + 10_000;
+  let last = '';
+  while (Date.now() < deadline) {
+    const res = await request.post(`${API_BASE_URL}/api/v1/driver/rides/${rideId}/accept`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': `e2e-accept-${rideId}-${Date.now()}-${Math.random()}`,
+      },
+    });
+    if (res.ok()) return;
+    last = `${res.status()} ${await res.text()}`;
+    // Dispatch creates the active offer asynchronously after the ride commit.
+    if (res.status() !== 404) break;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error(`accept failed: ${last}`);
 }
 
 /**
@@ -310,7 +323,7 @@ export async function completeRideAsDriver(
 
   for (const status of ['in_progress', 'completed']) {
     const res = await request.put(`${API_BASE_URL}/api/v1/driver/rides/${ride.id}/status`, {
-      headers: auth,
+      headers: { ...auth, 'Idempotency-Key': `e2e-status-${ride.id}-${status}-${Date.now()}` },
       data: { status },
     });
     if (!res.ok()) throw new Error(`${status} failed: ${res.status()} ${await res.text()}`);
@@ -420,6 +433,7 @@ export async function waitForDriverLocation(
   request: APIRequestContext,
   creds: Credentials,
   timeout = 30_000,
+  expected?: LatLng,
 ): Promise<void> {
   const { token, userId } = await apiLogin(request, creds);
   const auth = { Authorization: `Bearer ${token}` };
@@ -428,11 +442,23 @@ export async function waitForDriverLocation(
   while (Date.now() < deadline) {
     const res = await request.get(`${API_BASE_URL}/api/v1/drivers/${userId}/location`, { headers: auth });
     lastStatus = res.status();
-    if (res.ok()) return;
+    if (res.ok()) {
+      if (!expected) return;
+      const body = (await res.json()) as { lat?: unknown; lng?: unknown };
+      if (typeof body.lat === 'number' && typeof body.lng === 'number') {
+        const distance = geoDistanceMeters(
+          { latitude: body.lat, longitude: body.lng },
+          expected,
+        );
+        if (distance <= 10) return;
+      }
+    }
     await new Promise((resolve) => setTimeout(resolve, 500));
   }
   throw new Error(
-    `no location push for ${creds.email} within ${timeout}ms (last GET /drivers/:id/location ${lastStatus})`,
+    expected
+      ? `driver ${creds.email} never pushed the expected location within ${timeout}ms (last GET /drivers/:id/location ${lastStatus})`
+      : `no location push for ${creds.email} within ${timeout}ms (last GET /drivers/:id/location ${lastStatus})`,
   );
 }
 

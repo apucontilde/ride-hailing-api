@@ -248,6 +248,21 @@
   `apps/rider/test/lifecycle.test.ts`. Backend `CancelRide` contract verified with `404/409/422/500`,
   idempotent cancelled repeat and conditional transition (`internal/service/ride.go`,
   `internal/handler/ride.go`, `tests/cancel_contract_test.go`).
+- **Cancellation fee preview + fee payment recovery:** matching/trip cancel opens the shared
+  role-agnostic `@poc/ui` `CancellationSheet` fed by fresh `GET /rides/:id/cancellation-options`
+  (loading/retry, server reason labels/options, exact fee/waiver/deadline copy via shared money
+  formatting, optional 500-char note, no `detail`/default `other`); one idempotency key per explicit
+  confirm with no auto-retry, authoritative reconcile/conflict handling, confirmed cancel result,
+  and active WS status transitions refresh the ride version for optimistic-concurrency writes;
+  cancelled history/receipt render server cancellation/fee/waiver summaries and owner-only fee
+  payment status with explicit fee-payment retry separate from fare retry (no fake paid, no
+  client-side fee math), with required idempotency keys on mutation facades — evidence
+  `packages/ui/src/components/{CancellationSheet.tsx:21,cancellation.ts:47}`, `packages/ui/test/cancellation.test.ts`,
+  `apps/rider/src/features/ride/{CancelRideControl.tsx:42,cancelFlow.ts:39,CancelRideSuccess.tsx:13,CancellationReceiptSection.tsx:47,ReceiptScreen.tsx}`,
+  `apps/rider/src/features/history/{HistoryScreen.tsx,history.ts:10}`, `apps/rider/src/services/api.ts`,
+  `apps/rider/App.tsx`, `apps/rider/test/{cancel-sheet.test.tsx,cancellation-fees.test.ts,cancel.test.ts,history.test.ts,receipt-screen.test.tsx}`,
+  composed states `packages/ui/src/components/RiderCancellationStates.stories.tsx`,
+  `design/specs/e2e-contract.md:40`, `e2e/specs/rider-core.spec.ts:269`; landed 2026-12-29.
 
 ### [places]
 
@@ -367,7 +382,6 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `[promotions]_rider_promotions.md` | promotions | `api_plans/[promotions]_rider_promotions.md` | **Deferred (owner decision, 2026-12-29)** — pre-booking promo-code entry into estimate/ride creation is paused with the deferred API contract; landed list + open-ride apply + non-mutating quote evaluation remain in place. |
-| `[cancel]_rider_cancellation_fees.md` | cancel | landed API cancellation stage 01 (`api_plans/STATUS.md` `[rides]`) | Rider cancellation options/fee-preview sheet, explicit server reason_code + note (no detail/default other), conflict/network convergence, receipt/history fee payment UX + selectors/tests. |
 
 
 ## Decisions & invariants
@@ -398,8 +412,8 @@ None open. E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite,
 Remaining thin-loop non-goals: driver isochrone/heatmap, driver queue/rider stubs, iOS verification,
 store signing, and unspecified Flutter parity beyond the open plans above. Promotions list/apply/
 quote evaluation, optimistic concurrency, conditional GET and the expanded receipt breakdown/ledger
-summary are landed; pre-booking promo code wiring is deferred (owner decision, 2026-12-29) and only
-cancellation-fee UX remains active. Place
+summary are landed; pre-booking promo code wiring is deferred (owner decision, 2026-12-29), while
+cancellation-fee preview/result and receipt/history fee payment UX are landed. Place
 geocode/details UI, social login, verify-email/phone UI and the rider account flow remain covered by
 open plans; request-ride, history, profile, safety, feedback, receipt, rating, cancel, map markers
 and push are landed. Re-verify against `internal/router/router.go` before loosening any row.

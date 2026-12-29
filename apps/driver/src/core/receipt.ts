@@ -1,5 +1,9 @@
 import type { HandlerRideReceiptChargeLine } from '@ride-hailing/api-client';
 import { asRecord } from './model';
+import {
+  parseDriverCancellationReceipt,
+  type DriverCancellationSnapshot,
+} from './cancellation';
 
 /** Receipt amounts are INTEGER MINOR UNITS (with currency exponent); earnings are INTEGER CENTS. */
 
@@ -40,6 +44,8 @@ export interface ReceiptSnapshot {
   readonly lines?: readonly ReceiptChargeLineSnapshot[];
   readonly surgeMultiplier?: number;
   readonly gradeUpliftPct?: number;
+  /** Driver-safe cancellation snapshot (`receipt.cancellation`); never rider payment/tip. */
+  readonly cancellation?: DriverCancellationSnapshot;
 }
 
 export interface EarningsSnapshot {
@@ -117,6 +123,7 @@ export function receiptFrom(value: unknown): ReceiptSnapshot {
   const totalMinor = incomingTipMinor !== undefined && incomingTipMinor > 0
     ? totalBeforeTipMinor
     : integerField(breakdown.grand_total_minor);
+  const cancellation = parseDriverCancellationReceipt(receipt.cancellation);
   return {
     currency: stringField(breakdown.currency),
     minorUnitExponent: integerField(breakdown.minor_unit_exponent),
@@ -134,6 +141,7 @@ export function receiptFrom(value: unknown): ReceiptSnapshot {
     lines: chargeLinesFrom(breakdown.lines),
     surgeMultiplier: numberField(receipt.surge_multiplier),
     gradeUpliftPct: numberField(receipt.grade_uplift_pct),
+    ...(cancellation !== undefined ? { cancellation } : {}),
   };
 }
 

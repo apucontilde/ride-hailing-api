@@ -13,6 +13,7 @@ import {
 import { LiveStatusHeader } from '../a11y/LiveStatusHeader';
 import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
+import { CancellationReceiptSection } from './CancellationReceiptSection';
 import { receiptBreakdown } from './receiptBreakdown';
 import { riderStatusCopy } from './state';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
@@ -153,6 +154,12 @@ export default function ReceiptScreen({
               />
             ))}
           </View>
+        ) : null}
+        {breakdown.cancellation ? (
+          <CancellationReceiptSection
+            rideId={rideId}
+            cancellation={breakdown.cancellation}
+          />
         ) : null}
         {payment ? <RidePaymentSection {...payment} /> : null}
         {receiptError ? (

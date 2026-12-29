@@ -17,6 +17,8 @@ export interface TextFieldProps {
   keyboardType?: 'default' | 'email-address' | 'numeric' | 'phone-pad';
   autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
   autoCorrect?: boolean;
+  multiline?: boolean;
+  maxLength?: number;
   textScale?: number;
   variant?: TextFieldVariant;
   density?: Density;
@@ -36,6 +38,8 @@ export function TextField({
   keyboardType = 'default',
   autoCapitalize = 'sentences',
   autoCorrect = true,
+  multiline = false,
+  maxLength,
   textScale = 1,
   variant = 'default',
   density = 'default',
@@ -78,6 +82,9 @@ export function TextField({
           keyboardType={keyboardType}
           autoCapitalize={autoCapitalize}
           autoCorrect={autoCorrect}
+          multiline={multiline}
+          maxLength={maxLength}
+          textAlignVertical={multiline ? 'top' : 'center'}
           style={{
             flex: 1,
             minWidth: 0,

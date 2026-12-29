@@ -1,9 +1,9 @@
 # Production readiness checklist
 
 Standalone owner-facing checklist for shipping the ride-hailing API and Expo rider/driver apps to
-production. It is linked from the cancellation big-picture plan and the three domain `STATUS.md`
-files; it is **not** an open plan file. Update status inline as items land and keep links to the
-authoritative domain plans/`STATUS.md` evidence.
+production. It is linked from the three domain `STATUS.md` files; it is **not** an open plan file.
+Update status inline as items land and keep links to the authoritative domain plans/`STATUS.md`
+evidence.
 
 Status legend: **Landed** (present and verified), **Partial** (foundation landed, production work
 remains), **Open** (not started), **Deferred** (deliberately waiting on data/product decision),
@@ -12,7 +12,7 @@ remains), **Open** (not started), **Deferred** (deliberately waiting on data/pro
 | Area | Owner | Status | Production requirement / evidence |
 | --- | --- | --- | --- |
 | **Payments — provider adapter** | API + Finance/Platform | **Open** | Implement a real payment-provider adapter behind the existing payment-domain seams (charge attempts, webhooks/signature verification, refunds, disputes, reconciliation, settlement/vendor report formats, idempotency + late-failure recovery). `PaymentProviderAdapter` + the payment-domain repository are the sole charge path (the legacy charge-only processor seam is removed). A nil adapter leaves `payment_status=pending` honestly; `503 PAYMENT_UNAVAILABLE` is non-retryable. Evidence: `api_plans/STATUS.md` `[payments]`. |
-| **Payments — cancellation-fee capture/retry** | API + Apps | **API landed; app UX open** | API stage 01 landed: cancellation options preview, configured-processor fee capture/retry/decline honesty, migration `047` per-payment active attempts, and explicit rider fee-attempt route (`api_plans/STATUS.md` `[rides]`). Remaining: rider `[cancel]_rider_cancellation_fees.md` and driver `[cancel]_driver_cancellation_fees.md` app sheets/receipt UX; production policy seeding remains a product decision. |
+| **Payments — cancellation-fee capture/retry** | API + Apps | **API + app UX landed; rollout deferred** | API stage 01 landed: cancellation options preview, configured-processor fee capture/retry/decline honesty, migration `047` per-payment active attempts, and explicit rider fee-attempt route (`api_plans/STATUS.md` `[rides]`). Rider/driver cancellation sheets, result/receipt/history UX and driver-safe disclosure landed (`rider_app_plans/STATUS.md` `[cancel]`, `driver_app_plans/STATUS.md` `[cancel]`). Remaining: production policy seeding/rollout remains a product decision. |
 | **Payments — ops reconciliation** | API + Finance | **Partial** | Reconciliation/webhooks/disputes/refund APIs and ledger landed; production needs provider credentials, scheduled reconciliation jobs/runbook, vendor settlement import, alerting on unmatched/aged pending payments. |
 | **Push notifications** | API + Rider/Driver + Platform | **Open** | Real FCM/APNs/web providers behind `push.Provider`/`MultiProvider`, real token acquisition/refresh, delivery receipts, retry and observability. Evidence/plan: `api_plans/STATUS.md` `[push]` and open plan `[push]_production_provider.md`. |
 | **Observability — external export** | Platform/API | **Partial** | Structured logs, in-process metrics/tracing, `/metrics`, audit logs and trace propagation landed; external OTel SDK/OTLP exporter, log shipping, dashboards and pager alerts remain. Evidence: `docs/observability-and-audit.md`, `api_plans/STATUS.md` `[observability]`. |

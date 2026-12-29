@@ -1,6 +1,15 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { StatusBar } from 'expo-status-bar';
-import { AppState, Text, useColorScheme, View } from 'react-native';
+import {
+  AppState,
+  KeyboardAvoidingView,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  Text,
+  useColorScheme,
+  View,
+} from 'react-native';
 import type {
   DriverLocationMessage,
   RideOfferMessage,
@@ -29,6 +38,15 @@ import {
 } from './src/services/pushLifecycle';
 import { rideSocket } from './src/api/socket';
 import { createAttemptGuard } from './src/core/attemptGuard';
+import {
+  cancelledTripResetState,
+  driverCancellationEntryAllowed,
+  driverCancellationSuccessFrom,
+} from './src/core/cancellation';
+import {
+  canConfirmDriverCancellation,
+  parseDriverCancellationPreview,
+} from './src/features/cancel/cancellationShared';
 import { retainOnNotModified } from './src/core/conditional';
 import { publicMessage } from './src/core/errors';
 import { applyRideVersion, asRecord, optionalNumber, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
@@ -72,6 +90,13 @@ import {
   type RidePaymentSnapshot,
 } from './src/core/receipt';
 import { LoginScreen } from './src/features/auth/LoginScreen';
+import { DriverCancelSheet } from './src/features/cancel/DriverCancelSheet';
+import { DriverCancellationSuccessNotice } from './src/features/cancel/CancellationSummary';
+import {
+  driverCancellationSheetReducer,
+  initialDriverCancellationSheetState,
+  submitDriverCancellation,
+} from './src/features/cancel/driverCancellationFlow';
 import { EarningsScreen } from './src/features/earnings/EarningsScreen';
 import { HistoryScreen } from './src/features/history/HistoryScreen';
 import { DriverAppMenu, DriverTopBar, type DriverSection } from './src/features/menu/AppMenu';
@@ -124,6 +149,10 @@ function DriverApp() {
     unsupportedBackgroundPermissions('web'));
   const [backgroundActive, setBackgroundActive] = useState(false);
   const [backgroundError, setBackgroundError] = useState(false);
+  const [cancelState, dispatchCancel] = useReducer(
+    driverCancellationSheetReducer,
+    initialDriverCancellationSheetState,
+  );
 
   const rideIdRef = useRef<string | undefined>(undefined);
   const offerIdRef = useRef<string | undefined>(undefined);
@@ -143,6 +172,9 @@ function DriverApp() {
   const authGenerationRef = useRef(0);
   const onlineToggleGuardRef = useRef(createAttemptGuard());
   const rideStatusGuardRef = useRef(createAttemptGuard());
+  const cancelGuardRef = useRef(createAttemptGuard());
+  const cancelPreviewRequestRef = useRef(0);
+  const cancelSubmittingRideRef = useRef<string | undefined>(undefined);
   const receiptRideIdRef = useRef<string | undefined>(undefined);
   const paymentRideIdRef = useRef<string | undefined>(undefined);
   const pushControllerRef = useRef<PushRegistrationController | null>(null);
@@ -336,6 +368,249 @@ function DriverApp() {
     }
   }, [applyStage, loadCompletion]);
 
+  const clearCancelledTrip = useCallback((rideId: string | undefined): void => {
+    lifecycleRef.current = exitRideLifecycle(lifecycleRef.current, rideId);
+    const reset = cancelledTripResetState();
+    rideIdRef.current = undefined;
+    restoredIdRef.current = undefined;
+    offerIdRef.current = undefined;
+    receiptRideIdRef.current = undefined;
+    paymentRideIdRef.current = undefined;
+    applyStage(reset.stage);
+    setSection(reset.section);
+    setMenuOpen(reset.menuOpen);
+    setRide(reset.ride);
+    setOffer(reset.offer);
+    setReceipt(reset.receipt);
+    setEarnings(reset.earnings);
+    setPaymentStatus(reset.paymentStatus);
+    setCompletionError(reset.completionError);
+    setRatingError(reset.ratingError);
+    setMessageEta(reset.messageEta);
+    setNearPickup(reset.nearPickup);
+    setAppError(reset.appError);
+    setBusy(reset.busy);
+    setRatingBusy(reset.ratingBusy);
+    setOfferAnnouncement(reset.offerAnnouncement);
+  }, [applyStage]);
+
+  const applyCancelledAuthoritativeRide = useCallback((
+    cancelledRideId: string,
+    authoritative: RideSnapshot | null,
+    message?: string,
+  ): void => {
+    if (!authoritative) {
+      clearCancelledTrip(cancelledRideId);
+      if (message) setAppError(message);
+      return;
+    }
+    if (authoritative.id !== cancelledRideId) {
+      // The conflicting refresh returned a different active ride; adopt only
+      // what the server reports and never resurrect the cancelled ride.
+      if (isExitedRide(lifecycleRef.current, authoritative.id)) return;
+      lifecycleRef.current = beginRideLifecycle(lifecycleRef.current, authoritative.id);
+      rideIdRef.current = authoritative.id;
+      restoredIdRef.current = authoritative.id;
+      offerIdRef.current = undefined;
+      setOffer(null);
+      rideRef.current = authoritative;
+      setRide(authoritative);
+      const nextStage = stageForStatus(authoritative.status);
+      if (nextStage === 'none') {
+        clearCancelledTrip(authoritative.id);
+        return;
+      }
+      applyStage(nextStage);
+      if (authoritative.status === 'completed') void loadCompletion(authoritative.id);
+      if (message) setAppError(message);
+      return;
+    }
+    const nextStage = stageForStatus(authoritative.status);
+    if (
+      authoritative.status === 'cancelled'
+      || authoritative.status === 'no_driver_available'
+      || nextStage === 'none'
+    ) {
+      clearCancelledTrip(cancelledRideId);
+      if (message) setAppError(message);
+      return;
+    }
+    if (authoritative.status === 'completed') {
+      rideIdRef.current = cancelledRideId;
+      restoredIdRef.current = cancelledRideId;
+      rideRef.current = authoritative;
+      setRide(authoritative);
+      applyStage('completed');
+      void loadCompletion(cancelledRideId);
+      return;
+    }
+    if (
+      rideRef.current
+      && !shouldApplyDriverRestoreSnapshot(rideRef.current, stageRef.current, authoritative)
+    ) {
+      return;
+    }
+    rideIdRef.current = cancelledRideId;
+    restoredIdRef.current = cancelledRideId;
+    rideRef.current = authoritative;
+    setRide(authoritative);
+    applyStage(nextStage);
+    if (message) setAppError(message);
+  }, [applyStage, clearCancelledTrip, loadCompletion]);
+
+  const loadCancellationPreview = useCallback(async (
+    rideId: string,
+    requestId: number,
+  ): Promise<void> => {
+    try {
+      const response = await driverApi.cancellationOptions(rideId);
+      if (
+        rideIdRef.current !== rideId
+        || cancelPreviewRequestRef.current !== requestId
+        || isExitedRide(lifecycleRef.current, rideId)
+      ) {
+        return;
+      }
+      const preview = parseDriverCancellationPreview(response);
+      if (preview.rideId.length > 0 && preview.rideId !== rideId) {
+        dispatchCancel({
+          type: 'previewError',
+          rideId,
+          requestId,
+          message: 'Cancellation options did not match this ride.',
+        });
+        return;
+      }
+      dispatchCancel({ type: 'previewLoaded', rideId, requestId, preview });
+    } catch (cause) {
+      if (
+        rideIdRef.current !== rideId
+        || cancelPreviewRequestRef.current !== requestId
+        || isExitedRide(lifecycleRef.current, rideId)
+      ) {
+        return;
+      }
+      dispatchCancel({
+        type: 'previewError',
+        rideId,
+        requestId,
+        message: publicMessage(cause),
+      });
+    }
+  }, []);
+
+  const openCancelSheet = (): void => {
+    const currentRide = rideRef.current;
+    const rideId = rideIdRef.current ?? currentRide?.id;
+    if (
+      !currentRide
+      || !rideId
+      || currentRide.id !== rideId
+      || !driverCancellationEntryAllowed(stageRef.current, currentRide.status)
+      || cancelState.unavailableRideId === rideId
+    ) {
+      return;
+    }
+    const requestId = cancelPreviewRequestRef.current + 1;
+    cancelPreviewRequestRef.current = requestId;
+    dispatchCancel({ type: 'open', rideId, requestId });
+    void loadCancellationPreview(rideId, requestId);
+  };
+
+  const retryCancelPreview = (): void => {
+    const rideId = cancelState.rideId;
+    if (!rideId || rideIdRef.current !== rideId || isExitedRide(lifecycleRef.current, rideId)) {
+      return;
+    }
+    const requestId = cancelPreviewRequestRef.current + 1;
+    cancelPreviewRequestRef.current = requestId;
+    dispatchCancel({ type: 'open', rideId, requestId });
+    void loadCancellationPreview(rideId, requestId);
+  };
+
+  const dismissCancelSheet = (): void => {
+    cancelPreviewRequestRef.current += 1;
+    dispatchCancel({ type: 'dismiss' });
+  };
+
+  const confirmDriverCancellation = async (): Promise<void> => {
+    const state = cancelState;
+    const rideId = state.rideId;
+    if (!rideId || !state.preview || !state.selectedReasonCode) return;
+    if (!canConfirmDriverCancellation({
+      preview: state.preview,
+      selectedReasonCode: state.selectedReasonCode,
+      loading: state.loadingPreview,
+      busy: state.submitting,
+    })) {
+      return;
+    }
+    if (!cancelGuardRef.current.begin()) return;
+    const generation = lifecycleRef.current.generation;
+    const isCurrent = (): boolean =>
+      isCurrentRideGeneration(lifecycleRef.current, generation)
+      && rideIdRef.current === rideId
+      && !isExitedRide(lifecycleRef.current, rideId);
+    const reasonCode = state.selectedReasonCode;
+    const note = state.note;
+    cancelSubmittingRideRef.current = rideId;
+    dispatchCancel({ type: 'submitStart', rideId });
+    try {
+      const outcome = await submitDriverCancellation({
+        cancelRide: (id, body, idempotencyKey) => driverApi.cancelRide(
+          id,
+          {
+            reasonCode: body.reason_code,
+            ...(body.note === undefined ? {} : { note: body.note }),
+          },
+          idempotencyKey,
+        ),
+        getCurrentRide: () => driverApi.getCurrentRide(),
+      }, {
+        rideId,
+        reasonCode,
+        ...(note.trim().length > 0 ? { note } : {}),
+        isCurrent,
+      });
+      if (outcome.kind === 'ignored') {
+        dispatchCancel({ type: 'close' });
+        return;
+      }
+      if (outcome.kind === 'cancelled') {
+        const success = driverCancellationSuccessFrom(rideId, outcome.cancellation);
+        cancelPreviewRequestRef.current += 1;
+        dispatchCancel({ type: 'submitSuccess', success });
+        clearCancelledTrip(rideId);
+        return;
+      }
+      if (outcome.kind === 'terminal') {
+        cancelPreviewRequestRef.current += 1;
+        dispatchCancel({ type: 'close' });
+        applyCancelledAuthoritativeRide(rideId, outcome.ride, outcome.message);
+        return;
+      }
+      if (outcome.kind === 'active') {
+        if (outcome.ride && outcome.ride.id === rideId) {
+          const current = rideRef.current;
+          if (
+            !current
+            || shouldApplyDriverRestoreSnapshot(current, stageRef.current, outcome.ride)
+          ) {
+            rideRef.current = outcome.ride;
+            setRide(outcome.ride);
+            applyStage(stageForStatus(outcome.ride.status));
+          }
+        }
+        dispatchCancel({ type: 'submitError', rideId, message: outcome.message });
+        return;
+      }
+      dispatchCancel({ type: 'submitError', rideId, message: outcome.message });
+    } finally {
+      if (cancelSubmittingRideRef.current === rideId) cancelSubmittingRideRef.current = undefined;
+      cancelGuardRef.current.end();
+    }
+  };
+
   // Global-only arrival-geofence capability: missing/error/malformed fails closed
   // so the explicit manual arrival fallback stays available.
   useEffect(() => {
@@ -403,15 +678,29 @@ function DriverApp() {
 
     const offUpdated = rideSocket.on('ride.updated', (message: RideUpdatedMessage) => {
       if (isIgnoredRideUpdated(lifecycleRef.current, rideIdRef.current, message as RideUpdatedLike)) return;
-      if (message.ride_id) rideIdRef.current = message.ride_id;
+      const frameRideId = message.ride_id;
+      if (
+        (message.status === 'cancelled' || message.status === 'no_driver_available')
+        && frameRideId !== undefined
+        && (rideIdRef.current === frameRideId || rideRef.current?.id === frameRideId)
+        // The confirm flow owns the terminal reset/success while its POST is
+        // in flight; the server broadcasts ride.updated before answering it.
+        && cancelSubmittingRideRef.current !== frameRideId
+      ) {
+        cancelPreviewRequestRef.current += 1;
+        dispatchCancel({ type: 'close' });
+        clearCancelledTrip(frameRideId);
+        return;
+      }
+      if (frameRideId) rideIdRef.current = frameRideId;
       const eta = optionalNumber(asRecord(message)?.eta_seconds);
       if (eta !== undefined) setMessageEta(eta);
       const version = asRecord(message)?.version;
-      const versioned = applyRideVersion(rideRef.current, message.ride_id, version);
+      const versioned = applyRideVersion(rideRef.current, frameRideId, version);
       rideRef.current = versioned;
-      setRide((current) => applyRideVersion(current, message.ride_id, version));
+      setRide((current) => applyRideVersion(current, frameRideId, version));
       applyStage(stageAfterRideUpdated(stageRef.current, message as RideUpdatedLike, rideIdRef.current));
-      if (message.status === 'completed' && message.ride_id) void loadCompletion(message.ride_id);
+      if (message.status === 'completed' && frameRideId) void loadCompletion(frameRideId);
     });
 
     const offLocation = rideSocket.on('driver.location', (message: DriverLocationMessage) => {
@@ -440,7 +729,7 @@ function DriverApp() {
       offStatus();
       rideSocket.stop();
     };
-  }, [authenticated, applyStage, loadCompletion, restoreCurrentRide]);
+  }, [authenticated, applyStage, clearCancelledTrip, loadCompletion, restoreCurrentRide]);
 
   // Account partition changes clear local push token state without touching
   // online/location/ride flows; registration is always best-effort.
@@ -499,6 +788,34 @@ function DriverApp() {
       setOfferAnnouncement('Ride offer expired.');
     }
   }, [offer?.expiresAtMs, remaining]);
+
+  // The cancel sheet ticks only while open so server-clock deadline hints stay
+  // current without inventing or recomputing fees locally.
+  useEffect(() => {
+    if (!cancelState.open) return undefined;
+    const tick = (): void => setNowMs(Date.now());
+    tick();
+    const handle = globalThis.setInterval(tick, 1_000);
+    return () => globalThis.clearInterval(handle);
+  }, [cancelState.open]);
+
+  // An authoritative stage change (started/completed/rider-cancelled/other
+  // ride) closes the sheet immediately and renders the authoritative stage.
+  useEffect(() => {
+    if (!cancelState.open) return;
+    const rideId = cancelState.rideId;
+    if (!rideId) {
+      dispatchCancel({ type: 'close' });
+      return;
+    }
+    if (
+      ride?.id !== rideId
+      || !driverCancellationEntryAllowed(stage, ride.status)
+    ) {
+      cancelPreviewRequestRef.current += 1;
+      dispatchCancel({ type: 'close' });
+    }
+  }, [cancelState.open, cancelState.rideId, ride?.id, ride?.status, stage]);
 
   const backgroundNotice = useMemo(() => backgroundNoticeFor({
     permissions: backgroundPermissions,
@@ -728,6 +1045,7 @@ function DriverApp() {
     }
     setBusy(true);
     setAppError(undefined);
+    dispatchCancel({ type: 'clearSuccess' });
     const sentOverSocket = rideSocket.acceptRide(current.rideId);
     try {
       if (!sentOverSocket) await driverApi.acceptRide(current.rideId);
@@ -878,6 +1196,8 @@ function DriverApp() {
   const handleSignOut = async (): Promise<void> => {
     authGenerationRef.current += 1;
     lifecycleRef.current = endDriverSessionLifecycle(lifecycleRef.current);
+    cancelPreviewRequestRef.current += 1;
+    dispatchCancel({ type: 'reset' });
     setMenuOpen(false);
     rideSocket.stop();
     publisher().reset();
@@ -927,6 +1247,11 @@ function DriverApp() {
     }
   };
 
+  const canOpenCancel = ride !== null
+    && driverCancellationEntryAllowed(stage, ride.status)
+    && cancelState.unavailableRideId !== ride.id
+    && !cancelState.open;
+
   return (
     <View
       testID="driver-app-root"
@@ -960,6 +1285,11 @@ function DriverApp() {
           <View style={{ flex: 1 }}>
             {section === 'home' ? (
               <>
+                {cancelState.success ? (
+                  <View style={{ paddingHorizontal: theme.space[3], paddingTop: theme.space[3] }}>
+                    <DriverCancellationSuccessNotice success={cancelState.success} />
+                  </View>
+                ) : null}
                 {stage === 'none' ? (
                   <OnlineScreen
                     online={online}
@@ -999,6 +1329,7 @@ function DriverApp() {
                     onMarkArrived={() => void markArrived()}
                     onLocationStatus={publishOnlineFix}
                     onRetryRoute={routeInfo.retry}
+                    onOpenCancel={canOpenCancel ? openCancelSheet : undefined}
                   />
                 ) : null}
                 {stage === 'completed' ? (
@@ -1051,6 +1382,52 @@ function DriverApp() {
               >
                 <Text style={{ color: theme.color.fg, fontSize: theme.font.micro }}>{appError}</Text>
               </View>
+            ) : null}
+            {cancelState.open && cancelState.rideId ? (
+              <KeyboardAvoidingView
+                behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  justifyContent: 'flex-end',
+                }}
+              >
+                <SafeAreaView
+                  style={{
+                    maxHeight: '90%',
+                    width: '100%',
+                    maxWidth: 412,
+                    alignSelf: 'center',
+                    paddingHorizontal: theme.space[2],
+                    paddingBottom: theme.space[2],
+                  }}
+                >
+                  <ScrollView
+                    keyboardShouldPersistTaps="handled"
+                    showsVerticalScrollIndicator={false}
+                  >
+                    <DriverCancelSheet
+                      preview={cancelState.preview}
+                      loading={cancelState.loadingPreview}
+                      previewError={cancelState.previewError}
+                      selectedReasonCode={cancelState.selectedReasonCode}
+                      note={cancelState.note}
+                      submitting={cancelState.submitting}
+                      submitError={cancelState.submitError}
+                      nowMs={nowMs}
+                      onRetryPreview={retryCancelPreview}
+                      onSelectReason={(reasonCode) =>
+                        dispatchCancel({ type: 'selectReason', reasonCode })}
+                      onNoteChange={(note) => dispatchCancel({ type: 'note', note })}
+                      onConfirm={() => void confirmDriverCancellation()}
+                      onDismiss={dismissCancelSheet}
+                    />
+                  </ScrollView>
+                </SafeAreaView>
+              </KeyboardAvoidingView>
             ) : null}
           </View>
           <DriverAppMenu

@@ -175,6 +175,222 @@
       ]
     },
     {
+      "id": "components-cancellationsheet--chargeable",
+      "title": "Components/CancellationSheet",
+      "name": "Chargeable",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/chargeable/rider-light.png",
+          "sha256": "b75cfdc5aafd6d682a6023197f4a65f5a52d0bae256da5beff4bbba64f7ded6d"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/chargeable/rider-dark.png",
+          "sha256": "13c965735149509f92fe054b27d5ed2b9d9b0a6e5bc1fa1d256909347c43f909"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/chargeable/driver-light.png",
+          "sha256": "544e7ef5823e744cab8d010b08e13d3f6b27fd827112a8f412d76cceb4b54a46"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/chargeable/driver-dark.png",
+          "sha256": "32578c757dea4417478d22dc0414e982969a5bc9909091b26f367dfa3be3e22e"
+        }
+      ]
+    },
+    {
+      "id": "components-cancellationsheet--driver-fault-disclosure",
+      "title": "Components/CancellationSheet",
+      "name": "Driver Fault Disclosure",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/driver-fault-disclosure/rider-light.png",
+          "sha256": "1adf98141607ae9b241b84477ecad1b884958948da01dbc4a72db0a626001f15"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/driver-fault-disclosure/rider-dark.png",
+          "sha256": "38d7fdff3f8bfabc158004ef5bfb098cb118770edac21a140f2c52da1c23d5a0"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/driver-fault-disclosure/driver-light.png",
+          "sha256": "8b90d8999591ac8cd1118f823abbd1483d70c5c1b092c2e14dd1ef32346362ea"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/driver-fault-disclosure/driver-dark.png",
+          "sha256": "869ccdf73cbde7ea8e7006eaf33d75c62c36143cf84f8ebbcd973e40a05edd7b"
+        }
+      ]
+    },
+    {
+      "id": "components-cancellationsheet--empty",
+      "title": "Components/CancellationSheet",
+      "name": "Empty",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/empty/rider-light.png",
+          "sha256": "ffc041a9eab6e3cfc2c70bdac7539e83263d089436ab7b09bf1c23915055c47f"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/empty/rider-dark.png",
+          "sha256": "f0b61f0e73ad925a6ed5e88912a2a75118a742cada4d3839c219c7c704add444"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/empty/driver-light.png",
+          "sha256": "5db2ae6ffe19eb4366ab13ea921455a0219cd712bea4faa1df7d60afd168ea50"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/empty/driver-dark.png",
+          "sha256": "7baac7d02656717865dcf71d7499e3387f77f3f1aecadff544cacfd1a6db8ca5"
+        }
+      ]
+    },
+    {
+      "id": "components-cancellationsheet--free",
+      "title": "Components/CancellationSheet",
+      "name": "Free",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/free/rider-light.png",
+          "sha256": "87701ad4408389a32ec203f6f93c079ea30d72c719ff1cb09bee6e335c995c78"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/free/rider-dark.png",
+          "sha256": "fc66fdbe748a182f591ebe25ec86e94eb88a32208f71c22552854348666174b8"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/free/driver-light.png",
+          "sha256": "cd87de3dad9e923773dc7e90b807af069c12fed8a1ffbb72a353eb88e9cc8ad0"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/free/driver-dark.png",
+          "sha256": "093a28afd822c5f17e9da0df6314b26ec7377466e801faf7a00244620876df4f"
+        }
+      ]
+    },
+    {
+      "id": "components-cancellationsheet--loading",
+      "title": "Components/CancellationSheet",
+      "name": "Loading",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/loading/rider-light.png",
+          "sha256": "c1118b09a193a7468d11bb4c17e7e198d40a67478f711d3c60ca239255b31b08"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/loading/rider-dark.png",
+          "sha256": "b7aad6a27d660417c1eb07be31562165f73115e5b62abd788589a322d37b776a"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/loading/driver-light.png",
+          "sha256": "8c6b0ca408020f7c31ae525e752177c972b9be43f5e7471b22f7c94b65a29b0c"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/loading/driver-dark.png",
+          "sha256": "c5de91b818ee4f1271aea866191d45a0da4ba485b9d892e21e8c2508f18942ba"
+        }
+      ]
+    },
+    {
+      "id": "components-cancellationsheet--preview-error",
+      "title": "Components/CancellationSheet",
+      "name": "Preview Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/preview-error/rider-light.png",
+          "sha256": "405542e72f578fc6e50a19c94797dfd861dd46b8f1156638643134b5a99761dc"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/preview-error/rider-dark.png",
+          "sha256": "2424a8fec57f3ca9f6ccfe0c85942a53d79906197c9c668b9eea1e640041f414"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/preview-error/driver-light.png",
+          "sha256": "9f432307a18169ff7d0cc576a0b44b8bd749c9f8473154cd7383d8bc80fa9cd8"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/preview-error/driver-dark.png",
+          "sha256": "658d6f35abd6e71ceee8e7e531c23b3f69441e8212097a4240e2950064e4d574"
+        }
+      ]
+    },
+    {
+      "id": "components-cancellationsheet--submit-error",
+      "title": "Components/CancellationSheet",
+      "name": "Submit Error",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/submit-error/rider-light.png",
+          "sha256": "7ce911fcd286ff02b76fb77e038590181abbde8a4980f0c261764fcbb64fb0f4"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/submit-error/rider-dark.png",
+          "sha256": "fe943cc0a81ca93d03be901606a9dfc10648ab436348b4783549fe456c354bc1"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/submit-error/driver-light.png",
+          "sha256": "2acd8613cac331b660b0932a40ab03819e634fdefcd7824e5b13274d48c38f7f"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/submit-error/driver-dark.png",
+          "sha256": "0b9ee19667c5b5a550e83d9cfe76e5a2f33a5202ebeea9e650fddcc4dfc00237"
+        }
+      ]
+    },
+    {
+      "id": "components-cancellationsheet--text-scale-200",
+      "title": "Components/CancellationSheet",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "components-cancellationsheet/text-scale-200/rider-light.png",
+          "sha256": "bdfe8a05f7767ecd304142211be75c5b2e2805eb2a4f115425515d783f215e6d"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "components-cancellationsheet/text-scale-200/rider-dark.png",
+          "sha256": "2f0c5f6be1aed482d0e757981e8afaf4b8377e59fd7dc58967dfef169771ea94"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "components-cancellationsheet/text-scale-200/driver-light.png",
+          "sha256": "740ff1e281d877d9f061c9c82faaf8dc9e413ef31e9964d64c694dbb29dd1ab5"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "components-cancellationsheet/text-scale-200/driver-dark.png",
+          "sha256": "54bac4ce41a5781e9fa46232ede922e57f30e51fb6c48f341cd52837da50dd96"
+        }
+      ]
+    },
+    {
       "id": "components-emptystate--no-rides",
       "title": "Components/EmptyState",
       "name": "No Rides",
@@ -1228,6 +1444,114 @@
       ]
     },
     {
+      "id": "compositions-drivercancellationstates--history-cancelled",
+      "title": "Compositions/DriverCancellationStates",
+      "name": "History Cancelled",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-drivercancellationstates/history-cancelled/rider-light.png",
+          "sha256": "5d7d76f1df7bf04a13dc62a2af66b67e6ce4624864dd2a9da7f25a3f5fbf95c6"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-drivercancellationstates/history-cancelled/rider-dark.png",
+          "sha256": "139bd66d7295963686454202731ceee4d117689da4f8fbf9a9752954519c2c6b"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-drivercancellationstates/history-cancelled/driver-light.png",
+          "sha256": "c88b516262b165982db1bac8cc64c161c98cdf3b58991a568a1a13578bbfb95e"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-drivercancellationstates/history-cancelled/driver-dark.png",
+          "sha256": "76a43d7c572d64780e06c4557ff955dba67cf3f8cd9671f77c15b8cfb925ae7e"
+        }
+      ]
+    },
+    {
+      "id": "compositions-drivercancellationstates--receipt-cancelled",
+      "title": "Compositions/DriverCancellationStates",
+      "name": "Receipt Cancelled",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-drivercancellationstates/receipt-cancelled/rider-light.png",
+          "sha256": "6b2e9cfb08cba4c77a737c4188f8f578c14ba09ac3c816bb73510ab61cee0ea1"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-drivercancellationstates/receipt-cancelled/rider-dark.png",
+          "sha256": "4145a6b756f40e06fb5fbd3a01325fd34fc7ee723440d5be9b62aa84d8403680"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-drivercancellationstates/receipt-cancelled/driver-light.png",
+          "sha256": "2c240e3f231a0ff76f62267e741404c7e91bcab7ad46ea7758703256864fd0b0"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-drivercancellationstates/receipt-cancelled/driver-dark.png",
+          "sha256": "a027dd1d2f9299f4f7553b5410b7402688ca6db0567b31e2e0031728670defac"
+        }
+      ]
+    },
+    {
+      "id": "compositions-drivercancellationstates--success",
+      "title": "Compositions/DriverCancellationStates",
+      "name": "Success",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-drivercancellationstates/success/rider-light.png",
+          "sha256": "58467a7a2ad759a565c64b47705a2a4ce53c8d8d05e29f9be66116d80e7c7b64"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-drivercancellationstates/success/rider-dark.png",
+          "sha256": "73f275d59189c99928022ad058a82aaae7f0dda9956a051fdf4ba6b93d64f9f1"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-drivercancellationstates/success/driver-light.png",
+          "sha256": "c03fb2a46f0ed84ba030173175b97483fa5ae12eb974fee6b90f809c28e9cb33"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-drivercancellationstates/success/driver-dark.png",
+          "sha256": "a0b7e2e58442ed6c71e4fd306fe4d3bb899cd02eef91297192be7743bcd9ce02"
+        }
+      ]
+    },
+    {
+      "id": "compositions-drivercancellationstates--text-scale-200",
+      "title": "Compositions/DriverCancellationStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-drivercancellationstates/text-scale-200/rider-light.png",
+          "sha256": "c24906430ff0c97556b16c0ea09af08db51a2306779575ba5a658a626d20a512"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-drivercancellationstates/text-scale-200/rider-dark.png",
+          "sha256": "77a77f2a4d656144a564509f48210ef98e9b896b6a4ca67034bf2146538497d4"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-drivercancellationstates/text-scale-200/driver-light.png",
+          "sha256": "68d2a8a1df07d9edcc1ef58439dd1dfe9ba48106fbf25d658f208156382801ed"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-drivercancellationstates/text-scale-200/driver-dark.png",
+          "sha256": "f5d0ff1e0ca068c06b9f0b5992a9b4d8957ab20261a0161bf60ad1b411dd65dc"
+        }
+      ]
+    },
+    {
       "id": "compositions-driverledgerstates--earnings",
       "title": "Compositions/DriverLedgerStates",
       "name": "Earnings",
@@ -2088,6 +2412,168 @@
           "mode": "driver-dark",
           "baseline": "compositions-riderauthstates/text-scale-200/driver-dark.png",
           "sha256": "84c33fffedc45d77c7f272f1b5bd3327e91918aff42ba16eea450cd042d5546a"
+        }
+      ]
+    },
+    {
+      "id": "compositions-ridercancellationstates--history-cancelled",
+      "title": "Compositions/RiderCancellationStates",
+      "name": "History Cancelled",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-ridercancellationstates/history-cancelled/rider-light.png",
+          "sha256": "e4ca4f6882ff75355028de54efd2ff7dd27d595790061f24e56a6d2e586fe2a6"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-ridercancellationstates/history-cancelled/rider-dark.png",
+          "sha256": "05f9af697aa2f3e1aaf5526979504b5c1ce080ca0f492c8e64f8b098d3c421e3"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-ridercancellationstates/history-cancelled/driver-light.png",
+          "sha256": "c19965282d428e71fd223b0f8e301fa66b6a78b8bf6c006d6a309da894b826b6"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-ridercancellationstates/history-cancelled/driver-dark.png",
+          "sha256": "22caf7023e21de6a49b4389d8ba3744b9ede8b8bb28c2ca2e61d83f4008732a2"
+        }
+      ]
+    },
+    {
+      "id": "compositions-ridercancellationstates--receipt-failed",
+      "title": "Compositions/RiderCancellationStates",
+      "name": "Receipt Failed",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-ridercancellationstates/receipt-failed/rider-light.png",
+          "sha256": "5652f914eeb3f3bb85d070418834c7993157268ea431844e2454b5cfa7cc267c"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-ridercancellationstates/receipt-failed/rider-dark.png",
+          "sha256": "f9b8c38858f2bcd4c2aa9654e6a228e7bdf4191eeb7868fc21b79956bc3c5294"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-ridercancellationstates/receipt-failed/driver-light.png",
+          "sha256": "fc944dccdee8a499d7efed5aa8df1b820aa8e6a398253b030854e81f13e9c101"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-ridercancellationstates/receipt-failed/driver-dark.png",
+          "sha256": "164a02020fc0e4631dee79d9d0eb462df6daff405880f09ccc5a37e02dda1ab8"
+        }
+      ]
+    },
+    {
+      "id": "compositions-ridercancellationstates--receipt-paid",
+      "title": "Compositions/RiderCancellationStates",
+      "name": "Receipt Paid",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-ridercancellationstates/receipt-paid/rider-light.png",
+          "sha256": "65ae7dfa6ed3101a171021fcf03a5819c5f7dab9eaf0403d89edb5236e495b5a"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-ridercancellationstates/receipt-paid/rider-dark.png",
+          "sha256": "a4ddaf6ba2f8b0c4e6176cf9bf3599a7f7ffffe4fe46db6d951ec31b77325af0"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-ridercancellationstates/receipt-paid/driver-light.png",
+          "sha256": "b3300bc1791543f9ce0a22187cfd04968afbcd0eaa51f0d0008033b32c4eee87"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-ridercancellationstates/receipt-paid/driver-dark.png",
+          "sha256": "1e7fa13eb7ac70e7d01d4525f8355d98993fc50edda18dcd5415e60b3af0d935"
+        }
+      ]
+    },
+    {
+      "id": "compositions-ridercancellationstates--receipt-pending",
+      "title": "Compositions/RiderCancellationStates",
+      "name": "Receipt Pending",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-ridercancellationstates/receipt-pending/rider-light.png",
+          "sha256": "b489510fc8e5d08a8a87086c09ad652250eb52750ac89910a0492642c9b5d87e"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-ridercancellationstates/receipt-pending/rider-dark.png",
+          "sha256": "1b1226bbc22d62d6a46bd130ef8602609037b9e6cf9907d47d3830717681f86e"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-ridercancellationstates/receipt-pending/driver-light.png",
+          "sha256": "c96840b24ecb0669dc1d3f516359b7bd53445806bdd964c819733ed72dea86d8"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-ridercancellationstates/receipt-pending/driver-dark.png",
+          "sha256": "b5404e3e1e5d690b901f4300958c838093bf91e171ac902496e5ba81de169225"
+        }
+      ]
+    },
+    {
+      "id": "compositions-ridercancellationstates--success",
+      "title": "Compositions/RiderCancellationStates",
+      "name": "Success",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-ridercancellationstates/success/rider-light.png",
+          "sha256": "908c26da50ae49eb46b2364c2069478d9bc3c44025d7f61377b27ff56b866def"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-ridercancellationstates/success/rider-dark.png",
+          "sha256": "dcb0a5914f53ba531da19b372cbb11f50471e9aced3895a445276fe15a60c374"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-ridercancellationstates/success/driver-light.png",
+          "sha256": "0fff776617a5bcdca84b6faf5392382d1c5d802799cd953bc624672fc9c0f932"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-ridercancellationstates/success/driver-dark.png",
+          "sha256": "55e290bf027ef8d1b020c8d1baf1caea119326dedcde42225a165ce3e0d29fd8"
+        }
+      ]
+    },
+    {
+      "id": "compositions-ridercancellationstates--text-scale-200",
+      "title": "Compositions/RiderCancellationStates",
+      "name": "Text Scale 200",
+      "modes": [
+        {
+          "mode": "rider-light",
+          "baseline": "compositions-ridercancellationstates/text-scale-200/rider-light.png",
+          "sha256": "3d3840836f9750f5b24e1dd6b5c84c840de0fd0bdafb8267e4de7d63dec1e9f2"
+        },
+        {
+          "mode": "rider-dark",
+          "baseline": "compositions-ridercancellationstates/text-scale-200/rider-dark.png",
+          "sha256": "148fd5d30834affc05ae830831eec390d429c3fc8a2a1052f341d10db861fb72"
+        },
+        {
+          "mode": "driver-light",
+          "baseline": "compositions-ridercancellationstates/text-scale-200/driver-light.png",
+          "sha256": "c74b9ea3d515931bcceec4706b89b15139d6889638ff1aae85dfa15eadfd76ae"
+        },
+        {
+          "mode": "driver-dark",
+          "baseline": "compositions-ridercancellationstates/text-scale-200/driver-dark.png",
+          "sha256": "2a6d91ea6d909c2ae2281e364455ee008acc5620c2811b951f78a12c42cdd164"
         }
       ]
     },

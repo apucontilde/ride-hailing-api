@@ -1,4 +1,8 @@
 import { asRecord, optionalNumber, optionalString } from './model';
+import {
+  parseDriverCancellationRide,
+  type DriverCancellationSnapshot,
+} from './cancellation';
 
 export const HISTORY_PAGE_LIMIT = 20;
 
@@ -11,6 +15,8 @@ export interface HistoryRide {
   /** Ride amounts are MAJOR currency units; never treat them as cents. */
   readonly fareMajor?: number;
   readonly currency?: string;
+  /** Driver-safe cancellation snapshot for cancelled rides (reason/fee/waiver/fault). */
+  readonly cancellation?: DriverCancellationSnapshot;
 }
 
 export interface HistoryPage {
@@ -30,6 +36,7 @@ function historyRideFrom(value: unknown): HistoryRide | undefined {
   const ride = asRecord(value);
   const id = optionalString(ride?.id);
   if (!ride || !id) return undefined;
+  const cancellation = parseDriverCancellationRide(ride);
   return {
     id,
     status: optionalString(ride.status) ?? 'unknown',
@@ -38,6 +45,7 @@ function historyRideFrom(value: unknown): HistoryRide | undefined {
     date: rideDate(ride),
     fareMajor: optionalNumber(ride.total_fare),
     currency: optionalString(ride.fare_currency),
+    ...(cancellation !== undefined ? { cancellation } : {}),
   };
 }
 

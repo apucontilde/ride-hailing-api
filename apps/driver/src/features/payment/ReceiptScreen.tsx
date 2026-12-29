@@ -5,6 +5,7 @@ import type { EarningsSnapshot, ReceiptSnapshot, RidePaymentSnapshot } from '../
 import { paymentStatusCopy } from '../../core/receipt';
 import { driverReceiptRows, formatEarningAmount, formatRideMinor } from '../../core/honesty';
 import { isCompletedTripExitDisabled } from '../../core/tripExit';
+import { CancellationSummary } from '../cancel/CancellationSummary';
 import { DriverRating } from './DriverRating';
 import {
   driverRatingEntryHint,
@@ -113,6 +114,16 @@ export function ReceiptScreen({
             ))}
           </View>
         </Sheet>
+
+        {receipt?.cancellation ? (
+          <CancellationSummary
+            snapshot={receipt.cancellation}
+            currency={receipt.currency}
+            exponent={receipt.minorUnitExponent}
+            testID="driver-receipt-cancellation"
+            feeTestID="driver-receipt-cancel-fee"
+          />
+        ) : null}
 
         <Sheet title="Rider payment" density="comfortable" variant="flat">
           <View style={{ gap: theme.space[2] }}>

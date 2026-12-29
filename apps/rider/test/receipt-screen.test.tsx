@@ -232,6 +232,93 @@ describe('rider ReceiptScreen', () => {
     expect(html).toContain('data-testid="rider-receipt-grand-total"');
   });
 
+  it('renders the owner-rider cancellation section and fee retry CTA separately from fare receipt retry', () => {
+    const failedHtml = renderReceipt(
+      <ReceiptScreen
+        {...baseProps}
+        receipt={receipt({
+          cancellation: {
+            cancelled_by: 'rider',
+            reason_code: 'rider_changed_plan',
+            reason_label: 'Rider changed plans',
+            note: 'Plans changed',
+            fee_cents: 500,
+            currency: 'USD',
+            waiver_reason: '',
+            payment: {
+              payment_id: 'pay-cancel-1',
+              status: 'failed',
+              amount_cents: 500,
+              captured_cents: 0,
+              refunded_cents: 0,
+              chargeback_cents: 0,
+              adjustment_cents: 0,
+              net_cents: 0,
+              currency: 'USD',
+            },
+          },
+        })}
+        receiptError="Fare receipt unavailable."
+        onRetryReceipt={() => undefined}
+      />,
+    );
+    expect(failedHtml).toContain('data-testid="rider-receipt-cancellation"');
+    expect(failedHtml).toContain('data-testid="rider-cancel-fee-retry"');
+    expect(failedHtml).toContain('Rider changed plans');
+    expect(failedHtml).toContain('$5.00');
+    expect(failedHtml).toContain('Payment failed');
+    expect(failedHtml).toContain('data-testid="rider-receipt-error"');
+    expect(failedHtml).toContain('data-testid="rider-receipt-retry"');
+
+    const paidHtml = renderReceipt(
+      <ReceiptScreen
+        {...baseProps}
+        receipt={receipt({
+          cancellation: {
+            cancelled_by: 'rider',
+            reason_code: 'rider_changed_plan',
+            reason_label: 'Rider changed plans',
+            fee_cents: 500,
+            currency: 'USD',
+            payment: {
+              payment_id: 'pay-cancel-1',
+              status: 'paid',
+              amount_cents: 500,
+              captured_cents: 500,
+              refunded_cents: 0,
+              chargeback_cents: 0,
+              adjustment_cents: 0,
+              net_cents: 500,
+              currency: 'USD',
+            },
+          },
+        })}
+      />,
+    );
+    expect(paidHtml).toContain('data-testid="rider-receipt-cancellation"');
+    expect(paidHtml).not.toContain('rider-cancel-fee-retry');
+    expect(paidHtml).toContain('Paid');
+
+    const freeHtml = renderReceipt(
+      <ReceiptScreen
+        {...baseProps}
+        receipt={receipt({
+          cancellation: {
+            cancelled_by: 'system',
+            reason_code: 'driver_unavailable',
+            reason_label: 'Driver unavailable',
+            fee_cents: 0,
+            currency: 'USD',
+            waiver_reason: 'not_liable',
+          },
+        })}
+      />,
+    );
+    expect(freeHtml).toContain('data-testid="rider-receipt-cancellation"');
+    expect(freeHtml).toContain('No cancellation fee for you');
+    expect(freeHtml).not.toContain('rider-cancel-fee-retry');
+  });
+
   it('keeps error/retry, rating and done actions without claiming paid', () => {
     const failedHtml = renderReceipt(
       <ReceiptScreen

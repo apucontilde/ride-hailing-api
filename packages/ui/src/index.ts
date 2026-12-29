@@ -51,6 +51,27 @@ export { ErrorRow } from './components/ErrorRow';
 export type { ErrorRowProps, ErrorRowVariant } from './components/ErrorRow';
 export { RatingSheet } from './components/RatingSheet';
 export type { RatingSheetProps } from './components/RatingSheet';
+export { CancellationSheet } from './components/CancellationSheet';
+export type { CancellationSheetProps } from './components/cancellation';
+export {
+  canConfirmCancellation,
+  cancellationDeadlineHint,
+  cancellationFaultLabel,
+  cancellationReasonTestID,
+  cancellationRequestBody,
+  cancellationWaiverLabel,
+  normalizeCancellationNote,
+  parseCancellationOption,
+  parseCancellationPreview,
+  resolveCancellationTestIDs,
+} from './components/cancellation';
+export type {
+  CancellationOptionView,
+  CancellationPreviewView,
+  CancellationRequestBody,
+  CancellationTestIDs,
+  ResolvedCancellationTestIDs,
+} from './components/cancellation';
 export {
   RATING_SCORES,
   RATING_COPY_DEFAULTS,

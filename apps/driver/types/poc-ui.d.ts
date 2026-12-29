@@ -300,4 +300,110 @@ declare module '@poc/ui' {
     testIDs: RatingTestIDs,
     score: RatingScore,
   ): string | undefined;
+
+  export interface CancellationOptionView {
+    readonly reasonCode: string;
+    readonly label: string;
+    readonly faultParty: string;
+    readonly chargeable: boolean;
+    readonly feeCents: number;
+    readonly currency: string;
+    readonly waiverReason: string;
+    readonly freeCancelUntil?: string | null;
+    readonly waitThresholdUntil?: string | null;
+    readonly policyCode?: string;
+  }
+  export interface CancellationPreviewView {
+    readonly rideId: string;
+    readonly status: string;
+    readonly actor: string;
+    readonly asOf?: string;
+    readonly currency?: string;
+    readonly cancellable: boolean;
+    readonly options: readonly CancellationOptionView[];
+  }
+  export interface CancellationRequestBody {
+    readonly reason_code: string;
+    readonly note?: string;
+  }
+  export interface CancellationTestIDs {
+    readonly root?: string;
+    readonly loading?: string;
+    readonly reasonPrefix?: string;
+    readonly note?: string;
+    readonly fee?: string;
+    readonly confirm?: string;
+    readonly dismiss?: string;
+    readonly error?: string;
+  }
+  export interface ResolvedCancellationTestIDs extends CancellationTestIDs {
+    readonly root?: string;
+    readonly loading?: string;
+    readonly reasonPrefix?: string;
+    readonly note?: string;
+    readonly fee?: string;
+    readonly confirm?: string;
+    readonly dismiss?: string;
+    readonly error?: string;
+  }
+  export interface CancellationSheetProps {
+    readonly title: string;
+    readonly eyebrow?: string;
+    readonly description?: string;
+    readonly loading?: boolean;
+    readonly loadingLabel?: string;
+    readonly previewError?: string | undefined;
+    readonly onRetryPreview?: (() => void) | undefined;
+    readonly retryLabel?: string;
+    readonly options: readonly CancellationOptionView[];
+    readonly selectedReasonCode: string | undefined;
+    readonly onSelectReason: (reasonCode: string) => void;
+    readonly note: string;
+    readonly onNoteChange: (note: string) => void;
+    readonly noteLabel?: string;
+    readonly notePlaceholder?: string;
+    readonly noteMaxLength?: number;
+    readonly optionCost: (option: CancellationOptionView) => { readonly primary: string; readonly detail?: string };
+    readonly deadlineHint?: (option: CancellationOptionView) => string | undefined;
+    readonly submitError?: string | undefined;
+    readonly busy?: boolean;
+    readonly confirmLabel?: string;
+    readonly busyLabel?: string;
+    readonly dismissLabel?: string;
+    readonly onConfirm: () => void;
+    readonly onDismiss: () => void;
+    readonly dismissDisabled?: boolean;
+    readonly emptyLabel?: string;
+    readonly textScale?: number;
+    readonly density?: Density;
+    readonly mode?: TokenMode;
+    readonly testIDPrefix?: string;
+    readonly testIDs?: CancellationTestIDs;
+  }
+  export function CancellationSheet(props: CancellationSheetProps): JSX.Element;
+  export function parseCancellationOption(value: unknown): CancellationOptionView | undefined;
+  export function parseCancellationPreview(value: unknown): CancellationPreviewView;
+  export function cancellationWaiverLabel(waiverReason: string | undefined): string;
+  export function cancellationFaultLabel(faultParty: string | undefined): string | undefined;
+  export function cancellationDeadlineHint(
+    option: Pick<CancellationOptionView, 'freeCancelUntil' | 'waitThresholdUntil'>,
+    nowMs: number,
+  ): string | undefined;
+  export function cancellationRequestBody(reasonCode: string, note?: string): CancellationRequestBody;
+  export function normalizeCancellationNote(note: string | undefined): string | undefined;
+  export function canConfirmCancellation(input: {
+    readonly loading: boolean;
+    readonly busy: boolean;
+    readonly cancellable: boolean;
+    readonly optionCount: number;
+    readonly selectedReasonCode: string | undefined;
+  }): boolean;
+  export function resolveCancellationTestIDs(
+    prefix: string | undefined,
+    overrides: CancellationTestIDs | undefined,
+  ): ResolvedCancellationTestIDs;
+  export function cancellationReasonTestID(
+    testIDs: ResolvedCancellationTestIDs,
+    reasonCode: string,
+  ): string | undefined;
 }

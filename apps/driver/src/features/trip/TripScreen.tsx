@@ -32,6 +32,8 @@ interface TripScreenProps {
   readonly onMarkArrived: () => void;
   readonly onLocationStatus: () => void;
   readonly onRetryRoute: () => void;
+  /** Present only while the server preview permits driver cancellation in this stage. */
+  readonly onOpenCancel?: () => void;
 }
 
 /**
@@ -56,6 +58,7 @@ export function TripScreen({
   onMarkArrived,
   onLocationStatus,
   onRetryRoute,
+  onOpenCancel,
 }: TripScreenProps) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
@@ -191,6 +194,18 @@ export function TripScreen({
                   label={busy ? 'Completing…' : 'Complete trip'}
                   icon="flag"
                   onPress={onComplete}
+                  disabled={busy}
+                  density="comfortable"
+                />
+              </View>
+            ) : null}
+            {onOpenCancel && (stage === 'enroute' || stage === 'arrived') ? (
+              <View testID="driver-cancel-open">
+                <Button
+                  label="Cancel ride"
+                  icon="x"
+                  onPress={onOpenCancel}
+                  variant="quiet"
                   disabled={busy}
                   density="comfortable"
                 />

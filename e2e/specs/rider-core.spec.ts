@@ -20,9 +20,11 @@
 
 import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
 import {
+  API_BASE_URL,
   RIDER_URL,
   VIEWPORT,
   acceptRideAsDriver,
+  apiLogin,
   completeRideAsDriver,
   connectDriverSocket,
   createAccount,
@@ -258,6 +260,117 @@ test.describe('rider core loop — Expo web', () => {
       await tid(page, 'rider-receipt-rate').click();
       await tid(page, 'rider-receipt-done').click();
       await expect(tid(page, 'rider-home')).toBeVisible();
+    } finally {
+      companion?.close();
+      await context.close();
+    }
+  });
+
+  test('cancel ride sheet uses server reasons/fee and returns Home with a confirmed result', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newRiderContext(browser);
+    let companion: SocketCompanion | undefined;
+    try {
+      companion = await prepareDriverCompanion(request, driver);
+      const page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+
+      await requestRideThroughUi(page);
+      await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
+      const { id: rideId } = await waitForRideStatus(request, rider, ['pending']);
+
+      await tid(page, 'rider-cancel-ride').click();
+      await expect(tid(page, 'rider-cancel-sheet')).toBeVisible();
+      const reason = tid(page, 'rider-cancel-reason-rider_changed_plan');
+      await expect(reason).toBeVisible({ timeout: 20_000 });
+      const confirm = tid(page, 'rider-cancel-confirm');
+      const confirmBox = await confirm.boundingBox();
+      expect(confirmBox?.height ?? 0).toBeGreaterThanOrEqual(48);
+
+      await reason.click();
+      await expect(tid(page, 'rider-cancel-fee')).toContainText(/No cancellation fee/i, {
+        timeout: 20_000,
+      });
+      await tid(page, 'rider-cancel-note').fill('Changed my plans');
+
+      const cancelResponsePromise = page.waitForResponse((response) =>
+        response.url().includes(`/api/v1/rides/${rideId}/cancel`)
+        && response.request().method() === 'POST',
+      );
+      await confirm.click();
+      const cancelResponse = await cancelResponsePromise;
+      expect(cancelResponse.status()).toBe(200);
+      const cancelRequest = cancelResponse.request();
+      expect(cancelRequest.headers()['idempotency-key']).toBeTruthy();
+      expect(cancelRequest.postDataJSON()).toEqual({
+        reason_code: 'rider_changed_plan',
+        note: 'Changed my plans',
+      });
+
+      await expect(tid(page, 'rider-cancel-success')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'rider-cancel-success')).toContainText('Rider changed plans');
+      await expect(tid(page, 'rider-cancel-success')).toContainText(/No cancellation fee/i);
+      await expect(tid(page, 'rider-home')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'rider-matching')).toHaveCount(0);
+      await expect(tid(page, 'rider-cancel-sheet')).toHaveCount(0);
+      await waitForRideStatus(request, rider, ['cancelled'], 20_000, rideId);
+    } finally {
+      companion?.close();
+      await context.close();
+    }
+  });
+
+  test('a status change while the cancel sheet is open closes it and converges on the trip', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newRiderContext(browser);
+    let companion: SocketCompanion | undefined;
+    try {
+      companion = await prepareDriverCompanion(request, driver);
+      const page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+
+      await requestRideThroughUi(page);
+      await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
+      const { id: rideId } = await waitForRideStatus(request, rider, ['pending']);
+      await acceptRideAsDriver(request, driver, rideId);
+
+      await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
+      await waitForRideStatus(request, driver, ['accepted', 'driver_arrived'], 45_000, rideId);
+
+      await tid(page, 'rider-cancel-ride').click();
+      await expect(tid(page, 'rider-cancel-sheet')).toBeVisible();
+      await expect(tid(page, 'rider-cancel-reason-rider_changed_plan')).toBeVisible({
+        timeout: 20_000,
+      });
+
+      const { token } = await apiLogin(request, driver);
+      const auth = { Authorization: `Bearer ${token}` };
+      await request.put(`${API_BASE_URL}/api/v1/geo/driver/location`, {
+        headers: auth,
+        data: { lat: PICKUP.latitude, lng: PICKUP.longitude, heading: 0, speed: 0 },
+      });
+      await waitForRideStatus(request, driver, ['driver_arrived'], 45_000, rideId);
+      const started = await request.put(`${API_BASE_URL}/api/v1/driver/rides/${rideId}/status`, {
+        headers: { ...auth, 'Idempotency-Key': `e2e-start-${rideId}-${Date.now()}` },
+        data: { status: 'in_progress' },
+      });
+      if (!started.ok()) {
+        throw new Error(`start trip failed: ${started.status()} ${await started.text()}`);
+      }
+      await waitForRideStatus(request, driver, ['in_progress'], 20_000, rideId);
+
+      await expect(tid(page, 'rider-cancel-sheet')).toHaveCount(0, { timeout: 20_000 });
+      await expect(tid(page, 'rider-trip-status')).toContainText(/on the way/i, {
+        timeout: 20_000,
+      });
+      await expect(tid(page, 'rider-cancel-open')).toHaveCount(0);
+      await expect(tid(page, 'rider-trip')).toBeVisible();
     } finally {
       companion?.close();
       await context.close();

@@ -12,7 +12,8 @@ import { LiveStatusHeader } from '../a11y/LiveStatusHeader';
 import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
 import MapView from '../map/MapView';
-import { CancelRideControl } from './CancelRideControl';
+import { CancelRideControl, type CancelRideConfirmInput } from './CancelRideControl';
+import type { CancellationSubmitOutcome } from './cancelFlow';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
 import { isUnknownEta, riderStatusCopy } from './state';
 
@@ -20,12 +21,14 @@ export interface MatchingScreenProps {
   readonly pickup: ApiPoint;
   readonly dropoff: ApiPoint;
   readonly routeState: RouteRenderState;
+  readonly rideId?: string | undefined;
   readonly status: string | undefined;
   readonly etaSeconds: number | undefined;
   readonly error: string | undefined;
   readonly cancelBusy: boolean;
   readonly cancelError: string | undefined;
-  readonly onCancel: () => void;
+  readonly onConfirmCancel: (input: CancelRideConfirmInput) => Promise<CancellationSubmitOutcome>;
+  readonly onRefreshRide?: (() => void) | undefined;
   readonly onRetryRoute: () => void;
   readonly payment?: RidePaymentSectionProps;
   readonly promo?: ReactNode;
@@ -35,12 +38,14 @@ export default function MatchingScreen({
   pickup,
   dropoff,
   routeState,
+  rideId,
   status,
   etaSeconds,
   error,
   cancelBusy,
   cancelError,
-  onCancel,
+  onConfirmCancel,
+  onRefreshRide,
   onRetryRoute,
   payment,
   promo,
@@ -112,10 +117,12 @@ export default function MatchingScreen({
           {payment ? <RidePaymentSection {...payment} /> : null}
           {promo}
           <CancelRideControl
+            rideId={rideId}
             status={status}
             busy={cancelBusy}
             error={cancelError}
-            onCancel={onCancel}
+            onConfirmCancel={onConfirmCancel}
+            onRefreshRide={onRefreshRide}
           />
         </ScrollView>
       </View>

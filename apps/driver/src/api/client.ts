@@ -12,6 +12,7 @@ import {
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
 import type {
+  HandlerCancellationOptionsResponse,
   HandlerDeviceResponse,
   HandlerEstimatesETAResponse,
   HandlerFeedbackRequest,
@@ -159,11 +160,38 @@ export const driverApi = {
   getRideByIdConditional(id: string) {
     return callConditionalApi(OPERATIONS.getDriverRidesById, { path: { id } });
   },
-  acceptRide(id: string) {
-    return callApi(OPERATIONS.postDriverRidesByIdAccept, { path: { id } });
+  cancellationOptions(id: string): Promise<HandlerCancellationOptionsResponse> {
+    return callApi(OPERATIONS.getDriverRidesByIdCancellationOptions, { path: { id } });
   },
-  declineRide(id: string) {
-    return callApi(OPERATIONS.postDriverRidesByIdDecline, { path: { id } });
+  getCancellationOptions(id: string): Promise<HandlerCancellationOptionsResponse> {
+    return this.cancellationOptions(id);
+  },
+  cancelRide(
+    id: string,
+    input: { readonly reasonCode: string; readonly note?: string },
+    idempotencyKey?: string,
+  ) {
+    const note = input.note?.trim();
+    const body: Record<string, unknown> = { reason_code: input.reasonCode };
+    if (note !== undefined && note.length > 0) body.note = note;
+    const key = idempotencyKey?.trim();
+    return callApi(OPERATIONS.postDriverRidesByIdCancel, {
+      path: { id },
+      body,
+      headers: { 'Idempotency-Key': key && key.length > 0 ? key : newIdempotencyKey() },
+    });
+  },
+  acceptRide(id: string, idempotencyKey: string = newIdempotencyKey()) {
+    return callApi(OPERATIONS.postDriverRidesByIdAccept, {
+      path: { id },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  },
+  declineRide(id: string, idempotencyKey: string = newIdempotencyKey()) {
+    return callApi(OPERATIONS.postDriverRidesByIdDecline, {
+      path: { id },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
   },
   setRideStatus(id: string, status: 'driver_arrived' | 'in_progress' | 'completed') {
     return callApi(OPERATIONS.putDriverRidesByIdStatus, {
@@ -194,10 +222,11 @@ export const driverApi = {
   submitFeedback(body: HandlerFeedbackRequest) {
     return callApi(OPERATIONS.postFeedback, { body });
   },
-  rateRider(id: string, score: number, comment?: string) {
+  rateRider(id: string, score: number, comment?: string, idempotencyKey?: string) {
     return callApi(OPERATIONS.postDriverRidesByIdRate, {
       path: { id },
       body: { score, ...(comment ? { comment } : {}) },
+      headers: { 'Idempotency-Key': idempotencyKey ?? newIdempotencyKey() },
     });
   },
   getRoute(from: LatLng, to: LatLng): Promise<HandlerNavigationRouteResponse> {

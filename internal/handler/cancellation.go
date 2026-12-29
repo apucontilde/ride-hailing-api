@@ -77,8 +77,8 @@ type CancellationOptionView struct {
 	FeeCents           int64      `json:"fee_cents"`
 	Currency           string     `json:"currency"`
 	WaiverReason       string     `json:"waiver_reason"`
-	FreeCancelUntil    *time.Time `json:"free_cancel_until"`
-	WaitThresholdUntil *time.Time `json:"wait_threshold_until"`
+	FreeCancelUntil    *time.Time `json:"free_cancel_until,omitempty"`
+	WaitThresholdUntil *time.Time `json:"wait_threshold_until,omitempty"`
 	PolicyCode         string     `json:"policy_code"`
 }
 

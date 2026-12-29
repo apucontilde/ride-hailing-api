@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CallArgs, OperationDescriptor } from '@ride-hailing/api-client';
 import { estimateBreakdownRows } from '../src/features/ride/estimateBreakdown';
 import {
@@ -14,6 +14,33 @@ import { formatDistanceMeters, formatDurationSeconds, routeSummaryText } from '.
 import { normalizeNearbyDriverCount } from '../src/features/home/nearbyDrivers';
 import { placeSearchCopy } from '../src/features/search/copy';
 import { RiderApi } from '../src/services/api';
+
+vi.mock('react-native', () => ({
+  Platform: { OS: 'web' },
+  View: () => null,
+  Text: () => null,
+  Pressable: () => null,
+  TextInput: () => null,
+  ScrollView: () => null,
+  SafeAreaView: () => null,
+}));
+
+vi.mock('react-native-svg', async () => {
+  const React = await import('react');
+  const Svg = ({ children }: { children?: import('react').ReactNode }) =>
+    React.createElement('svg', null, children);
+  const shape = (name: string) => (props: Record<string, unknown>) =>
+    React.createElement(name, props);
+  return {
+    default: Svg,
+    Circle: shape('circle'),
+    Line: shape('line'),
+    Path: shape('path'),
+    Polygon: shape('polygon'),
+    Polyline: shape('polyline'),
+    Rect: shape('rect'),
+  };
+});
 
 describe('nearby driver normalization', () => {
   it('counts a valid array and preserves zero', () => {

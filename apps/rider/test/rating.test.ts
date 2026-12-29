@@ -179,17 +179,25 @@ describe('rider rating helper contract', () => {
     }
     const api = new RecordingApi();
 
-    await api.rate('ride-1', ratingRequestBody(4, '  Great ride  '));
-    await api.rate('ride-1', ratingRequestBody(5, '   '));
+    await api.rate('ride-1', ratingRequestBody(4, '  Great ride  '), 'idem-rate-1');
+    await api.rate('ride-1', ratingRequestBody(5, '   '), 'idem-rate-2');
 
     expect(api.calls).toEqual([
       {
         id: 'postRidesByIdRate',
-        args: { body: { score: 4, comment: 'Great ride' }, path: { id: 'ride-1' } },
+        args: {
+          body: { score: 4, comment: 'Great ride' },
+          path: { id: 'ride-1' },
+          headers: { 'Idempotency-Key': 'idem-rate-1' },
+        },
       },
       {
         id: 'postRidesByIdRate',
-        args: { body: { score: 5 }, path: { id: 'ride-1' } },
+        args: {
+          body: { score: 5 },
+          path: { id: 'ride-1' },
+          headers: { 'Idempotency-Key': 'idem-rate-2' },
+        },
       },
     ]);
   });

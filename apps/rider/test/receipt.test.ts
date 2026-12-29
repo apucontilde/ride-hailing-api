@@ -10,6 +10,33 @@ import {
 } from '../src/features/ride/receiptBreakdown';
 import { loadReceipt } from '../src/features/ride/receiptFlow';
 
+vi.mock('react-native', () => ({
+  Platform: { OS: 'web' },
+  View: () => null,
+  Text: () => null,
+  Pressable: () => null,
+  TextInput: () => null,
+  ScrollView: () => null,
+  SafeAreaView: () => null,
+}));
+
+vi.mock('react-native-svg', async () => {
+  const React = await import('react');
+  const Svg = ({ children }: { children?: import('react').ReactNode }) =>
+    React.createElement('svg', null, children);
+  const shape = (name: string) => (props: Record<string, unknown>) =>
+    React.createElement(name, props);
+  return {
+    default: Svg,
+    Circle: shape('circle'),
+    Line: shape('line'),
+    Path: shape('path'),
+    Polygon: shape('polygon'),
+    Polyline: shape('polyline'),
+    Rect: shape('rect'),
+  };
+});
+
 type ReceiptPayload = NonNullable<HandlerRideReceiptResponse['receipt']>;
 type BreakdownPayload = NonNullable<ReceiptPayload['breakdown']>;
 type ChargeLinePayload = BreakdownPayload['lines'][number];

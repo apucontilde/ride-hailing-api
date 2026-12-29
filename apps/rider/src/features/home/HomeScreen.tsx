@@ -80,6 +80,7 @@ export interface HomeScreenProps {
   readonly onSelectPaymentMethod?: (paymentMethodId: string | undefined) => void;
   readonly onRetryPaymentMethods?: (() => void) | undefined;
   readonly promo?: ReactNode;
+  readonly cancelSuccess?: ReactNode;
 }
 
 const NO_NEARBY_DRIVERS: NearbyDriversState = {
@@ -128,6 +129,7 @@ export default function HomeScreen({
   onSelectPaymentMethod,
   onRetryPaymentMethods,
   promo,
+  cancelSuccess,
 }: HomeScreenProps) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -217,6 +219,7 @@ export default function HomeScreen({
         }}
       >
         <SectionHeader title="Where to?" eyebrow="LIVE QUOTE" textScale={textScale} />
+        {cancelSuccess}
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2], paddingBottom: theme.space[2] }}>
           <Pressable
             testID="rider-pickup"
