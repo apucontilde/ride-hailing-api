@@ -49,7 +49,9 @@ vi.mock('react-native', async () => {
       },
       children,
     );
-  return { View, Text, Pressable, Platform: { OS: 'web' } };
+  const ScrollView = ({ children, testID }: MockProps) =>
+    React.createElement('div', { 'data-testid': testID, 'data-scroll': 'true' }, children);
+  return { View, Text, Pressable, ScrollView, Platform: { OS: 'web' } };
 });
 
 const baseProps: RideConfirmSheetProps = {
@@ -131,13 +133,25 @@ describe('shared RideConfirmSheet', () => {
     expect(html).toContain('12.4 km · 18 min');
     expect(html).toContain('Standard');
     expect(html).toContain('Price tier only — dispatch does not guarantee this vehicle class.');
-    expect(html).toContain('₡ 2,500');
+    expect(html).toContain('Fare details');
     expect(html).toContain('₡ 4,250');
     expect(html).toContain('Visa ending in 4242');
     expect(html).toContain('Card · Expires 12/2030');
     expect(html).toContain('Request ride');
     expect(html).toContain('Back');
     expect(openTag(html, 'rider-request-confirm-submit')).toContain('data-disabled="false"');
+  });
+
+  it('collapses detailed fare rows until the rider expands Fare details', () => {
+    const collapsed = renderSheet();
+    expect(collapsed).toContain('Fare details');
+    expect(collapsed).not.toContain('Base fare');
+
+    const expanded = renderSheet({ breakdownExpanded: true });
+    expect(expanded).toContain('Hide fare details');
+    expect(expanded).toContain('Base fare');
+    expect(expanded).toContain('₡ 2,500');
+    expect(expanded).toContain('₡ 4,250');
   });
 
   it('shows explicit No stops and No payment method states', () => {

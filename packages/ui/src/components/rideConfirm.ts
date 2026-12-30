@@ -118,6 +118,8 @@ export interface RideConfirmSheetProps {
   readonly textScale?: number;
   readonly density?: Density;
   readonly mode?: TokenMode;
+  readonly maxHeight?: number;
+  readonly breakdownExpanded?: boolean;
   readonly testIDPrefix?: string;
   readonly testIDs?: RideConfirmTestIDs;
 }

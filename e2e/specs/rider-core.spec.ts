@@ -252,10 +252,15 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-request-confirm-stop-0')).toContainText('2 E2E Way');
       await expect(tid(page, 'rider-request-confirm-tier')).toContainText(/sedan/i);
       await expect(tid(page, 'rider-request-confirm-tier')).toContainText('Price tier only');
-      await expect(tid(page, 'rider-request-confirm-tier')).toContainText(/[0-9]+\.[0-9]{2}/);
+      await expect(tid(page, 'rider-request-confirm-tier')).toContainText('Fare details');
       await expect(tid(page, 'rider-request-confirm-payment')).toContainText('No payment method');
       await expect(tid(page, 'rider-request-confirm-total')).toContainText(/[0-9]+\.[0-9]{2}/);
       await expect(tid(page, 'rider-request-confirm-total')).not.toContainText('Price unavailable');
+      await expect(tid(page, 'rider-request-confirm-submit')).toBeInViewport();
+      await expect(tid(page, 'rider-request-confirm-dismiss')).toBeInViewport();
+      await page.getByText('Fare details', { exact: true }).click();
+      await expect(tid(page, 'rider-request-confirm-tier')).toContainText('Base fare');
+      await page.getByText('Hide fare details', { exact: true }).click();
 
       // Dismissing the review sheet must never create a ride.
       await tid(page, 'rider-request-confirm-dismiss').click();
