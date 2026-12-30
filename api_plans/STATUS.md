@@ -437,7 +437,8 @@
   `tests/contract_idempotency_test.go`,
   `internal/repository/payment_method_integration_test.go` (default move/version bumps,
   idempotent repeat, foreign/missing, delete default, concurrent serialize, partial unique index).
-  The rider Payments-menu UI remains open in `rider_app_plans/STATUS.md` (`01_[payments]_...`).
+  The rider Payments-menu UI (list/add/delete and server-confirmed default) landed in
+  `rider_app_plans/STATUS.md` (`[payments]`).
 
 ### [favorites]
 - Persisted rider-scoped saved places: migration `033` creates the canonical `rider_favorites` table
@@ -505,11 +506,11 @@
   expiry matches timer, payout rounding/commission edges, stops count, route failure omission,
   area label fallback, trip computed once, withdrawal/accept-race privacy, stops failure),
   `tests/offer_snapshot_test.go` (privacy + REST authz boundary), `internal/service/dispatch_test.go`.
-  The driver offer-card UI remains open in `driver_app_plans/STATUS.md`
-  (`01_[offer]_ride_offer_snapshot.md`).
+  The driver offer-card UI landed in `driver_app_plans/STATUS.md` (`[offer]`); native Windows
+  Android Maestro verification remains open in `driver_app_plans/01_[offer]_ride_offer_snapshot.md`.
 
 ### [promotions]
-- **Rider promotions domain (partial — quote/ride/receipt discount integration remaining):**
+- **Rider promotions domain (landed foundation — pre-booking `promo_code` deferred):**
   fresh-start canonical `promotions` schema in migration `007` (integer-cent fixed/percentage
   discounts, region/currency scope, caps/min-fare/vehicle/new-rider/effective-window and
   max/per-rider limits) plus migration `042` indexes and a race-safe `promotion_redemptions` ledger
@@ -584,7 +585,8 @@
   `internal/router/observability_endpoint_test.go`, `internal/authz/audit_policy_test.go`,
   `internal/repository/{audit_log_append_only_integration_test.go,outbox_trace_test.go,outbox_trace_integration_test.go}`,
   `internal/service/outbox_trace_test.go`. Residual: external OTel SDK/OTLP exporter seam only;
-  async push spans root; contract/client sync for `/admin/audit-logs` pending follow-up.
+  async push spans root. `/admin/audit-logs` and its export are synced in the 119-operation
+  OpenAPI/client (`[contract]`, `[admin]`) and `RIDER_API_GUIDE.md`.
 
 ### [contract]
 - **OpenAPI 3.1 contract + error registry + idempotency fingerprint + cursor policy (landed):**
@@ -876,8 +878,9 @@
   `internal/service/stop_progress_test.go`, `tests/stop_progress_test.go`,
   `internal/repository/ride_stops_integration_test.go` (`TestRideRepoPassRideStop` CAS/constraint
   coverage), `internal/database/fresh_schema_integration_test.go`; `go test -count=1 ./...` and
-  `npm run api:check` green. Rider/driver app adoption remains open in the app plan domains
-  (`rider_app_plans/03_...`, `driver_app_plans/01_[routing]_...`).
+  `npm run api:check` green. Rider waypoint/pending-stop adoption landed in
+  `rider_app_plans/STATUS.md` (`[routing]` stages 02–04); driver post-accept stop-route adoption
+  remains partial in `driver_app_plans/01_[routing]_driver_stop_route.md`.
 
 ### [push]
 - Push pipeline + device tokens (migration 018): device register/unregister persist
@@ -1037,15 +1040,19 @@ The index below keeps every used bug number resolvable for cross-file references
 
 ## Open plans
 
-| File | Tag | What remains |
-| --- | --- | --- |
-| `[elevation]_duration_calibration_data.md` | elevation | **Chain head — local dataset partial/data-blocked; reconciled external reference landed (2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. External shape-only reference (Chen et al. 2017, PLoS ONE, `doi:10.1371/journal.pone.0184142`) reconciled in `data/elevation_duration_calibration/external_reference_*` with citation/extraction/limitations/fit procedure and executed output `external_reference_fit_result.md`; supported for `kUp`/`kDown` only (fixed local `v0`, `vFloor` uncalibrated, `|g|<=0.04`). Remaining: collect real completed ride traces meeting the acceptance bar for a full local four-constant fit |
-| `01_[elevation]_duration_model.md` | elevation | Grade-aware `total_duration_s`; **partial — external shape-only fallback implemented and verified (STATUS `[elevation]`); remaining: local full four-constant calibration (local `vFloor`/`v0`) and owner reconciliation of the documented downhill branch `1−kDown·|g|` whose constraint forces `kDown=0`**. Distance stays true meters; flat fallback preserved |
-| `[elevation]_pgrouting_parity.md` | elevation | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |
-| `[routing]_intercity.md` | routing | **Deferred** — holds the archived overlay-ports/planner design |
-| `[routing]_valle_central.md` | routing | **Deferred (owner decision, 2026-12-29)** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
-| `[push]_production_provider.md` | push | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
-| `[promotions]_rider_promotions.md` | promotions | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
+| File | Tag | Depends on | What remains |
+| --- | --- | --- | --- |
+| `[elevation]_duration_calibration_data.md` | elevation | landed elevation cost model + DEM ingest + default-on flip (`STATUS.md` `[routing]`); landed actual trip distance/duration capture (`STATUS.md` `[tracking]`) | **Chain head — local dataset partial/data-blocked; reconciled external reference landed (2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. External shape-only reference (Chen et al. 2017, PLoS ONE, `doi:10.1371/journal.pone.0184142`) reconciled in `data/elevation_duration_calibration/external_reference_*` with citation/extraction/limitations/fit procedure and executed output `external_reference_fit_result.md`; supported for `kUp`/`kDown` only (fixed local `v0`, `vFloor` uncalibrated, `|g|<=0.04`). Remaining: collect real completed ride traces meeting the acceptance bar for a full local four-constant fit |
+| `01_[elevation]_duration_model.md` | elevation | `[elevation]_duration_calibration_data.md` (open chain head) | Grade-aware `total_duration_s`; **partial — external shape-only fallback implemented and verified (STATUS `[elevation]`); remaining: local full four-constant calibration (local `vFloor`/`v0`) and owner reconciliation of the documented downhill branch `1−kDown·|g|` whose constraint forces `kDown=0`**. Distance stays true meters; flat fallback preserved |
+| `[elevation]_pgrouting_parity.md` | elevation | landed pgRouting engine + `elevation_m`/cost model (`STATUS.md` `[routing]`) | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |
+| `[routing]_intercity.md` | routing | landed `[routing]` region resolution (`STATUS.md`) | **Deferred** — holds the archived overlay-ports/planner design |
+| `[routing]_valle_central.md` | routing | landed `[routing]` elevation coverage gate + native snap gate (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
+| `[push]_production_provider.md` | push | landed `[push]` delivery pipeline + device-token registration seam (`STATUS.md`) | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
+| `[promotions]_rider_promotions.md` | promotions | landed `[errors]` HTTP contract + `[fare]` pricing engine (`STATUS.md`); deferred pair with `rider_app_plans/[promotions]_rider_promotions.md` | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
+
+**Deferred pair:** `[promotions]_rider_promotions.md` (API) and
+`rider_app_plans/[promotions]_rider_promotions.md` are a paused owner-decision pair (2026-12-29),
+not an active chain; the rider file intentionally stays unnumbered until the pair resumes.
 
 **Deferred follow-ups (no plan file yet):**
 - **Receipt-level per-leg breakdown** — the completed-ride receipt would need the per-leg split
@@ -1054,7 +1061,8 @@ The index below keeps every used bug number resolvable for cross-file references
 - **Polling that duplicates the WebSocket** — the rider app still polls `GET /rides/current` and
   driver location every 5 s as a silence fallback although the socket pushes both; deciding
   socket-first vs poll belongs to `rider_app_plans/` (owner: `rider-planner`). Do **not** add
-  server-side caching for these paths (`[cache]_http_cache_semantics.md` D4).
+  server-side caching for these paths: live fleet state and ride rows are never cached in-process
+  (landed `[cache]` HTTP cache semantics and the `[cache]` immutability decision above).
 - **Optional ridetool force endpoint / in-app dev button** — the first `cmd/ridetool` landing is
   public-API-only; an `ENABLE_DEV_TOOLS`-gated `/api/v1/dev/rides/:id/status` force hook for
   unreachable edge states and an in-app dev control remain deliberately deferred.

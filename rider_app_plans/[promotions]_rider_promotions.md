@@ -9,6 +9,9 @@ depends_on: ["api_plans/[promotions]_rider_promotions.md"]
 > **Status: 🟠 DEFERRED (owner decision, 2026-12-29).** Pre-booking promotion work is
 > paused until the deferred API promo contract is resumed. Landed list/open-ride
 > apply/quote evaluation remain in place; no new promotion wiring is active.
+> **Numbering exception:** unnumbered as the rider half of the deferred owner pair with
+> `api_plans/[promotions]_rider_promotions.md` (both paused 2026-12-29), not an active
+> dependency chain stage; recorded in `rider_app_plans/STATUS.md` Open plans.
 
 The rider promotions list, open-ride apply/redeem, non-mutating quote evaluation, capability gate
 (`features.promotions.enabled` fail closed), integer-minor display, idempotency-key handling and

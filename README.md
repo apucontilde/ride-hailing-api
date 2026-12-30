@@ -138,16 +138,18 @@ charging remains partial); native A* routing + opt-in pgRouting; versioned regio
 recompute, tax/fee/currency minor-unit precision + receipt breakdown, driver earnings/withdraw
 ledger; payment-method metadata, preferences, favorites, tips (accounting-only/opt-in), durable
 payment attempts/CAS and recovery, payment-domain ledger/webhooks/refunds/disputes/reconciliation;
-promotions/promo codes with idempotent ledger redemptions and ride/receipt discount reconciliation
-(pre-booking promo contract remains partial); scoped admin/support ops APIs (rides/payments/users/
-audits/feature flags/catalog); versioned optimistic concurrency + transactional outbox relay;
+rider promotions list/apply/evaluate with idempotent ledger redemptions and ride/receipt discount
+reconciliation (pre-booking promo-code quote/booking contract is deferred); scoped admin/support ops
+APIs (rides/payments/users/audits/feature flags/catalog); versioned optimistic concurrency +
+transactional outbox relay;
 error registry + required idempotency keys + cursor helpers; structured logs/tracing/metrics +
 append-only audit logs; global feature flags; in-process immutable routing/fare read caches;
 HTTP cache-control/ETag semantics; gzip compression + connection-pool budget; optional Postgres
 multi-instance shared state (no Redis); shared UI/map/locator/rating primitives; Expo rider/driver
 thin loops plus profile/history/safety/feedback/rating/payments/favorites/places/details screens,
-rider account verification/social UI, screen-level a11y/200% text gates, and verified Android
-driver background tracking; `cmd/ridetool`, `cmd/payrecon`, `cmd/calibtool`.
+rider promotions UI, driver vehicle menu, rider account verification/social UI, screen-level
+a11y/200% text gates, and verified Android driver background tracking; `cmd/ridetool`,
+`cmd/payrecon`, `cmd/calibtool`.
 
 **Contract landed:** canonical OpenAPI 3.1.0 `docs/openapi.{json,yaml}` + generated client/Zod
 contract, versioned error registry, required-idempotency registry, request-fingerprint
@@ -157,8 +159,8 @@ list endpoints (promotions/admin plus rider/driver history and ratings; no page-
 **Remaining / deferred:** real payment processor/vendor settlement formats and configured-processor
 cancellation-fee attempts; pre-booking promo code on estimates/creation; elevation duration-model
 calibration (blocked on real probe data), Valle Central region import (needs confirmed basin
-polygon), production push provider, driver documents/vehicle, heatmap/isochrone/driver
-queue/rider-info stubs, CI/CD. Authoritative plan state lives in
+polygon), production push provider, driver documents (vehicle setup/editing is landed),
+heatmap/isochrone/driver queue/rider-info stubs, CI/CD. Authoritative plan state lives in
 [`api_plans/STATUS.md`](api_plans/STATUS.md), [`rider_app_plans/STATUS.md`](rider_app_plans/STATUS.md),
 and [`driver_app_plans/STATUS.md`](driver_app_plans/STATUS.md); production rollout items are tracked
 in [`docs/production-readiness.md`](docs/production-readiness.md).
@@ -369,9 +371,10 @@ country-wide graph; a `500`/straight-line fallback means it didn't load.
   are landed; external vendor adapter selection, vendor settlement formats and automatic
   cancellation-fee charging remain open. Production stays honestly `pending` with no configured
   processor.
-- **Rider/driver extras still open:** pre-booking promotions quote integration and rider promo UI,
-  analytics screens, CI/CD; routing/elevation data items remain gated on confirmed basin input /
-  real calibration traces.
+- **Rider/driver extras still open:** pre-booking promo-code quote/booking integration is deferred
+  (owner decision, 2026-12-29; rider promotions list/apply/evaluate UI is landed), analytics
+  screens, CI/CD; routing/elevation data items remain gated on confirmed basin input / real
+  calibration traces.
 - **Platform remaining:** production push provider, external OTel/OTLP exporter, and admin/support
   account provisioning (existing JWT role/database rows only).
 - See the domain `STATUS.md` files for authoritative open plans, evidence, and known bugs; see

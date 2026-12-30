@@ -6,8 +6,9 @@ history is the archive.
 Current rider app state and scope:
 
 - `rider_app_plans/STATUS.md` — landed Expo capabilities, known bugs, invariants, verification.
-- `rider_app_plans/02_[expo]_background_tracking.md` — the one open owner-locked stage of the
-  landed `[expo]` chain (driver-owned background tracking).
+- `driver_app_plans/STATUS.md` `[expo]` — driver background tracking on Android is landed; the
+  historical `rider_app_plans/02_[expo]_background_tracking.md` stage was condensed and deleted
+  (git history is the archive).
 - `design/specs/design-language.md`, `design/specs/flows.md`, `design/specs/e2e-contract.md` —
   approved design gate and locked selectors.
 - `apps/rider/`, `packages/` — implementation; `e2e/` — Playwright (web) and Maestro (Android).

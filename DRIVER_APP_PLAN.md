@@ -6,8 +6,10 @@ git history is the archive.
 Current driver app state and scope:
 
 - `driver_app_plans/STATUS.md` — landed Expo capabilities, known bugs, invariants, verification.
-- `rider_app_plans/02_[expo]_background_tracking.md` — the one open stage of the now-landed
-  `[expo]` chain (condensed into both domain `STATUS.md` files).
+- `rider_app_plans/STATUS.md` and `driver_app_plans/STATUS.md` — the landed `[expo]` chain,
+  including driver background tracking on Android; the historical
+  `rider_app_plans/02_[expo]_background_tracking.md` stage was condensed and deleted (git history
+  is the archive).
 - `design/specs/design-language.md`, `design/specs/flows.md`, `design/specs/e2e-contract.md` —
   approved design gate and locked selectors.
 - `apps/driver/`, `packages/` — implementation; `e2e/` — Playwright (web) and Maestro (Android).

@@ -10,17 +10,20 @@ status: deferred
 > `elevation_m` column and cost model are landed), not on any open plan
 > (`skills/plan-management/SKILL.md`). It replaces Item C of
 > `01_[elevation]_duration_and_api_surface.md`, which has been deleted as landed. **Low priority**
-> per plan 03's recorded gate: `ROUTING_ENGINE=native` is the permanent production default and
-> pgRouting serves only long-haul legs where this divergence does not bite.
+> per plan 03's recorded gate: native A* is the permanent production default and pgRouting is
+> global opt-in behind `FEATURE_PGROUTING_ENABLED` (default false; selected per region only when the
+> extension is present on that datasource).
 
 ## The divergence (already logged, not fixed)
 
-With `ROUTING_ENGINE=pgrouting`, `pgr_dijkstra` reads `road_network_edges_pgr.cost`, which is
-**pure meters**, so it returns the flat-optimal route while the native engine returns the
-elevation-aware one. Same OD pair, two deployments, two answers. The factory already warns loudly
-when `ROUTING_ELEVATION=on` and `ROUTING_ENGINE=pgrouting`
-(`internal/repository/pgrouting_repo.go:124-129`) — **keep that warning**; it is the correct action
-today.
+With `FEATURE_PGROUTING_ENABLED=true` and the extension installed on a region's datasource,
+`pgr_dijkstra` reads `road_network_edges_pgr.cost`, which is **pure meters**, so it returns the
+flat-optimal route while the native engine returns the elevation-aware one (elevation cost/duration
+remains inert on pgRouting-routed regions). Same OD pair, two deployments, two answers. Native A*
+stays the permanent default/fallback, and the composite repo logs a fallback warning when the flag
+is on but the extension is unavailable
+(`internal/repository/composite_routing_repo.go:223-236`); keep native as the default and the
+flag opt-in.
 
 **Do not** fix this by writing a weighted `cost` into `road_network_edges_pgr`. That column is the
 meters contract `total_distance_m`, the fare, and pgRouting's own `agg_cost` all depend on
@@ -58,7 +61,8 @@ not inline in the importer, and not a weighted `cost`.
 
 ## Why deferred
 
-Plan 03's benchmark gate kept `native` (~163,000× slower on the `hop` workset) and STATUS.md
-records native as the permanent default. Parity is therefore a documentation problem now and a
-migration problem only if pgRouting ever returns to being a city-hop engine. Until then the
-factory warning is the whole deliverable.
+Plan 03's benchmark gate kept `native` (~163,000× faster than pgRouting on the `hop` workset) and
+STATUS.md records native as the permanent default with pgRouting global opt-in. Parity is therefore
+a documentation problem now and a migration problem only if pgRouting ever returns to being a
+city-hop engine. Until then documenting the divergence (with native default / pgRouting opt-in) is
+the whole deliverable.

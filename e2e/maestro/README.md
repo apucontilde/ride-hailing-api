@@ -237,9 +237,10 @@ pwsh -File scripts/android-geo-track.ps1 `
 - The token-free `-StateFile` (default `%TEMP%\ride-hailing-android-geo-<role>.json`) holds
   `role`, `serial`, `status`, `rideId`, `lastLat`, `lastLng`, `updatedAt`, `error` for the
   runner's failure report.
-- Foreground-only limitation: background tracking is a separate open plan; keep the
-  counterpart app foregrounded while the loop injects. `rider` role holds the rider
-  emulator at the ride pickup while active; `-ThenComplete` is driver-only.
+- Foreground loop limitation: keep the counterpart app foregrounded while the loop injects
+  (driver background tracking on Android is landed in `driver_app_plans/STATUS.md` `[expo]`).
+  `rider` role holds the rider emulator at the ride pickup while active; `-ThenComplete` is
+  driver-only.
 - `-DryRun` validates and prints the planned API/adb steps without credentials, adb or API.
 
 ## 7. Two-emulator runner: `npm run test:android:pair`
