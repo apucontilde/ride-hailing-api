@@ -89,13 +89,12 @@ export function TripScreen({
     () => (inProgress ? markerStops(ride?.stops) : []),
     [inProgress, ride?.stops],
   );
-  const nextPendingStop = pendingStopList[0];
   const stopsUnavailable = inProgress && ride?.stopsUnavailable === true;
-  const passStopDisabled = busy
-    || stopPassBusy
-    || nextPendingStop === undefined
-    || stopsUnavailable
-    || onPassStop === undefined;
+  // Passing only advances when another intermediate stop follows. When the
+  // next stop is the last remaining stop (or none remain), hide the control
+  // instead of showing a dead action.
+  const showPassStop = inProgress && !stopsUnavailable && pendingStopList.length > 1;
+  const passStopDisabled = busy || stopPassBusy || onPassStop === undefined;
 
   return (
     <SafeAreaView
@@ -269,17 +268,19 @@ export function TripScreen({
             ) : null}
             {stage === 'in_progress' ? (
               <>
-                <View>
-                  <Button
-                    label={stopPassBusy ? 'Passing stop…' : 'Pass next stop'}
-                    icon="chevron-right"
-                    onPress={onPassStop}
-                    variant="secondary"
-                    disabled={passStopDisabled}
-                    density="comfortable"
-                    testID="driver-trip-pass-stop"
-                  />
-                </View>
+                {showPassStop ? (
+                  <View>
+                    <Button
+                      label={stopPassBusy ? 'Passing stop…' : 'Pass next stop'}
+                      icon="chevron-right"
+                      onPress={onPassStop}
+                      variant="secondary"
+                      disabled={passStopDisabled}
+                      density="comfortable"
+                      testID="driver-trip-pass-stop"
+                    />
+                  </View>
+                ) : null}
                 {stopPassError ? (
                   <View testID="driver-trip-pass-stop-error">
                     <Text style={{ color: theme.color.muted, ...metaText(theme) }}>

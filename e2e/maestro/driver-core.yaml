@@ -123,13 +123,10 @@ env:
     id: driver-trip-stop-2
 - assertNotVisible:
     id: driver-map-marker-stop-1
-- tapOn:
-    id: driver-trip-pass-stop
-- extendedWaitUntil:
-    notVisible:
-      id: driver-trip-stop-2
-    timeout: 30000
+# Stop 2 is now the last remaining stop, so the pass action disappears.
 - assertNotVisible:
+    id: driver-trip-pass-stop
+- assertVisible:
     id: driver-map-marker-stop-2
 - tapOn:
     id: driver-trip-complete

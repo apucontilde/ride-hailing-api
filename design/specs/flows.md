@@ -140,10 +140,12 @@ Feedback.
    pending row marked `Next stop`) under `driver-trip-stops`, and the map shows one marker per pending
    stop; the destination sentinel is never a stop row/marker. The explicit `Pass next stop` control
    (`driver-trip-pass-stop`) calls `POST /api/v1/driver/rides/:id/stops/:sequence/pass` with an
-   `Idempotency-Key`, disabled while busy or when no pending stop remains, shows inline retryable
+   `Idempotency-Key`, disabled while busy, shows inline retryable
    error, and reconciles from the response and `ride.stop_progress` WS frames (passed stops leave
-   the list, markers and route; client GPS never advances a stop). No stop rows/markers or stop
-   preview route appear before `in_progress`.
+   the list, markers and route; client GPS never advances a stop). The control is hidden when the
+   next stop is the last remaining stop (no pass action remains once only one pending
+   intermediate stop is left). No stop rows/markers or stop preview route appear before
+   `in_progress`.
 6. **Earnings + rate rider** — `driver-06-earnings-rate-rider`.
    `GET /api/v1/driver/me/earnings` (integer cents → major units), `POST /api/v1/driver/rides/:id/rate`.
 7. **Vehicle details** — `driver-vehicle`. Openable from the sidebar `Vehicle` entry

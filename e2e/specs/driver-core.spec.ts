@@ -498,6 +498,8 @@ test.describe('driver core loop — Expo web', () => {
       await expect(tid(page, 'driver-trip-stop-2')).toContainText('Next stop');
       await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
       await expect(tid(page, 'driver-map-marker-stop-2')).toBeVisible();
+      // Stop 2 is now the last remaining stop, so the pass action disappears.
+      await expect(passButton).toHaveCount(0);
       await expect.poll(() => routeBodies.some((body) => {
         const bodyStops = body.stops as Array<{ lat?: number }> | undefined;
         return Array.isArray(bodyStops) && bodyStops.length === 1 && bodyStops[0]?.lat === 40.735;
@@ -510,27 +512,6 @@ test.describe('driver core loop — Expo web', () => {
           && pointIndexIn(entry.polyline, 40.735, -73.995) >= 0
           && pointIndexIn(entry.polyline, 40.758, -73.9855) >= 0
           && pointIndexIn(entry.polyline, 40.725, -74.0) < 0;
-      })).toBe(true);
-
-      const passSecondPromise = page.waitForResponse((response) =>
-        response.url().endsWith('/stops/2/pass')
-        && response.request().method() === 'POST',
-      );
-      await passButton.click();
-      const passSecondResponse = await passSecondPromise;
-      expect(passSecondResponse.status()).toBe(200);
-      expect(passSecondResponse.request().headers()['idempotency-key']).toBeTruthy();
-      await expect(tid(page, 'driver-trip-stop-2')).toHaveCount(0);
-      await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
-      await expect(tid(page, 'driver-map-marker-stop-2')).toHaveCount(0);
-      await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
-      await expect(passButton).toBeDisabled();
-      await expect.poll(() => routeResponses.some((entry) => {
-        const entryStops = entry.body.stops;
-        return (!Array.isArray(entryStops) || entryStops.length === 0)
-          && pointIndexIn(entry.polyline, 40.758, -73.9855) >= 0
-          && pointIndexIn(entry.polyline, 40.725, -74.0) < 0
-          && pointIndexIn(entry.polyline, 40.735, -73.995) < 0;
       })).toBe(true);
 
       await tid(page, 'driver-trip-complete').click();

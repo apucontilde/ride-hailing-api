@@ -151,14 +151,16 @@ function DriverTripState({
           <View style={{ gap: theme.space[2] }}>
             {stage === 'in_progress' ? (
               <>
-                <Button
-                  label={stopPassBusy ? 'Passing stop…' : 'Pass next stop'}
-                  icon="chevron-right"
-                  variant="secondary"
-                  disabled={stops.length === 0 || stopsUnavailable || stopPassBusy}
-                  density="comfortable"
-                  testID="driver-trip-pass-stop"
-                />
+                {stops.length > 1 && !stopsUnavailable ? (
+                  <Button
+                    label={stopPassBusy ? 'Passing stop…' : 'Pass next stop'}
+                    icon="chevron-right"
+                    variant="secondary"
+                    disabled={stopPassBusy}
+                    density="comfortable"
+                    testID="driver-trip-pass-stop"
+                  />
+                ) : null}
                 {stopPassError ? (
                   <Text testID="driver-trip-pass-stop-error" style={{ color: theme.color.muted, ...bodyText(theme) }}>
                     {stopPassError}

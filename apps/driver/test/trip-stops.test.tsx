@@ -253,7 +253,7 @@ describe('driver TripScreen in-progress stop list and map markers', () => {
     expect(html).toContain('failed to load ride stops');
     expect(testIDs(html)).not.toContain('driver-trip-stops');
     expect(testIDs(html).some((id) => id.startsWith('driver-map-marker-stop-'))).toBe(false);
-    expect(openingTag(html, 'driver-trip-pass-stop')).toContain('data-disabled="true"');
+    expect(testIDs(html)).not.toContain('driver-trip-pass-stop');
   });
 });
 
@@ -275,11 +275,36 @@ describe('driver Pass next stop control', () => {
     expect(passing).toContain('Passing stop…');
   });
 
-  it('is disabled when there is no next pending intermediate stop', () => {
+  it('is hidden when the next stop is the last remaining stop or none remain', () => {
     const direct = renderTrip({
       ride: ride({ stops: [stop(1, DROPOFF, { kind: 'destination' })] }),
     });
-    expect(openingTag(direct, 'driver-trip-pass-stop')).toContain('data-disabled="true"');
+    expect(testIDs(direct)).not.toContain('driver-trip-pass-stop');
+
+    const singleLast = renderTrip({
+      ride: ride({
+        stops: [
+          stop(1, { lat: 40.72, lng: -74.0 }, { address: 'Only Stop' }),
+          stop(2, DROPOFF, { kind: 'destination' }),
+        ],
+      }),
+    });
+    expect(testIDs(singleLast)).toContain('driver-trip-stop-1');
+    expect(testIDs(singleLast)).not.toContain('driver-trip-pass-stop');
+
+    const lastRemaining = renderTrip({
+      ride: ride({
+        stops: [
+          stop(1, { lat: 40.72, lng: -74.0 }, { status: 'passed' }),
+          stop(2, { lat: 40.73, lng: -73.99 }, { address: 'Last Stop' }),
+          stop(3, DROPOFF, { kind: 'destination' }),
+        ],
+      }),
+    });
+    expect(testIDs(lastRemaining)).toContain('driver-trip-stop-2');
+    expect(lastRemaining).toContain('Next stop');
+    expect(testIDs(lastRemaining)).not.toContain('driver-trip-pass-stop');
+
     const allPassed = renderTrip({
       ride: ride({
         stops: [
@@ -288,7 +313,7 @@ describe('driver Pass next stop control', () => {
         ],
       }),
     });
-    expect(openingTag(allPassed, 'driver-trip-pass-stop')).toContain('data-disabled="true"');
+    expect(testIDs(allPassed)).not.toContain('driver-trip-pass-stop');
   });
 
   it('renders an inline public error without hiding the retry action', () => {
