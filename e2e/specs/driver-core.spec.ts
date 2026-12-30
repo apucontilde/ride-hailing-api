@@ -18,7 +18,7 @@
  * first.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page, type Request } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page, type Request, type Response } from '@playwright/test';
 import {
   API_BASE_URL,
   DRIVER_URL,
@@ -29,6 +29,7 @@ import {
   expectMapAttribution,
   expectMoney,
   expectOfferEtaHidden,
+  expectRouteError,
   fetchEarnings,
   fetchReceipt,
   installFixtureScenario,
@@ -55,12 +56,67 @@ const DISPATCH_SPOT: LatLng = { latitude: 40.7155, longitude: -74.006 };
 // fixture cannot become a stale dispatch candidate for the shared e2eserver.
 const LOCATOR_DRIVER_SPOT: LatLng = { latitude: 40.8, longitude: -74.2 };
 
+interface WaypointRouteBody {
+  readonly pickup_lat: number;
+  readonly pickup_lng: number;
+  readonly dropoff_lat: number;
+  readonly dropoff_lng: number;
+  readonly stops?: ReadonlyArray<{ readonly lat: number; readonly lng: number }>;
+}
+
+interface RoutePoint {
+  readonly lat: number;
+  readonly lng: number;
+}
+
+function polylineThroughBody(body: WaypointRouteBody): RoutePoint[] {
+  const candidates: RoutePoint[] = [
+    { lat: body.pickup_lat, lng: body.pickup_lng },
+    ...(body.stops ?? []).map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+    { lat: body.dropoff_lat, lng: body.dropoff_lng },
+  ];
+  return candidates.filter((point, index) =>
+    index === 0 || point.lat !== candidates[index - 1]?.lat || point.lng !== candidates[index - 1]?.lng);
+}
+
+function pointIndexIn(polyline: readonly RoutePoint[], lat: number, lng: number): number {
+  return polyline.findIndex(
+    (point) => Math.abs(point.lat - lat) < 1e-9 && Math.abs(point.lng - lng) < 1e-9,
+  );
+}
+
 async function newDriverContext(browser: Browser): Promise<BrowserContext> {
   return browser.newContext({
     viewport: VIEWPORT,
     locale: 'en-US',
     permissions: ['geolocation'],
     geolocation: DRIVER_SPOT,
+  });
+}
+
+async function cancelRideAsRider(
+  request: Parameters<typeof apiLogin>[0],
+  rider: Credentials,
+  rideId: string,
+): Promise<void> {
+  const { token } = await apiLogin(request, rider);
+  await request.post(`${API_BASE_URL}/api/v1/rides/${rideId}/cancel`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Idempotency-Key': `e2e-cleanup-cancel-${rideId}-${Date.now()}`,
+    },
+    data: { reason_code: 'rider_changed_plan' },
+  });
+}
+
+async function setDriverOffline(
+  request: Parameters<typeof apiLogin>[0],
+  driver: Credentials,
+): Promise<void> {
+  const { token } = await apiLogin(request, driver);
+  await request.put(`${API_BASE_URL}/api/v1/driver/me/status`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { status: 'offline' },
   });
 }
 
@@ -331,6 +387,24 @@ test.describe('driver core loop — Expo web', () => {
           }
         }
       });
+      const routeResponses: Array<{ body: WaypointRouteBody; polyline: RoutePoint[] }> = [];
+      const captureRouteResponse = async (response: Response): Promise<void> => {
+        if (
+          response.request().method() !== 'POST'
+          || !response.url().includes('/api/v1/navigation/route')
+          || response.status() !== 200
+        ) return;
+        try {
+          const body = response.request().postDataJSON() as WaypointRouteBody;
+          const payload = await response.json() as { polyline?: RoutePoint[] };
+          if (Array.isArray(payload.polyline)) {
+            routeResponses.push({ body, polyline: payload.polyline });
+          }
+        } catch {
+          // Ignore responses whose body is unavailable during teardown.
+        }
+      };
+      page.on('response', (response) => { void captureRouteResponse(response); });
 
       await goOnlineThroughUi(page, context, driver, request);
       const stops = [
@@ -383,6 +457,31 @@ test.describe('driver core loop — Expo web', () => {
           && bodyStops[1]?.lat === 40.735
           && body.dropoff_lat === 40.758;
       })).toBe(true);
+      await expect.poll(() => routeResponses.some((entry) => {
+        const entryStops = entry.body.stops;
+        return Array.isArray(entryStops)
+          && entryStops.length === 2
+          && entryStops[0]?.lat === 40.725
+          && entryStops[1]?.lat === 40.735
+          && entry.body.dropoff_lat === 40.758;
+      })).toBe(true);
+      const inProgressRoute = routeResponses.find((entry) =>
+        Array.isArray(entry.body.stops)
+        && entry.body.stops.length === 2
+        && entry.body.stops[0]?.lat === 40.725
+        && entry.body.dropoff_lat === 40.758);
+      expect(inProgressRoute).toBeDefined();
+      {
+        const polyline = inProgressRoute?.polyline ?? [];
+        const stopOneIndex = pointIndexIn(polyline, 40.725, -74.0);
+        const stopTwoIndex = pointIndexIn(polyline, 40.735, -73.995);
+        const destinationIndex = pointIndexIn(polyline, 40.758, -73.9855);
+        expect(stopOneIndex).toBeGreaterThanOrEqual(1);
+        expect(stopTwoIndex).toBeGreaterThan(stopOneIndex);
+        expect(destinationIndex).toBeGreaterThan(stopTwoIndex);
+        // The destination appears once (it is never appended as an extra stop).
+        expect(polyline.filter((point) => point.lat === 40.758 && point.lng === -73.9855)).toHaveLength(1);
+      }
 
       const passButton = tid(page, 'driver-trip-pass-stop');
       await expect(passButton).toBeVisible();
@@ -403,6 +502,15 @@ test.describe('driver core loop — Expo web', () => {
         const bodyStops = body.stops as Array<{ lat?: number }> | undefined;
         return Array.isArray(bodyStops) && bodyStops.length === 1 && bodyStops[0]?.lat === 40.735;
       })).toBe(true);
+      await expect.poll(() => routeResponses.some((entry) => {
+        const entryStops = entry.body.stops;
+        return Array.isArray(entryStops)
+          && entryStops.length === 1
+          && entryStops[0]?.lat === 40.735
+          && pointIndexIn(entry.polyline, 40.735, -73.995) >= 0
+          && pointIndexIn(entry.polyline, 40.758, -73.9855) >= 0
+          && pointIndexIn(entry.polyline, 40.725, -74.0) < 0;
+      })).toBe(true);
 
       const passSecondPromise = page.waitForResponse((response) =>
         response.url().endsWith('/stops/2/pass')
@@ -417,9 +525,105 @@ test.describe('driver core loop — Expo web', () => {
       await expect(tid(page, 'driver-map-marker-stop-2')).toHaveCount(0);
       await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
       await expect(passButton).toBeDisabled();
+      await expect.poll(() => routeResponses.some((entry) => {
+        const entryStops = entry.body.stops;
+        return (!Array.isArray(entryStops) || entryStops.length === 0)
+          && pointIndexIn(entry.polyline, 40.758, -73.9855) >= 0
+          && pointIndexIn(entry.polyline, 40.725, -74.0) < 0
+          && pointIndexIn(entry.polyline, 40.735, -73.995) < 0;
+      })).toBe(true);
 
       await tid(page, 'driver-trip-complete').click();
       await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('driver opens Vehicle from the menu, saves details and sees the authoritative saved state', async ({ browser, request }) => {
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      await openApp(page, DRIVER_URL, DRIVER_SPOT);
+      await login(page, 'driver', driver);
+
+      await tid(page, 'driver-menu-open').click();
+      const vehicleItem = tid(page, 'driver-menu-item-vehicle');
+      await expect(vehicleItem).toBeVisible();
+      await expect(vehicleItem).toContainText('Vehicle details and plate');
+      await vehicleItem.click();
+      await expect(tid(page, 'driver-menu')).toHaveCount(0);
+      await expect(tid(page, 'driver-vehicle')).toBeVisible();
+      await expect(tid(page, 'driver-vehicle-empty')).toBeVisible();
+      await expect(tid(page, 'driver-vehicle-save')).toBeDisabled();
+
+      await tid(page, 'driver-vehicle-make').fill('Toyota');
+      await tid(page, 'driver-vehicle-model').fill('Camry');
+      await tid(page, 'driver-vehicle-color').fill('White');
+      await tid(page, 'driver-vehicle-year').fill('2020');
+      await tid(page, 'driver-vehicle-plate').fill('BCC123');
+      const sedan = tid(page, 'driver-vehicle-type-sedan');
+      await sedan.click();
+      await expect(sedan).toHaveAttribute('aria-selected', 'true');
+      const save = tid(page, 'driver-vehicle-save');
+      await expect(save).toBeEnabled();
+      const saveResponsePromise = page.waitForResponse((response) =>
+        response.url().endsWith('/api/v1/driver/me/vehicle')
+        && response.request().method() === 'PUT',
+      );
+      await save.click();
+      const saveResponse = await saveResponsePromise;
+      expect(saveResponse.status()).toBe(200);
+      expect(saveResponse.request().postDataJSON()).toEqual({
+        make: 'Toyota',
+        model: 'Camry',
+        color: 'White',
+        year: 2020,
+        plate_number: 'BCC123',
+        vehicle_type: 'sedan',
+      });
+      await expect(tid(page, 'driver-vehicle-saved')).toBeVisible();
+      await expect(tid(page, 'driver-vehicle-saved')).toHaveAttribute('aria-live', 'polite');
+      await expect(tid(page, 'driver-vehicle-error')).toHaveCount(0);
+
+      const { token } = await apiLogin(request, driver);
+      const persisted = await request.get(`${API_BASE_URL}/api/v1/driver/me/vehicle`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      expect(persisted.status()).toBe(200);
+      const body = (await persisted.json()) as {
+        vehicle?: {
+          make?: string;
+          model?: string;
+          color?: string;
+          year?: number;
+          plate_number?: string;
+          vehicle_type?: string;
+          version?: number;
+        };
+      };
+      expect(body.vehicle).toMatchObject({
+        make: 'Toyota',
+        model: 'Camry',
+        color: 'White',
+        year: 2020,
+        plate_number: 'BCC123',
+        vehicle_type: 'sedan',
+        version: 1,
+      });
+
+      // Reloading and reopening Vehicle reads the saved vehicle from the API
+      // and omits the blank setup state.
+      await page.reload();
+      await expect(tid(page, 'driver-online')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-menu-open').click();
+      await tid(page, 'driver-menu-item-vehicle').click();
+      await expect(tid(page, 'driver-vehicle')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-vehicle-empty')).toHaveCount(0);
+      await expect(tid(page, 'driver-vehicle-make')).toHaveValue('Toyota');
+      await expect(tid(page, 'driver-vehicle-plate')).toHaveValue('BCC123');
+      await expect(tid(page, 'driver-vehicle-type-sedan')).toHaveAttribute('aria-selected', 'true');
     } finally {
       await context.close();
     }
@@ -560,7 +764,11 @@ test.describe('driver core loop — Expo web', () => {
       await installFixtureScenario(page, 'offer-snapshot');
       await goOnlineThroughUi(page, context, driver, request);
 
-      await requestRideViaApi(request, rider);
+      await requestRideViaApi(request, rider, {
+        pickup: { lat: 40.7128, lng: -74.006 },
+        dropoff: { lat: 40.758, lng: -73.9855 },
+        stops: [{ lat: 40.725, lng: -74.0, address: 'E2E Secret Stop' }],
+      });
       const offer = tid(page, 'driver-offer');
       await expect(offer).toBeVisible({ timeout: 45_000 });
       await expect(tid(page, 'driver-offer-countdown')).toBeVisible();
@@ -583,7 +791,10 @@ test.describe('driver core loop — Expo web', () => {
         /Offer expiry unavailable|Pickup details unavailable|Dropoff details unavailable|ETA unavailable|Amount unavailable/,
       );
       // Pre-accept privacy: no exact addresses/coordinates and no route preview.
-      await expect(offer).not.toContainText(/E2E Pickup|E2E Destination Plaza/);
+      await expect(offer).not.toContainText(/E2E Pickup|E2E Destination Plaza|E2E Secret Stop|E2E Stop/);
+      const offerText = await offer.innerText();
+      expect(offerText).not.toMatch(/40\.7\d/);
+      expect(offerText).not.toMatch(/-7[34]\.\d/);
       await expect(tid(page, 'driver-route-banner')).toHaveCount(0);
       await expect(tid(page, 'driver-route-retry')).toHaveCount(0);
       expect(preAcceptRequests.some((url) => url.includes('/api/v1/navigation/route'))).toBe(false);
@@ -644,6 +855,181 @@ test.describe('driver core loop — Expo web', () => {
       await expect(tid(page, 'driver-offer-countdown')).toBeVisible();
       await expect(tid(page, 'driver-offer-payout')).toBeVisible();
     } finally {
+      await context.close();
+    }
+  });
+
+  test('multi-stop trip route estimate keeps API geometry behind the banner and route duration as ETA', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    // Far from the shared e2eserver's default pickup cluster so stale online
+    // drivers from earlier specs cannot capture this test's dispatch offer.
+    const pickup = { lat: 40.9, lng: -74.2 };
+    const driverSpot = { latitude: 40.9025, longitude: -74.2 };
+    const pickupFix = { latitude: 40.9001, longitude: -74.2 };
+    const dropoff = { lat: 40.95, lng: -74.15 };
+    let rideId: string | undefined;
+    try {
+      const page = await context.newPage();
+      const routeEntries: Array<{
+        body: WaypointRouteBody;
+        response: { polyline: RoutePoint[]; is_estimate: boolean; total_duration_s: number };
+      }> = [];
+      const routeMethods: string[] = [];
+      await page.route('**/api/v1/navigation/route*', async (route) => {
+        const method = route.request().method();
+        routeMethods.push(method);
+        expect(method).toBe('POST');
+        const body = route.request().postDataJSON() as WaypointRouteBody;
+        const response = {
+          polyline: polylineThroughBody(body),
+          total_distance_m: 1234,
+          total_duration_s: 150,
+          is_estimate: true,
+        };
+        routeEntries.push({ body, response });
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(response),
+        });
+      });
+
+      await goOnlineThroughUi(page, context, driver, request);
+      await nudgeLocation(context, driverSpot);
+      await waitForDriverLocation(request, driver, 30_000, driverSpot);
+      const stops = [
+        { lat: 40.91, lng: -74.19, address: 'E2E Far Stop One' },
+        { lat: 40.93, lng: -74.17, address: 'E2E Far Stop Two' },
+      ];
+      rideId = await requestRideViaApi(request, rider, { pickup, dropoff, stops });
+
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      const banner = tid(page, 'driver-route-banner');
+      await expect(banner).toBeVisible({ timeout: 30_000 });
+      await expect(banner).toContainText('Estimated · not fully road-routed');
+      await expect(tid(page, 'driver-route-retry')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip')).toContainText('150s');
+      expect(routeMethods.every((method) => method === 'POST')).toBe(true);
+      expect(routeEntries.some((entry) =>
+        !Array.isArray(entry.body.stops) || entry.body.stops.length === 0)).toBe(true);
+
+      await nudgeLocation(context, pickupFix);
+      await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
+      await expect(tid(page, 'driver-trip-start')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-trip-start').click();
+      await expect(tid(page, 'driver-trip-stage-in-progress')).toBeVisible({ timeout: 45_000 });
+
+      await expect.poll(() => routeEntries.some((entry) => {
+        const bodyStops = entry.body.stops;
+        return Array.isArray(bodyStops)
+          && bodyStops.length === 2
+          && bodyStops[0]?.lat === 40.91
+          && bodyStops[1]?.lat === 40.93
+          && entry.body.dropoff_lat === 40.95;
+      })).toBe(true);
+      const inProgressEntry = routeEntries.find((entry) => {
+        const bodyStops = entry.body.stops;
+        return Array.isArray(bodyStops)
+          && bodyStops.length === 2
+          && bodyStops[0]?.lat === 40.91
+          && entry.body.dropoff_lat === 40.95;
+      });
+      expect(inProgressEntry).toBeDefined();
+      const stopOneIndex = pointIndexIn(inProgressEntry?.response.polyline ?? [], 40.91, -74.19);
+      const stopTwoIndex = pointIndexIn(inProgressEntry?.response.polyline ?? [], 40.93, -74.17);
+      const destinationIndex = pointIndexIn(inProgressEntry?.response.polyline ?? [], 40.95, -74.15);
+      expect(stopOneIndex).toBeGreaterThanOrEqual(1);
+      expect(stopTwoIndex).toBeGreaterThan(stopOneIndex);
+      expect(destinationIndex).toBeGreaterThan(stopTwoIndex);
+      await expect(banner).toBeVisible();
+      await expect(tid(page, 'driver-route-retry')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip')).toContainText('150s');
+      await expect(tid(page, 'driver-trip')).not.toContainText(/\b300\b/);
+      expect(routeMethods.every((method) => method === 'POST')).toBe(true);
+      // Complete the ride so the shared e2eserver keeps no active ride/driver
+      // for the next spec.
+      await tid(page, 'driver-trip-complete').click();
+      await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
+    } finally {
+      if (rideId) await cancelRideAsRider(request, rider, rideId).catch(() => undefined);
+      await setDriverOffline(request, driver).catch(() => undefined);
+      await context.close();
+    }
+  });
+
+  test('trip route outage shows Retry and no polyline, and retry recovers', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    // Isolate dispatch from stale default-city drivers left online by other specs.
+    const pickup = { lat: 40.9, lng: -74.2 };
+    const driverSpot = { latitude: 40.9025, longitude: -74.2 };
+    const dropoff = { lat: 40.95, lng: -74.15 };
+    let rideId: string | undefined;
+    try {
+      const page = await context.newPage();
+      let failRoute = true;
+      const routeBodies: WaypointRouteBody[] = [];
+      const routeMethods: string[] = [];
+      await page.route('**/api/v1/navigation/route*', async (route) => {
+        const method = route.request().method();
+        routeMethods.push(method);
+        expect(method).toBe('POST');
+        routeBodies.push(route.request().postDataJSON() as WaypointRouteBody);
+        if (failRoute) {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { code: 'INTERNAL', message: 'Route unavailable.' } }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await goOnlineThroughUi(page, context, driver, request);
+      await nudgeLocation(context, driverSpot);
+      await waitForDriverLocation(request, driver, 30_000, driverSpot);
+      rideId = await requestRideViaApi(request, rider, {
+        pickup,
+        dropoff,
+        stops: [{ lat: 40.91, lng: -74.19, address: 'E2E Far Stop' }],
+      });
+
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      await expectRouteError(page, 'driver');
+      await expect(tid(page, 'driver-trip')).toContainText('Route unavailable.');
+      await expect(tid(page, 'driver-route-banner')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip')).not.toContainText(/\b300\b/);
+
+      failRoute = false;
+      const retryResponsePromise = page.waitForResponse((response) =>
+        response.url().includes('/api/v1/navigation/route')
+        && response.request().method() === 'POST',
+      );
+      await tid(page, 'driver-route-retry').getByRole('button').click();
+      const retryResponse = await retryResponsePromise;
+      expect(retryResponse.status()).toBe(200);
+      await expect(tid(page, 'driver-route-retry')).toHaveCount(0);
+      await expect(tid(page, 'driver-route-banner')).toHaveCount(0);
+      expect(routeBodies.length).toBeGreaterThanOrEqual(2);
+      expect(routeMethods.every((method) => method === 'POST')).toBe(true);
+      // The route retry never previews stops before in_progress.
+      await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
+    } finally {
+      if (rideId) await cancelRideAsRider(request, rider, rideId).catch(() => undefined);
+      await setDriverOffline(request, driver).catch(() => undefined);
       await context.close();
     }
   });

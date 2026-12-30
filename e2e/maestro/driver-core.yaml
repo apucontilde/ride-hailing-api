@@ -106,6 +106,13 @@ env:
     id: driver-map-marker-stop-1
 - assertVisible:
     id: driver-map-marker-stop-2
+# The destination sentinel is never rendered as an extra stop row/marker.
+- assertNotVisible:
+    id: driver-trip-stop-3
+- assertNotVisible:
+    id: driver-map-marker-stop-3
+- assertVisible:
+    id: driver-map-marker-destination
 - tapOn:
     id: driver-trip-pass-stop
 - extendedWaitUntil:

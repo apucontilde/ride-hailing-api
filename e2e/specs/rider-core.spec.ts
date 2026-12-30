@@ -444,6 +444,21 @@ test.describe('rider core loop — Expo web', () => {
       await waitForRideStatus(request, driver, ['accepted', 'driver_arrived'], 30_000, rideId);
 
       const page = await context.newPage();
+      const restoreRouteBodies: Array<Record<string, unknown>> = [];
+      let allowRestoreRoute = false;
+      await page.route('**/api/v1/navigation/route*', async (route) => {
+        expect(route.request().method()).toBe('POST');
+        restoreRouteBodies.push(route.request().postDataJSON() as Record<string, unknown>);
+        if (!allowRestoreRoute) {
+          await route.fulfill({
+            status: 500,
+            contentType: 'application/json',
+            body: JSON.stringify({ error: { code: 'INTERNAL', message: 'Route unavailable.' } }),
+          });
+          return;
+        }
+        await route.continue();
+      });
       await openApp(page, RIDER_URL, PICKUP);
       await expect(tid(page, 'rider-login')).toBeVisible({ timeout: 60_000 });
       await tid(page, 'rider-login-email').fill(rider.email);
@@ -452,9 +467,33 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
       await expect(tid(page, 'rider-home')).toHaveCount(0);
 
+      // A restored active ride fetches its route immediately; on failure it
+      // clears the line and exposes the existing route retry.
+      await expect(tid(page, 'rider-route-retry')).toBeVisible({ timeout: 30_000 });
+      expect(restoreRouteBodies.length).toBeGreaterThanOrEqual(1);
+      expect(restoreRouteBodies[0]?.stops).toBeUndefined();
+      expect(typeof restoreRouteBodies[0]?.pickup_lat).toBe('number');
+      expect(typeof restoreRouteBodies[0]?.dropoff_lat).toBe('number');
+      const restoredRetry = page.waitForResponse((response) =>
+        response.url().includes('/api/v1/navigation/route')
+        && response.request().method() === 'POST',
+      );
+      allowRestoreRoute = true;
+      await tid(page, 'rider-route-retry').click();
+      expect((await restoredRetry).status()).toBe(200);
+      await expect(tid(page, 'rider-route-retry')).toHaveCount(0);
+
+      const reloadRoute = page.waitForResponse((response) =>
+        response.url().includes('/api/v1/navigation/route')
+        && response.request().method() === 'POST'
+        && response.status() === 200,
+      );
       await page.reload({ waitUntil: 'domcontentloaded' });
       await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
       await expect(tid(page, 'rider-home')).toHaveCount(0);
+      await reloadRoute;
+      await expect(tid(page, 'rider-route-retry')).toHaveCount(0);
+      expect(restoreRouteBodies.length).toBeGreaterThanOrEqual(3);
     } finally {
       companion?.close();
       await context.close();
@@ -611,6 +650,484 @@ test.describe('rider core loop — Expo web', () => {
       await expectRouteError(page, 'rider');
       await expect(page.getByText('failed to calculate route')).toBeVisible({ timeout: 30_000 });
     } finally {
+      await context.close();
+    }
+  });
+
+  test('Payment methods menu sets the server-confirmed default and preselects it on Home', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const context = await newRiderContext(browser);
+    try {
+      const methods = [
+        {
+          id: 'pm-1',
+          method_type: 'card',
+          brand: 'visa',
+          last4: '4242',
+          exp_month: 12,
+          exp_year: 2030,
+          created_at: '2026-12-28T00:00:00Z',
+          is_default: false,
+        },
+        {
+          id: 'pm-2',
+          method_type: 'wallet',
+          brand: 'wallet',
+          last4: '',
+          exp_month: null,
+          exp_year: null,
+          created_at: '2026-12-28T00:00:00Z',
+          is_default: false,
+        },
+      ];
+      const defaultPuts: Array<{
+        path: string;
+        idempotencyKey: string | undefined;
+        body: string | null;
+      }> = [];
+      const page = await context.newPage();
+      // Deterministic payment-method fixtures: this spec never depends on an
+      // external card vault; only the generated rider payment endpoints are stubbed.
+      await page.route('**/api/v1/rider/payment-methods**', async (route) => {
+        const outgoing = route.request();
+        const path = new URL(outgoing.url()).pathname;
+        if (outgoing.method() === 'GET' && path.endsWith('/payment-methods')) {
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ payment_methods: methods }),
+          });
+          return;
+        }
+        const defaultMatch = /\/payment-methods\/([^/]+)\/default$/.exec(path);
+        if (outgoing.method() === 'PUT' && defaultMatch) {
+          const id = decodeURIComponent(defaultMatch[1] ?? '');
+          defaultPuts.push({
+            path,
+            idempotencyKey: outgoing.headers()['idempotency-key'],
+            body: outgoing.postData(),
+          });
+          for (const method of methods) method.is_default = method.id === id;
+          const method = methods.find((candidate) => candidate.id === id);
+          await route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              message: 'Default payment method updated',
+              payment_method: method,
+            }),
+          });
+          return;
+        }
+        await route.continue();
+      });
+
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+      await expect(tid(page, 'rider-home')).toBeVisible();
+      await expect(tid(page, 'rider-request-payment-option-pm-1')).toBeVisible();
+      await expect(tid(page, 'rider-request-payment-option-pm-1')).not.toContainText('Default');
+
+      await tid(page, 'rider-menu-open').click();
+      await expect(tid(page, 'rider-menu')).toBeVisible();
+      const paymentsItem = tid(page, 'rider-menu-item-payments');
+      await expect(paymentsItem).toContainText('Payment methods');
+      await expect(paymentsItem).toContainText('Saved methods and default');
+      await paymentsItem.click();
+      await expect(tid(page, 'rider-menu')).toHaveCount(0);
+      await expect(tid(page, 'rider-payments')).toBeVisible();
+      await expect(tid(page, 'rider-payment-methods')).toBeVisible();
+      await expect(tid(page, 'rider-payment-method-pm-1')).toContainText('Visa ending in 4242');
+      await expect(tid(page, 'rider-payment-method-default-badge-pm-1')).toHaveCount(0);
+
+      await tid(page, 'rider-payment-method-default-pm-1').click();
+      await expect(tid(page, 'rider-payment-method-default-badge-pm-1')).toBeVisible();
+      await expect(tid(page, 'rider-payment-method-default-badge-pm-1')).toContainText('Default');
+      await expect(tid(page, 'rider-payment-default-status')).toContainText(
+        'Visa ending in 4242 is now your default payment method.',
+      );
+      await expect(tid(page, 'rider-payment-method-default-pm-1')).toBeDisabled();
+      await expect(tid(page, 'rider-payment-method-default-badge-pm-2')).toHaveCount(0);
+      expect(defaultPuts).toHaveLength(1);
+      expect(defaultPuts[0]?.path).toContain('/payment-methods/pm-1/default');
+      expect(defaultPuts[0]?.idempotencyKey).toBeTruthy();
+      expect(defaultPuts[0]?.body ?? '').toBe('');
+
+      await tid(page, 'rider-section-back').click();
+      await expect(tid(page, 'rider-home')).toBeVisible();
+      await expect(tid(page, 'rider-payments')).toHaveCount(0);
+      await expect(tid(page, 'rider-request-payment-option-pm-1')).toBeVisible({
+        timeout: 30_000,
+      });
+      await expect(tid(page, 'rider-request-payment-option-pm-1')).toContainText('Default');
+      await expect(
+        tid(page, 'rider-request-payment-option-pm-1').locator('[aria-label="Selected"]'),
+      ).toHaveCount(1);
+      await expect(
+        tid(page, 'rider-request-payment-none').locator('[aria-label="Selected"]'),
+      ).toHaveCount(0);
+
+      // Explicit "No payment method" stays selected even while a default exists.
+      await tid(page, 'rider-request-payment-none').click();
+      await expect(
+        tid(page, 'rider-request-payment-none').locator('[aria-label="Selected"]'),
+      ).toHaveCount(1);
+      await expect(
+        tid(page, 'rider-request-payment-option-pm-1').locator('[aria-label="Selected"]'),
+      ).toHaveCount(0);
+      await expect(tid(page, 'rider-request-payment-option-pm-1')).toContainText('Default');
+      await tid(page, 'rider-menu-open').click();
+      await tid(page, 'rider-menu-item-payments').click();
+      await expect(tid(page, 'rider-payment-method-default-badge-pm-1')).toBeVisible();
+      await tid(page, 'rider-section-back').click();
+      await expect(tid(page, 'rider-home')).toBeVisible();
+      await expect(
+        tid(page, 'rider-request-payment-none').locator('[aria-label="Selected"]'),
+      ).toHaveCount(1);
+      await expect(tid(page, 'rider-request-payment-option-pm-1')).toContainText('Default');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Home quote with ordered stops uses one waypoint route through every stop marker', async ({ browser, request }) => {
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const context = await newRiderContext(browser);
+    try {
+      const page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+      await expect(tid(page, 'rider-home')).toBeVisible();
+
+      await tid(page, 'rider-stop-add').click();
+      await selectPlace(page, { alreadyOpen: true, query: 'E2E Transit' });
+      await expect(tid(page, 'rider-stops')).toContainText('2 E2E Way');
+      await tid(page, 'rider-stop-add').click();
+      await selectPlace(page, { alreadyOpen: true, query: 'E2E Museum' });
+      await expect(tid(page, 'rider-stops')).toContainText('3 E2E Way');
+
+      const routeRequests: Array<{
+        method: string;
+        body?: Record<string, unknown>;
+      }> = [];
+      const priceRequests: Array<{
+        method: string;
+        body?: Record<string, unknown>;
+      }> = [];
+      const onRequest = (outgoing: Request): void => {
+        const { pathname } = new URL(outgoing.url());
+        if (pathname.endsWith('/api/v1/navigation/route')) {
+          routeRequests.push({
+            method: outgoing.method(),
+            ...(outgoing.postData() ? { body: outgoing.postDataJSON() as Record<string, unknown> } : {}),
+          });
+        } else if (pathname.endsWith('/api/v1/estimates/price')) {
+          priceRequests.push({
+            method: outgoing.method(),
+            ...(outgoing.postData() ? { body: outgoing.postDataJSON() as Record<string, unknown> } : {}),
+          });
+        }
+      };
+      page.on('request', onRequest);
+      try {
+        const routeResponsePromise = page.waitForResponse((response) =>
+          response.url().includes('/api/v1/navigation/route')
+          && response.request().method() === 'POST',
+        );
+        const priceResponsePromise = page.waitForResponse((response) =>
+          response.url().includes('/api/v1/estimates/price')
+          && response.request().method() === 'POST',
+        );
+        await selectPlace(page, { query: 'E2E Destination' });
+        await expect(tid(page, 'rider-quote')).toBeVisible({ timeout: 30_000 });
+        const routeResponse = await routeResponsePromise;
+        expect(routeResponse.status()).toBe(200);
+        await priceResponsePromise;
+
+        const expectedStops = [
+          { lat: 40.76, lng: -73.98, address: '2 E2E Way' },
+          { lat: 40.755, lng: -73.99, address: '3 E2E Way' },
+        ];
+        expect(routeRequests).toHaveLength(1);
+        expect(routeRequests[0]?.method).toBe('POST');
+        expect(routeRequests[0]?.body).toMatchObject({
+          pickup_lat: PICKUP.latitude,
+          pickup_lng: PICKUP.longitude,
+          dropoff_lat: 40.758,
+          dropoff_lng: -73.9855,
+          stops: expectedStops,
+        });
+        expect(priceRequests).toHaveLength(1);
+        expect(priceRequests[0]?.method).toBe('POST');
+        expect(priceRequests[0]?.body).toMatchObject({ stops: expectedStops });
+
+        const routeBody = await routeResponse.json() as {
+          polyline: Array<{ lat: number; lng: number }>;
+        };
+        const pointIndex = (lat: number, lng: number): number =>
+          routeBody.polyline.findIndex((point) => point.lat === lat && point.lng === lng);
+        const stopOne = pointIndex(40.76, -73.98);
+        const stopTwo = pointIndex(40.755, -73.99);
+        const destination = pointIndex(40.758, -73.9855);
+        expect(stopOne).toBeGreaterThan(0);
+        expect(stopTwo).toBeGreaterThan(stopOne);
+        expect(destination).toBeGreaterThan(stopTwo);
+
+        // Home renders one map marker per ordered stop and a single destination.
+        await expect(page.locator('[aria-label="Stop 1"]')).toBeVisible();
+        await expect(page.locator('[aria-label="Stop 2"]')).toBeVisible();
+        await expect(page.locator('[aria-label="Pickup"]')).toBeVisible();
+        await expect(page.locator('[aria-label="Destination"]')).toHaveCount(1);
+        await expect(tid(page, 'rider-route-summary')).toBeVisible();
+      } finally {
+        page.off('request', onRequest);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('Home quote with 8 stops uses one waypoint route request and no per-leg GET storm', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const context = await newRiderContext(browser);
+    try {
+      const page = await context.newPage();
+      const syntheticStops = Array.from({ length: 8 }, (_, index) => ({
+        id: `eight-stop-${index + 1}`,
+        name: `E2E Eight Stop ${index + 1}`,
+        address: `${index + 1} Eight Stop Way`,
+        lat: 40.72 + index * 0.004,
+        lng: -74 + index * 0.001,
+      }));
+      await page.route('**/api/v1/places/autocomplete*', async (route) => {
+        const url = new URL(route.request().url());
+        const query = (url.searchParams.get('q') ?? '').toLowerCase();
+        const match = /eight stop (\d+)/.exec(query);
+        if (!match) {
+          await route.continue();
+          return;
+        }
+        const place = syntheticStops[Number(match[1]) - 1] ?? syntheticStops[0];
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ places: place ? [place] : [] }),
+        });
+      });
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+      await expect(tid(page, 'rider-home')).toBeVisible();
+
+      for (const [index, place] of syntheticStops.entries()) {
+        await tid(page, 'rider-stop-add').click();
+        await selectPlace(page, { alreadyOpen: true, query: place.name });
+        await expect(tid(page, `rider-stop-remove-${index}`)).toBeVisible();
+      }
+      await expect(tid(page, 'rider-stop-add')).toBeDisabled();
+
+      const routeRequests: Array<{
+        method: string;
+        body?: Record<string, unknown>;
+      }> = [];
+      const priceRequests: Array<{ method: string; body?: Record<string, unknown> }> = [];
+      const onRequest = (outgoing: Request): void => {
+        const { pathname } = new URL(outgoing.url());
+        if (pathname.endsWith('/api/v1/navigation/route')) {
+          routeRequests.push({
+            method: outgoing.method(),
+            ...(outgoing.postData() ? { body: outgoing.postDataJSON() as Record<string, unknown> } : {}),
+          });
+        } else if (pathname.endsWith('/api/v1/estimates/price')) {
+          priceRequests.push({
+            method: outgoing.method(),
+            ...(outgoing.postData() ? { body: outgoing.postDataJSON() as Record<string, unknown> } : {}),
+          });
+        }
+      };
+      page.on('request', onRequest);
+      try {
+        const routeResponsePromise = page.waitForResponse((response) =>
+          response.url().includes('/api/v1/navigation/route')
+          && response.request().method() === 'POST',
+        );
+        const priceResponsePromise = page.waitForResponse((response) =>
+          response.url().includes('/api/v1/estimates/price')
+          && response.request().method() === 'POST',
+        );
+        await selectPlace(page, { query: 'E2E Destination' });
+        await expect(tid(page, 'rider-quote')).toBeVisible({ timeout: 30_000 });
+        const routeResponse = await routeResponsePromise;
+        expect(routeResponse.status()).toBe(200);
+        await priceResponsePromise;
+
+        const expectedStops = syntheticStops.map((place) => ({
+          lat: place.lat,
+          lng: place.lng,
+          address: place.address,
+        }));
+        expect(routeRequests).toHaveLength(1);
+        expect(routeRequests[0]?.method).toBe('POST');
+        expect(routeRequests[0]?.body).toMatchObject({ stops: expectedStops });
+        expect(priceRequests).toHaveLength(1);
+        expect(priceRequests[0]?.body).toMatchObject({ stops: expectedStops });
+
+        const routeBody = await routeResponse.json() as {
+          polyline: Array<{ lat: number; lng: number }>;
+        };
+        const pointIndex = (lat: number, lng: number): number =>
+          routeBody.polyline.findIndex(
+            (point) => Math.abs(point.lat - lat) < 1e-9 && Math.abs(point.lng - lng) < 1e-9,
+          );
+        let previousIndex = pointIndex(PICKUP.latitude, PICKUP.longitude);
+        expect(previousIndex).toBeGreaterThanOrEqual(0);
+        for (const stop of expectedStops) {
+          const stopIndex = pointIndex(stop.lat, stop.lng);
+          expect(stopIndex).toBeGreaterThan(previousIndex);
+          previousIndex = stopIndex;
+        }
+        const destinationIndex = pointIndex(40.758, -73.9855);
+        expect(destinationIndex).toBeGreaterThan(previousIndex);
+        await expect(page.locator('[aria-label="Stop 1"]')).toBeVisible();
+        await expect(page.locator('[aria-label="Stop 8"]')).toBeVisible();
+      } finally {
+        page.off('request', onRequest);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('destination change while in progress sends only pending stops in one waypoint route', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newRiderContext(browser);
+    let companion: SocketCompanion | undefined;
+    try {
+      companion = await prepareDriverCompanion(request, driver);
+      const page = await context.newPage();
+      await page.route('**/api/v1/places/autocomplete*', async (route) => {
+        const url = new URL(route.request().url());
+        const query = url.searchParams.get('q') ?? '';
+        if (!/new destination/i.test(query)) {
+          await route.continue();
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            places: [{
+              id: 'new-destination',
+              name: 'E2E New Destination',
+              address: '9 New Destination Way',
+              lat: 40.745,
+              lng: -74.01,
+            }],
+          }),
+        });
+      });
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+      await expect(tid(page, 'rider-home')).toBeVisible();
+
+      await tid(page, 'rider-stop-add').click();
+      await selectPlace(page, { alreadyOpen: true, query: 'E2E Transit' });
+      await expect(tid(page, 'rider-stops')).toContainText('2 E2E Way');
+      await tid(page, 'rider-stop-add').click();
+      await selectPlace(page, { alreadyOpen: true, query: 'E2E Museum' });
+      await expect(tid(page, 'rider-stops')).toContainText('3 E2E Way');
+      await selectPlace(page, { query: 'E2E Destination' });
+      await expect(tid(page, 'rider-quote')).toBeVisible({ timeout: 30_000 });
+      const tier = tid(page, 'rider-tier-sedan');
+      await expect(tier).toBeVisible();
+      await tier.click();
+      await tid(page, 'rider-request').click();
+      await expect(tid(page, 'rider-request-confirm')).toBeVisible();
+      await tid(page, 'rider-request-confirm-submit').click();
+      await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
+      const { id: rideId } = await waitForRideStatus(request, rider, ['pending']);
+      await acceptRideAsDriver(request, driver, rideId);
+      await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
+
+      const routeBodies: Array<Record<string, unknown>> = [];
+      const onRequest = (outgoing: Request): void => {
+        if (
+          outgoing.method() === 'POST'
+          && new URL(outgoing.url()).pathname.endsWith('/api/v1/navigation/route')
+        ) {
+          routeBodies.push(outgoing.postDataJSON() as Record<string, unknown>);
+        }
+      };
+      page.on('request', onRequest);
+      try {
+        await completeRideAsDriver(request, driver, PICKUP, async () => {
+          const { token } = await apiLogin(request, driver);
+          const passed = await request.post(
+            `${API_BASE_URL}/api/v1/driver/rides/${rideId}/stops/1/pass`,
+            {
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Idempotency-Key': `e2e-pass-${rideId}-${Date.now()}`,
+              },
+            },
+          );
+          if (!passed.ok()) {
+            throw new Error(`pass stop failed: ${passed.status()} ${await passed.text()}`);
+          }
+          // Stop progress refreshes the rider route with only the remaining pending stop.
+          await expect.poll(() => routeBodies.some((body) => {
+            const stops = body.stops as Array<{ lat?: number; lng?: number }> | undefined;
+            return Array.isArray(stops)
+              && stops.length === 1
+              && stops[0]?.lat === 40.755
+              && stops[0]?.lng === -73.99;
+          })).toBe(true);
+
+          await tid(page, 'rider-change-destination').click();
+          await selectPlace(page, { alreadyOpen: true, query: 'New Destination' });
+          await expect(tid(page, 'rider-confirm-destination')).toBeVisible();
+          routeBodies.length = 0;
+          const destinationRoutePromise = page.waitForResponse((response) =>
+            response.url().includes('/api/v1/navigation/route')
+            && response.request().method() === 'POST',
+          );
+          await tid(page, 'rider-confirm-destination').click();
+          const destinationRoute = await destinationRoutePromise;
+          expect(destinationRoute.status()).toBe(200);
+          expect(routeBodies).toHaveLength(1);
+          const body = routeBodies[0];
+          expect(body).toMatchObject({
+            pickup_lat: PICKUP.latitude,
+            pickup_lng: PICKUP.longitude,
+            dropoff_lat: 40.745,
+            dropoff_lng: -74.01,
+            stops: [{ lat: 40.755, lng: -73.99, address: '3 E2E Way' }],
+          });
+          // The passed stop and the destination sentinel are not sent as stops.
+          const sentStops = body?.stops as Array<{ lat: number; lng: number }>;
+          expect(sentStops).toHaveLength(1);
+          expect(sentStops.some((stop) => stop.lat === 40.745 && stop.lng === -74.01)).toBe(false);
+          expect(sentStops.some((stop) => stop.lat === 40.76 && stop.lng === -73.98)).toBe(false);
+
+          const route = await destinationRoute.json() as {
+            polyline: Array<{ lat: number; lng: number }>;
+          };
+          const hasPoint = (lat: number, lng: number): boolean =>
+            route.polyline.some(
+              (point) => Math.abs(point.lat - lat) < 1e-9 && Math.abs(point.lng - lng) < 1e-9,
+            );
+          expect(hasPoint(40.755, -73.99)).toBe(true);
+          expect(hasPoint(40.745, -74.01)).toBe(true);
+          expect(hasPoint(40.76, -73.98)).toBe(false);
+        });
+      } finally {
+        page.off('request', onRequest);
+      }
+    } finally {
+      companion?.close();
       await context.close();
     }
   });
