@@ -177,7 +177,7 @@ type RideReceiptResponse struct {
 		// (inclusive tax is already inside subtotal, never double-counted).
 		Breakdown RideReceiptBreakdown `json:"breakdown"`
 		// Cancellation is additive: the booked cancellation reason/fee snapshot
-		// (plan 01_[cancel]_api_cancellation_fees). Omitted for rides that
+		// (api_plans/STATUS.md [cancel]). Omitted for rides that
 		// were never cancelled and carry no cancellation reason.
 		Cancellation *RideReceiptCancellation `json:"cancellation,omitempty"`
 	} `json:"receipt"`

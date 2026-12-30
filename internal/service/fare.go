@@ -67,7 +67,7 @@ type FareEstimate struct {
 	// reproduces Total. Legs are informational, never independently quotable.
 	Legs []FareLeg
 
-	// Additive [fare]_tax_fees_currency breakdown: integer minor-unit
+	// Additive tax/fee breakdown (api_plans/STATUS.md [fare]): integer minor-unit
 	// components/tax/fees/total reconciling exactly, plus the effective-dated
 	// rules that priced this quote (snapshotted onto the ride at booking so
 	// completion recomputes against the BOOKED rules, never a later version).

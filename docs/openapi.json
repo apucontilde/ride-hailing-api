@@ -1115,7 +1115,7 @@
             "type": "number"
           },
           "is_estimate": {
-            "description": "IsEstimate is true when the itinerary was priced from a straight-line\nestimate rather than a road-following route (a pin outside every region,\nor a mixed/cross-region itinerary). It is additive and false for a\ncovered trip (api_plans/[fare]_waypoint_fare.md §3.5).",
+            "description": "IsEstimate is true when the itinerary was priced from a straight-line\nestimate rather than a road-following route (a pin outside every region,\nor a mixed/cross-region itinerary). It is additive and false for a\ncovered trip (api_plans/STATUS.md [fare] §3.5).",
             "type": "boolean"
           },
           "legs": {
@@ -2331,7 +2331,7 @@
                     "$ref": "#/components/schemas/HandlerRideReceiptBreakdown"
                   }
                 ],
-                "description": "Breakdown is the authoritative integer-minor-unit tax/fee/currency\nbreakdown (api_plans/[fare]_tax_fees_currency.md). Every value is an\ninteger in the receipt currency's minor units and reconciles exactly:\nbase+distance+time == subtotal; subtotal+tax_added+fees-discount ==\ntotal; total+tip == grand_total. tax_minor == tax_added + tax_included\n(inclusive tax is already inside subtotal, never double-counted)."
+                "description": "Breakdown is the authoritative integer-minor-unit tax/fee/currency\nbreakdown (api_plans/STATUS.md [fare]). Every value is an\ninteger in the receipt currency's minor units and reconciles exactly:\nbase+distance+time == subtotal; subtotal+tax_added+fees-discount ==\ntotal; total+tip == grand_total. tax_minor == tax_added + tax_included\n(inclusive tax is already inside subtotal, never double-counted)."
               },
               "cancellation": {
                 "allOf": [
@@ -2339,7 +2339,7 @@
                     "$ref": "#/components/schemas/HandlerRideReceiptCancellation"
                   }
                 ],
-                "description": "Cancellation is additive: the booked cancellation reason/fee snapshot\n(plan 01_[cancel]_api_cancellation_fees). Omitted for rides that\nwere never cancelled and carry no cancellation reason."
+                "description": "Cancellation is additive: the booked cancellation reason/fee snapshot\n(api_plans/STATUS.md [cancel]). Omitted for rides that\nwere never cancelled and carry no cancellation reason."
               },
               "currency": {
                 "type": "string"
@@ -3215,7 +3215,7 @@
             "type": "number"
           },
           "actual_duration_s": {
-            "description": "Actual trip actuals (migration 021, api_plans/[tracking]_actual_trip_distance.md).\nBoth are pointers because SQL NULL means \"no usable actual\", never a\nfabricated 0: a missing trace leaves ActualDistanceM nil and a missing\ntimestamp pair leaves ActualDurationS nil, and the later fare recompute\n(stage 02) falls back to the booked values. They are additive JSON fields.",
+            "description": "Actual trip actuals (migration 021, api_plans/STATUS.md [tracking]).\nBoth are pointers because SQL NULL means \"no usable actual\", never a\nfabricated 0: a missing trace leaves ActualDistanceM nil and a missing\ntimestamp pair leaves ActualDurationS nil, and the later fare recompute\n(stage 02) falls back to the booked values. They are additive JSON fields.",
             "type": "integer"
           },
           "base_fare": {
@@ -3249,7 +3249,7 @@
             "type": "string"
           },
           "cancelled_by": {
-            "description": "Cancellation reason + fee snapshot (migration 046,\napi_plans/01_[cancel]_api_cancellation_fees.md). CancellationFeeCents\nis the authoritative integer-minor fee; legacy float mirrors are no\nlonger read or written (migration 048/049).",
+            "description": "Cancellation reason + fee snapshot (migration 046,\napi_plans/STATUS.md [cancel]). CancellationFeeCents\nis the authoritative integer-minor fee; legacy float mirrors are no\nlonger read or written (migration 048/049).",
             "type": "string"
           },
           "completed_at": {

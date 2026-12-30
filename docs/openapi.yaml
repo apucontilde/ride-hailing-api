@@ -739,7 +739,7 @@ components:
                         IsEstimate is true when the itinerary was priced from a straight-line
                         estimate rather than a road-following route (a pin outside every region,
                         or a mixed/cross-region itinerary). It is additive and false for a
-                        covered trip (api_plans/[fare]_waypoint_fare.md §3.5).
+                        covered trip (api_plans/STATUS.md [fare] §3.5).
                     type: boolean
                 legs:
                     description: |-
@@ -1563,7 +1563,7 @@ components:
                                 - $ref: '#/components/schemas/HandlerRideReceiptBreakdown'
                             description: |-
                                 Breakdown is the authoritative integer-minor-unit tax/fee/currency
-                                breakdown (api_plans/[fare]_tax_fees_currency.md). Every value is an
+                                breakdown (api_plans/STATUS.md [fare]). Every value is an
                                 integer in the receipt currency's minor units and reconciles exactly:
                                 base+distance+time == subtotal; subtotal+tax_added+fees-discount ==
                                 total; total+tip == grand_total. tax_minor == tax_added + tax_included
@@ -1573,7 +1573,7 @@ components:
                                 - $ref: '#/components/schemas/HandlerRideReceiptCancellation'
                             description: |-
                                 Cancellation is additive: the booked cancellation reason/fee snapshot
-                                (plan 01_[cancel]_api_cancellation_fees). Omitted for rides that
+                                (api_plans/STATUS.md [cancel]). Omitted for rides that
                                 were never cancelled and carry no cancellation reason.
                         currency:
                             type: string
@@ -2189,7 +2189,7 @@ components:
                     type: number
                 actual_duration_s:
                     description: |-
-                        Actual trip actuals (migration 021, api_plans/[tracking]_actual_trip_distance.md).
+                        Actual trip actuals (migration 021, api_plans/STATUS.md [tracking]).
                         Both are pointers because SQL NULL means "no usable actual", never a
                         fabricated 0: a missing trace leaves ActualDistanceM nil and a missing
                         timestamp pair leaves ActualDurationS nil, and the later fare recompute
@@ -2218,7 +2218,7 @@ components:
                 cancelled_by:
                     description: |-
                         Cancellation reason + fee snapshot (migration 046,
-                        api_plans/01_[cancel]_api_cancellation_fees.md). CancellationFeeCents
+                        api_plans/STATUS.md [cancel]). CancellationFeeCents
                         is the authoritative integer-minor fee; legacy float mirrors are no
                         longer read or written (migration 048/049).
                     type: string

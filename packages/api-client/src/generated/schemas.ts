@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/openapi.json (sha256 37d129596464e8b2…).
+// Source: docs/openapi.json (sha256 b4497064a2cbb9d9…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
