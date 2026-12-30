@@ -191,6 +191,29 @@
   `apps/driver/src/features/profile/ProfileScreen.tsx`, `apps/driver/src/core/profile.ts`,
   `apps/driver/test/profile.test.ts`.
 
+### [vehicles]
+
+- **Driver Vehicle menu screen:** authenticated sidebar `Vehicle` entry
+  (`driver-menu-item-vehicle`, after Earnings, before Trip history) opens `driver-vehicle` with
+  make/model/color/year/plate fields plus all seven `vehicle_type` options
+  (`accessibilityState.selected`, 56 px targets); generated `getDriverMeVehicle`/`putDriverMeVehicle`
+  back first-setup (`{"vehicle": null}` → blank `driver-vehicle-empty`, no fabricated defaults) and
+  edits (create omits `expected_version`, edits send loaded/returned version, trimmed strict body +
+  local validation mirror), polite `driver-vehicle-saved` clears on edit, stale `409` keeps the
+  draft and shows the server message verbatim with explicit Refresh (no auto-loop), load/save
+  errors retry honestly, single-flight/stale/unmount guards, Profile stays account-only and saves
+  have no online/ride side effects — `apps/driver/src/core/vehicle.ts:5-240`,
+  `apps/driver/src/features/vehicle/{vehicleFlow.ts:20,53,VehicleScreen.tsx:36,229}`,
+  `apps/driver/src/api/client.ts:136-143`, `apps/driver/src/features/menu/AppMenu.tsx:22,45-100`,
+  `apps/driver/App.tsx:1509`, `design/specs/{e2e-contract.md:88-89,flows.md:146-173}`,
+  `e2e/specs/driver-core.spec.ts:428`, `cmd/e2eserver/main.go:79`,
+  `packages/ui/src/components/DriverVehicleStates.stories.tsx:257-263`,
+  `packages/ui/baselines/compositions-drivervehiclestates/`;
+  tests `apps/driver/test/{vehicle.test.ts,vehicle-screen.test.tsx,vehicle-screen-flow.test.tsx}`,
+  `packages/ui/test/driver-vehicle-a11y.test.tsx`; `DriverVehicleStates` visual baselines +
+  manifest captured in the worktree (untracked, to commit); adversarially confirmed 2026-12-29;
+  native Windows `npm run test:android` not re-run (emulator gate pending as usual).
+
 ### [support]
 
 - **Driver feedback:** `driver-menu-item-feedback` submits `POST /platform/feedback` with type,
@@ -231,15 +254,56 @@
   `apps/driver/src/features/trip/routeTargets.ts`, `apps/driver/src/features/trip/useDriverRoute.ts`,
   `apps/driver/src/features/trip/MapView.web.tsx`, `apps/driver/test/route-targets.test.ts`.
 - **Shared map markers/car icon:** driver web/native adapters consume the shared `@poc/mapkit`
-  marker contract and tokenized car glyph; letter blocks are removed; route/locator/attribution
-  behavior preserved — `packages/mapkit/src/markers.ts`, `packages/ui/src/icons/Icon.tsx`,
-  `apps/driver/src/features/trip/MapView.{web,native}.tsx`, `packages/mapkit/test/markers.test.ts`.
+  marker contract and tokenized icon-only car glyph with 120×84 aspect (height = `size.vehicle`,
+  width ≈46) and mask-free evenodd window path; letter blocks are removed; route/locator/attribution
+  behavior preserved — `packages/mapkit/src/markers.ts:177-265`,
+  `packages/mapkit/src/adapters/web.ts:133-140`, `packages/ui/src/icons/Icon.tsx:77-81,433-479`,
+  `apps/driver/src/features/trip/MapView.{web,native}.tsx:102-111`,
+  `packages/mapkit/test/markers.test.ts:146-203`, `packages/ui/test/icon-car.test.tsx`.
+  Affected driver baselines (`components-icon/all-icons`, `compositions-drivertripstates`) are
+  captured in the worktree with matching manifest SHA-256 hashes; Android manual/native visual check
+  remains pending (see Open plans).
 - **Initial map camera sync:** both driver maps center on the first real fix/endpoint once it
   resolves instead of staying on the `(0, 0)` placeholder (web jumps once; native recreates the
   camera once), while locator presses and user gestures remain authoritative; single-point
   itinerary framing stays at locator zoom — `packages/mapkit/src/locator.ts` (`firstValidLocation`,
   `mapFraming`), `apps/driver/src/features/trip/MapView.{web,native}.tsx`,
   `apps/driver/test/locator.test.ts`, `packages/mapkit/test/locator.test.ts`.
+
+### [routing]
+
+- **Post-accept stop route, pending-stop rows/markers, pass-stop and waypoint ETA (partial —
+  implementation + unit/Playwright landed; Android Maestro pending):** driver ride parsing keeps
+  typed `kind`/`status` stops and a failed stops load surfaces an honest
+  `driver-trip-stops-error` retry (`stopsUnavailable`) instead of a silent direct
+  pickup→dropoff route; `routeTargetsForStage` sends driver fix → pickup only for
+  enroute/arrived (no stop preview) and driver origin → pending intermediate stops in sequence
+  order → destination for `in_progress` via shared `@poc/mapkit` `routeWaypoints` (destination
+  sentinel never duplicated, passed stops dropped). `TripScreen` renders the ordered pending-stop
+  list in `in_progress` only under `driver-trip-stops` with `driver-trip-stop-<sequence>` rows
+  (`Stop N` + address, first row `Next stop`) and passes shared `markerStops` to the map so list
+  order and `driver-map-marker-stop-<sequence>` markers share one selector; destination keeps one
+  dropoff marker. Explicit manual authority is the `driver-trip-pass-stop` button calling
+  generated `POST /driver/rides/:id/stops/:sequence/pass` with a fresh required `Idempotency-Key`
+  (disabled while busy/no pending stop, inline retryable `driver-trip-pass-stop-error`, monotonic
+  reconciliation from authoritative response and `ride.stop_progress` frames; never advances from
+  client GPS). `useDriverRoute` issues one generated `POST /navigation/route` waypoint request
+  (coalesced/serialized, jitter-skipped, strict response validation, `total_duration_s` as ETA
+  source with `300` still unknown, retry/estimate honesty, no partial line) and both web/native
+  maps frame markers/stops via shared geometry. Selectors/flow contract updated in
+  `design/specs/{e2e-contract,flows}.md`; Playwright driver-core covers accept → enroute (no
+  stop rows/markers/route stops) → in_progress (rows + markers + waypoint route through both
+  stops) → pass-stop removal from rows/markers/route → completion, and Maestro
+  `driver-core.yaml` asserts the same; unit/UI suites cover route targets, stops parsing,
+  pass flow, trip stop list and route hook. Evidence:
+  `apps/driver/src/core/stops.ts`, `apps/driver/src/features/trip/{routeTargets,stopPassFlow,routeLoader,useDriverRoute}.ts`,
+  `apps/driver/src/features/trip/{TripScreen,MapView.web,MapView.native}.tsx`,
+  `apps/driver/App.tsx`, `apps/driver/src/api/client.ts` (`getWaypointRoute`/`passStop`),
+  tests `apps/driver/test/{driver-stop-route.test.ts,route-targets.test.ts,trip-stops.test.tsx}`,
+  `e2e/specs/driver-core.spec.ts`; Storybook `DriverTripStates` story + `InProgressWithStops`
+  baselines captured in the worktree with matching manifest hashes (untracked, to commit).
+  Remaining: native Windows `npm run test:android` run (manual Android verification pending) and
+  final adversarial landing review before deleting the plan file — plan is partial, see Open plans.
 
 ### [trip]
 
@@ -269,11 +333,13 @@
   `packages/ui/test/offer-card.test.tsx`,
   `design/specs/{e2e-contract.md,flows.md}`, `e2e/{helpers.ts,specs/driver-core.spec.ts}`.
   Verified 2026-12-29: `npm run test:unit`, `npm run lint`, `npm run design:check`,
-  `npm run design:parity`, `npm run build:apps`, offer-card visual baselines, and isolated-port
+  `npm run design:parity`, `npm run build:apps`, offer-card visual baselines (captured in the
+  worktree with matching manifest SHA-256 hashes; untracked, to commit), and isolated-port
   driver-core Playwright (`offer-snapshot`, `offer-missing`, `unknown-eta`, pass targets, main
-  loop) pass. Remaining: live `cmd/e2eserver` integration waits on the open API plan
-  `api_plans/[offer]_driver_offer_snapshot.md`; Android Maestro + adversarial landing review still
-  required before the plan file is removed.
+  loop) pass. The API WS snapshot landed (`api_plans/STATUS.md` `[offer]`) and
+  `cmd/e2eserver` uses the same router/dispatch wiring; remaining: native Windows
+  `npm run test:android` (Maestro driver offer flow), final-tree visual/design confirmation and
+  final adversarial landing review before the plan file is removed — plan is partial, see Open plans.
 
 ### [theme]
 
@@ -318,13 +384,13 @@
 - **Always-visible sidebar menu scaffold (authenticated stages):** role-agnostic `MenuButton` /
   `SidebarMenu` primitives (token-only drawer, explicit Close, disabled `Planned` item rows,
   appearance + sign-out footer) are mounted on every authenticated driver stage except login/boot;
-  the driver composition supplies Online & offers, Earnings, Trip history, Profile, and Feedback,
-  with stage-driven auto-close and session-clearing sign out. The
+  the driver composition supplies Online & offers, Earnings, Vehicle, Trip history, Profile, and
+  Feedback, with stage-driven auto-close and session-clearing sign out. The
   shared `TopBar` layout row keeps the menu trigger in the trailing slot (driver has no
   screen-level Back) —
   `packages/ui/src/components/TopBar.tsx:24-85`,
   `packages/ui/src/components/SidebarMenu.tsx:30,89-104`, `packages/ui/src/index.ts:50-57`,
-  `apps/driver/src/features/menu/AppMenu.tsx:11-18,29-77`,
+  `apps/driver/src/features/menu/AppMenu.tsx:11-22,45-100`,
   `apps/driver/App.tsx:76-78,412-434,463-548`, `design/specs/e2e-contract.md:34-36,53-55,59-64`,
   `design/specs/flows.md:54-61`; proposed 2026-12-27.
 
@@ -332,7 +398,7 @@
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
-| 1 | Driver parses ride stops but ignores them for route/markers; no stop-aware post-accept route, no per-stop rows in the trip card, and no pending-stop map display; destination sentinel would duplicate if passed as stops | `apps/driver/src/core/model.ts:103-106`, `apps/driver/src/features/trip/routeTargets.ts:23-37`, `apps/driver/App.tsx:1061-1072`, `apps/driver/src/features/trip/TripScreen.tsx:82-88,119-134` | medium | [routing] `01_[routing]_driver_stop_route.md` |
+| — | _No open driver-app bugs recorded._ Bug #1 (driver ignored ride stops for route/markers/stop rows) fixed by landed `[routing]` stop-route implementation; Android Maestro verification still pending on the partial plan. |
 
 Harness drift (not a product bug): HTTP accept answers the ride but not the WS offer channel —
 dispatch can log `offer_timeout` 30 s later; Maestro's companion driver is pushed through HTTP and the
@@ -344,11 +410,10 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; remaining: regenerate affected visual baselines (driver trip composition baseline lacks the new marker) and Android manual check. |
+| `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; affected driver baselines (`components-icon/all-icons`, `compositions-drivertripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app, driver composition phase): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |
-| `01_[vehicles]_driver_vehicle_menu.md` | vehicles | `api_plans/[vehicles]_driver_vehicle_details.md` | **Open stage 01** — new authenticated sidebar “Vehicle” screen for first setup/editing of make/model/color/year/plate/type with versioned saves and stale-conflict recovery; selector/story/a11y updates and tests. |
-| `01_[offer]_ride_offer_snapshot.md` | offer | `api_plans/[offer]_driver_offer_snapshot.md` | **Open stage 01 (driver half implemented + fixture-verified)** — wait for the API WS `ride.offer` snapshot to land in `cmd/e2eserver`, then run live E2E + native Windows `npm run test:android` and adversarial review before condensing/removing this plan. |
-| `01_[routing]_driver_stop_route.md` | routing | `api_plans/[routing]_waypoint_route_contract.md`, `api_plans/[rides]_pending_stop_progress.md`, landed shared route/framing/stop helpers (`../rider_app_plans/STATUS.md`), `../rider_app_plans/03_[routing]_rider_pending_stop_markers.md` | **Open stage 01** — show every pending stop post-accept in `in_progress` (ordered trip-card stop rows + one map marker per pending stop, passed removed, destination excluded; none before `in_progress`), post-accept waypoint route through pending stops (pre-accept `stops_count` only/no stop fetch), shared `packages/mapkit` helper reuse, route-duration ETA honesty, framing, tests/Playwright/Maestro; coordinate `01_[offer]_ride_offer_snapshot.md`. |
+| `01_[offer]_ride_offer_snapshot.md` | offer | landed API `[offer]` WS snapshot (`api_plans/STATUS.md`) | **Partial stage 01 (driver half landed + fixture-verified)** — API WS `ride.offer` snapshot landed and `cmd/e2eserver` uses the real dispatch wiring; offer-card visual baselines captured in the worktree with matching manifest hashes (untracked, to commit); remaining native Windows `npm run test:android` (Maestro driver offer flow), final-tree visual/design confirmation and final adversarial landing review before condensing/removing this plan. Owner-locked `01_` label retained after API prerequisite landed. |
+| `01_[routing]_driver_stop_route.md` | routing | landed API `[routing]` waypoint route + `[rides]` pending-stop progress (`api_plans/STATUS.md`), landed shared route/framing/stop helpers (`../rider_app_plans/STATUS.md`) | **Partial stage 01 (implementation + unit/Playwright landed; Android pending)** — post-accept typed stops, `in_progress` ordered stop rows + map markers (passed removed, destination excluded, none before `in_progress`), `Pass next stop` with required idempotency key, single waypoint route + route-duration ETA honesty, framing, selectors/contract/E2E landed (`[routing]` above), `InProgressWithStops` baselines captured in the worktree with matching manifest hashes (verified; untracked, to commit); remaining native Windows `npm run test:android` (Maestro `driver-core.yaml`; Android manual verification pending) + final-tree visual/design confirmation + final adversarial review before deleting this plan. Owner-locked `01_` label retained after prerequisites landed. |
 
 ## Decisions & invariants
 
@@ -385,7 +450,7 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 Vehicle documents upload/verification, multiple-vehicle management, driver queue/rider stubs,
 HTTP decline fallback, real push delivery, social login, verify-email/phone, iOS verification,
 store signing/background-location declaration, and full parity with the retired Flutter
-screens. Vehicle detail setup/editing is covered by the open `[vehicles]` plan above. Driver push token registration,
+screens. Vehicle detail setup/editing is landed in `[vehicles]` above. Driver push token registration,
 optimistic concurrency, conditional GET, receipt breakdown and the cancellation-fee sheet are
 landed above; remaining open work is tracked in the Open plans table above. Re-verify against
 `internal/router/router.go` before loosening any row.

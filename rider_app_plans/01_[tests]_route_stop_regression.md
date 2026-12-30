@@ -1,20 +1,23 @@
 ---
 tag: tests
 depends_on:
-  - "api_plans/[routing]_waypoint_route_contract.md"
-  - "api_plans/[rides]_pending_stop_progress.md"
-  - "02_[routing]_rider_waypoint_route.md"
-  - "03_[routing]_rider_pending_stop_markers.md"
-  - "04_[routing]_rider_trip_route_state.md"
+  - "landed rider stages 02/03/04 waypoint route, pending-stop markers and active-trip route/framing (rider_app_plans/STATUS.md)"
   - "driver_app_plans/01_[routing]_driver_stop_route.md"
 status: open
 ---
 
 # Cross-app: route-through-stops regression gate
 
-> **Cross-app `tests` gate stage 01** — depends on the open route/stop API,
-> rider and driver plans. Owner plans own their unit tests; this plan owns
-> cross-app E2E/contract gates and immediate STATUS truth corrections.
+> **Cross-app `tests` gate stage 01** — the API waypoint-route and pending-stop
+> plans and rider stages 02/03/04 landed (`api_plans/STATUS.md`, `rider_app_plans/STATUS.md`);
+> the only open prerequisite is the driver `routing` stage 01 remainder. Owner plans own their
+> unit tests; this plan owns cross-app E2E/contract gates and immediate STATUS truth corrections.
+> Partial coverage already landed in `f29ea84` (driver multi-stop stop rows/markers/pass-stop
+> Playwright e2e, offer snapshot/missing fixtures, rider confirmation/waypoint
+> destination-retry), and the restored active-ride route retry/error spec plus the cross-app
+> route-through-stops/geometry/privacy/honesty Playwright assertions are in the working tree
+> (targeted isolated-port runs green); remaining: Android Maestro execution on the Windows
+> emulator host and final-tree full verify.
 
 ## Cross-app gate scope (no duplication of owner unit matrices)
 - Playwright rider-core: Home quote with stops draws a polyline passing through
@@ -37,6 +40,44 @@ status: open
 - Gates: `npm run test:unit`, `npm run lint`, `npm run design:parity`,
   `npm run visual:baselines`, `npm run build:apps && npm test`, `npm run verify`,
   `npm run api:check`; Android Maestro on native Windows host.
+
+## Coverage landed in the working tree (2026-12-29, uncommitted)
+
+- Rider `e2e/specs/rider-core.spec.ts`: Home quote with ordered stops asserts one
+  POST waypoint request, ordered stop payloads, the single response polyline
+  passing through every stop point, one map marker per stop + single destination;
+  8 stops asserts exactly one waypoint route POST (no per-leg GET storm) with all
+  8 stop coordinates in the response geometry; in-progress destination change
+  after a passed stop asserts the waypoint POST sends only the remaining pending
+  stop (no passed stop, no destination sentinel) with matching response geometry;
+  existing estimate/outage, confirmation-stops, destination-change retry and
+  restored-active-ride route+retry assertions preserved. No new selectors were
+  required (uses existing contract selectors, shared marker `aria-label`s and
+  request/response geometry).
+- Driver `e2e/specs/driver-core.spec.ts`: multi-stop `in_progress` asserts
+  request + response geometry through pending stops in sequence order, destination
+  once (never duplicated as a stop in rows/markers), pass-stop removal from rows,
+  markers and route geometry; route estimate asserts API geometry behind the same
+  estimate banner, route duration as ETA (never 300), no retry; route outage
+  asserts Retry + no polyline and recovery; offer snapshot uses a ride with a real
+  intermediate stop and asserts only the count is shown with no stop
+  address/coordinates, no route preview and no pre-accept stop/route fetch.
+- `e2e/maestro/driver-core.yaml` adds destination-not-duplicated assertions
+  (`driver-trip-stop-3` / `driver-map-marker-stop-3` absent, destination marker
+  present). Android Maestro execution on the Windows emulator host is still open.
+- Targeted verification (isolated ports 9199/9191/9192 against `cmd/e2eserver`):
+  new rider tests 3/3 green; new/extended driver tests 4/4 green; rider
+  confirmation + restored-route + estimate/outage 4/4 green; targeted shared
+  package/route unit tests 8 files / 72 tests green.
+
+## Remaining
+
+- Android Maestro on native Windows host (`npm run test:android`) for the changed
+  driver flow; this environment did not execute the emulator gate.
+- Full `npm run verify` / `npm run visual:baselines` on the final combined tree
+  (other in-progress work is present in the shared working tree).
+- Driver `routing` stage 01 remainder still tracked in
+  `driver_app_plans/01_[routing]_driver_stop_route.md`.
 
 ## Verification
 

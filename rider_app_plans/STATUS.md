@@ -21,7 +21,7 @@
 - **Expo workspace + toolchain:** npm workspaces, root verify/build/test scripts, Expo 54 + React
   19 + RN 0.81 apps — `package.json:6-27`, `apps/rider/package.json:1-20`.
 - **Generated HTTP boundary:** the rider facade wraps `ApiClientBase`; the client manifest records
-  the OpenAPI source hash and 113 operations / 146 schemas — `apps/rider/src/services/api.ts`,
+  the OpenAPI source hash and 119 operations / 155 schemas — `apps/rider/src/services/api.ts`,
   `packages/api-client/src/generated/manifest.json`.
 - **Design gate closed before screen code:** 13 approved `design/wireframes/*.excalidraw` scenes;
   Look C · Neutral Utility locked in `design/specs/design-decision.json:2-26` and
@@ -141,14 +141,14 @@
 - **Rider request-ride screen:** real current location/pickup, clear/swap, ordered stops with add/
   remove/reorder, reverse geocode via place search, nearby drivers, tier breakdown and selected-tier
   confirm label; `POST /rides` sends identical quote stops with `Idempotency-Key`, live quote
-  requests only when both endpoints are valid, and the map route currently stitches existing
-  two-point API route legs through ordered stops on Home and trip destination-change/retry flows
-  (thrown leg failures clear the line; malformed-200 partial lines, estimate/pricing divergence and
-  server waypoint ownership are tracked in Known bugs / `[routing]` plans) —
-  `apps/rider/src/features/home/HomeScreen.tsx`,
-  `apps/rider/src/features/home/useLiveQuote.ts`, `apps/rider/src/features/map/route.ts`,
-  `apps/rider/src/features/ride/itinerary.ts`, `apps/rider/App.tsx`,
-  `apps/rider/test/request-helpers.test.ts`, `apps/rider/test/route.test.ts`.
+  requests only when both endpoints are valid, and Home/trip map routes use one server
+  `POST /navigation/route` waypoint request over ordered stops (strict response validation, no
+  client leg stitching) — `apps/rider/src/features/home/HomeScreen.tsx`,
+  `apps/rider/src/features/home/useLiveQuote.ts`, `apps/rider/src/features/home/quoteLoader.ts`,
+  `apps/rider/src/features/map/route.ts`, `apps/rider/src/features/ride/itinerary.ts`,
+  `apps/rider/src/features/ride/tripRoute.ts`, `apps/rider/App.tsx`,
+  `apps/rider/test/request-helpers.test.ts`, `apps/rider/test/route.test.ts`,
+  `apps/rider/test/quote-loader.test.ts`, `apps/rider/test/trip-route.test.ts`.
 - **Create/WS state convergence:** ride creation resolves a non-null response immediately,
   reconciles ambiguous/failed create outcomes via `GET /rides/current`, guards active stages from
   Home, applies monotonic status ordering, and recovers from missing-local-ride `ride.updated`
@@ -192,11 +192,68 @@
   `packages/mapkit/src/locator.ts:233-248`, `packages/mapkit/src/index.ts:2`,
   `packages/mapkit/test/mapkit.test.ts:57-95`, `packages/mapkit/test/locator.test.ts:207-248`;
   landed commit `0a259b5`.
-- **Shared typed stop selectors (stage 03 package half):** `intermediateStops`/`pendingStops`/
+- **Shared typed stop selectors:** `intermediateStops`/`pendingStops`/
   `routeWaypoints`/`markerStops` exclude the destination sentinel by `kind`, order by sequence,
-  drop passed stops, keep missing-status legacy rows pending and tolerate invalid rows —
-  `packages/mapkit/src/routeStops.ts:30-78`, `packages/mapkit/src/index.ts:5`,
-  `packages/mapkit/test/routeStops.test.ts`; rider/driver app integration remains open in stage 03.
+  drop passed stops, keep missing-status legacy rows pending and tolerate invalid rows; consumed
+  by rider and driver trip routing/markers — `packages/mapkit/src/routeStops.ts:30-78`,
+  `packages/mapkit/src/index.ts:5`, `packages/mapkit/test/routeStops.test.ts`.
+- **Server waypoint route adoption (stage 02, landed):** Home live quote and trip
+  destination-change/conflict/retry use ONE server `POST /navigation/route` waypoint request per
+  itinerary (no multi-leg GET stitching): `riderApi.waypointRoute` wraps the generated
+  `postNavigationRoute` with the shared pickup/dropoff + ordered-stops body;
+  `routeStateFromApi` maps one response through shared strict `routeStateFromResponse` (malformed
+  or short 200 → `error`, never a partial line); `loadLiveQuote` requests route first, requests
+  price only after route success, and resolves stale/unmounted effects to `undefined` so price is
+  never dispatched after replacement (same `alive` guard in `useLiveQuote`); `requestTripWaypointRoute`
+  selects pending intermediate server stops in sequence order via shared `pendingStops`
+  (`kind`/`status`, destination sentinel excluded, passed stops dropped; never positional slicing)
+  and applies the ride/epoch stale guard on changed/conflict/retry responses.
+  Tests cover one route request + price for N stops, ordered body snapshot, route error clears line
+  and skips price, destination/conflict/retry route calls excluding the destination sentinel,
+  malformed/short response rejection, and stale effect cleanup —
+  `apps/rider/src/services/api.ts` (`waypointRoute`), `apps/rider/src/features/map/route.ts`,
+  `apps/rider/src/features/home/{quoteLoader.ts,useLiveQuote.ts}`,
+  `apps/rider/src/features/ride/tripRoute.ts`, `apps/rider/App.tsx`; tests
+  `apps/rider/test/{quote-loader,trip-route,route,request-helpers}.test.ts`.
+  The legacy two-point `riderApi.route` GET facade remains defined but has no remaining caller.
+- **Rider typed pending-stop markers, pending-only on-trip route and WS stop progress (stage 03
+  landed):** `RiderRideStop` preserves `kind`/`sequence`/`status`/`passed_at` and drops malformed
+  coordinate rows; `mergeRiderStops`/`applyStopProgressToStops` reconcile authoritative
+  `ride.stop_progress` frames (flat and `{type, data}`) monotonically so stale restore/sync frames
+  and late/duplicate frames never resurrect or rewrite passed stops, the destination sentinel is
+  never passable, and login/receipt/terminal/tombstone/other-ride guards skip updates;
+  `markerPointsFromStops` feeds TripScreen `markerStops` (pending intermediate stops only, one
+  destination marker), Home keeps its composer stops, on-trip route requests use pending stops in
+  sequence order, and trip stop-progress refreshes the waypoint route with an
+  auth/ride/terminal/request-generation stale guard — `apps/rider/src/features/ride/{stops.ts:16-219,state.ts:308-387,514,687,748,983-996,tripRoute.ts:21-77,TripScreen.tsx:22-91}`,
+  `apps/rider/App.tsx:254-301,641-656,1135-1137,1195-1197,1304-1305,1931-1945`,
+  `apps/rider/test/{rider-stop-markers.test.ts,trip-route.test.ts,map-person-marker.test.tsx,lifecycle.test.ts,payments.test.ts}`;
+  `npm run test:unit` (94 files / 785 tests) and `npm run lint` green; landed 2026-12-29.
+- **Rider active-trip route state, restore and stop-aware camera framing (stage 04, landed):**
+  restored active rides (`matching`/`trip`) fetch one server waypoint route for pickup → pending
+  stops → destination on restore/reconnect/cold start; failures clear line/totals together and set
+  `tripRouteError` for the existing retry, and stale/superseded responses resolve without touching
+  state; destination change/conflict and stop-progress refresh update `routeState`,
+  `totalDistanceM`, `totalDurationS` and `etaSeconds` atomically from typed authoritative stops;
+  the retry guard keys on auth epoch + ride id + request id + terminal tombstone/stage/status so
+  concurrent `driver.location`/non-terminal WS updates do not discard an in-flight retry while
+  destination/ride/auth/terminal changes invalidate it; `useLiveQuote` clears/sets route+totals
+  together and `riderRouteRetryReset` clears totals/route ETA; active-trip driver ETA stays
+  ride-API/WS-owned (`riderEtaForStage` ignores route duration); new `framing.ts` +
+  web/native `MapView` auto-fit pickup/pending stops/destination/route geometry only on
+  itinerary-key changes (not driver/location or route-coordinate updates), preserve manual locator
+  focus until gesture/itinerary change, and fall back to the rider marker —
+  `apps/rider/src/features/ride/tripRoute.ts:79-147`,
+  `apps/rider/App.tsx:274-385,735-750,1187-1424,1688-1723`,
+  `apps/rider/src/features/home/useLiveQuote.ts:57-68,154-173`,
+  `apps/rider/src/features/ride/state.ts:103-117,194-201`,
+  `apps/rider/src/features/map/framing.ts:39-67`,
+  `apps/rider/src/features/map/MapView.web.tsx:76-83,135-202`,
+  `apps/rider/src/features/map/MapView.native.tsx:94-146`,
+  `apps/rider/test/{active-trip-route,map-framing,state}.test.ts`,
+  `apps/rider/test/map-person-marker.test.tsx`, `e2e/specs/rider-core.spec.ts:434-501`;
+  `npm run test:unit` (97 files / 816 tests) and targeted rider lint green; restored-route
+  Playwright spec added (not executed in this review); landed 2026-12-29.
 
 ### [history]
 
@@ -366,30 +423,87 @@
   `packages/mapkit/src/locator.ts` (`firstValidLocation`, `mapFraming`),
   `apps/rider/src/features/map/MapView.{web,native}.tsx`, `apps/rider/test/locator.test.ts`,
   `packages/mapkit/test/locator.test.ts`.
-- **Aspect-aware car marker + mask-free window (partial — baselines/Android check pending):**
+- **Aspect-aware car marker + mask-free window (partial — Android manual/native visual check pending):**
   shared marker layout keeps the 120×84 car aspect (height = `size.vehicle`, width ≈46) and renders
   the car as one token-colored evenodd compound body/window path plus wheel path (no SVG masks/ids);
   `Icon` supports car width/height aspect sizing while other icons stay square; web adapter,
-  rider/driver native maps and story fixture consume the shared geometry/tokens; unit tests added.
-  Remaining: regenerate affected visual baselines (driver trip composition baseline lacks the new
-  marker) and Android manual check — `packages/mapkit/src/markers.ts:177-265`,
+  rider/driver native maps and story fixture consume the shared geometry/tokens; unit tests added;
+  affected baselines (`components-icon/all-icons`, `compositions-drivertripstates`,
+  `compositions-rideractivetripstates`) are captured in the worktree with matching manifest
+  SHA-256 hashes. Remaining: Android manual/native visual check and commit/final-tree visual
+  confirmation — `packages/mapkit/src/markers.ts:177-265`,
   `packages/mapkit/src/adapters/web.ts:133-138`,
   `packages/ui/src/icons/Icon.tsx:77-81,433-479`,
   `apps/rider/src/features/map/MapView.native.tsx:139-146`,
   `apps/driver/src/features/trip/MapView.native.tsx:102-111`,
   `packages/ui/src/components/{RiderCompositionFixtures.tsx:169,DriverTripStates.stories.tsx:42-45}`,
   `packages/mapkit/test/markers.test.ts:146-203`, `packages/ui/test/icon-car.test.tsx`.
+- **Rider person marker visibility on login + Home (partial — Android manual check pending):**
+  shared `@poc/mapkit` `mapCenterPoint`/`mapFramingPoints`/`locatorItineraryPoints` include the
+  `rider` point; rider web/native `MapView` center/frame on it (rider-only login at default city
+  avoids `(0,0)`), add the `rider`-marker dependency/key and render the icon-only accent-green
+  person glyph (`aria-label="You"`) with `rider-login-marker`/`rider-home-marker` selectors
+  (native also exposes the sibling accessibility anchor because GL `<Marker>` children are not in
+  Android's view hierarchy); `LoginScreen` passes the default-city/fix marker, `HomeScreen` passes
+  the rider's own location only when present while preserving pickup/dropoff/stops/driver/locator,
+  and matching/active-trip maps stay unchanged; story fixtures (`RiderAuthStates` login,
+  `RiderHomeStates`), contract/flows, unit/a11y tests and Playwright marker-centering coverage
+  added — `packages/mapkit/src/locator.ts:102-131,213-226`,
+  `packages/mapkit/src/markers.ts:158-172,264-281`,
+  `packages/mapkit/src/adapters/web.ts:129-140`,
+  `apps/rider/src/features/map/MapView.web.tsx:83-98,151-197,225-270`,
+  `apps/rider/src/features/map/MapView.native.tsx:72-107,109-155,267-308`,
+  `apps/rider/src/features/auth/LoginScreen.tsx:113-119`,
+  `apps/rider/src/features/home/HomeScreen.tsx:178-188`,
+  `apps/rider/src/features/ride/TripScreen.tsx:82-91`,
+  `packages/ui/src/components/{RiderCompositionFixtures.tsx:290-305,RiderAuthStates.stories.tsx:51-56,RiderHomeStates.stories.tsx:40-44}`,
+  `design/specs/{e2e-contract.md:23,29,flows.md:79-90}`, `apps/rider/test/{map-person-marker.test.tsx,locator.test.ts}`,
+  `packages/mapkit/test/locator.test.ts:88-125,180-205`, `packages/ui/test/rider-a11y.test.tsx:650-688,744-754`,
+  `e2e/specs/rider-core.spec.ts:132-163`; targeted unit/component tests 53/53 green.
+  Remaining: native Android manual login-map check on the Windows emulator host (`npm run test:android`
+  / manual verification at default city and after location permission).
 
 ### [payments]
 
-- **Rider payment methods + ride payment recovery:** Profile lists/adds/deletes safe payment-method
-  metadata (retryable errors, 409 in-use delete stays), request screen selects an optional method
-  and sends `payment_method_id` only when selected, active/completed rides show payment status,
-  support method change/unlink (`PUT /rides/:id/payment`), failed-payment copy from fixed public
-  codes, and explicit retry (`POST /rides/:id/payment/attempts`) with non-retryable
-  `503 PAYMENT_UNAVAILABLE` copy and no fake paid — `apps/rider/src/features/payments/*.tsx`,
-  `payments.ts`, `usePaymentMethods.ts`, `apps/rider/src/services/api.ts`, `apps/rider/App.tsx`,
-  `apps/rider/test/payments.test.ts`.
+- **Rider payment methods + ride payment recovery:** Payments screen (moved out of Profile) lists/
+  adds/deletes safe payment-method metadata (retryable errors, 409 in-use delete stays), request
+  screen selects an optional method and sends `payment_method_id` only when selected,
+  active/completed rides show payment status, support method change/unlink
+  (`PUT /rides/:id/payment`), failed-payment copy from fixed public codes, and explicit retry
+  (`POST /rides/:id/payment/attempts`) with non-retryable `503 PAYMENT_UNAVAILABLE` copy and no
+  fake paid — `apps/rider/src/features/payments/*.tsx`, `payments.ts`, `usePaymentMethods.ts`,
+  `apps/rider/src/services/api.ts`, `apps/rider/App.tsx`, `apps/rider/test/payments.test.ts`.
+- **Rider Payments menu + server-confirmed default:** authenticated sidebar gains “Payment methods”
+  (`payments`, icon `card`, description “Saved methods and default”, selector
+  `rider-menu-item-payments`) as a first-class `RiderStage`/`RiderMenuSection` with section Back
+  (`rider-section-back`), drawer close on navigation, and sign-out/stage reset; the dedicated
+  `rider-payments` screen owns list/add/delete/default (loading/empty/load-error/action-error/
+  retry, busy single-flight, 200% stacked rows) while Profile no longer hosts payment management
+  and the history/receipt cancellation “open payment methods” callback navigates to `payments`;
+  explicit “Set as default”
+  calls the typed `setDefaultPaymentMethod(id)` facade that always sends `Idempotency-Key` (no
+  body), applies only the server-returned method as the single authoritative default (no
+  optimistic marker), disables/no-ops repeating the current default, keeps the list on failure with
+  the verbatim public API message + retry, and reloads authoritative rows on 404/409/malformed
+  reply; the request payment picker models `auto`/`none`/`method` selection (auto preselects the
+  server-confirmed default or none, explicit none persists even with a default, explicit method is
+  kept or falls back to auto when deleted), shows an accessible `Default` marker on the default
+  option, and resets explicit selection with the shared request draft on Done/sign-out; no server
+  ride-create/fallback change —
+  `apps/rider/src/features/menu/AppMenu.tsx:87`,
+  `apps/rider/src/features/ride/state.ts:33,37-45`,
+  `apps/rider/App.tsx:206-208,387-394,1701,1884-1888,1951-1962,2094-2100`,
+  `apps/rider/src/features/payments/{PaymentsScreen.tsx:11-31,PaymentMethodsSection.tsx:65-484,defaultPaymentFlow.ts:29-47,payments.ts:45-61,145-205,PaymentMethodOptionRow.tsx:34}`,
+  `apps/rider/src/services/api.ts:668-676`, `apps/rider/src/features/home/HomeScreen.tsx:606-616`,
+  `apps/rider/src/features/profile/ProfileScreen.tsx:181-324`,
+  `design/specs/{e2e-contract.md:53-54,63,flows.md:69-72,94-97}`,
+  `apps/rider/test/{payments.test.ts,payments-screen.test.tsx,request-confirmation.test.ts}`,
+  `packages/ui/src/components/RiderAccountStates.stories.tsx`,
+  `packages/ui/test/rider-a11y.test.tsx`, `e2e/specs/rider-core.spec.ts:657-788`; targeted
+  unit/component tests (44/44), `rider-a11y` (10/10), lint, `api:check` and `design:parity`
+  green; payment `RiderAccountStates` baselines (including loading/empty/load-error) captured in
+  the worktree with matching manifest SHA-256 hashes (to commit); web E2E spec added (not executed
+  in this review); landed 2026-12-29.
 
 ### [favorites]
 
@@ -459,9 +573,13 @@
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
-| 1 | Client route stitching accepts malformed/empty-200 legs and renders partial line/bridge; estimate geometry diverges from priced itinerary; up to 9 route calls + price recomputation | `apps/rider/src/features/map/route.ts:18-26,59-86`, `apps/rider/src/features/home/useLiveQuote.ts:92-99` | high | [routing] `02` |
-| 2 | Restored active ride has no route/retry; destination-change leaves total distance/duration stale; route retry epoch guard can be discarded by concurrent WS dispatch | `apps/rider/App.tsx:385-413,998-1000,1101-1106` | high | [routing] `04` |
-| 3 | Rider trip passes destination-inclusive `rideStops` as markers (duplicate destination marker) and never removes passed stops; map framing ignores stops/route geometry | `apps/rider/src/features/ride/state.ts:229-235`, `apps/rider/App.tsx:1718`, `apps/rider/src/features/map/MapView.web.tsx:143-185`, `MapView.native.tsx:71-86` | medium | [routing] `03/04` |
+| — | No open known bugs | — | — | — |
+
+> Known bug #1 (client route stitching / multi-leg partial line / estimate divergence) closed by
+> landed stage 02 (`[routing]` above); stage 03 (pending stop markers / pending-only route / WS stop
+> progress) landed 2026-12-29; known bugs #2/#3 (restored active-trip route/retry + stale
+> destination totals/retry epoch guard; stop-aware map framing) closed by landed stage 04
+> (`[routing]` above) 2026-12-29.
 
 E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app bug
 (`design/specs/e2e-contract.md:8-14`).
@@ -470,22 +588,19 @@ E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`STATUS.md`) | **Partial** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed (`STATUS.md`); remaining: regenerate affected visual baselines (driver trip composition baseline lacks the new marker) and Android manual check. |
-| `[map]_rider_person_marker_visibility.md` | map | landed rider login map + shared marker contract (`STATUS.md`) | **Open** — person marker is not visible on the running rider login map because the web/native MapView camera ignores the `rider` prop (centers on missing points / `(0,0)`); include rider in initial center/framing, verify web + Android native, tests/baselines. |
+| `[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`STATUS.md`) | **Partial** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed (`STATUS.md`); affected baselines (`components-icon/all-icons`, `compositions-drivertripstates`, `compositions-rideractivetripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
+| `[map]_rider_person_marker_visibility.md` | map | landed rider login map + shared marker contract (`STATUS.md`) | **Partial** — shared rider center/framing helpers, web/native `MapView` rider prop/camera/dependency/marker anchor, login + Home scope, stories/fixtures/contract/tests/Playwright marker-centering landed and condensed in `[map]` (`STATUS.md`); remaining: native Android manual login-map check on the Windows emulator host (`npm run test:android` / default-city and location-fix visibility). |
 | `[auth]_login_map_immersion_big_picture.md` | auth | landed login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in/register controls; rider + driver phases, open design decisions and design/test gates. |
 | `[promotions]_rider_promotions.md` | promotions | `api_plans/[promotions]_rider_promotions.md` | **Deferred (owner decision, 2026-12-29)** — pre-booking promo-code entry into estimate/ride creation is paused with the deferred API contract; landed list + open-ride apply + non-mutating quote evaluation remain in place. |
-| `01_[payments]_rider_payments_menu.md` | payments | `api_plans/[payments]_rider_default_payment_method.md` | **Open stage 01** — new authenticated sidebar “Payment methods” screen (list/add/delete + server-confirmed default, moved out of Profile), idempotent default action, request payment preselection/default marker, selector/story/a11y updates and tests. |
-| `02_[routing]_rider_waypoint_route.md` | routing | `api_plans/[routing]_waypoint_route_contract.md`, landed shared route helpers (`STATUS.md`) | **Open stage 02** — adopt single server waypoint-route operation on Home/trip/destination flows; remove client leg stitching and obsolete multi-leg tests; honest error/estimate mapping. |
-| `03_[routing]_rider_pending_stop_markers.md` | routing | `api_plans/[rides]_pending_stop_progress.md`, `02_[routing]_rider_waypoint_route.md` | **Open stage 03** — shared `packages/mapkit/src/routeStops.ts` selectors landed (`STATUS.md`); remaining: preserve stop kind/status in state, exclude destination duplicate marker, pending-only on-trip route/markers, WS stop-progress reconciliation, tests. |
-| `04_[routing]_rider_trip_route_state.md` | routing | `03_[routing]_rider_pending_stop_markers.md`, landed shared route helpers (`STATUS.md`) | **Open stage 04** — restored active-ride route fetch/retry with stale guard; destination-change totals/retry consistency; retry guard surviving concurrent WS dispatch; stop-aware auto framing web/native; keep ride ETA API/WS-owned. |
-| `01_[tests]_route_stop_regression.md` | tests | open waypoint route + pending-stop API plans, rider `02/03/04`, driver `routing 01` | **Open cross-app gate** — Playwright/Maestro route-through-stops/pending-stop/offer-privacy flows, selector/gate updates, one-request/no-partial-line assertions; immediate STATUS claim correction/known-bug rows done in STATUS |
+| `01_[tests]_route_stop_regression.md` | tests | open driver `routing 01`; landed rider stages 02/03/04, API waypoint/pending-stop (rider `STATUS.md`, `api_plans/STATUS.md`) | **Open cross-app gate (partial, working tree)** — base coverage in `f29ea84` plus working-tree Playwright route-through-stops/geometry assertions (rider Home ordered stops + 8-stop one-POST/no-GET storm + in-progress destination-change pending-only stops + restored-ride route retry/error; driver multi-stop response geometry/pass removal/destination-not-duplicated, estimate/outage honesty, offer snapshot privacy with real stops) and driver Maestro destination-not-duplicated assertions. Targeted isolated-port Playwright + 72 shared route unit tests green; remaining: Android Maestro on Windows host, driver `routing 01` remainder, final-tree full verify. |
 
 
 ## Decisions & invariants
 
 - The landed thin loop is the baseline; request-ride, history, profile, safety, feedback, receipt,
-  rating, cancel, map markers and push are landed (see Landed); remaining app work is tracked in
-  the open plans table above (not considered implemented until that plan lands).
+  rating, cancel, map markers (with the partial verification rows above) and push are landed (see
+  Landed); remaining app work is tracked in the open plans table above (not considered implemented
+  until that plan lands).
 - No client-synthesized straight route on any error; `is_estimate` keeps API geometry behind a
   banner; a 5xx is retryable, never a user-facing "bad input".
 - `eta_seconds === 300` (or missing/non-positive) means unknown; never render a fake ETA.
@@ -511,9 +626,10 @@ store signing, and unspecified Flutter parity beyond the open plans above. Promo
 quote evaluation, optimistic concurrency, conditional GET and the expanded receipt breakdown/ledger
 summary are landed; pre-booking promo code wiring is deferred (owner decision, 2026-12-29), while
 cancellation-fee preview/result and receipt/history fee payment UX are landed. Place
-geocode/details UI, social login, verify-email/phone UI and the rider account flow remain covered by
-open plans; request-ride, history, profile, safety, feedback, receipt, rating, cancel, map markers
-and push are landed. Re-verify against `internal/router/router.go` before loosening any row.
+geocode/details UI, social login, verify-email/phone UI and the rider account flow are landed (see
+`[places]`/`[auth]` above); request-ride, history, profile, safety, feedback, receipt, rating,
+cancel, map markers (aside from the partial map verification rows above) and push are landed.
+Re-verify against `internal/router/router.go` before loosening any row.
 
 ## Verification
 
