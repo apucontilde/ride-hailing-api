@@ -55,7 +55,10 @@ import receiptMeta, {
 } from '../src/components/RiderReceiptStates.stories';
 import accountMeta, {
   PaymentMethods,
+  PaymentMethodsEmpty,
   PaymentMethodsError,
+  PaymentMethodsLoadError,
+  PaymentMethodsLoading,
   Preferences,
   PreferencesError,
   Profile,
@@ -582,6 +585,9 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'account/preferences', meta: accountMeta, story: Preferences },
   { id: 'account/preferences-error', meta: accountMeta, story: PreferencesError },
   { id: 'account/payment-methods', meta: accountMeta, story: PaymentMethods },
+  { id: 'account/payment-methods-loading', meta: accountMeta, story: PaymentMethodsLoading },
+  { id: 'account/payment-methods-empty', meta: accountMeta, story: PaymentMethodsEmpty },
+  { id: 'account/payment-methods-load-error', meta: accountMeta, story: PaymentMethodsLoadError },
   { id: 'account/payment-methods-error', meta: accountMeta, story: PaymentMethodsError },
   { id: 'account/text-scale-200', meta: accountMeta, story: AccountTextScale200 },
   { id: 'account/text-scale-200-preferences', meta: accountMeta, story: TextScale200Preferences },
@@ -871,11 +877,16 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expect(preferencesError).toContain('Preferences could not be saved.');
 
     const payments = renderStory(accountMeta, PaymentMethods);
-    expectTestIDs(payments, [
+    const paymentTags = expectTestIDs(payments, [
+      'rider-payments',
       'rider-payment-methods',
       'rider-payment-method-pm1',
       'rider-payment-method-pm2',
       'rider-payment-method-remove',
+      'rider-payment-method-default-pm1',
+      'rider-payment-method-default-pm2',
+      'rider-payment-method-default-badge-pm1',
+      'rider-payment-default-status',
       'rider-payment-method-type-card',
       'rider-payment-method-type-wallet',
       'rider-payment-method-brand',
@@ -884,9 +895,29 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
       'rider-payment-method-exp-year',
       'rider-payment-method-add',
     ]);
+    expectNoTestID(payments, 'rider-payment-method-default-badge-pm2');
+    expect(findTag(paymentTags, 'rider-payment-method-default-pm1').attrs['data-disabled']).toBe('true');
+    expect(findTag(paymentTags, 'rider-payment-method-default-pm2').attrs['data-disabled']).toBe('false');
+    expect(findTag(paymentTags, 'rider-payment-default-status').attrs['aria-live']).toBe('polite');
+    expect(payments).toContain('Default');
+
+    const paymentsLoading = renderStory(accountMeta, PaymentMethodsLoading);
+    expectTestIDs(paymentsLoading, ['rider-payments', 'rider-payment-methods']);
+    expectNoTestID(paymentsLoading, 'rider-payment-method-pm1');
+    expect(paymentsLoading).toContain('Loading payment methods…');
+
+    const paymentsEmpty = renderStory(accountMeta, PaymentMethodsEmpty);
+    expectTestIDs(paymentsEmpty, ['rider-payments', 'rider-payment-methods', 'rider-payment-method-add']);
+    expectNoTestID(paymentsEmpty, 'rider-payment-method-pm1');
+    expect(paymentsEmpty).toContain('No payment methods saved.');
+
+    const paymentsLoadError = renderStory(accountMeta, PaymentMethodsLoadError);
+    expectTestIDs(paymentsLoadError, ['rider-payments', 'rider-payment-methods', 'rider-payment-error']);
+    expectNoTestID(paymentsLoadError, 'rider-payment-method-add');
+    expect(paymentsLoadError).toContain('Payment methods could not be loaded.');
 
     const paymentsError = renderStory(accountMeta, PaymentMethodsError);
-    expectTestIDs(paymentsError, ['rider-payment-error']);
+    expectTestIDs(paymentsError, ['rider-payment-error', 'rider-payment-method-pm1']);
     expect(paymentsError).toContain('That payment method is in use by an active ride.');
   });
 
@@ -995,6 +1026,8 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expect(accountPayments).toContain('data-scroll="true"');
     expect(numericAttr(findTag(parseTags(accountPayments), 'rider-payment-method-brand'), 'data-style-font-size')).toBe(32);
     expect(elementMarkupByTestID(accountPayments, 'rider-payment-method-add')).toContain('data-style-font-size="32"');
+    expect(findTag(parseTags(accountPayments), 'rider-payment-method-pm1').attrs['data-style-flex-direction'])
+      .toBe('column');
   });
 });
 
