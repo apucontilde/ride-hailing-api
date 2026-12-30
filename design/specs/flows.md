@@ -66,7 +66,12 @@ distinguishable. The always-visible `*-menu-open` trigger sits at the far left o
 slot, with the screen-level Back control next to it (`rider-place-back` on search); the drawer
 opens over the current screen with an explicit Close action and an appearance/sign-out footer. Items that are not
 implemented yet render as disabled `Planned` rows; each has an open plan in the owning app's
-plan domain.
+plan domain. Rider sidebar items are Request a ride/Current ride, Ride history, Profile,
+Payment methods (`rider-menu-item-payments`), Safety & SOS, and Feedback; Payment methods opens the
+dedicated `rider-payments` screen where saved methods are listed/added/removed and the rider can set
+the explicit server-confirmed default (never inferred client-side). Driver sidebar items are Online &
+offers/Current trip, Earnings, Vehicle (`driver-menu-item-vehicle`), Trip history, Profile, and
+Feedback.
 
 ## Rider loop
 
@@ -86,7 +91,10 @@ plan domain.
    preserved). Home's `rider-request` (Confirm ride) opens the final confirmation sheet (`rider-request-confirm`)
    without writing anything; it restates the server-quoted total/breakdown, pickup/ordered
    stops/dropoff (or No stops) + known route summary, selected price-tier caveat and selected
-   payment method (or No payment method). `Back`/dismiss closes with zero writes.
+   payment method (or No payment method). The request payment picker preselects the
+   server-confirmed default for an auto selection and marks that option `Default`, while an explicit
+   `No payment method` or other saved-method choice stays preserved; `Back`/dismiss closes with zero
+   writes.
 3. **Place search** — `rider-03-place-search`. `GET /api/v1/places/autocomplete?q=…`; selecting a
    result returns coordinates to the home screen. No geocode/details UI in the POC.
 4. **Matching** — `rider-04-matching`. `POST /api/v1/rides` (with `Idempotency-Key`) is triggered
@@ -138,6 +146,16 @@ plan domain.
    preview route appear before `in_progress`.
 6. **Earnings + rate rider** — `driver-06-earnings-rate-rider`.
    `GET /api/v1/driver/me/earnings` (integer cents → major units), `POST /api/v1/driver/rides/:id/rate`.
+7. **Vehicle details** — `driver-vehicle`. Openable from the sidebar `Vehicle` entry
+   (`driver-menu-item-vehicle`) on any authenticated stage. `GET /api/v1/driver/me/vehicle`
+   returns the active vehicle or `{"vehicle": null}`; `null` renders the empty setup state
+   (`driver-vehicle-empty`) with a blank form and no fabricated defaults. The form edits make,
+   model, color, year, plate number and one of the seven `vehicle_type` values; `PUT
+   /api/v1/driver/me/vehicle` sends trimmed values plus `expected_version` only when a loaded
+   vehicle has a version. A stale `409` keeps the draft visible, renders the server message
+   `vehicle details were modified; refresh and retry` verbatim, and exposes an explicit Refresh
+   action that re-reads the vehicle/version (no auto-loop or silent overwrite). Saving vehicle
+   details never changes online, ride, or earnings state.
 
 ## Screen → API / event map
 
@@ -155,6 +173,7 @@ plan domain.
 | `driver-04-trip-arrived.excalidraw` | Flag-aware `driver_arrived` | `PUT /driver/rides/:id/status {driver_arrived}` only when the global geofence flag is off | `ride.updated {driver_arrived}` (server geofence when enabled) |
 | `driver-05-trip-progress-complete.excalidraw` | In progress → complete + fare breakdown | `PUT /driver/rides/:id/status {in_progress,completed}`, `POST /navigation/route` (ordered waypoints), `POST /driver/rides/:id/stops/:sequence/pass`, `GET /rides/:id/receipt`, `GET /driver/me/earnings` | `ride.updated {in_progress,completed}`, `ride.stop_progress` |
 | `driver-06-earnings-rate-rider.excalidraw` | Earnings + rate rider | `GET /driver/me/earnings`, `POST /driver/rides/:id/rate` | none |
+| — | Vehicle details | `GET /driver/me/vehicle`, `PUT /driver/me/vehicle` | none |
 | `states-route-honesty.excalidraw` | Estimated / error / ETA-unknown states | `GET /navigation/route`, `POST /estimates/price` | `ride.updated`; offer unknown ETA fields are omitted from `ride.offer` |
 
 All paths above are under `/api/v1`; `/ws` is the non-API socket path.
