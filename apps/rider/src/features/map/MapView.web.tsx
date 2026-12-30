@@ -12,6 +12,7 @@ import {
   mapFraming,
   markerSpec,
   resolveLocatorPress,
+  snapPickupToRoad,
   type LocatorFocus,
   type LocatorPoint,
   type LocatorPressResult,
@@ -72,6 +73,7 @@ export default function MapView({
   }, []);
   const hasLocation = isValidLocation(riderLocation.location);
   const currentPoint = hasLocation ? riderLocation.location : undefined;
+  const pickupMarker = pickup ? snapPickupToRoad(pickup, route) : undefined;
   const hasItinerary = hasLocatorItinerary(pickup, dropoff);
   const itineraryKey = riderItineraryKey({ pickup, stops, dropoff });
   const fallbackKey = hasRiderFramingItinerary({ pickup, stops, dropoff })
@@ -245,7 +247,7 @@ export default function MapView({
       markerRefs.current.push(marker);
     };
 
-    if (pickup) addMarker(pickup, 'pickup', {});
+    if (pickupMarker) addMarker(pickupMarker, 'pickup', {});
     if (dropoff) addMarker(dropoff, 'destination', {});
     stops?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
     if (driver) addMarker(driver, 'vehicle', { heading: driver.heading }, driverMarkerTestID);
@@ -259,6 +261,8 @@ export default function MapView({
     ready,
     pickup?.lat,
     pickup?.lng,
+    pickupMarker?.lat,
+    pickupMarker?.lng,
     dropoff?.lat,
     dropoff?.lng,
     driver?.lat,

@@ -75,6 +75,34 @@ export function routeStateFromResponse(
     : { status: 'ready', coordinates: polyline };
 }
 
+/**
+ * Snaps a pickup pin to the nearest road vertex represented by a ready route.
+ * The API pins the polyline endpoints to the raw request coordinates; the
+ * interior vertices are the snapped road nodes. Estimate/error routes have no
+ * road geometry, so the original pin is returned unchanged.
+ */
+export function snapPickupToRoad<T extends LatLng>(
+  pickup: T,
+  route: RouteRenderState,
+): T {
+  if (!isValidRoutePoint(pickup) || route.status !== 'ready') return pickup;
+  const interior = route.coordinates.filter(isValidRoutePoint).slice(1, -1);
+  if (interior.length === 0) return pickup;
+  const cosLat = Math.cos((pickup.lat * Math.PI) / 180);
+  let best = pickup;
+  let bestDistance = Number.POSITIVE_INFINITY;
+  for (const candidate of interior) {
+    const dLat = candidate.lat - pickup.lat;
+    const dLng = (candidate.lng - pickup.lng) * cosLat;
+    const distance = dLat * dLat + dLng * dLng;
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = candidate;
+    }
+  }
+  return { ...pickup, lat: best.lat, lng: best.lng };
+}
+
 /** Returns null for the error state: "no polyline" is the only honest error render. */
 export function polylineProps(
   state: RouteRenderState,

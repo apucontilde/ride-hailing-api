@@ -126,6 +126,9 @@ export function webMarkerPresentation(
   if (layout.transformDegrees !== null) {
     style.transform = `rotate(${layout.transformDegrees}deg)`;
   }
+  if (layout.shadow !== undefined) {
+    style.boxShadow = layout.shadow;
+  }
   return {
     role: 'img',
     ariaLabel: spec.label,

@@ -12,6 +12,7 @@ import {
   markerLayout,
   markerSpec,
   resolveLocatorPress,
+  snapPickupToRoad,
   type LocatorFocus,
   type LocatorPoint,
   type LocatorPressResult,
@@ -74,6 +75,7 @@ export default function MapView({
   }, []);
   const hasLocation = isValidLocation(riderLocation.location);
   const currentPoint = hasLocation ? riderLocation.location : undefined;
+  const pickupMarker = pickup ? snapPickupToRoad(pickup, route) : undefined;
   const hasItinerary = hasLocatorItinerary(pickup, dropoff);
 
   const centerPoint: MapPoint | undefined = mapCenterPoint({
@@ -156,6 +158,15 @@ export default function MapView({
       ? {}
       : { transform: [{ rotate: `${layout.transformDegrees}deg` }] };
     const iconOnly = spec.shape === 'person' || spec.shape === 'car';
+    const pickupShadow = spec.kind === 'pickup'
+      ? {
+          shadowColor: theme.color.fg,
+          shadowOffset: { width: 0, height: theme.border.width },
+          shadowOpacity: 0.35,
+          shadowRadius: theme.border.width * 3,
+          elevation: 3,
+        }
+      : {};
     return (
       <View
         testID={markerTestID}
@@ -171,6 +182,7 @@ export default function MapView({
           borderColor: spec.border,
           borderWidth: layout.borderWidth,
           borderRadius: layout.borderRadius,
+          ...pickupShadow,
           ...rotation,
         }}
         collapsable={false}
@@ -310,7 +322,7 @@ export default function MapView({
             />
           </GeoJSONSource>
         ) : null}
-        {pickup ? <Marker lngLat={[pickup.lng, pickup.lat]}>{markerView('pickup', {})}</Marker> : null}
+        {pickupMarker ? <Marker lngLat={[pickupMarker.lng, pickupMarker.lat]}>{markerView('pickup', {})}</Marker> : null}
         {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView('destination', {})}</Marker> : null}
         {stops?.map((stop, index) => (
           <Marker key={`stop-${index}`} lngLat={[stop.lng, stop.lat]}>

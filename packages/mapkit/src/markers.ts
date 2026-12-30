@@ -50,6 +50,7 @@ export interface MarkerLayoutTokens {
   readonly size: { readonly marker: number; readonly vehicle: number };
   readonly radius: { readonly sm: number; readonly md: number };
   readonly font: { readonly meta: number };
+  readonly shadow?: { readonly surface: string };
 }
 
 export interface MarkerLayout {
@@ -62,6 +63,8 @@ export interface MarkerLayout {
   readonly iconWidth: number;
   readonly iconHeight: number;
   readonly transformDegrees: number | null;
+  /** Token shadow for the prominent pickup ring on maps. */
+  readonly shadow?: string;
 }
 
 /**
@@ -176,11 +179,13 @@ export function markerSpec(
 /** Resolves a descriptor into concrete geometry from the role token set. */
 export function markerLayout(spec: MarkerSpec, tokens: MarkerLayoutTokens): MarkerLayout {
   const box =
-    spec.size === 'vehicle'
-      ? tokens.size.vehicle
-      : spec.size === 'compact'
-        ? tokens.size.marker / 2
-        : tokens.size.marker;
+    spec.kind === 'pickup'
+      ? Math.round(tokens.size.marker * 0.75)
+      : spec.size === 'vehicle'
+        ? tokens.size.vehicle
+        : spec.size === 'compact'
+          ? tokens.size.marker / 2
+          : tokens.size.marker;
   const iconOnly = spec.shape === 'person' || spec.shape === 'car';
   const car = spec.shape === 'car';
   // The car artwork is 120×84; height is the vehicle marker token and width
@@ -208,6 +213,9 @@ export function markerLayout(spec: MarkerSpec, tokens: MarkerLayoutTokens): Mark
     iconWidth: iconOnly ? width : tokens.size.marker,
     iconHeight: iconOnly ? height : tokens.size.marker,
     transformDegrees,
+    ...(spec.kind === 'pickup' && tokens.shadow?.surface !== undefined
+      ? { shadow: tokens.shadow.surface }
+      : {}),
   };
 }
 

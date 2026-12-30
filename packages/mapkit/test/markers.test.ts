@@ -120,12 +120,21 @@ describe('shared marker contract', () => {
     const pickup = markerSpec('pickup', riderTokens);
     const pickupLayout = markerLayout(pickup, layoutTokens);
     expect(pickupLayout).toMatchObject({
-      width: 24,
-      height: 24,
+      width: 18,
+      height: 18,
       borderWidth: 2,
-      borderRadius: 12,
+      borderRadius: 9,
       transformDegrees: null,
     });
+    const shadowedPickup = markerLayout(pickup, {
+      ...layoutTokens,
+      shadow: { surface: '0 4px 16px rgba(28,28,26,.10)' },
+    });
+    expect(shadowedPickup.shadow).toBe('0 4px 16px rgba(28,28,26,.10)');
+    expect(markerLayout(markerSpec('destination', riderTokens), {
+      ...layoutTokens,
+      shadow: { surface: '0 4px 16px rgba(28,28,26,.10)' },
+    }).shadow).toBeUndefined();
 
     const destinationLayout = markerLayout(markerSpec('destination', riderTokens), layoutTokens);
     expect(destinationLayout).toMatchObject({
@@ -226,11 +235,16 @@ describe('shared marker contract', () => {
   });
 
   it('builds web marker presentation with labels and conditional rotation', () => {
-    const pickup = webMarkerPresentation(markerSpec('pickup', riderTokens), layoutTokens);
+    const pickup = webMarkerPresentation(markerSpec('pickup', riderTokens), {
+      ...layoutTokens,
+      shadow: { surface: '0 4px 16px rgba(28,28,26,.10)' },
+    });
     expect(pickup.role).toBe('img');
     expect(pickup.ariaLabel).toBe('Pickup');
-    expect(pickup.style.width).toBe('24px');
+    expect(pickup.style.width).toBe('18px');
+    expect(pickup.style.height).toBe('18px');
     expect(pickup.style.borderWidth).toBe('2px');
+    expect(pickup.style.boxShadow).toBe('0 4px 16px rgba(28,28,26,.10)');
     expect(pickup.html).toBeUndefined();
 
     const stop = webMarkerPresentation(
