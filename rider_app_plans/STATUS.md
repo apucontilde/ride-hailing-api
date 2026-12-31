@@ -17,7 +17,7 @@
 - **Expo workspace + toolchain:** npm workspaces, root verify/build/test scripts, Expo 54 + React
   19 + RN 0.81 apps — `package.json:6-27`, `apps/rider/package.json:1-20`.
 - **Generated HTTP boundary:** the rider facade wraps `ApiClientBase`; the client manifest records
-  the OpenAPI source hash and 119 operations / 155 schemas — `apps/rider/src/services/api.ts`,
+  the OpenAPI source hash and 120 operations / 158 schemas — `apps/rider/src/services/api.ts`,
   `packages/api-client/src/generated/manifest.json`.
 - **Design gate closed before screen code:** 13 approved `design/wireframes/*.excalidraw` scenes;
   Look C · Neutral Utility locked in `design/specs/design-decision.json:2-26` and
@@ -155,8 +155,9 @@
 - **Final ride-request confirmation sheet:** Home's `rider-request` (`Confirm ride`) always opens the
   shared `@poc/ui` `RideConfirmSheet` overlay (rider composition `RequestConfirmOverlay`) restating
   the API-quoted total/breakdown, pickup/ordered stops (with `Stop N` fallback or explicit `No stops`)
-  /dropoff plus known route distance/ETA summary, price-tier caveat, and selected payment method or
-  `No payment method`; an immutable snapshot fingerprint marks the sheet stale on any
+  /Destination plus known route distance/ETA summary, price-tier caveat, and selected payment option
+  (Cash + supporting copy or saved method; no placeholder/no-method option, explicit
+  `payment_method_type:'cash'`/`payment_method_id` create body); an immutable snapshot fingerprint marks the sheet stale on any
   endpoint/stop/tier/payment/quote change (submit disabled, Refresh/Back) and quote refreshes pause
   while open; only `rider-request-confirm-submit` creates via the existing
   `resolveRideCreation` single-flight/idempotency path (no auto-retry/double create), failures keep
@@ -178,6 +179,45 @@
   `apps/rider/src/features/home/useLiveQuote.ts:58-60,127-144`,
   `apps/rider/test/request-flow.test.ts:371-460`,
   `e2e/specs/rider-core.spec.ts:397-423`, `design/specs/flows.md:95-99`; landed 2026-12-29.
+- **Rider Destination terminology, gated Add stop + itinerary editor:** rider-facing copy uses
+  `Destination` everywhere (wire fields/stable testIDs unchanged); `rider-stops`/`rider-stop-add`
+  render only when a final Destination exists (clearing hides them while preserving hidden
+  intermediate stops; a new Destination restores them; cap 8 disables Add stop); `Add stop` opens
+  the Home overlay sheet (`rider-itinerary-editor`, same stacking level as confirmation, mutually
+  exclusive) with Pickup context (`Choose pickup` placeholder when null), ordered stop rows with
+  accessible Move up/Move down/Remove controls, current Destination last with Change destination,
+  inline quote loading/error/retry, and Close/back/backdrop/Escape that keep applied edits; App
+  owns `itineraryEditorOpen`/`searchOrigin` (editor search return reopens the editor, Menu closes
+  the editor first), `moveStop` replaces direct reorder, and add/remove/reorder/change-destination
+  clear tier while the live quote recomputes —
+  `apps/rider/src/features/home/{ItineraryEditorSheet.tsx:102-310,HomeScreen.tsx:210-227,430,476-498}`,
+  `apps/rider/src/features/ride/itinerary.ts:1-41`,
+  `apps/rider/src/features/home/{requestConfirmation.ts:268,RequestConfirmOverlay.tsx:107}`,
+  `apps/rider/src/features/{search/copy.ts:20-26,history/history.ts:281}`,
+  `apps/rider/App.tsx:251-252,445-451,1179-1246,1857-1928,2058-2172`,
+  `packages/ui/src/components/RiderItineraryEditorStates.stories.tsx`,
+  `design/specs/{e2e-contract.md:41,flows.md:129-145}`,
+  `apps/rider/test/{itinerary-editor.test.tsx,home-clear-destination-markers.test.tsx,request-helpers.test.ts}`,
+  `e2e/specs/rider-core.spec.ts:2059-2157`; landed 2026-12-30.
+- **Rider Home nearby-drivers inline refresh timer:** one notice row (`rider-nearby-drivers`) with
+  ready `Nearby drivers available` / zero `No nearby drivers` / `Loading nearby drivers…` on every
+  refresh / verbatim public error, trailing icon-only `IconButton` refresh
+  (`rider-nearby-drivers-retry`, `Refresh nearby drivers`, busy while loading, clicks supersede
+  in-flight requests) and zero-padded `NNs` `rider-nearby-drivers-timer` hidden from assistive
+  tech; pure injected `createNearbyDriversController` deadline timer auto-refetches at `00s` and
+  resets to `10s`, manual press refreshes immediately and resets to `10s`, stale responses are
+  ignored, timing/fetch runs continuously while authenticated with a pickup (including
+  background/menu-hidden/search/active ride), and only null pickup/sign-out/unmount/draft reset
+  clears it (App passes `stage !== 'login' && !booting`, no home-only gate) —
+  `apps/rider/src/features/home/nearbyDrivers.ts:3-176`,
+  `apps/rider/src/features/home/useNearbyDrivers.ts:4-35`,
+  `apps/rider/src/features/home/HomeScreen.tsx:52,109,519-597`,
+  `apps/rider/App.tsx:406`,
+  `packages/ui/src/components/RiderHomeStates.stories.tsx:210-264`,
+  `apps/rider/test/{nearby-drivers.test.ts,home-nearby.test.tsx}`,
+  `packages/ui/test/rider-a11y.test.tsx:714-759,1262`,
+  `design/specs/{e2e-contract.md:36,flows.md:138-150}`,
+  `e2e/specs/rider-core.spec.ts:2220`; landed 2026-12-30.
 
 ### [routing]
 
@@ -251,6 +291,33 @@
   `apps/rider/test/map-person-marker.test.tsx`, `e2e/specs/rider-core.spec.ts:434-501`;
   `npm run test:unit` (97 files / 816 tests) and targeted rider lint green; restored-route
   Playwright spec added (not executed in this review); landed 2026-12-29.
+- **Rider/shared road-snapped endpoints (stage 01, landed):** shared `@poc/mapkit`
+  `SnapPair`/`isValidSnapPair`/`snappedPoint`/`snappedOrRaw`/`displayPointForRoute`/
+  `isRawEstimateRoute` require finite/in-range/non-`(0,0)` pairs else raw fallback; raw request
+  selectors stay raw (`routeWaypoints`, `intermediateStops`/`pendingStops`/`markerStops`, display
+  stop helper); temporary `snapPickupToRoad` deleted; rider parses/hydrates ride+stop snaps
+  (`RiderRideStop` flat fields; malformed pair treated as absent without dropping raw rows),
+  Home/quote consumes ordered route `snapped_waypoints` aligned by echoed raw coordinates (no
+  geometry matching), Matching/Trip/Safety display markers and framing/locator resolve valid
+  snaps else raw with `is_estimate` forcing raw for the whole itinerary and raw labels/addresses
+  unchanged; WS `ride.updated` additive raw+snapped `PlaceInfo` merges under
+  ride/version/generation/terminal guards (stale destination snap cleared; destination sentinel
+  mirrors dropoff) while `ride.stop_progress` preserves existing stop snaps; Safety map renders
+  snapped display pickup/dropoff while SOS coordinate payload always uses raw ride pickup; raw
+  request/confirmation/fingerprint/history/nearby/SOS inputs stay raw —
+  `packages/mapkit/src/{snapped.ts:13-85,routeStops.ts:98,locator.ts:86,270}`,
+  `packages/mapkit/test/{snapped.test.ts,routeStops.test.ts,locator.test.ts}`,
+  `packages/mapkit/test/mapkit.test.ts:80`,
+  `apps/rider/src/features/ride/displayRouteMarkers.ts:56-260`,
+  `apps/rider/src/features/ride/stops.ts:20-34,116-130,291-294,414-439`,
+  `apps/rider/src/features/home/{quoteLoader.ts:92,useLiveQuote.ts:57-72,245-246,HomeScreen.tsx:116,220-227}`,
+  `apps/rider/src/features/ride/tripRoute.ts:123`,
+  `apps/rider/src/features/map/{framing.ts:38-84,MapView.web.tsx:79-90,MapView.native.tsx:80-84}`,
+  `apps/rider/src/features/safety/SafetyScreen.tsx:46-76,107-114`,
+  `apps/rider/App.tsx:299,2106`,
+  `apps/rider/test/{display-route-markers.test.ts,rider-ws-place-info.test.ts,rider-route-snaps.test.ts,app-route-snaps.test.ts,map-marker-key.test.ts}`,
+  `design/specs/{e2e-contract.md:16-17,32,44,50,65,flows.md:37-73}`,
+  `e2e/specs/rider-core.spec.ts:105-324`; landed 2026-12-30.
 
 ### [history]
 
@@ -462,14 +529,53 @@
 
 ### [payments]
 
-- **Rider payment methods + ride payment recovery:** Payments screen (moved out of Profile) lists/
-  adds/deletes safe payment-method metadata (retryable errors, 409 in-use delete stays), request
-  screen selects an optional method and sends `payment_method_id` only when selected,
-  active/completed rides show payment status, support method change/unlink
-  (`PUT /rides/:id/payment`), failed-payment copy from fixed public codes, and explicit retry
-  (`POST /rides/:id/payment/attempts`) with non-retryable `503 PAYMENT_UNAVAILABLE` copy and no
-  fake paid — `apps/rider/src/features/payments/*.tsx`, `payments.ts`, `usePaymentMethods.ts`,
-  `apps/rider/src/services/api.ts`, `apps/rider/App.tsx`, `apps/rider/test/payments.test.ts`.
+- **Rider Cash payment picker + explicit request selection:** request payment control is a
+  collapsed selected-option button (`rider-request-payment-selected`, accessible expanded/disabled,
+  visible/accessible `Default` marker) that opens a token-only scrollable dropdown
+  (`rider-request-payment-menu`) listing Cash first with supporting copy
+  `Pay the driver directly. The app only records that payment was received.` then server-ordered
+  saved methods with server `Default` only on the saved default; Cash derives `Default` only when
+  no saved default card exists, auto resolves saved default card else Cash once methods settle,
+  explicit Cash persists even with a saved default, explicit deleted method falls back to auto,
+  and selection resets with the shared request draft on Done/sign-out; saved-method loading shows
+  `Loading payment methods…` and error shows `Payment method unavailable` + inline
+  `rider-request-payment-error`/Retry even collapsed, keeping `rider-request`/confirmation blocked
+  and never transiently resolving Cash; no retired `-none`/`No payment method`; confirmation
+  snapshot/payment fingerprint/copy carry Cash or saved method and create body sends exactly one
+  explicit field (`{payment_method_type:'cash'}` with no `payment_method_id` or
+  `{payment_method_id}` only), and update bodies send explicit Cash
+  `{payment_method_type:'cash', expected_version?}` or `{payment_method_id, expected_version?}`
+  through typed generated request types (no implicit server default lookup) —
+  `apps/rider/src/features/payments/payments.ts:179-232,240-512` ,
+  `apps/rider/src/features/home/{RequestPaymentControl.tsx:26-311,HomeScreen.tsx:47-48,95-96,197,requestConfirmation.ts:134-147,248-305}`,
+  `apps/rider/src/services/api.ts:135-146,696-698,749`,
+  `apps/rider/App.tsx:223,438,2172`,
+  `packages/ui/src/components/RiderHomeStates.stories.tsx:405-414`,
+  `apps/rider/test/{payments-cash.test.ts,payments.test.ts,payments-screen.test.tsx,request-confirmation.test.ts}`,
+  `packages/ui/test/rider-a11y.test.tsx`, `design/specs/{e2e-contract.md:37,60,flows.md:158-177}`,
+  `e2e/specs/rider-core.spec.ts:1137-1371`; landed 2026-12-30.
+- **Rider Cash ride/receipt state + convergence refresh:** receipt `receipt.payment` and ride
+  snapshots parse `payment_method_type` strictly (missing/invalid = `unknown`/`Payment method`,
+  never inferred Cash); Cash pending renders `Payment pending` (completed detail `Pay the driver
+  directly. The driver confirms receipt in their app.`) and Cash paid renders `Payment received`
+  on both `rider-receipt-payment-status` and `rider-ride-payment-status` while receipt ledger
+  Captured/Net rows stay method-agnostic and history cancellation shows `Payment received`;
+  open rides expose the active picker with `rider-ride-payment-option-cash` always
+  visible/enabled independent of saved-method loading/error, a 409 keeps change retry available,
+  completed rides have no `Change payment method`/change action, and Cash has no card
+  retry/`Attempt payment`/503 copy (`canRetryRidePayment` false); explicit
+  `rider-ride-payment-refresh`/`rider-receipt-payment-refresh` plus re-fetch on screen
+  re-entry/foreground refreshes ride detail + receipt/history under stale/generation guards and
+  conditional 304 (ride detail supplies payment status, receipt supplies method/totals) so stale
+  pending never regresses confirmed paid; failed-payment copy comes from fixed public codes and
+  card/wallet keep explicit `POST /rides/:id/payment/attempts` retry with non-retryable
+  `503 PAYMENT_UNAVAILABLE` copy and no fake paid —
+  `apps/rider/src/features/payments/{payments.ts:730,966,RidePaymentSection.tsx:98-280}`,
+  `apps/rider/src/features/ride/{receiptBreakdown.ts,ReceiptScreen.tsx:34-52,122-177,state.ts}`,
+  `apps/rider/src/features/history/history.ts:272-295`,
+  `apps/rider/App.tsx`, `apps/rider/test/{payments-cash.test.ts,ride-payment-section.test.tsx,receipt.test.ts,receipt-screen.test.tsx,history.test.ts}`,
+  `design/specs/{e2e-contract.md:47,61-63,flows.md:189-211}`,
+  `e2e/specs/rider-core.spec.ts:1498-1620`; landed 2026-12-30.
 - **Rider Payments menu + server-confirmed default:** authenticated sidebar gains “Payment methods”
   (`payments`, icon `card`, description “Saved methods and default”, selector
   `rider-menu-item-payments`) as a first-class `RiderStage`/`RiderMenuSection` with section Back
@@ -482,11 +588,7 @@
   body), applies only the server-returned method as the single authoritative default (no
   optimistic marker), disables/no-ops repeating the current default, keeps the list on failure with
   the verbatim public API message + retry, and reloads authoritative rows on 404/409/malformed
-  reply; the request payment picker models `auto`/`none`/`method` selection (auto preselects the
-  server-confirmed default or none, explicit none persists even with a default, explicit method is
-  kept or falls back to auto when deleted), shows an accessible `Default` marker on the default
-  option, and resets explicit selection with the shared request draft on Done/sign-out; no server
-  ride-create/fallback change —
+  reply —
   `apps/rider/src/features/menu/AppMenu.tsx:87`,
   `apps/rider/src/features/ride/state.ts:33,37-45`,
   `apps/rider/App.tsx:206-208,387-394,1701,1884-1888,1951-1962,2094-2100`,
@@ -496,11 +598,10 @@
   `design/specs/{e2e-contract.md:53-54,63,flows.md:69-72,94-97}`,
   `apps/rider/test/{payments.test.ts,payments-screen.test.tsx,request-confirmation.test.ts}`,
   `packages/ui/src/components/RiderAccountStates.stories.tsx`,
-  `packages/ui/test/rider-a11y.test.tsx`, `e2e/specs/rider-core.spec.ts:657-788`; targeted
-  unit/component tests (44/44), `rider-a11y` (10/10), lint, `api:check` and `design:parity`
-  green; payment `RiderAccountStates` baselines (including loading/empty/load-error) captured in
-  the worktree with matching manifest SHA-256 hashes (to commit); web E2E spec added (not executed
-  in this review); landed 2026-12-29.
+  `packages/ui/test/rider-a11y.test.tsx`, `e2e/specs/rider-core.spec.ts:657-788`; landed
+  2026-12-29.
+
+
 
 ### [favorites]
 
@@ -577,6 +678,13 @@
 > progress) landed 2026-12-29; known bugs #2/#3 (restored active-trip route/retry + stale
 > destination totals/retry epoch guard; stop-aware map framing) closed by landed stage 04
 > (`[routing]` above) 2026-12-29.
+>
+> API-owned known bug #44 (Cash confirmation recomputes expected net from the current
+> `PAYOUT_COMMISSION_RATE`; a rate change before/after confirmation fails closed with retryable
+> `500 ErrCashPaymentInconsistent`, no partial paid; `api_plans/STATUS.md` known bug #44) is not
+> fixed in the apps. Cash rides stay `Payment pending` until driver confirmation, have no card
+> retry/Cash cancellation-fee retry, and completed rides cannot switch payment method; missing or
+> invalid `payment_method_type` remains `unknown`, never Cash.
 
 E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app bug
 (`design/specs/e2e-contract.md:8-14`).
@@ -585,15 +693,12 @@ E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
+| `01_[routing]_route_geometry_rendering.md` | routing | open `api_plans/[routing]_road_geometry.md`; landed shared mapkit route/snap/framing contracts (`STATUS.md`) | **Open — shared mapkit + rider road-geometry rendering**: preserve dense/curved API polylines verbatim (no client simplification/smoothing/snap), shared mapkit line paint joins/caps (round joins; solid round caps, dashed estimate butt caps), curved/dense validation/framing tests, rider route fixtures/E2E + Android visual verification; cross-domain `routing` stage 01 (driver stage 02 depends on it). |
 | `[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`STATUS.md`) | **Partial** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed (`STATUS.md`); affected baselines (`components-icon/all-icons`, `compositions-drivertripstates`, `compositions-rideractivetripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `[map]_rider_person_marker_visibility.md` | map | landed rider login map + shared marker contract (`STATUS.md`) | **Partial** — shared rider center/framing helpers, web/native `MapView` rider prop/camera/dependency/marker anchor, login + Home scope, stories/fixtures/contract/tests/Playwright marker-centering landed and condensed in `[map]` (`STATUS.md`); remaining: native Android manual login-map check on the Windows emulator host (`npm run test:android` / default-city and location-fix visibility). |
 | `[auth]_login_map_immersion_big_picture.md` | auth | landed login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in/register controls; rider + driver phases, open design decisions and design/test gates. |
 | `[promotions]_rider_promotions.md` | promotions | deferred pair with `api_plans/[promotions]_rider_promotions.md` (owner decision 2026-12-29; unnumbered deferred pair — not an active chain stage) | **Deferred (owner decision, 2026-12-29)** — pre-booking promo-code entry into estimate/ride creation is paused with the deferred API contract; landed list + open-ride apply + non-mutating quote evaluation remain in place. |
-| `[request]_home_destination_itinerary_editor.md` | request | landed rider request composer + live quote + confirmation + waypoint stops (`STATUS.md`) | **Open** — rider-facing `Destination` wording everywhere, hide `Add stop` until a final destination is picked, and replace direct-add with an itinerary editor showing the current destination, adding a stop/changing destination, and accessible stop reordering; selectors/contract/stories/E2E notes and verification in the plan. |
-| `[request]_nearby_drivers_inline_refresh_timer.md` | request | landed rider Home live quote + nearby-drivers context (`STATUS.md`) | **Open** — remove the separate nearby-drivers Retry button/error row and render one notice line with an icon-only circular-arrow refresh button + small zero-padded 10s countdown; auto-retry at `00s`, manual click retries immediately and resets to `10s`, with selectors/stories/tests/contract notes in the plan. |
-| `01_[payments]_rider_request_cash_payment_picker.md` | payments | open API chain head `api_plans/[payments]_cash_pay_driver_directly_and_received_confirmation.md` | **Open** — request payment control shows collapsed selected option and opens a dropdown of Cash + saved methods (`rider-request-payment-selected`/`-menu`/`-option-cash`; remove `-none` and "No payment method"), saved default card wins else Cash default, explicit Cash override, confirmation snapshot/copy and create body carry Cash vs saved method, active/receipt Cash copy + no card retry for Cash, contract/stories/unit/E2E updates |
-| `01_[routing]_road_snapped_route_endpoints.md` | routing | open API `api_plans/[routing]_road_edge_snapped_routes.md`; landed rider waypoint/stops/trip-route + marker visuals (`STATUS.md` `[routing]`/`[map]`) | **Open stage 01 (owner decisions 2026-12-29)** — shared `@poc/mapkit` snapped-or-raw helpers; retire temporary `snapPickupToRoad` client hack; parse/hydrate ride+stop snapped coords; rider Home/trip/confirmation/markers/framing consume snapped route/ride points (raw fallback on estimate/uncovered, labels unchanged); fixtures/contracts/tests/Playwright |
-| `01_[tests]_route_stop_regression.md` | tests | open driver `routing 01`; landed rider stages 02/03/04, API waypoint/pending-stop (rider `STATUS.md`, `api_plans/STATUS.md`) | **Open cross-app gate (partial, working tree)** — base coverage in `f29ea84` plus working-tree Playwright route-through-stops/geometry assertions (rider Home ordered stops + 8-stop one-POST/no-GET storm + in-progress destination-change pending-only stops + restored-ride route retry/error; driver multi-stop response geometry/pass removal/destination-not-duplicated, estimate/outage honesty, offer snapshot privacy with real stops) and driver Maestro destination-not-duplicated assertions. Targeted isolated-port Playwright + 72 shared route unit tests green; remaining: Android Maestro on Windows host, driver `routing 01` remainder, final-tree full verify. Owner-locked cross-domain `tests` gate stage `01` label (numbering exception: depends on open driver `routing` stage 01 across domains; no same-tag `tests` chain). |
+| `01_[tests]_route_stop_regression.md` | tests | open driver `routing 01`; landed rider stages 02/03/04/road-snapped endpoints, API waypoint/pending-stop (rider `STATUS.md`, `api_plans/STATUS.md`) | **Open cross-app gate (partial)** — base coverage in `f29ea84` plus Playwright route-through-stops/geometry assertions (rider Home ordered stops + 8-stop one-POST/no-GET storm + in-progress destination-change pending-only stops + restored-ride route retry/error; driver multi-stop response geometry/pass removal/destination-not-duplicated, estimate/outage honesty, offer snapshot privacy with real stops) and driver Maestro destination-not-duplicated assertions; Android Maestro 2/2 current (2026-12-30) and targeted shared route unit tests/Playwright green. Remaining: driver `routing 01` remainder, final-tree full verify. Owner-locked cross-domain `tests` gate stage `01` label (numbering exception: depends on open driver `routing` stage 01 across domains; no same-tag `tests` chain). |
 
 **Numbering exceptions:** `[promotions]_rider_promotions.md` stays unnumbered as one half of the
 deferred owner pair with `api_plans/[promotions]_rider_promotions.md` (both paused 2026-12-29, no
@@ -603,12 +708,25 @@ domains (tag-chain numbering exception per `skills/plan-management/SKILL.md`).
 
 ## Decisions & invariants
 
-- The landed thin loop is the baseline; request-ride, history, profile, safety, feedback, receipt,
-  rating, cancel, map markers (with the partial verification rows above) and push are landed (see
+- The landed thin loop is the baseline; request-ride (including Destination wording/gated Add stop
+  itinerary editor and the nearby-drivers inline refresh timer), history, profile, safety, feedback,
+  receipt, rating, cancel, explicit Cash request/ride/receipt payment behavior, road-snapped display
+  endpoints, map markers (with the partial verification rows above) and push are landed (see
   Landed); remaining app work is tracked in the open plans table above (not considered implemented
   until that plan lands).
 - No client-synthesized straight route on any error; `is_estimate` keeps API geometry behind a
   banner; a 5xx is retryable, never a user-facing "bad input".
+- The API is the single road-snap authority: apps never compute client road-snap/edge geometry,
+  keep request bodies/labels/addresses raw, render valid persisted/route snapped coordinates else
+  raw, and force raw whole-itinerary markers/line on a raw-pin estimate. Persisted ride/stop snaps
+  are booking-time values and do not follow later graph/elevation changes; road-graph/elevation
+  re-imports require an API restart, and pgRouting partial-edge `pgr_with_points` parity remains
+  deferred (`api_plans/STATUS.md` `[routing]`/`[rides]`).
+- Cash payment selection is explicit (`payment_method_type:'cash'` with no `payment_method_id`, or
+  `payment_method_id` only; no implicit server default lookup); there is no payment-method switch
+  after completion, Cash has no card retry/cancellation-fee retry, Cash is excluded from
+  withdrawable/Available earnings, and Cash `Payment received` comes only from authoritative
+  driver confirmation/refresh.
 - `eta_seconds === 300` (or missing/non-positive) means unknown; never render a fake ETA.
 - Receipts/tips format API integer minor units with returned currency + `minor_unit_exponent`;
   never read removed legacy float money fields, hardcode a symbol, or round to whole units. Other
@@ -629,8 +747,10 @@ domains (tag-chain numbering exception per `skills/plan-management/SKILL.md`).
 
 Remaining thin-loop non-goals: driver isochrone/heatmap, driver queue/rider stubs, iOS verification,
 store signing, and unspecified Flutter parity beyond the open plans above. Promotions list/apply/
-quote evaluation, optimistic concurrency, conditional GET and the expanded receipt breakdown/ledger
-summary are landed; pre-booking promo code wiring is deferred (owner decision, 2026-12-29), while
+quote evaluation, optimistic concurrency, conditional GET, the expanded receipt breakdown/ledger
+summary, Destination itinerary editor, nearby-drivers inline refresh timer, explicit Cash
+picker/ride/receipt/refresh and road-snapped display endpoints are landed; pre-booking promo code
+wiring is deferred (owner decision, 2026-12-29), while
 cancellation-fee preview/result and receipt/history fee payment UX are landed. Place
 geocode/details UI, social login, verify-email/phone UI and the rider account flow are landed (see
 `[places]`/`[auth]` above); request-ride, history, profile, safety, feedback, receipt, rating,
@@ -652,7 +772,13 @@ npx expo run:android --variant release
 npm run test:android
 ```
 
-Current verification: run command block above on the final tree; `npm run design:parity`,
-`npm run test:unit`, `npm run lint`, `npm run api:check`, and app builds are required gates; native
-Android checks run only on the Windows emulator host. Earlier per-feature landing matrices are in
-git history.
+Current verification (2026-12-30 current-tree evidence for the six landed plans): `npm run
+test:unit` 124 files / 1104 tests green; Go `go test -count=1 ./...`, `go vet ./...`,
+`golangci-lint` and `npm run api:check` green; visual gate 170 stories / 680 captures / 0 audit
+failures; Playwright rider-core 19/19, driver-core 18/18, web-two-apps 1/1 green; Android Maestro
+2/2 current on the native Windows `Pixel_6_API_33` host (rider-core + driver-core). No single full
+`npm run verify` log or full `make test-integration` run is claimed here; manual on-device
+visual/behavior checks and full live-Postgres integration remain rollout gates
+(`docs/production-readiness.md`). `npm run design:parity`, `npm run test:unit`, `npm run lint`,
+`npm run api:check`, and app builds are required gates; native Android checks run only on the
+Windows emulator host. Earlier per-feature landing matrices are in git history.

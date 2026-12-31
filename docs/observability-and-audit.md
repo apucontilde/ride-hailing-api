@@ -136,7 +136,12 @@ Hooked sensitive actions:
 - account deletion (`DELETE /api/v1/rider/me` → `account.delete`),
 - payment-method add/delete/default
   (`payment_method.create`/`payment_method.delete`/`payment_method.default`)
-  and ride link/unlink (`payment_method.link`/`payment_method.unlink`),
+  and ride payment selection link/cash (`payment_method.link` for a saved
+  method id / `payment_method.cash` for explicit Cash selection),
+- Cash receipt confirmation
+  (`POST /api/v1/driver/rides/:id/payment/received` → transactional
+  `payment.cash_received` audit row and matching `payment.cash_received`
+  outbox event committed in the same database transaction),
 - payment gateway webhooks (`payment.webhook.receive`),
 - payment attempt creation (`payment_attempt.create`),
 - admin payment refund/dispute/resolve/reconciliation/ops-report reads

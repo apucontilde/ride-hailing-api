@@ -46,6 +46,28 @@
 - Native A\* engine + uniform spatial-grid snap (grid ~77,000× faster than the linear scan: 163 ns
   vs 12.4 ms) — `internal/routing/routing.go:53` (`cells [][]int64`), `:93-210`
   (`buildGrid`/`gridNearest`); `make benchmark` (`Makefile:31`).
+- **Edge-ID lookup index for partial-edge routing (landed 2026-12-30):** `Graph` builds
+  `edgeByKey map[edgeLookupKey]int` once in `NewGraph`, keyed on `(id, source, target)` to the
+  first stored edge index (preserving ID-less graph and duplicate-triple stored-order behavior),
+  so `RouteEdgeSnapped` → `findSnapEdge` resolves both snap targets in O(1) instead of scanning
+  all `g.edges` twice — `internal/routing/routing.go` (`edgeLookupKey`/`Graph.edgeByKey`/
+  `NewGraph`), `internal/routing/edgesnap.go` (`findSnapEdge`); pinned by
+  `TestFindSnapEdgeIndexMatchesTripleAndFirstDuplicate` (`internal/routing/edgesnap_test.go`).
+  Recorded benchmark results on the 400×400 lattice (160k nodes, 319,200 directed edges; Windows
+  amd64, AMD Ryzen 7 3700X, `make benchmark`): `BenchmarkRouteEdgeSnapped` **1,932–2,299 ns/op**
+  across post-change full runs vs targeted pre-change **1,890,310 ns/op** (full pre-change run
+  4,961,748 ns/op; ~800–2,000×), now in line with vertex `BenchmarkRoute/hop` **2,285–3,488 ns/op**;
+  `BenchmarkNearestEdgeGrid` **628.5–839 ns/op** vs `BenchmarkNearestEdgeLinear`
+  **25.4–27.2 ms/op**; `BenchmarkNewGraph` ~639–1,571 ms / 1.26M allocs; `BenchmarkGraphMemory`
+  live-heap GC delta on 319,200 edges: total graph **84.55–84.57 MB**
+  (84,545,296–84,570,560 B), edge-ID index map **20.99–21.00 MB**
+  (20,992,768–20,997,824 B) measured standalone with the same key/value shape and capacity (the
+  total includes the index; non-index remainder ≈63.6 MB by subtraction, not separately
+  measured). The index adds ~21 MB per cached region graph; the heap delta is measured with
+  `runtime.MemStats` HeapAlloc across explicit GCs with inputs held as baseline (approx
+  order-of-magnitude, not pprof accounting). Final full `make benchmark` run: snapped 1,932 ns/op,
+  edge grid 628.5 ns/op, edge linear 25.43 ms/op, `BenchmarkNewGraph` 1,185 ms / 1,256,138 allocs,
+  graph 84,545,296 B, index 20,992,768 B. Routing and `cmd/calibtool` tests remain green.
 - pgRouting is opt-in via the shared global feature resolver (`FEATURE_PGROUTING_ENABLED`
   default false; global-only, no per-region overrides): `CompositeNavigationRepo` selects native
   or pgRouting when enabled and the region datasource has the extension, caches availability, and
@@ -154,19 +176,55 @@
   the response is the existing route shape only (`polyline`, distance/duration/ascent/descent,
   `elevation_aware`, `is_estimate`) with **no `legs[]`**, generic public `500` (`failed to
   calculate route`, cause with leg/region/snap context logged only), whole-itinerary
-  `200 is_estimate` on any estimated/mixed-region leg, and endpoints pinned to waypoints.
+  `200 is_estimate` on any estimated/mixed-region leg. Ready endpoints are road-edge snapped with
+  additive `snapped_waypoints`; raw-pin straight lines remain only for `is_estimate` (see the
+  landed road-edge snapped endpoints entry below).
   Bearer auth + general rate limiter, read-only (`Cache-Control: no-store`, no
   `Idempotency-Key`), one `routing_itinerary_outcomes_total` observation plus per-leg route
   observations (`docs/observability-and-audit.md`). `POST /estimates/price` now composes the
   itinerary ONCE and prices every vehicle class from that same `RouteInfo` via
   `FareService.PriceRoute` (no per-class recomputation); route-vs-price parity is pinned.
-  Legacy two-point `GET /navigation/route` is unchanged — `internal/handler/platform.go`
+  Legacy two-point `GET /navigation/route` remains available (shares the road-edge snapped
+  contract) — `internal/handler/platform.go`
   (`NavigationWaypointRoute`/`itineraryWaypoints`), `internal/service/navigation.go`
   (`GetItineraryRouteContext`/`SetItineraryObserver`), `internal/service/fare.go` (`PriceRoute`),
   `internal/router/{router.go,observability_wiring.go}`; tests
   `tests/navigation_waypoint_route_test.go`, `internal/handler/platform_waypoint_route_test.go`,
   `internal/service/{navigation_itinerary_test.go,fare_itinerary_test.go,itinerary_route_integration_test.go}`;
   OpenAPI 3.1 / generated client / `RIDER_API_GUIDE.md` synced (`npm run api:check` green).
+- **Road-edge snapped routing endpoints (landed):** every route endpoint (pickup, dropoff, ordered
+  stops, driver origin) is projected onto the nearest routable road **edge** (straight source→target
+  chord, local equirectangular projection, deterministic `(distance, edge_id)` tie-break, uniform
+  edge spatial grid) and routed by partial-edge native A* (virtual start/goal, same-edge direct
+  admitted; partial edges evaluate the full-edge directional profile grade/deadband/`MaxGrade`
+  once, then prorate cost/duration by the used fraction; raw ascent/descent telemetry stays the
+  used-segment delta), so ready polylines start/end
+  at the snapped projections with no raw connector; required fail-closed
+  `EdgeSnapRepository`+`EdgeSnapRouteRepository` capability (missing capability or invalid snap →
+  `500`, never vertex/raw fallback); pgRouting-selected regions use the single native edge-snap A*
+  authority with the existing warning/cached extension probe (`pgr_with_points` deferred);
+  uncovered/mixed/cross-region/datasource-gap answers `200 is_estimate` with the raw-pin straight
+  line and ordered additive `snapped_waypoints` (snap fields omitted on estimates); `GET`/`POST
+  /navigation/route`, pricing/ETA and offer snapshot share the same snapped `RouteInfo` outcome —
+  `internal/routing/edgesnap.go:14-96,98-271,296-355,357-408`, `internal/routing/routing.go`
+  (edge IDs/chords + edge grid), `internal/repository/navigation_repo.go:60-76,703-742,773-785`,
+  `internal/repository/composite_routing_repo.go:168-207`,
+  `internal/service/navigation.go:57-74,180-186,296-311,393-438,513-528,771-807,818-833`,
+  `internal/handler/platform.go:731-767`, `internal/handler/responses.go:381-416`,
+  `internal/service/fare.go:69-73,323`; tests `internal/routing/edgesnap_test.go`,
+  `internal/repository/{navigation_edge_snap_test.go,composite_routing_repo_test.go}`,
+  `internal/service/{navigation_edge_snap_test.go,regions_test.go,pin_uncovered_test.go,itinerary_route_integration_test.go}`,
+  `internal/handler/platform_waypoint_route_test.go`,
+  `internal/routing/benchmark_test.go`; OpenAPI 3.1/client/guide synced (`npm run api:check`
+  green). Verification (2026-12-30): `go test -count=1 ./...`, `go vet ./...` and
+  `golangci-lint` clean, `npm run api:check` green, targeted live-Postgres integration 19/19 green
+  (incl. concurrency/deadlock/zero-net Cash confirmation cases); routing follow-up added the
+  edge-ID lookup index with `go test -count=1 ./internal/routing/ ./cmd/calibtool/`, `go vet`
+  and `golangci-lint` clean, and `make benchmark` recorded (`BenchmarkRouteEdgeSnapped`
+  1,932–2,299 ns/op vs 1,890,310 ns/op pre-change, `BenchmarkNearestEdgeGrid` 628.5–839 ns/op vs
+  `BenchmarkNearestEdgeLinear` 25.4–27.2 ms/op, 319,200-edge graph 84.6 MB live heap incl.
+  21.0 MB edge-ID index). Remaining: full `make test-integration`, native Windows
+  Android/Maestro + manual device gates and the graph-cache restart rollout.
 - **Rider-app waypoint adoption (stage 02):** the rider Home live quote and active-trip
   destination-change/conflict/retry flows call one `POST /navigation/route` waypoint request
   (shared strict `routeStateFromResponse`, no client leg stitching, no partial line; price runs
@@ -351,18 +409,63 @@
   `tests/feature_flags_test.go`, `internal/repository/composite_routing_repo_test.go`.
 
 ### [payments]
+- **Cash ("pay the driver directly") + driver payment-received confirmation (landed):** migration
+  `051` adds `rides.payment_method_type` (`NOT NULL DEFAULT 'cash'`, `cash|card|wallet`, Cash
+  never carries `payment_method_id`, reset guard for non-fresh local DBs) and
+  `driver_earnings.settlement_type` (`platform|cash`; named status CHECK adds Cash-only
+  `confirmed`); create/update require exactly one saved rider-owned `payment_method_id` UUID or
+  `payment_method_type:'cash'` (strict presence tracking, omitted/null/both/invalid/empty → `422
+  VALIDATION_ERROR`, no server default lookup, no `null` unlink), saved methods snapshot their
+  actual `card`/`wallet` type, and no payment-method switch is allowed after completion
+  (`RidePaymentMethodChangeAllowed` = still-open statuses only); Cash attempts are rejected fixed
+  `409` and completion records a pending `ride_fare` obligation plus a Cash `pending` earning
+  without ever calling a provider/attempt; driver `POST
+  /api/v1/driver/rides/:id/payment/received` (required `Idempotency-Key`, assigned-driver authz
+  with hidden-404, optional `expected_version`) runs one repository transaction (lock order ride →
+  payment → earning) CAS `pending→paid`, sets ride `payment_status='paid'`+`payment_paid_at`,
+  bumps version, appends one capture ledger entry, moves the Cash earning `pending→confirmed`, and
+  enqueues outbox `payment.cash_received` + audit atomically; already-paid replay is idempotent
+  with no bump/side effects, zero-net/zero-fare and missing-obligation recovery are handled,
+  returns `200 {ride,stops}` + `X-Entity-Version`; driver-safe projections expose
+  `payment_method_type`/`payment_status`, rider receipt payment summary adds
+  `payment_method_type`, admin Cash refunds/disputes answer `409`, Cash tips/cancellation-fee
+  obligations are rejected/not created — migrations `051_cash_direct_payment_received.up.sql:13-44`,
+  `internal/handler/ride.go:97-179,181-227,272-326,1341-1406`,
+  `internal/service/ride.go:485-510,1227-1242`,
+  `internal/repository/ride_repo.go:1002-1089`,
+  `internal/service/payment.go:107-237,309-337,352-387,554-580`,
+  `internal/repository/confirm_cash_received.go:162-252`,
+  `internal/model/{ride.go:69-89,payment_attempt.go:57-66}`, `internal/authz/policy.go:38,407`,
+  `internal/router/router.go:622`, `internal/apicontract/idempotency.go:46`,
+  receipt payment summary `internal/handler/payment_domain.go:1034-1054`,
+  admin Cash refund/dispute guards `internal/handler/payment_domain.go:704-705,797-798,880-881` and
+  `internal/repository/payment_domain_repo.go:510-511,608-609,704-705`,
+  `internal/handler/tip.go:118`, `internal/handler/responses.go:224-232`; tests
+  `tests/{cash_payment_test.go,cash_tip_test.go,ride_payment_test.go,payment_security_stage02_test.go,payment_domain_test.go}`,
+  `internal/handler/{ride_test.go,ride_request_strict_test.go}`,
+  `internal/service/{payment_cash_guard_test.go,payment_integration_test.go}`,
+  `internal/repository/{confirm_cash_received_test.go,cash_confirmation_integration_test.go,payment_security_integration_test.go}`,
+  `internal/database/{cash_migration_guard_integration_test.go,fresh_schema_integration_test.go}`,
+  `internal/authz/policy_test.go`; OpenAPI 3.1/client/guide synced (`npm run api:check` green).
+  Verification (2026-12-30): `go test -count=1 ./...`, `go vet ./...` and `golangci-lint` clean,
+  `npm run api:check` green, targeted live-Postgres integration 19/19 green (incl. Cash
+  confirmation concurrency, lock-order deadlock and zero-net cases). Remaining: full
+  `make test-integration` and native Windows Android/Maestro + manual device gates in the app
+  plans.
 - Durable payment attempts + CAS/idempotency/timeout: `payment_attempts` (migration `028`), claim
   with ride row lock / active-attempt uniqueness / reuse of stable provider key, finalize
   `processing → paid|failed` conditionally, provider call outside the transaction with context
   timeout, and no fake `paid` on nil processor — `internal/repository/payment_attempt_repo.go`,
   `internal/service/payment.go`, `internal/model/payment_attempt.go`; integration tests
   `internal/repository/payment_integration_test.go`, `internal/service/payment_integration_test.go`.
-- Money-safety locks + recovery: method update locks the ride/method and rejects active attempts;
-  delete locks the method and blocks active rides or `pending`/`failed` references (including
-  completed); completed non-paid rides can attach/unlink a method and retry; open status allowlist
-  rejects `no_driver_available`/`cancelled` — `internal/repository/ride_repo.go:585-641`,
-  `internal/repository/payment_method_repo.go:65-126`, `internal/model/payment_attempt.go:58-63`,
-  `internal/service/payment.go:126-150`, `tests/payment_security_stage02_test.go`,
+- Money-safety locks: method update locks the ride/method and rejects active attempts; delete locks
+  the method and blocks active rides or `pending`/`failed` references (including completed);
+  create/update require exactly one saved UUID or `payment_method_type:'cash'` (explicit-only, no
+  server default lookup); completed rides reject any payment-method change (no completed-ride
+  method recovery); open status allowlist rejects `no_driver_available`/`cancelled` —
+  `internal/repository/ride_repo.go:990-1089`,
+  `internal/repository/payment_method_repo.go:65-126`, `internal/model/payment_attempt.go:57-66`,
+  `internal/service/payment.go:239-307`, `tests/payment_security_stage02_test.go`,
   `internal/repository/payment_security_integration_test.go`.
 - Public failure codes + masking + expiry + tip replay: fixed public code set mapped from provider
   errors with CHECK constraint (migration `031`), raw text server-only, debug logger masks
@@ -373,16 +476,20 @@
   `internal/database/migrations/031_public_payment_failure_codes.up.sql`; tests
   `internal/handler/card_expiry_test.go`, `internal/middleware/debug_logger_test.go`,
   `internal/repository/tip_integration_test.go`.
-- Finalized contract/routes: `PUT /api/v1/rides/:id/payment` (UUID or `null` unlink),
-  `POST /api/v1/rides/:id/payment/attempts` (no body, `Idempotency-Key` honored), old
-  `/payment-method` and `/payment/retry` routes removed, tip `201` first create / `200` replay —
-  `internal/router/router.go:382-385`, `internal/handler/ride.go`, `internal/handler/tip.go:146-150`;
-  real swag annotations/DTOs, regenerated `docs/openapi.{json,yaml}`, overlays/generated client,
-  integer-minor receipt breakdown/tip (`breakdown.tip_minor`; legacy `tip_amount`/float tips removed)
-  + WS `payment_status`, `PAYMENT_UNAVAILABLE` non-retryable in
+- Finalized contract/routes: `PUT /api/v1/rides/:id/payment` requires explicit exactly-one saved
+  UUID or `payment_method_type:'cash'` (`payment_method_id:null` invalid, no switch after
+  completion; originally it accepted UUID or `null` unlink, now historical), driver `POST
+  /driver/rides/:id/payment/received` (required `Idempotency-Key`),
+  `POST /api/v1/rides/:id/payment/attempts` (no body, `Idempotency-Key` honored; fixed `409` for
+  Cash), old `/payment-method` and `/payment/retry` routes removed, tip `201` first create / `200`
+  replay — `internal/router/router.go:382-385,622`, `internal/handler/ride.go`,
+  `internal/handler/tip.go:146-150`; real swag annotations/DTOs, regenerated
+  `docs/openapi.{json,yaml}`, overlays/generated client, integer-minor receipt
+  breakdown/tip (`breakdown.tip_minor`; legacy `tip_amount`/float tips removed) + WS
+  `payment_status`, `PAYMENT_UNAVAILABLE` non-retryable in
   `packages/api-client/src/client.ts:57-62`, and `RIDER_API_GUIDE.md` updated — tests
   `packages/api-client/test/contract.test.ts`, `tests/ride_payment_test.go`,
-  `tests/payment_security_stage02_test.go`; `npm run api:check` green.
+  `tests/payment_security_stage02_test.go`, `tests/cash_payment_test.go`; `npm run api:check` green.
 - **Payment domain / ledger / webhooks / reconciliation:** migration `035` adds `payments`
   (one integer-cent obligation per `(ride_id, kind)` with immutable amount/identity trigger and
   method snapshot), append-only signed-cent `payment_ledger_entries` (immutability trigger;
@@ -427,8 +534,9 @@
   **required** idempotency mutation in `internal/apicontract/idempotency.go` (missing/malformed
   `Idempotency-Key` → centralized `422 VALIDATION_ERROR`), authorizes rider self + owned method,
   audits `payment_method.default` success/denied/failure, and returns `200 {message,
-  payment_method}`; deleting a default leaves the rider with no default, ride creation/unlink
-  never falls back to it, and existing `409` money-safety rules are unchanged. Evidence:
+  payment_method}`; deleting a default leaves the rider with no default, ride creation never falls
+  back to it (`payment_method_id:null` is invalid; the rider sends an explicit Cash selection or
+  saved UUID), and existing `409` money-safety rules are unchanged. Evidence:
   migrations `049_rider_payment_method_default.{up,down}.sql`, `internal/model/rider_services.go`,
   `internal/repository/payment_method_repo.go`, `internal/handler/rider_services.go`,
   `internal/router/router.go`, `internal/apicontract/idempotency.go`, `internal/service/payment.go`,
@@ -585,7 +693,7 @@
   `internal/router/observability_endpoint_test.go`, `internal/authz/audit_policy_test.go`,
   `internal/repository/{audit_log_append_only_integration_test.go,outbox_trace_test.go,outbox_trace_integration_test.go}`,
   `internal/service/outbox_trace_test.go`. Residual: external OTel SDK/OTLP exporter seam only;
-  async push spans root. `/admin/audit-logs` and its export are synced in the 119-operation
+  async push spans root. `/admin/audit-logs` and its export are synced in the 120-operation
   OpenAPI/client (`[contract]`, `[admin]`) and `RIDER_API_GUIDE.md`.
 
 ### [contract]
@@ -596,13 +704,13 @@
     `requestBody.content`, response `content`, JSON Schema type-union nullability, CSV
     `contentMediaType`, and the `x-error-registry`/`x-idempotency-registry`/`x-cursor-pagination`
     extensions. The zero-dependency generator consumes 3.1 directly and `npm run api:check` rejects
-    Swagger 2.0 fields/content; generated client is in sync (119 operations, 155 schemas) —
+    Swagger 2.0 fields/content; generated client is in sync (120 operations, 158 schemas) —
     `cmd/openapi/{main.go,oas31.go}`, `packages/api-client/scripts/{generate.mjs,check-generated.mjs}`,
     `packages/api-client/src/generation/overlays.mjs`, `internal/apicontract/registry_test.go`.
   - Versioned Go error registry (11 canonical codes/statuses/retryability/message-shape/metadata
     schemas) shared by handlers, generated client `ERROR_REGISTRY`/`ApiError.isRetryable`,
     OpenAPI `x-error-registry`, and guide; centralized required-idempotency route classification
-    (`IdempotencyPolicyVersion=1.1`: 18 required money/state routes reject missing/malformed keys
+    (`IdempotencyPolicyVersion=1.3`: 19 required money/state routes reject missing/malformed keys
     with `422 VALIDATION_ERROR`, optional admin header/body routes documented) —
     `internal/apicontract/{registry.go,idempotency.go}`, `internal/handler/respond.go`.
   - **Idempotency request fingerprints:** migration `047_idempotency_request_fingerprint` adds
@@ -629,7 +737,7 @@
     client emits no lower-camel or convenience domain aliases, and `check-generated.mjs` rejects
     them — `cmd/openapi/main.go`, `internal/router/router.go`,
     `packages/api-client/{scripts,src/generated}/**`, `overlays.mjs`; `npm run api:check` green
-    (119 operations, 155 schemas).
+    (120 operations, 158 schemas).
 
 ### [admin]
 - **Scoped admin/support operations APIs:** explicit scopes/policies (`rides/users/payments/
@@ -643,7 +751,7 @@
   override routes removed; flags are global-only); promotions and cancellation reason/fee-policy
   catalog CRUD/archive hooks; all reads/mutations/denials/failures audited and high-risk mutations
   idempotent/cursor-paginated; route authz manifest updated, OpenAPI 3.1/client/guide synced
-  (119 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
+  (120 ops) — `internal/handler/admin*.go`, `internal/service/admin.go`,
   `internal/repository/admin_*_repo.go`/`admin_cursor.go`,
   `internal/features/features.go`, `internal/authz/{actor.go,policy.go}`,
   `internal/router/{router.go,route_authz_test.go}`; tests
@@ -882,6 +990,30 @@
   `rider_app_plans/STATUS.md` (`[routing]` stages 02–04); driver post-accept stop-route adoption
   remains partial in `driver_app_plans/01_[routing]_driver_stop_route.md`.
 
+- **Persisted road-edge snapped ride/stop coordinates + WS/geofence (landed):** migration `052`
+  adds nullable paired/range-checked `rides.pickup_snapped_lat/lng` /
+  `dropoff_snapped_lat/lng` and `ride_stops.snapped_lat/lng` plus deferred destination-sentinel
+  mirror triggers; create persists the same quoted `RouteInfo` snapped outcome all-or-nothing
+  (covered non-estimate single-region itinerary, else every snapped column NULL);
+  destination change atomically re-snaps the whole itinerary from stored raw coordinates (or
+  clears all snaps on uncovered/mixed) with the ride + destination sentinel in one tx/version
+  bump; ride/stop REST/history/pass-stop payloads expose optional nullable snapped fields while
+  admin rides stay coordinate-free; `ride.updated` `PlaceInfo` gains additive optional
+  `snapped_lat`/`snapped_lng` (including destination-change dropoff), `ride.stop_progress` carries
+  no coordinates; arrival/near-pickup geofence and accept-time arrival use `EffectivePickup`
+  (snapped pickup when valid, raw fallback), and dispatch/offer snapshot/route consumers use the
+  snapped pickup/origin projection — migration `052_ride_route_snap_coords.up.sql:17-109`,
+  `internal/model/ride.go:17-26,236-314`, `internal/service/ride_snap.go:13-189`,
+  `internal/service/ride.go:569-572,1113-1147`,
+  `internal/repository/ride_repo.go:116-137,198-240,417-437`,
+  `internal/service/arrival.go:88-91,124-126`,
+  `internal/websocket/messages.go:140-153`; tests `internal/service/ride_snap_test.go`,
+  `internal/repository/{ride_stops_integration_test.go,ride_repo_test.go}`,
+  `internal/database/fresh_schema_integration_test.go`, `internal/model/ride_test.go`,
+  `internal/websocket/messages_test.go`, `tests/navigation_waypoint_route_test.go`; app
+  adoption remains open in `rider_app_plans/STATUS.md`/`driver_app_plans/STATUS.md` (`[routing]`
+  plans until their native gates pass).
+
 ### [push]
 - Push pipeline + device tokens (migration 018): device register/unregister persist
   (upsert/reassign by globally-unique token; user-scoped unregister; list-active),
@@ -935,13 +1067,27 @@
   (migration 024): append-only `driver_earnings` (integer cents; status
   `available/pending/paid/failed/reversed`; partial unique index on `ride_id` for the exactly-once
   credit, one on `(driver_id, idempotency_key)` for the double-debit guard). The ledger IS the
-  wallet — no balance column; available = credits − withdrawals in `pending` OR `paid` (single
-  `availableBalanceExpr`/`withdrawalCountedExpr`); a withdrawal is a **negative pending debit**
-  under a per-driver advisory lock with an in-lock balance re-check. Completion credits once and a
-  failed credit is **not** best-effort (it 5xxes completion) —
-  `internal/repository/earnings_repo.go:78,84,87,105,161`, `internal/service/ride.go:62-68`,
+  wallet — no balance column; available = **platform** credits − withdrawals in `pending` OR
+  `paid` (single `availableBalanceExpr`/`withdrawalCountedExpr`); a withdrawal is a **negative
+  pending debit** under a per-driver advisory lock with an in-lock balance re-check. Completion
+  credits once and a failed credit is **not** best-effort (it 5xxes completion) —
+  `internal/repository/earnings_repo.go:65-92,94-116,184-249`, `internal/service/ride.go:884-931`,
   `internal/handler/earnings.go:47,85`, `internal/router/router.go:242` (GET) and the withdraw route
   behind `idempotencyMw`.
+- **Cash earnings settlement split (landed):** Cash ride credits use `settlement_type='cash'`
+  and start `pending`; the assigned driver's receipt confirmation moves them `pending→confirmed`
+  (CHECK restricts `confirmed` to Cash `ride_earning` credits). Summary exposes additive
+  `cash_pending_cents`/`cash_confirmed_cents`/`cash_total_cents` (`= pending+confirmed`, excludes
+  reversed/adjustments); Cash is excluded from `available_cents`/withdrawable in every status,
+  while lifetime/month buckets include platform+cash; completion and confirmation share
+  authoritative integer-minor fare + exact half-up commission net helpers (zero-net inserts no
+  earning row) — `internal/repository/earnings_repo.go:19-28,139-160`,
+  `internal/model/earnings.go:76-78`, `internal/service/ride.go:884-931`,
+  `internal/repository/confirm_cash_received.go:19-100`; tests
+  `internal/repository/earnings_integration_test.go` (`TestEarningsRepoCashSettlementFormulas`),
+  `internal/repository/confirm_cash_received_test.go`,
+  `tests/cash_payment_test.go` (`TestEarningsWithdrawExcludesCashButSummaryReportsIt`,
+  `TestCashCompletionCreditUsesCurrencyMinorExponentAndHalfUp`).
 - Wire contract (consumed by the driver app): GET `{"earnings":{...}}`, POST
   `{"withdrawal":{...},"earnings":{...}}`; every money field is **integer cents** and a withdrawal
   debit is **negative**.
@@ -958,10 +1104,11 @@
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
 | 43 | Evaluate geo location API hardening after client-side stabilization/debounce: optional `accuracy`/`captured_at` stale-write guard (migration), preserving `driver_positions.status` on location writes, per-fix track points on `PUT /geo/driver/location/batch`, and rider lat/lng range validation | `internal/handler/geo.go` (`UpdateDriverLocation`, `UpdateDriverLocationBatch`, `UpdateRiderLocation`) | low | [geo] |
+| 44 | Cash confirmation recomputes expected net from the **current** `PAYOUT_COMMISSION_RATE` rather than a completion-time snapshot; migration `051` persists no commission snapshot. Completion credits the Cash earning at the rate loaded then; if the env rate changes before the driver confirms, the mismatch makes confirmation fail closed inside its transaction with retryable `500 INTERNAL` `ErrCashPaymentInconsistent` (no partial paid/ledger/earning transition; completed ride stays `payment_status=pending`) until the completion-time rate is restored and the confirmation retried. The same current-rate recomputation runs **before** the already-paid replay branch (`confirm_cash_received.go` computes expected net then branches on `payment_status=paid` and runs replay verification), so a rate change **after** confirmation also makes an idempotent already-paid replay fail closed with `500 INTERNAL` (no mutation) until the completion-time rate is restored. | `internal/repository/confirm_cash_received.go:143-147,215-225,232-253,358-384`; completion credit `internal/service/ride.go:914-930`; rate wiring `internal/config/config.go:281-288,991-1005`, `internal/router/router.go:459,478`, `internal/service/payment.go:81-88,182-189`; 500 mapping `internal/handler/ride.go:1391-1401`; migration `internal/database/migrations/051_cash_direct_payment_received.up.sql:24-44` | medium | [payments] |
 
 **Decisions settled for implementation (2026-12-28):**
 - **Processing:** durable `payment_attempts` + CAS state machine, provider idempotency key, context timeout, persisted attempt result; production default stays nil processor until a provider is configured.
-- **Recovery/routes:** allow method attach + retry on completed non-paid rides; `PUT /api/v1/rides/:id/payment` with `payment_method_id: uuid | null` (unlink; no default method); explicit retry is `POST /api/v1/rides/:id/payment/attempts` returning `200` with the ride outcome; `POST /rides/:id/tip` returns `201` on first create and `200` on replay.
+- **Recovery/routes (landed; migration 051 Cash settlement):** no payment-method switch after completion; `PUT /api/v1/rides/:id/payment` requires exactly one saved UUID or `payment_method_type:'cash'` (`payment_method_id:null` invalid; no server default lookup; client resolves saved default card else Cash); explicit retry is `POST /api/v1/rides/:id/payment/attempts` (card/wallet only) returning `200` with the ride outcome; Cash confirmation is `POST /api/v1/driver/rides/:id/payment/received`; `POST /rides/:id/tip` returns `201` on first create and `200` on replay.
 - **Deletion:** block while referenced by an active ride or any `pending`/`failed` payment (including completed rides).
 - **Driver:** show read-only rider payment status on the driver receipt (`driver_app_plans/STATUS.md [payments]`).
 - **WebSocket:** HTTP response only; no payment-method/retry broadcasts.
@@ -1005,7 +1152,7 @@ The index below keeps every used bug number resolvable for cross-file references
 | 26 | `no_driver_available` never persisted (SQL syntax error) | Landed [dispatch] |
 | 27 | payment retry/completion idempotency + atomicity + provider timeout/key | Landed [payments] (stage 01; migration 028) |
 | 28 | payment-method update/delete races + active-attempt/in-use locks | Landed [payments] (stage 01) |
-| 29 | completed non-paid rides can attach/unlink/retry; methods protected | Landed [payments] (stage 02) |
+| 29 | completed non-paid rides can attach/unlink/retry; methods protected | Landed [payments] (stage 02); completed-ride payment-method switches are rejected under landed Cash settlement (`[payments]`, migration 051) |
 | 30 | `no_driver_available`/closed status allowlist for payment-method changes | Landed [payments] (stage 02) |
 | 31 | ride/receipt ownership authorization + driver payment/tip projection | Landed [auth] / [payments] (stage 02) |
 | 32 | public-safe payment failure codes (fixed allowlist + CHECK migration 031) | Landed [payments] (stage 02) |
@@ -1042,6 +1189,7 @@ The index below keeps every used bug number resolvable for cross-file references
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
+| `[routing]_road_geometry.md` | routing | landed road-edge snapped routing endpoints (`STATUS.md` `[routing]`) | **Open — geometry-accurate road routing/polylines**: importer preserves `ways.gid` into `road_edges.id` + geometry integrity gate (current pgr/geometry ID match only 936/182,903); native graph loads stored `road_edges.geom` LineStrings, snaps/projects/coverage/partial-edge metrics/polylines along full geometry (arc-length `S`, full-edge cost preserved, deadband/clamp once), fail-closed missing/invalid geometry, tests/benchmarks/runbook/docs sync; cross-domain chain head for rider `routing` stage 01 + driver stage 02. |
 | `[elevation]_duration_calibration_data.md` | elevation | landed elevation cost model + DEM ingest + default-on flip (`STATUS.md` `[routing]`); landed actual trip distance/duration capture (`STATUS.md` `[tracking]`) | **Chain head — local dataset partial/data-blocked; reconciled external reference landed (2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. External shape-only reference (Chen et al. 2017, PLoS ONE, `doi:10.1371/journal.pone.0184142`) reconciled in `data/elevation_duration_calibration/external_reference_*` with citation/extraction/limitations/fit procedure and executed output `external_reference_fit_result.md`; supported for `kUp`/`kDown` only (fixed local `v0`, `vFloor` uncalibrated, `|g|<=0.04`). Remaining: collect real completed ride traces meeting the acceptance bar for a full local four-constant fit |
 | `01_[elevation]_duration_model.md` | elevation | `[elevation]_duration_calibration_data.md` (open chain head) | Grade-aware `total_duration_s`; **partial — external shape-only fallback implemented and verified (STATUS `[elevation]`); remaining: local full four-constant calibration (local `vFloor`/`v0`) and owner reconciliation of the documented downhill branch `1−kDown·|g|` whose constraint forces `kDown=0`**. Distance stays true meters; flat fallback preserved |
 | `[elevation]_pgrouting_parity.md` | elevation | landed pgRouting engine + `elevation_m`/cost model (`STATUS.md` `[routing]`) | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |
@@ -1049,8 +1197,6 @@ The index below keeps every used bug number resolvable for cross-file references
 | `[routing]_valle_central.md` | routing | landed `[routing]` elevation coverage gate + native snap gate (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — one `valle_central` region (`level=state`, `parent_region='cr'`) covering the Central Valley **basin**; within-basin road-follows, outside/cross-basin → `200 is_estimate`. **TOP OPEN INPUT:** the exact basin polygon vs the bbox fallback `-84.45,9.65,-83.65,10.25`. Remaining: clip + import, `--region valle_central` elevation backfill, one fare card, retire the `cr-sj` network rows + single `default_region` owner, final `cr-sj` delete (FK order, guarded, audit refs go stale by design). No app contract change beyond `region_id` for new rides |
 | `[push]_production_provider.md` | push | landed `[push]` delivery pipeline + device-token registration seam (`STATUS.md`) | **Deferred** — real FCM/APNs/web providers behind `push.Provider`/`MultiProvider` + real token sources + delivery receipts/retry observability; canonical push file (app halves referenced by path, not duplicated) |
 | `[promotions]_rider_promotions.md` | promotions | landed `[errors]` HTTP contract + `[fare]` pricing engine (`STATUS.md`); deferred pair with `rider_app_plans/[promotions]_rider_promotions.md` | **Deferred (owner decision, 2026-12-29)** — landed foundation remains (schema, list/apply endpoints, race-safe redemptions, outbox event, ride/receipt discount reconciliation, admin service hooks); pre-booking `promo_code` quote/booking contract and reservation/expiry work are paused |
-| `[payments]_cash_pay_driver_directly_and_received_confirmation.md` | payments | landed payment lifecycle + payment domain ledger + driver earnings ledger (`STATUS.md`) | **Open — unnumbered `payments` chain head (owner decisions 2026-12-29)** — Cash ("pay driver directly") as default fallback and selectable method (no "No payment method"; saved default card still wins; no synthetic saved-method row), ride `payment_method_type` snapshot + explicit Cash on create/change, Cash never touches provider/attempts, driver `POST /driver/rides/:id/payment/received` atomic idempotent confirmation (pending → paid + capture ledger entry + cash earning pending → confirmed), driver-safe history payment fields, earnings `cash_pending_cents`/`cash_confirmed_cents`/`cash_total_cents` excluded from withdrawable balance, OpenAPI/client/docs/tests/mocks |
-| `[routing]_road_edge_snapped_routes.md` | routing | landed region-scoped routing + single-source snap (`STATUS.md` `[routing]`); landed ordered-waypoint route contract (`STATUS.md` `[routing]`) | **Open — unnumbered `routing` chain head (owner decisions 2026-12-29)** — snap every routing endpoint (pickup, dropoff, stops, driver origin) by nearest road-edge projection; route polyline endpoints become snapped road points with no raw connector; partial-edge A*/pgRouting parity, pricing/ETA/elevation parity, raw-pin `200 is_estimate` fallback; migration `051` persists + exposes original and snapped ride/stop coords; OpenAPI/client/guide/AGENTS + tests |
 
 **Deferred pair:** `[promotions]_rider_promotions.md` (API) and
 `rider_app_plans/[promotions]_rider_promotions.md` are a paused owner-decision pair (2026-12-29),
@@ -1176,8 +1322,12 @@ not an active chain; the rider file intentionally stays unnumbered until the pai
 
 - **Payments are accounting state:** nil processor leaves `pending`; declines record `failed` + a
   fixed public code without undoing completion/driver credit; retries are explicit durable attempts
-  (`POST /rides/:id/payment/attempts`) with CAS/idempotency; completed non-paid rides remain
-  recoverable; no fake `paid` and no payment WS broadcasts.
+  (`POST /rides/:id/payment/attempts`) with CAS/idempotency; no fake `paid` and no payment WS
+  broadcasts. Completed non-paid rides were originally recoverable; landed Cash settlement
+  (`[payments]`, migration 051) removed that: no payment-method switch after completion and
+  explicit create/update selection of a saved UUID or `payment_method_type:'cash'`
+  (`payment_method_id:null` invalid); Cash is a real settlement type that never calls a
+  provider/attempt and settles only via `POST /api/v1/driver/rides/:id/payment/received`.
 - **Authorization:** central `internal/authz` policy; foreign objects are hidden as 404; assigned
   drivers get read-only receipts with no payment method id/failure detail/tip amount; raw provider
   text/PAN/CVV never public.
@@ -1197,6 +1347,15 @@ not an active chain; the rider file intentionally stays unnumbered until the pai
 - `NavigationRepository` is **region-scoped only**: `RegisteredRegions` + `Snap` + `RouteInRegion`.
   The old frozen `GetShortestPath`/unscoped graph contract is retired; an unreadable registry fails
   closed as 500, never unscoped routing, and uncovered/cross-region trips stay `200 is_estimate`.
+- **Road-edge snapped routing is mandatory:** production native/composite repos are the single
+  edge-snap authority (`EdgeSnapRepository` + `EdgeSnapRouteRepository`); a repo missing either
+  capability or returning an invalid snap fails closed `500` — never vertex/raw fallback inside a
+  covered route. Ready polylines start/end at snapped projections (no raw connector); uncovered/
+  mixed/cross-region/data-gap answers `200 is_estimate` with raw straight-line geometry and
+  `snapped_waypoints` snap fields omitted. Persisted ride/stop snapped coordinates are booking-time
+  values (migration 052), all-or-nothing per itinerary; destination change re-snaps from stored raw
+  coordinates or clears all snaps; admin rides stay coordinate-free; geofence/arrival/dispatch/route
+  origin use valid snapped pickup else raw fallback.
 - `ROUTING_SNAP_RADIUS_M` is strictly positive (default 50000 m); non-positive/invalid config fails
   `Config.Validate`, and `WithinSnapRadius` fails closed on a non-positive radius.
 - Route cost stays **meters** (`AggCost == distance`); pgRouting runs over meter-cost edges — never
@@ -1248,16 +1407,25 @@ not an active chain; the rider file intentionally stays unnumbered until the pai
 - `[payments]`: `PaymentProviderAdapter` + the payment-domain repository are the sole production
   path (legacy `PaymentProcessor`/nil-domain attempt-only fallback removed). A ride's
   `payment_status` is an **accounting state, not fake charge evidence** —
-  `paid` is written only after a processor success, a nil processor leaves rides honestly `pending`,
-  and a decline records `failed` + a public-safe reason without undoing completion or the driver
-  credit. A failed payment reopens payment-method updates even after completion; active/failed rides
-  block deleting the method they reference.
+  `paid` is written only after a processor success (or the assigned driver's Cash confirmation), a
+  nil processor leaves rides honestly `pending`, and a decline records `failed` + a public-safe
+  reason without undoing completion or the driver credit. Active/failed rides block deleting the
+  method they reference; **Cash** is a real settlement type (`payment_method_type='cash'`) with
+  explicit create/update selection only (saved UUID or `'cash'`, no server default lookup, no
+  `null` unlink), never touches a provider/attempt (fixed `409` on attempts; admin refund/dispute
+  and Cash tips/cancellation-fee obligations rejected/not created), and a completed Cash ride stays
+  `pending` until the assigned driver confirms via
+  `POST /api/v1/driver/rides/:id/payment/received` (atomic pending→paid + capture ledger + Cash
+  earning pending→confirmed). **No payment-method switch after completion** for any method.
 - `[payout]`: the two earnings endpoints speak **integer cents end-to-end** (the documented
   exception to the ride JSON's major-units rule); a withdrawal is a **recorded `pending` ledger
-  debit, never a bank transfer**; the ledger IS the wallet (no balance column anywhere). The
-  completion credit is exactly-once and a failed credit **fails completion with 5xx** — the one
-  non-best-effort money write in the request path. `EarningsRepository`/`MockEarningsRepo` move in
-  lockstep.
+  debit, never a bank transfer**; the ledger IS the wallet (no balance column anywhere). Available
+  and withdrawable count platform credits only; Cash credits (`settlement_type='cash'`) move
+  `pending→confirmed` on driver receipt confirmation, are excluded from withdrawable in every
+  status, and are reported via additive `cash_pending_cents`/`cash_confirmed_cents`/
+  `cash_total_cents` while lifetime/month include platform+cash. The completion credit is
+  exactly-once and a failed credit **fails completion with 5xx** — the one non-best-effort money
+  write in the request path. `EarningsRepository`/`MockEarningsRepo` move in lockstep.
 
 ## Verification
 

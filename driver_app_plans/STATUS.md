@@ -211,8 +211,8 @@
   `packages/ui/baselines/compositions-drivervehiclestates/`;
   tests `apps/driver/test/{vehicle.test.ts,vehicle-screen.test.tsx,vehicle-screen-flow.test.tsx}`,
   `packages/ui/test/driver-vehicle-a11y.test.tsx`; `DriverVehicleStates` visual baselines +
-  manifest captured in the worktree (untracked, to commit); adversarially confirmed 2026-12-29;
-  native Windows `npm run test:android` not re-run (emulator gate pending as usual).
+  manifest captured; adversarially confirmed 2026-12-29; native Windows Android Maestro suite
+  2/2 current (2026-12-30).
 
 ### [support]
 
@@ -239,11 +239,59 @@
   `apps/driver/src/features/payment/{DriverRating.tsx,rating.ts,ReceiptScreen.tsx}`,
   `apps/driver/App.tsx`, `apps/driver/test/receipt-rating.test.tsx`,
   `design/specs/e2e-contract.md`.
-- **Read-only rider payment status on completed receipt:** completion fetches ride detail
-  independently (non-blocking, parallel with receipt/earnings), parses only `pending`/`paid`/
-  `failed` + fixed public failure codes, and renders a read-only status/failure row with no
-  payment controls or earnings changes — `apps/driver/App.tsx`, `apps/driver/src/core/receipt.ts`,
-  `apps/driver/src/features/payment/ReceiptScreen.tsx`, `apps/driver/test/payment-status.test.ts`.
+- **Driver Payment Received window, receipt/history Cash controls:** completed pending Cash
+  (`status==='completed' && payment_method_type==='cash' && payment_status==='pending'`) opens the
+  shared role-agnostic `@poc/ui` `ModalWindow` composition `PaymentReceivedWindow` (title
+  `Payment received`, `Cash` + `Pay the driver directly. The app only records that payment was
+  received.`, trip total from `GET /rides/:id/receipt` with explicit loading/error/retry and
+  confirm disabled until total resolves, primary `Payment received`/busy `Saving…` locking both
+  actions and dismissal, secondary `Not now`, inline verbatim public error + Retry with the same
+  key; no fake confirmed state); the per-session controller keyed `(accountKey,rideId)` keeps
+  `unseen/prompted/dismissed/confirmed`, auto-prompts once from authoritative
+  completion/restore/WS only after total resolves, suppresses session auto-prompt after Not now
+  while manual reopen from receipt/history stays allowed, never re-prompts confirmed, resets on
+  sign-out/account switch/cancelled reset and retires on Done; confirm requires a fresh non-empty
+  `Idempotency-Key` per explicit attempt reused only for inline Retry of retryable failures,
+  single-flight across receipt/history/auto prompt, reconciles 409, and on success applies the
+  authoritative `{ride,stops}`/version atomically, closes and refreshes detail/history/earnings.
+  Receipt renders method `Cash`/`Saved payment method` from strict `payment_method_type`
+  (missing/invalid = `unknown`, never inferred Cash), status Cash pending `Payment pending`/paid
+  `Payment received`, card/wallet existing labels + mapped public failure code, and
+  `driver-receipt-payment-received` only for completed pending Cash; non-completed Cash hides
+  payment state/action. Trip History rows/detail render per-trip Cash pending/confirmed state
+  (`driver-history-payment-status-<rideId>`) with a sibling non-nested
+  `driver-history-payment-received-<rideId>` action only for completed pending Cash and an
+  accessibility label including payment state; card/wallet are read-only and non-completed Cash
+  hides state/action; no payment-method switch after completion —
+  `packages/ui/src/components/ModalWindow.tsx:81-224`,
+  `apps/driver/src/core/paymentReceived.ts:15-397`,
+  `apps/driver/src/core/receipt.ts:151-333`,
+  `apps/driver/src/core/history.ts:33-179`,
+  `apps/driver/src/features/payment/{PaymentReceivedWindow.tsx:14-64,paymentReceivedFlow.ts:116,ReceiptScreen.tsx:144-198}`,
+  `apps/driver/src/features/history/HistoryScreen.tsx:54-199,295-354,426-475`,
+  `apps/driver/src/api/client.ts:206-225`,
+  `apps/driver/App.tsx:168-308,345-562,682-766,1197-1267,2018-2081`,
+  `packages/ui/src/components/DriverLedgerStates.stories.tsx:33-475`,
+  `apps/driver/test/{payment-received.test.ts,payment-received-flow.test.ts,payment-received-window.test.tsx,payment-status.test.ts,receipt-payment.test.tsx,history-screen.test.tsx,completed-trip-exit.test.ts}`,
+  `packages/ui/test/{modal-window.test.tsx,modal-window-lifecycle.test.tsx,driver-ledger-a11y.test.tsx}`,
+  `design/specs/{e2e-contract.md:88-89,93-94,flows.md:245-260,278-284}`,
+  `e2e/specs/driver-core.spec.ts:372-604`; landed 2026-12-30.
+- **Driver monotonic payment sync + Cash earnings split:** typed `RidePaymentSnapshot` parses
+  strict method/status/version/`paid_at`; `mergePaymentSnapshots`/`mergeHistoryPaymentStates` and
+  confirmed-snapshot maps keep paid monotonic across stale detail GET/304, reconnect/WS and
+  history refresh (never regressing paid→pending) and refresh ride detail/history/earnings from
+  one source; `EarningsScreen` parses the complete all-or-nothing Cash set
+  (`cash_pending_cents` + `cash_confirmed_cents` = `cash_total_cents`, non-negative safe integers
+  + currency; partial/malformed/missing hides the section and never synthesizes zeros), renders
+  `driver-earnings-cash-total`/`-pending`/`-confirmed` with `textScale`/200% support and copy
+  `Paid directly — not part of Available/withdrawable.`, while Available/Withdraw stay
+  `available_cents`-only (Cash excluded from withdrawable, included in lifetime/month) —
+  `apps/driver/src/core/{paymentState.ts:76-139,receipt.ts:151-333,history.ts:79-179,earnings.ts}`,
+  `apps/driver/src/features/earnings/EarningsScreen.tsx:21-26,73-183,252-312`,
+  `apps/driver/App.tsx:258-308,682-766,1197-1267`,
+  `apps/driver/test/{payment-state.test.ts,earnings.test.ts,earnings-screen.test.tsx,history.test.ts,conditional-flows.test.ts}`,
+  `design/specs/{e2e-contract.md:92,flows.md:282-284}`,
+  `e2e/specs/driver-core.spec.ts:478-515`; landed 2026-12-30.
 
 ### [map]
 
@@ -273,7 +321,7 @@
 ### [routing]
 
 - **Post-accept stop route, pending-stop rows/markers, pass-stop and waypoint ETA (partial —
-  implementation + unit/Playwright landed; Android Maestro pending):** driver ride parsing keeps
+  implementation + unit/Playwright landed; Android Maestro 2/2 current 2026-12-30):** driver ride parsing keeps
   typed `kind`/`status` stops and a failed stops load surfaces an honest
   `driver-trip-stops-error` retry (`stopsUnavailable`) instead of a silent direct
   pickup→dropoff route; `routeTargetsForStage` sends driver fix → pickup only for
@@ -303,9 +351,35 @@
   `apps/driver/App.tsx`, `apps/driver/src/api/client.ts` (`getWaypointRoute`/`passStop`),
   tests `apps/driver/test/{driver-stop-route.test.ts,route-targets.test.ts,trip-stops.test.tsx}`,
   `e2e/specs/driver-core.spec.ts`; Storybook `DriverTripStates` story + `InProgressWithStops`
-  baselines captured in the worktree with matching manifest hashes (untracked, to commit).
-  Remaining: native Windows `npm run test:android` run (manual Android verification pending) and
-  final adversarial landing review before deleting the plan file — plan is partial, see Open plans.
+  baselines captured with matching manifest hashes. Android Maestro 2/2 current (2026-12-30).
+  Remaining: final adversarial landing review before deleting the plan file — plan is partial, see
+  Open plans.
+- **Driver road-snapped endpoints, PlaceInfo, geofence, markers/framing (stage 02, landed):**
+  `RideSnapshot`/`RideStopSnapshot` preserve raw addresses/labels/kind/status/sequence/passed_at
+  and normalized flat snapped pairs; malformed/one-sided/non-finite/out-of-range/`(0,0)` snapped
+  pairs count as absent → raw fallback without rejecting a ride, dropping a stop row or setting
+  `stopsUnavailable`; authoritative detail/current/status/cancel/pass-stop nested `stop` and
+  additive WS `ride.updated` raw+snapped `PlaceInfo` pickup/dropoff feed one source (top-level
+  dropoff over destination sentinel, intermediate stops preserved, destination sentinel never
+  row/marker/passable, stale/older-version/exited frames ignored, stop-progress monotonic merge
+  preserves snapped fields, terminal/cancel/sign-out clears snaps); route request targets stay raw
+  (raw driver origin + raw pickup/dropoff/pending stops, raw-only `routeWaypointKey` so
+  snapped-only hydration issues no route request), one waypoint request per stage/refresh with
+  duration-ETA honesty/no partial line and API-snapped response origin/endpoints; markers resolve
+  valid snapped on ready/error/null else raw and force raw whole-itinerary on `is_estimate`
+  (driver GPS/person/vehicle never snapped, one destination marker, pending stops only
+  `in_progress`), framing/locator key resolved points; server arrival/near-pickup geofence and
+  E2E/Maestro approach use snapped pickup when valid else raw; offer privacy unchanged (no
+  pre-accept coords/stop fetch) —
+  `apps/driver/src/core/model.ts:10-51,154-184,268-407`,
+  `apps/driver/src/core/stops.ts:47-165`,
+  `apps/driver/src/features/trip/{displayMarkers.ts:16-45,rideUpdated.ts:19-89,routeTargets.ts:29-31,useDriverRoute.ts:33-186,TripScreen.tsx:84-122,mapTypes.ts:11-39,MapView.web.tsx:60,MapView.native.tsx:39}`,
+  `packages/mapkit/src/{snapped.ts:13-85,routeStops.ts:98,locator.ts:86,270}`,
+  `apps/driver/App.tsx:1162-1267`,
+  `apps/driver/test/{model-snaps.test.ts,ride-updated.test.ts,driver-map-snapped.test.tsx,driver-stop-route.test.ts,route-targets.test.ts}`,
+  `packages/mapkit/test/{snapped.test.ts,routeStops.test.ts,locator.test.ts}`,
+  `design/specs/{e2e-contract.md:16-17,79-85,flows.md:37-92,235-284}`,
+  `e2e/specs/driver-core.spec.ts:103-172,809-1108,1491-1727`; landed 2026-12-30.
 
 ### [trip]
 
@@ -335,13 +409,12 @@
   `packages/ui/test/offer-card.test.tsx`,
   `design/specs/{e2e-contract.md,flows.md}`, `e2e/{helpers.ts,specs/driver-core.spec.ts}`.
   Verified 2026-12-29: `npm run test:unit`, `npm run lint`, `npm run design:check`,
-  `npm run design:parity`, `npm run build:apps`, offer-card visual baselines (captured in the
-  worktree with matching manifest SHA-256 hashes; untracked, to commit), and isolated-port
-  driver-core Playwright (`offer-snapshot`, `offer-missing`, `unknown-eta`, pass targets, main
-  loop) pass. The API WS snapshot landed (`api_plans/STATUS.md` `[offer]`) and
-  `cmd/e2eserver` uses the same router/dispatch wiring; remaining: native Windows
-  `npm run test:android` (Maestro driver offer flow), final-tree visual/design confirmation and
-  final adversarial landing review before the plan file is removed — plan is partial, see Open plans.
+  `npm run design:parity`, `npm run build:apps`, offer-card visual baselines (matching manifest
+  SHA-256 hashes), and isolated-port driver-core Playwright (`offer-snapshot`, `offer-missing`,
+  `unknown-eta`, pass targets, main loop) pass; Android Maestro 2/2 current (2026-12-30). The API
+  WS snapshot landed (`api_plans/STATUS.md` `[offer]`) and `cmd/e2eserver` uses the same
+  router/dispatch wiring; remaining: final adversarial landing review before the plan file is
+  removed — plan is partial, see Open plans.
 
 ### [theme]
 
@@ -400,7 +473,18 @@
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
-| — | _No open driver-app bugs recorded._ Bug #1 (driver ignored ride stops for route/markers/stop rows) fixed by landed `[routing]` stop-route implementation; Android Maestro verification still pending on the partial plan. |
+| — | _No open driver-app bugs recorded._ Bug #1 (driver ignored ride stops for route/markers/stop rows) fixed by landed `[routing]` stop-route implementation; Android Maestro 2/2 current (2026-12-30), with the stop-route plan remaining partial pending final adversarial landing review. |
+
+> API-owned known bug #44 (Cash confirmation recomputes expected net from the current
+> `PAYOUT_COMMISSION_RATE`; a rate change before/after confirmation fails closed with retryable
+> `500 ErrCashPaymentInconsistent` and no partial paid; `api_plans/STATUS.md` known bug #44) is not
+> fixed in the driver app. Cash stays `Payment pending` until explicit driver confirmation, is
+> excluded from Available/withdrawable (included in lifetime/month), has no card retry, and
+> completed rides cannot switch payment method. Persisted ride/stop snapped coordinates are
+> booking-time values (graph/elevation re-import requires an API restart; `pgr_with_points` parity
+> remains deferred), and manual on-device checks (iOS/Android Cash window/history/earnings, snapped
+> markers/routes and estimate fallback) plus full `make test-integration` remain rollout gates
+> (`docs/production-readiness.md`).
 
 Harness drift (not a product bug): HTTP accept answers the ride but not the WS offer channel —
 dispatch can log `offer_timeout` 30 s later; Maestro's companion driver is pushed through HTTP and the
@@ -412,12 +496,15 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
+| `02_[routing]_route_geometry_rendering.md` | routing | open `api_plans/[routing]_road_geometry.md`; open `../rider_app_plans/01_[routing]_route_geometry_rendering.md` | **Open — driver road-geometry rendering**: adopt shared mapkit paint/geometry contract in driver web+native (remove duplicate paint drift, round joins/caps, API geometry verbatim), verify curved/dense geometry through pending stops/framing and estimate/error honesty, driver Playwright/Maestro + native Android visual verification; cross-domain `routing` stage 02. |
 | `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; affected driver baselines (`components-icon/all-icons`, `compositions-drivertripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app, driver composition phase): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |
-| `01_[offer]_ride_offer_snapshot.md` | offer | landed API `[offer]` WS snapshot (`api_plans/STATUS.md`) | **Partial stage 01 (driver half landed + fixture-verified)** — API WS `ride.offer` snapshot landed and `cmd/e2eserver` uses the real dispatch wiring; offer-card visual baselines captured in the worktree with matching manifest hashes (untracked, to commit); remaining native Windows `npm run test:android` (Maestro driver offer flow), final-tree visual/design confirmation and final adversarial landing review before condensing/removing this plan. Owner-locked `01_` label retained after API prerequisite landed. |
-| `01_[routing]_driver_stop_route.md` | routing | landed API `[routing]` waypoint route + `[rides]` pending-stop progress (`api_plans/STATUS.md`), landed shared route/framing/stop helpers (`../rider_app_plans/STATUS.md`) | **Partial stage 01 (implementation + unit/Playwright landed; Android pending)** — post-accept typed stops, `in_progress` ordered stop rows + map markers (passed removed, destination excluded, none before `in_progress`), `Pass next stop` with required idempotency key, single waypoint route + route-duration ETA honesty, framing, selectors/contract/E2E landed (`[routing]` above), `InProgressWithStops` baselines captured in the worktree with matching manifest hashes (verified; untracked, to commit); `Pass next stop` is hidden when the next stop is the last remaining stop (at most one pending intermediate stop); remaining native Windows `npm run test:android` (Maestro `driver-core.yaml`; Android manual verification pending) + final-tree visual/design confirmation + final adversarial review before deleting this plan. Owner-locked `01_` label retained after prerequisites landed. |
-| `01_[payments]_driver_payment_received_history_earnings.md` | payments | open API chain head `api_plans/[payments]_cash_pay_driver_directly_and_received_confirmation.md` | **Open** — shared Payment Received window on completed pending Cash trips (prompt once, Not now defers, idempotent confirm with retry/error, no fake confirmed), receipt method/status/action, Trip History per-trip Cash pending/confirmed visibility + per-trip Payment received action, Earnings Cash total/pending/confirmed rows from server cents (Available/Withdraw stay platform-only), selectors/contract/stories/unit/E2E updates |
-| `02_[routing]_road_snapped_route_endpoints.md` | routing | open API `api_plans/[routing]_road_edge_snapped_routes.md`; open rider `01_[routing]_road_snapped_route_endpoints.md`; landed driver stop-route capability (`STATUS.md` `[routing]`) | **Open stage 02 (owner decisions 2026-12-29)** — driver parser/state preserves raw+snapped ride/stop coords; pickup/dropoff/stop markers use snapped-or-raw; one snapped waypoint route per stage with driver-origin snap; raw labels/stop rows/pass-stop unchanged; offer privacy intact; fixtures/contracts/tests/Playwright/Maestro |
+| `01_[offer]_ride_offer_snapshot.md` | offer | landed API `[offer]` WS snapshot (`api_plans/STATUS.md`) | **Partial stage 01 (driver half landed + fixture-verified)** — API WS `ride.offer` snapshot landed and `cmd/e2eserver` uses the real dispatch wiring; offer-card visual baselines captured with matching manifest hashes; Android Maestro 2/2 current (2026-12-30). Remaining: final adversarial landing review before condensing/removing this plan. Owner-locked `01_` label retained after API prerequisite landed. |
+| `01_[routing]_driver_stop_route.md` | routing | landed API `[routing]` waypoint route + `[rides]` pending-stop progress (`api_plans/STATUS.md`), landed shared route/framing/stop helpers (`../rider_app_plans/STATUS.md`) | **Partial stage 01** — post-accept typed stops, `in_progress` ordered stop rows + map markers (passed removed, destination excluded, none before `in_progress`), `Pass next stop` with required idempotency key, single waypoint route + route-duration ETA honesty, framing, selectors/contract/E2E landed (`[routing]` above), `InProgressWithStops` baselines captured with matching manifest hashes; `Pass next stop` is hidden when the next stop is the last remaining stop (at most one pending intermediate stop); Android Maestro 2/2 current (2026-12-30). Remaining: final adversarial review before deleting this plan (manual on-device checks remain rollout gates). Owner-locked `01_` label retained after prerequisites landed. |
+
+**Numbering note:** `01_[routing]_driver_stop_route.md` is the owner-locked stop-route partial chain
+(above); `02_[routing]_route_geometry_rendering.md` is stage 02 of the separate cross-domain
+road-geometry chain (open API head → rider stage 01 → driver stage 02).
 
 ## Decisions & invariants
 
@@ -438,7 +525,22 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 - Receipts/tips/earnings format API integer minor units with returned currency/exponent; any
   remaining major-unit ride amount follows its documented contract; final charge is the only charge
   shown — no quoted-vs-charged line and no hardcoded symbol.
-- Earnings come only from `GET /driver/me/earnings`; no client-side sum over loaded rides.
+- Earnings come only from `GET /driver/me/earnings`; no client-side sum over loaded rides. Cash
+  total/pending/confirmed come only from complete server cents and are excluded from
+  Available/withdrawable (`available_cents`-only; included in lifetime/month).
+- Cash direct settlement: the driver app records payment received only via explicit confirm on
+  completed pending Cash (`POST /driver/rides/:id/payment/received` with required
+  `Idempotency-Key`); card/wallet/legacy/unknown never show the window/action, no payment-method
+  switch is offered after completion, Cash has no card retry, and a stale pending GET/304/WS frame
+  never regresses paid→pending. API-owned known bug #44 (commission-rate change between completion
+  and confirmation/replay fails closed retryable `500`) is not fixed in the app.
+- The API is the single road-snap authority: the driver sends raw request bodies (raw current fix
+  origin + raw pickup/stop/dropoff) and shows raw labels/addresses, while pickup/dropoff/stop
+  markers and framing use valid snapped coordinates else raw on ready/error/null routes and force
+  raw whole-itinerary markers on a raw-pin estimate; the driver/vehicle marker is never snapped.
+  Persisted ride/stop snaps are booking-time values and do not follow graph/elevation changes;
+  graph/elevation re-imports require an API restart, and pgRouting partial-edge `pgr_with_points`
+  parity remains deferred (`api_plans/STATUS.md` `[routing]`/`[rides]`).
 - The server geofence owns `accepted → driver_arrived`; `near_pickup` is advisory only.
 - An online driver without a fresh location fix is invisible to dispatch by design.
 - `packages/` owns pure runtime and UI primitives; role variation is theme + props only; screens use
@@ -455,8 +557,9 @@ Vehicle documents upload/verification, multiple-vehicle management, driver queue
 HTTP decline fallback, real push delivery, social login, verify-email/phone, iOS verification,
 store signing/background-location declaration, and full parity with the retired Flutter
 screens. Vehicle detail setup/editing is landed in `[vehicles]` above. Driver push token registration,
-optimistic concurrency, conditional GET, receipt breakdown and the cancellation-fee sheet are
-landed above; remaining open work is tracked in the Open plans table above. Re-verify against
+optimistic concurrency, conditional GET, receipt breakdown, Cash Payment Received/history/earnings
+settlement, road-snapped display endpoints and the cancellation-fee sheet are landed above;
+remaining open work is tracked in the Open plans table above. Re-verify against
 `internal/router/router.go` before loosening any row.
 
 ## Verification
@@ -474,7 +577,13 @@ npx expo run:android --variant release
 npm run test:android
 ```
 
-Current verification: run command block above on the final tree; `npm run design:parity`,
-`npm run test:unit`, `npm run lint`, `npm run api:check`, and app builds are required gates; native
-Android checks run only on the Windows emulator host. Earlier per-feature landing matrices are in
-git history.
+Current verification (2026-12-30 current-tree evidence for the six landed plans): `npm run
+test:unit` 124 files / 1104 tests green; Go `go test -count=1 ./...`, `go vet ./...`,
+`golangci-lint` and `npm run api:check` green; visual gate 170 stories / 680 captures / 0 audit
+failures; Playwright rider-core 19/19, driver-core 18/18, web-two-apps 1/1 green; Android Maestro
+2/2 current on the native Windows `Pixel_6_API_33` host (rider-core + driver-core). No single full
+`npm run verify` log or full `make test-integration` run is claimed here; manual on-device
+visual/behavior checks and full live-Postgres integration remain rollout gates
+(`docs/production-readiness.md`). `npm run design:parity`, `npm run test:unit`, `npm run lint`,
+`npm run api:check`, and app builds are required gates; native Android checks run only on the
+Windows emulator host. Earlier per-feature landing matrices are in git history.

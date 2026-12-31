@@ -24,7 +24,8 @@ description: Use when working on the Expo rider app's map UI — apps/rider/src/
 - `packages/mapkit/src/route.ts` — `routeStateFromResponse` / `polylineProps`; the only honest
   error render is no geometry at all. `estimate` keeps API geometry and dashes it.
 - `apps/rider/src/features/map/route.ts` — `routeStateFromApi` adapts the generated client's
-  `GET /navigation/route` response into that state machine.
+  `POST /navigation/route` waypoint-route response into that state machine (the legacy two-point
+  `GET /navigation/route` facade also exists).
 - `apps/rider/src/features/map/MapView.web.tsx` / `MapView.native.tsx` — markers, route layer, camera,
   attribution and the `testID`s locked in `design/specs/e2e-contract.md`.
 - `apps/rider/src/features/map/types.ts` — `RiderMapProps`; the host `testID` stays mounted even in
@@ -32,13 +33,19 @@ description: Use when working on the Expo rider app's map UI — apps/rider/src/
 
 ## Route rendering contract
 
-1. Call the generated client with the four mandatory coords (`from_lat`, `from_lng`, `to_lat`,
-   `to_lng`); a failed/non-2xx request goes to `routeStateFromApi(response, true)`.
+1. Current rider Home live-quote and active-trip flows call the generated client with a raw
+   waypoint body via `POST /navigation/route` (`pickup_lat`/`pickup_lng`, ordered `stops`,
+   `dropoff_lat`/`dropoff_lng`; see `waypointRoute` in `apps/rider/src/services/api.ts`). The route
+   contract is `GET`/`POST` — the four-coordinate `GET` (`from_lat`, `from_lng`, `to_lat`,
+   `to_lng`) is only the legacy two-point facade, not the current rider contract. Coordinates/stops
+   are validated server-side (missing/invalid → `422 VALIDATION_ERROR`); a failed/non-2xx request
+   goes to `routeStateFromApi(response, true)`.
 2. `status: 'error'` renders **no** polyline and an explicit error/retry surface. There is no
    straight-line fallback — that was the Flutter bug this stack deliberately removed.
 3. `status: 'estimate'` renders the API geometry dashed with a visible estimate banner.
 4. `status: 'ready'` renders the API geometry solid, with the 240 ms token-driven route reveal.
-5. Endpoints stay pinned to pickup/dropoff; distance is API meters and duration API seconds
+5. Endpoints use the road-edge-snapped pickup/stops/dropoff coordinates from the route response
+   (raw pins only for `is_estimate`/missing or malformed snaps); distance is API meters and duration API seconds
    (`total_duration_s`), divided by 11 m/s server-side. `eta_seconds === 300` is "unknown" and must
    render `ETA unavailable`, never `05:00`.
 

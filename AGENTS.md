@@ -81,8 +81,10 @@ unset/empty also means on, garbage fails closed to off): `ROUTING_ELEVATION` (`o
 `ROUTING_ELEV_DEADBAND_M` **3.8** (calibrated, gate G6), `ROUTING_ELEV_MIN_COVERAGE` 0.99. The
 ship point is the Stage-2 N=2000 sweep (median ascent 0.9314, 168/2000 qualifying, G3/G4 inside
 ceilings, real-graph hot path 1.34×); it is a product decision with the accepted G1 risk that
-flat-invariance is uncertified on this import. Inert in regions routed by pgRouting (warned at
-boot). Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED`,
+flat-invariance is uncertified on this import. Served edge-snapped routes run on the native A*
+engine (including when pgRouting is selected, via the native edge-snap fallback), so elevation
+applies wherever the native elevation gate is active; the legacy pgRouting engine switch is never
+an edge-snap authority. Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED`,
 `FEATURE_PGROUTING_ENABLED`, and `FEATURE_PROMOTIONS_ENABLED` default false;
 `FEATURE_ARRIVAL_GEOFENCE_ENABLED` defaults **true** (unset/empty = on, explicit booleans/`on`/`off`
 accepted, malformed fails closed to off) and gates the server proximity arrival geofence and its
@@ -144,7 +146,10 @@ required per-region deploy step. Money is cents internally, major units on the r
    (`internal/repository/pgrouting_repo.go`; region-aware composition at
    `internal/repository/composite_routing_repo.go`) and is opt-in globally via
    `FEATURE_PGROUTING_ENABLED` for parity/validation work and as the fallback target when the
-   extension is absent; its 8-col output shape matters when tuning. The
+   extension is absent; its 8-col output shape matters when tuning. Served routes use the native
+   edge-snap authority: even when pgRouting is selected (flag on + extension available on that
+   datasource), edge-snapped partial-edge routing falls back to native A* with a one-time warning
+   and the existing cached extension probe; `pgr_with_points` parity is deferred. The
    migrations never create or drop the `pgrouting` extension (so a plain, non-superuser app role
    can boot the default path); install it explicitly only when opting a region into pgRouting. The
    Docker image `pgrouting/pgrouting:16-3.5-4.0` (PostGIS 3.5.2 + pgRouting 4.0.1) packages the
@@ -158,10 +163,17 @@ required per-region deploy step. Money is cents internally, major units on the r
    canonical `promotions` shape, 025 uses `ride_tips.amount_cents`, 033 creates canonical
    `rider_favorites`). Add new schema changes as new numbered `.up.sql` files; keep the fresh-schema
    path working. Do not add legacy data backfill/audit migrations unless a deployed database exists
-   and the owner explicitly approves an upgrade path.
+   and the owner explicitly approves an upgrade path. Current migration head: `052` ride/stop
+   road-snap coordinates (nullable `rides.pickup_snapped_*`/`dropoff_snapped_*`,
+   `ride_stops.snapped_*`), after `051` Cash direct payment/earnings split (it adds
+   `rides.payment_method_type NOT NULL DEFAULT 'cash'` and **fails fast with an explicit reset
+   message** if existing `rides` rows would be silently relabeled — drop/recreate or reset
+   local/dev DBs and rerun migrations).
 5. **Road graph + immutable routing/fare reads are cached in-process.** After `make import-osm`
    (or any change to `road_network_*_pgr`) restart the API or the route endpoint serves the old
-   graph. Same after any elevation backfill: the graph holds `EleM` values loaded at boot, and
+   graph (the cached native graph includes edge IDs/straight-chord geometry and the edge spatial
+   grid used for nearest-edge snapping). Persisted ride/stop snapped coordinates are booking-time
+   values and do not follow later graph/elevation changes. Same after any elevation backfill: the graph holds `EleM` values loaded at boot, and
    `make import-osm` never writes `elevation_m`, so a re-import yields zero elevation coverage by
    construction. Since the elevation flip this is no longer a no-op: a re-import without a
    following `make import-elevation` silently yields **flat routing on the default path**
@@ -212,40 +224,71 @@ required per-region deploy step. Money is cents internally, major units on the r
 
 ## Routing endpoint contract
 
-`GET /api/v1/navigation/route` — Bearer auth required. `from_lat`, `from_lng`, `to_lat`, `to_lng`
-are **mandatory and validated** (missing/non-numeric → 422). Success (200):
+`GET /api/v1/navigation/route` (`from_lat`, `from_lng`, `to_lat`, `to_lng`) and
+`POST /api/v1/navigation/route` (ordered `pickup → stops… → dropoff`; same itinerary route authority
+for pricing/create) — Bearer auth required; coordinates mandatory/validated (missing/invalid → 422).
+Success (200) keeps the existing fields plus additive `snapped_waypoints`:
 
 ```json
-{"polyline":[{"lat":9.9333,"lng":-84.0833},"...road-following..."],"total_distance_m":2094,"total_duration_s":190}
+{"polyline":[{"lat":9.9336,"lng":-84.0831},"...road-following..."],"total_distance_m":2094,"total_duration_s":190,"total_ascent_m":85,"total_descent_m":40,"elevation_aware":true,"is_estimate":false,"snapped_waypoints":[{"raw_lat":9.9333,"raw_lng":-84.0833,"snapped_lat":9.9336,"snapped_lng":-84.0831},{"raw_lat":9.94,"raw_lng":-84.1,"snapped_lat":9.9398,"snapped_lng":-84.1002}]}
 ```
 
-Polyline endpoints are pinned to the pickup/dropoff coords. Distance = A* edge costs (edge `cost` =
-road length in meters). On the native elevation-aware path, duration is grade-aware from the
+**Road-edge snapped endpoints (landed; `api_plans/STATUS.md` `[routing]`/`[rides]`):** every endpoint
+(pickup, dropoff, ordered stops, and driver current-location origin) is projected onto the nearest
+routable road **edge** (perpendicular projection onto the straight source→target chord, tie-break
+`(distance, edge_id)`), not merely the nearest vertex. Ready road-route polylines **start and end at
+the snapped road projections** with no raw-pin connector; raw request pins remain inputs only.
+`snapped_waypoints` carries ordered raw+snapped records (`raw_lat`,`raw_lng`,`snapped_lat`,`snapped_lng`;
+snapped fields omitted on estimates). Distance = prorated partial-edge A* costs (edge `cost` = road
+length in meters). On the native elevation-aware path, duration is grade-aware from the
 externally fitted shape-only model (`internal/routing/duration.go`: fixed `v0=11 m/s`,
 `kUp=2.328526650445`, `kDown=0` boundary — the documented `1−kDown·|g|` downhill branch cannot
 represent the source's >1 downhill ratios, so downhill is currently flat at `v0` pending owner
 reconciliation — uncalibrated `vFloor=2.5 m/s`, valid `|g|<=0.04`; beyond is parametric
-extrapolation up to `MaxGrade=0.15`). When elevation is off/missing, on a straight-line estimate,
-or served by pgRouting, it falls back to `distance / 11 m/s`. Distance stays true meters. No route
-→ 500.
+extrapolation up to `MaxGrade=0.15`; partial edges evaluate the full-edge directional profile
+grade/deadband/`MaxGrade` once, then prorate cost/duration by the used fraction; raw
+ascent/descent telemetry stays the used-segment delta). When elevation is off/missing or on a straight-line estimate, it falls back to
+`distance / 11 m/s`. Distance stays true meters. No route / disconnected covered graph → 500.
+
+**Required capability, fail closed:** production native/composite repos implement
+`EdgeSnapRepository` + `EdgeSnapRouteRepository`; a repo missing either fails closed `500` (never
+vertex/raw fallback inside a covered route). When pgRouting is selected, edge-snapped routes are
+served by the native A* fallback with a one-time warning/cached extension probe (`pgr_with_points`
+deferred); `/version` flag semantics are unchanged.
+
+**Estimates and error split:** coverage is the perpendicular edge-projection distance against the
+positive `ROUTING_SNAP_RADIUS_M` (default 50000 m; 0/negative/invalid fail `cfg.Validate`; no
+always-snap opt-in). Any uncovered required endpoint, mixed/cross-region itinerary, or unavailable
+routing datasource answers `200` with `is_estimate:true`, the **raw-pin straight line** (through raw
+waypoints), `snapped_waypoints` with omitted snaps, `elevation_aware:false`, and duration
+`total_distance_m / 11` — never 4xx and never a fabricated snap. A routing-layer failure (no road
+network, disconnected covered graph, unreadable registry/snap DB error, missing edge-snap
+capability) answers `500 INTERNAL`. Routing stays **region-scoped / multi-city**: all endpoints
+must resolve through `routing_regions` to the SAME region (snap-first over candidates ordered by
+bbox-center distance, defaulting to `ROUTING_DEFAULT_REGION` or the `default_region=TRUE` row);
+each region may name a `datasource` (one pool per datasource, one lazily built/evictable native
+graph per region; a down datasource degrades to an estimate for its own regions only). Same-DB
+regions (`datasource` NULL) behave as before. There is no unscoped/pre-region fallback.
+
+**Persisted ride/stop snaps + geofence + WS:** rides persist booking-time optional
+`pickup_snapped_lat/lng` and `dropoff_snapped_lat/lng`; stops (including the destination sentinel
+and pass-stop response `stop`) persist optional `snapped_lat/lng` (migration `052`, all-or-nothing
+when the whole itinerary is covered/non-estimate/single-region, otherwise all `NULL`). Destination
+change atomically re-snaps the whole itinerary from stored raw coords (or clears all snaps if the
+new destination is uncovered/mixed). Arrival/near-pickup geofence/dispatch ETA/route origin use the
+**snapped pickup/origin when valid**, falling back to raw only when no snapped pickup exists.
+`ride.updated` `PlaceInfo` pickup/dropoff gains additive optional `snapped_lat`/`snapped_lng`
+(including destination-change dropoff); `ride.stop_progress` carries no coordinates (clients
+preserve stop snaps from REST/merge). Admin rides stay **coordinate-free** (no raw or snapped
+coords; additive `payment_method_type` only). Clients do **no client-side road-snap math**: they
+render persisted/route snapped coordinates when valid, keep raw labels/addresses/request bodies,
+and fall back raw on missing/null/malformed snaps or `is_estimate`.
 
 ⚠️ The Expo rider never draws its own fallback line: `apps/rider/src/features/map/route.ts`
 (`routeStateFromApi`) maps a failed request to `{status:'error'}` and **no** line; `is_estimate` keeps the
-API geometry behind an explicit banner. A misclassified 4xx must still not be read as a user error —
-answer 5xx, or 200 with `is_estimate: true`.
-
-Since `[routing]` stages 05–06, routing is **region-scoped** and **multi-city**: both pins must snap to
-the SAME `routing_regions` row (snap-first over candidates ordered by bbox-center distance, defaulting
-to `ROUTING_DEFAULT_REGION` or the `default_region=TRUE` row). Pins outside every region → 200 with
-`"is_estimate": true`, the straight haversine polyline, and its `total_distance_m`/`total_duration_s`
-(= /11) (coverage gated by the positive `ROUTING_SNAP_RADIUS_M`; default 50000 m, so a pin >50 km
-from any road answers an estimate; 0/negative/invalid fail `cfg.Validate` startup validation instead
-of disabling coverage). Cross-region trips are also estimates (intercity deferred). Each region
-may name a `datasource` (own Postgres); one pool per datasource and one lazily built, evictable native
-graph per region, so a down datasource degrades only its own regions — never a 500 for other cities.
-Same-DB regions (`datasource` NULL) behave as stage 05. Routing is **always region-scoped**: there
-is no unscoped/pre-region fallback, and an unreadable `routing_regions` registry fails closed as
-`500 INTERNAL` (never silently routes unscoped or flattens every route to an estimate).
+API raw-pin geometry behind an explicit banner. A misclassified 4xx must still not be read as a user error —
+answer 5xx, or 200 with `is_estimate: true`. The retired client `snapPickupToRoad` helper must not
+return.
 
 ## Cross-cutting invariants
 
@@ -258,9 +301,21 @@ is no unscoped/pre-region fallback, and an unreadable `routing_regions` registry
   leak foreign-object existence (hidden 404); keep driver projections free of payment method id,
   provider data, failure detail, and rider tip amount; never expose raw provider text/PAN/CVV.
 - **Payments:** `payment_status` is accounting state, not fake charge evidence — nil processor
-  leaves `pending`; declines record `failed` + public code without undoing completion/driver credit;
-  retries are explicit durable attempts (`POST /rides/:id/payment/attempts`) with CAS/idempotency;
-  completed non-paid rides remain recoverable; never report `paid` without processor success.
+  leaves card/wallet `pending`; declines record `failed` + public code without undoing
+  completion/driver credit; retries are explicit durable attempts
+  (`POST /rides/:id/payment/attempts`) with CAS/idempotency; never report card/wallet `paid`
+  without processor success. Create/update payment selection is explicit exactly-one-of a saved
+  `payment_method_id` UUID or `payment_method_type:'cash'` (`422` on omitted/null/both/invalid;
+  no server default lookup, no `null` unlink), and there is **no payment-method switch after
+  completion**. **Cash** ("pay the driver directly") is a real settlement type: completed Cash
+  stays `pending` with a pending `ride_fare` obligation and cash `pending` earning until the
+  assigned driver confirms receipt via `POST /api/v1/driver/rides/:id/payment/received`
+  (required `Idempotency-Key`, one atomic ride/payment/capture-ledger/earning/outbox/audit tx,
+  replay idempotent, `200 {ride,stops}` + version bump) — no provider/attempt for Cash, Cash
+  attempts rejected fixed `409`, admin Cash refunds/disputes `409`, Cash excluded from
+  withdrawable balance but included in lifetime/month, Cash tips/cancellation-fee obligations
+  card/platform-only, receipt `payment_method_type` additive; local/dev DBs need reset for
+  migration `051`'s reset guard.
 - **Ride/dispatch concurrency:** status transitions are conditional/CAS (`UpdateRideStatusFrom`,
   409 on lost races); only the currently offered driver may accept, through the single WS+HTTP
   `HandleAccept` funnel; offers are generation-guarded, re-read before offering, and withdrawn on

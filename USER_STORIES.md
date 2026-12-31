@@ -220,7 +220,7 @@ Two tiers are tracked side by side. A feature can be real at one tier and missin
 - **Screen:** Active trip
 - **API:**
   - WebSocket: `ride.updated` → `status:"driver_arrived"`, then `status:"in_progress"`.
-  - `GET /api/v1/navigation/route?from_lat=&from_lng=&to_lat=&to_lng=` → `{polyline, total_distance_m, total_duration_s}` — **real A\* road routing** over the OSM road graph (endpoints pinned to the exact pickup/dropoff)
+  - `GET /api/v1/navigation/route?from_lat=&from_lng=&to_lat=&to_lng=` → `{polyline, total_distance_m, total_duration_s, snapped_waypoints}` — **real A\* road routing** over the OSM road graph (endpoints projected onto the nearest road edge; uncovered/mixed/data-gap routes return a raw-pin straight line with `is_estimate: true`)
   - `GET /api/v1/rides/:id` → full ride object (authoritative state)
 - **Notes:**
   - Route duration is approximated as `distance / 11` (≈ 40 km/h constant), not true travel-time routing (`service/navigation.go:42-43`).
