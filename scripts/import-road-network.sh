@@ -524,8 +524,38 @@ SQL
   # seconds and report table row/sizes so it's possible to tell "working" from
   # "stuck" (growing sizes = inserts flowing; flat sizes = still parsing XML).
   PROGRESS_INTERVAL="${PROGRESS_INTERVAL:-30}"
+  # osm2pgrouting's compiled default config path is the Unix install prefix
+  # (/usr/share/osm2pgrouting/mapconfig.xml), which does not exist on Windows
+  # builds where mapconfig.xml sits beside the binary. Honour an explicit
+  # override, else use the Unix default if present, else find it next to the
+  # executable (or alongside mapconfig_for_cars.xml).
+  if [ -z "${OSM2PGROUTING_CONF:-}" ]; then
+    if [ -f /usr/share/osm2pgrouting/mapconfig.xml ]; then
+      OSM2PGROUTING_CONF=/usr/share/osm2pgrouting/mapconfig.xml
+    else
+      OSM2PG_BIN="$(command -v osm2pgrouting || true)"
+      if [ -n "$OSM2PG_BIN" ]; then
+        OSM2PG_DIR="$(cd "$(dirname "$OSM2PG_BIN")" && pwd)"
+        for candidate in "$OSM2PG_DIR/mapconfig.xml" "$OSM2PG_DIR/mapconfig_for_cars.xml"; do
+          if [ -f "$candidate" ]; then
+            OSM2PGROUTING_CONF="$candidate"
+            break
+          fi
+        done
+      fi
+    fi
+  fi
+  OSM2PG_CONF_ARGS=()
+  if [ -n "${OSM2PGROUTING_CONF:-}" ]; then
+    if [ ! -f "$OSM2PGROUTING_CONF" ]; then
+      echo "ERROR: OSM2PGROUTING_CONF not found: $OSM2PGROUTING_CONF" >&2
+      exit 1
+    fi
+    OSM2PG_CONF_ARGS=(-c "$OSM2PGROUTING_CONF")
+  fi
   osm2pgrouting \
     -f "$OSM_FILE" \
+    ${OSM2PG_CONF_ARGS[@]+"${OSM2PG_CONF_ARGS[@]}"} \
     -h "$DATA_HOST" \
     -p "$DATA_PORT" \
     -d "$DATA_DB" \
@@ -642,17 +672,28 @@ SQL
 )
   SELF_LOOPS_SKIPPED=$(echo "$SELF_LOOPS_SKIPPED" | tr -dc '0-9')
   SELF_LOOPS_SKIPPED=${SELF_LOOPS_SKIPPED:-0}
+  # Build the incident vertex-id set once from both edge endpoints. The old
+  # correlated `(e.source = v.id OR e.target = v.id)` form prevents a single
+  # index probe and loops over every edge per vertex, taking minutes on large
+  # imports (it looked like the script had hung after "Deleting existing pgr rows").
   ORPHAN_VERTICES=$(psql_data -Atq -v region="$REGION" <<'SQL' 2>/dev/null || echo 0
+    WITH incident AS (
+      SELECT e.source AS id
+      FROM road_network_edges_pgr e
+      WHERE e.region_id = :'region'
+        AND e.source <> e.target
+        AND e.cost > 0
+      UNION
+      SELECT e.target AS id
+      FROM road_network_edges_pgr e
+      WHERE e.region_id = :'region'
+        AND e.source <> e.target
+        AND e.cost > 0
+    )
     SELECT count(*)
     FROM road_network_vertices_pgr v
     WHERE v.region_id = :'region'
-      AND NOT EXISTS (
-        SELECT 1 FROM road_network_edges_pgr e
-        WHERE e.region_id = :'region'
-          AND e.source <> e.target
-          AND e.cost > 0
-          AND (e.source = v.id OR e.target = v.id)
-      );
+      AND NOT EXISTS (SELECT 1 FROM incident i WHERE i.id = v.id);
 SQL
 )
   ORPHAN_VERTICES=$(echo "$ORPHAN_VERTICES" | tr -dc '0-9')
