@@ -27,11 +27,12 @@ func TestRideRequestCreatesPending(t *testing.T) {
 	}
 	testutil.ParseJSON(t, loginResp.Body, &loginResult)
 
-	resp := ts.DoRequest("POST", "/api/v1/rides", loginResult.AccessToken, map[string]float64{
-		"pickup_lat":  40.7128,
-		"pickup_lng":  -74.0060,
-		"dropoff_lat": 40.7580,
-		"dropoff_lng": -73.9855,
+	resp := ts.DoRequest("POST", "/api/v1/rides", loginResult.AccessToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128,
+		"pickup_lng":          -74.0060,
+		"dropoff_lat":         40.7580,
+		"dropoff_lng":         -73.9855,
 	})
 	resp.AssertStatus(t, http.StatusCreated)
 	resp.AssertJSONHas(t, "ride.status", "pending")
@@ -54,11 +55,12 @@ func TestRideShowsInDriverOptions(t *testing.T) {
 	driverConn := ts.DialWS(t, driverToken)
 	defer func() { _ = driverConn.Close() }()
 
-	createResp := ts.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat":  pickupLat,
-		"pickup_lng":  pickupLng,
-		"dropoff_lat": dropoffLat,
-		"dropoff_lng": dropoffLng,
+	createResp := ts.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat,
+		"pickup_lng":          pickupLng,
+		"dropoff_lat":         dropoffLat,
+		"dropoff_lng":         dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
 
@@ -322,10 +324,11 @@ func setupAcceptedRideWithStops(t *testing.T, seed int, stops []map[string]inter
 	t.Cleanup(func() { _ = driverConn.Close() })
 
 	createBody := map[string]interface{}{
-		"pickup_lat":  pickupLat,
-		"pickup_lng":  pickupLng,
-		"dropoff_lat": dropoffLat,
-		"dropoff_lng": dropoffLng,
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat,
+		"pickup_lng":          pickupLng,
+		"dropoff_lat":         dropoffLat,
+		"dropoff_lng":         dropoffLng,
 	}
 	if stops != nil {
 		createBody["stops"] = stops
@@ -404,11 +407,12 @@ func TestRideCancelBeforeAccept(t *testing.T) {
 	testutil.ParseJSON(t, loginResp.Body, &loginResult)
 	token := loginResult.AccessToken
 
-	createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]float64{
-		"pickup_lat":  40.7128,
-		"pickup_lng":  -74.0060,
-		"dropoff_lat": 40.7580,
-		"dropoff_lng": -73.9855,
+	createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128,
+		"pickup_lng":          -74.0060,
+		"dropoff_lat":         40.7580,
+		"dropoff_lng":         -73.9855,
 	})
 	var createResult struct {
 		Ride struct {
@@ -487,11 +491,12 @@ func TestRideHistoryPagination(t *testing.T) {
 	const numRides = 3
 	createdIDs := make([]string, 0, numRides)
 	for i := 0; i < numRides; i++ {
-		createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]float64{
-			"pickup_lat":  40.7128,
-			"pickup_lng":  -74.0060,
-			"dropoff_lat": 40.7580,
-			"dropoff_lng": -73.9855,
+		createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]any{
+			"payment_method_type": "cash",
+			"pickup_lat":          40.7128,
+			"pickup_lng":          -74.0060,
+			"dropoff_lat":         40.7580,
+			"dropoff_lng":         -73.9855,
 		})
 		createResp.AssertStatus(t, http.StatusCreated)
 		var createResult struct {
@@ -636,11 +641,12 @@ func TestRideTipWithoutStoreFailsClosed(t *testing.T) {
 	}
 	testutil.ParseJSON(t, loginResp.Body, &loginResult)
 
-	createResp := ts.DoRequest("POST", "/api/v1/rides", loginResult.AccessToken, map[string]float64{
-		"pickup_lat":  40.7128,
-		"pickup_lng":  -74.006,
-		"dropoff_lat": 40.758,
-		"dropoff_lng": -73.9855,
+	createResp := ts.DoRequest("POST", "/api/v1/rides", loginResult.AccessToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128,
+		"pickup_lng":          -74.006,
+		"dropoff_lat":         40.758,
+		"dropoff_lng":         -73.9855,
 	})
 	var createResult struct {
 		Ride struct{ ID string } `json:"ride"`

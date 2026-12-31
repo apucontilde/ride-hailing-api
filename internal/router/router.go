@@ -469,6 +469,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 		outboxService.SetObserver(outboxObserverFor(obsRuntime))
 		rideService.SetOutbox(outboxService)
 	}
+	rideService.SetAuditService(auditService)
 	dispatchService := service.NewDispatchService(rideRepo, geoRepo, userRepo, wsHub, navService)
 	dispatchService.SetOutcomeObserver(dispatchOutcomeObserverFor(obsRuntime))
 	// Rich ride.offer snapshot (api_plans/STATUS.md [offer]):
@@ -618,6 +619,7 @@ func SetupWithRepos(cfg *config.Config, userRepo repository.UserRepository, ride
 	driverRides.POST("/:id/stops/:sequence/pass", idempotencyMw, rideHandler.PassStop)
 	driverRides.PUT("/:id/status", idempotencyMw, rideHandler.AdvanceStatus)
 	driverRides.POST("/:id/cancel", idempotencyMw, rideHandler.CancelRide)
+	driverRides.POST("/:id/payment/received", idempotencyMw, rideHandler.ConfirmCashReceived)
 	driverRides.POST("/:id/rate", idempotencyMw, rideHandler.RateRide)
 
 	// Geo

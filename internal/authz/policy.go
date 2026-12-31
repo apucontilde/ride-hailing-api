@@ -35,6 +35,7 @@ const (
 	RideActionAdvanceStatus        RideAction = "advance_status"
 	RideActionPassStop             RideAction = "pass_stop"
 	RideActionPreviewCancellation  RideAction = "preview_cancellation"
+	RideActionConfirmCashReceived  RideAction = "confirm_cash_received"
 )
 
 // Privileged scope helpers. Read scopes are honored only for admin/support
@@ -180,7 +181,11 @@ func CanReadReceipt(actor Actor, ride model.Ride) Decision {
 // (attempts, provider references, method snapshot, failure detail). Only the
 // owning rider and explicitly scoped payment readers may do so. An assigned
 // driver is explicitly forbidden from this full view: drivers may only receive
-// the settled status through DriverPaymentStatus / CanViewDriverPaymentStatus.
+// the driver-safe status projection, whose visibility oracles are
+// DriverPaymentStatus / DriverPaymentMethodType / CanViewDriverPaymentStatus
+// (valid pending/paid/failed status and cash/card/wallet method type are
+// exposed read-only, including pending Cash for confirmation, while method
+// ids, provider data and failure detail stay hidden).
 func CanReadPayment(actor Actor, payment Payment) Decision {
 	if actor.UserID == "" {
 		return Deny(ReasonUnauthenticated)
@@ -254,22 +259,45 @@ func IsSettledPaymentStatus(status string) bool {
 	return status == model.PaymentStatusPaid || status == model.PaymentStatusFailed
 }
 
-// DriverPaymentStatus returns the only payment information a driver may see:
-// the settled payment status. It returns ("", false) for pending/empty/unsettled
-// statuses. It deliberately cannot return method id, failure detail, provider
-// data, or any other payment metadata.
+// DriverPaymentStatus returns the only payment status a driver may see: any
+// valid ride payment lifecycle status (pending/paid/failed), read-only for
+// Cash and card/wallet alike. Pending Cash is explicitly visible so the
+// assigned driver can drive the receipt-confirmation UI, and pending card/
+// wallet stays visible read-only (the driver app shows Payment pending with no
+// action). Empty/legacy/unknown statuses return ("", false) and must be omitted
+// from the wire rather than serialized as "". It deliberately cannot return
+// method id, failure detail, provider data, or any other payment metadata.
 func DriverPaymentStatus(ride model.Ride) (string, bool) {
-	if !IsSettledPaymentStatus(ride.PaymentStatus) {
+	if !model.IsValidPaymentStatus(ride.PaymentStatus) {
 		return "", false
 	}
 	return ride.PaymentStatus, true
 }
 
+// DriverPaymentMethodType returns the driver-safe ride payment-method snapshot
+// (cash/card/wallet), read-only for the assigned driver. It deliberately
+// cannot return a saved method id, brand, last4, provider data, or failure
+// detail. Empty/legacy/unknown method types return ("", false) and must be
+// omitted from the wire rather than serialized as "".
+func DriverPaymentMethodType(ride model.Ride) (string, bool) {
+	if !model.IsValidPaymentMethodType(ride.PaymentMethodType) {
+		return "", false
+	}
+	return ride.PaymentMethodType, true
+}
+
 // CanViewDriverPaymentStatus reports whether actor may receive the driver-safe
-// payment status projection for ride. An assigned driver may receive it only
-// once the payment status is settled; scoped payment readers (support/admin)
-// may receive it too. The driver projection must use DriverPaymentStatus so no
-// method id, failure detail, or provider data is ever serialized to a driver.
+// payment status projection for ride. An assigned driver may receive it when
+// DriverPaymentStatus allows it (any valid pending/paid/failed status for
+// Cash and card/wallet, including pending Cash for confirmation and read-only
+// pending card/wallet); empty/legacy/unknown statuses stay forbidden. Scoped
+// payment readers (support/admin) may receive it too.
+// DriverPaymentStatus/DriverPaymentMethodType are the policy oracles: the
+// handler ride projection (driverSafeRide/driverSafeRides) strips method
+// id/provider/brand/last4/failure-detail metadata and keeps only valid
+// payment_status/payment_method_type values plus the companion timestamps and
+// public failure code for a visible failed status (omitting invalid enum
+// fields from the wire).
 func CanViewDriverPaymentStatus(actor Actor, ride model.Ride) Decision {
 	if actor.UserID == "" {
 		return Deny(ReasonUnauthenticated)
@@ -373,6 +401,16 @@ func CanModifyRide(actor Actor, ride model.Ride, action RideAction) Decision {
 		}
 		if ride.Status != "in_progress" {
 			return Deny(ReasonInvalidState)
+		}
+		return Allow()
+
+	case RideActionConfirmCashReceived:
+		// Driver payment-received confirmation is assigned-driver-only with a
+		// hidden-404 pattern: foreign/unassigned callers (and every non-driver
+		// role, including the rider owner) are hidden rather than forbidden.
+		// Non-cash/non-completed state outcomes are the service's 409 contract.
+		if !assigned {
+			return Deny(ReasonHidden)
 		}
 		return Allow()
 
@@ -685,22 +723,28 @@ func isAdvanceableStatus(status string) bool {
 }
 
 // isPaymentMethodEditable delegates to the single shared ride-payment
-// predicate: an open ride can always change its method, and a completed ride
-// whose payment is not yet paid can still be recovered (including a completed
-// ride with no method attached). Cancelled/other terminal statuses stay locked.
+// predicate: only an open (pre-completion) ride can change its method. There is
+// no payment-method switch after completion for any transition (card/wallet/
+// Cash); completed/cancelled/other terminal statuses stay locked.
 func isPaymentMethodEditable(ride model.Ride) bool {
-	return model.RidePaymentMethodChangeAllowed(ride.Status, ride.PaymentStatus)
+	return model.RidePaymentMethodChangeAllowed(ride.Status)
 }
 
 // isPaymentRetryable mirrors the service precondition: completed, not already
 // paid, and linked to a payment method. Legacy rides with no payment fields are
-// rejected because there is no method to charge.
+// rejected because there is no method to charge. Cash rides are deliberately
+// let through to the service so card attempts on Cash answer the fixed public
+// 409 message (even when a method id was attached) instead of a generic state
+// conflict.
 func isPaymentRetryable(ride model.Ride) bool {
 	if ride.Status != "completed" {
 		return false
 	}
 	if ride.PaymentStatus == model.PaymentStatusPaid {
 		return false
+	}
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+		return true
 	}
 	if ride.PaymentMethodID == nil || *ride.PaymentMethodID == "" {
 		return false

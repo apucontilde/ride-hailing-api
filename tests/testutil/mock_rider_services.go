@@ -229,18 +229,18 @@ func (m *MockPaymentAttemptRepo) ClaimAttempt(ctx context.Context, req repositor
 	if kind == "" {
 		kind = model.PaymentKindRideFare
 	}
-	if kind == model.PaymentKindRideFare {
-		if m.rideRepo != nil {
-			if ride, err := m.rideRepo.FindByID(req.RideID); err == nil {
-				if ride.PaymentStatus == model.PaymentStatusPaid {
-					return nil, repository.ErrPaymentAttemptConflict
-				}
-				if ride.PaymentMethodID != nil {
-					req.PaymentMethodID = cloneStringPtr(ride.PaymentMethodID)
-				}
-				if req.RiderID == "" {
-					req.RiderID = ride.RiderID
-				}
+	methodType := ""
+	if kind == model.PaymentKindRideFare && m.rideRepo != nil {
+		if ride, err := m.rideRepo.FindByID(req.RideID); err == nil {
+			if ride.PaymentStatus == model.PaymentStatusPaid {
+				return nil, repository.ErrPaymentAttemptConflict
+			}
+			if ride.PaymentMethodID != nil {
+				req.PaymentMethodID = cloneStringPtr(ride.PaymentMethodID)
+			}
+			methodType = ride.PaymentMethodType
+			if req.RiderID == "" {
+				req.RiderID = ride.RiderID
 			}
 		}
 	}
@@ -252,7 +252,7 @@ func (m *MockPaymentAttemptRepo) ClaimAttempt(ctx context.Context, req repositor
 		var err error
 		payment, err = domain.EnsureRideObligation(ctx, repository.EnsurePaymentRequest{
 			RideID: req.RideID, RiderID: req.RiderID, PaymentMethodID: req.PaymentMethodID,
-			Kind: kind, AmountCents: req.AmountCents, Currency: req.Currency,
+			MethodType: methodType, Kind: kind, AmountCents: req.AmountCents, Currency: req.Currency,
 		})
 		if err != nil {
 			return nil, err
@@ -580,6 +580,10 @@ func (m *MockTipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error
 	}
 	if ride.Status != "completed" {
 		return nil, false, fmt.Errorf("tip ride status %q: %w", ride.Status, repository.ErrConflict)
+	}
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+		return nil, false, fmt.Errorf("create ride tip: cash rides cannot accept tips: %w: %w",
+			repository.ErrConflict, repository.ErrCashPaymentOperationDenied)
 	}
 	// Replay/duplicate FIRST (mirrors TipRepo.CreateTip): return the stored
 	// tip before validating a newly supplied payment method.

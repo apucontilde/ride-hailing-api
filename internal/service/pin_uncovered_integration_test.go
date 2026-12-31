@@ -3,11 +3,11 @@
 package service
 
 // End-to-end proof, on a live database, through the REAL repository and the
-// REAL service: the two conditions the fix is about.
+// REAL service: the resolved edge-snap coverage contract.
 //
-//   1. A pin the region resolver covered is ROUTED (never an error), even though
-//      the engine's own haversine measures it past the radius.
-//   2. A pin no region covers is an ESTIMATE (200 + is_estimate), never a 500.
+//   1. A pin within ROUTING_SNAP_RADIUS_M of its nearest routable road edge is
+//      ROUTED (never an error).
+//   2. A pin past that radius is an ESTIMATE (200 + is_estimate), never a 500.
 //
 // Needs PostGIS (`docker compose up -d`). The tables are TEMP tables on a
 // dedicated single-connection handle, so the real import is never touched and
@@ -94,48 +94,53 @@ func pinSouthOfBandVertex(targetM float64) (lat, lng float64) {
 	return bandVertexLat - (lo+hi)/2, bandVertexLng
 }
 
-// A pin PostGIS calls covered must come back as a ROUTE through the whole real
-// stack. This is the pin that answered 500 before the fix.
-func TestRealCoveredBandPinRoutesInsteadOfFailing(t *testing.T) {
+// A pin within the edge-projection snap radius must come back as a ROUTE
+// through the whole real stack (this is the path that answered 500 before the
+// fix). The pin sits 49,500 m from the road, just inside the 50,000 m radius.
+func TestRealCoveredPinRoutesInsteadOfFailing(t *testing.T) {
 	db := seedServiceRegion(t)
 	svc := NewNavigationService(repository.NewNavigationRepo(db, bandRadiusM))
 
-	lat, lng := pinSouthOfBandVertex(50113)
+	lat, lng := pinSouthOfBandVertex(49500)
 	dropLat, dropLng := bandVertexLat+0.01, bandVertexLng
 
 	got, err := svc.GetRoute(lat, lng, dropLat, dropLng)
 	if err != nil {
-		t.Fatalf("a pin the region resolver covered answered %v; it must be a route, not a 500", err)
+		t.Fatalf("a covered pin answered %v; it must be a route, not a 500", err)
 	}
 	if got.IsEstimate {
-		t.Error("the resolver covered this pin, so it must not degrade to an estimate")
+		t.Error("a pin inside the snap radius must not degrade to an estimate")
 	}
 	if got.DistanceMeters <= 0 {
 		t.Errorf("distance = %d m, want the road route", got.DistanceMeters)
 	}
-	t.Logf("covered band pin routed: %d m in %d s over %d polyline points",
+	t.Logf("covered pin routed: %d m in %d s over %d polyline points",
 		got.DistanceMeters, got.DurationSecs, len(got.Polyline))
 }
 
-// A pin 60 km from the road is not covered by anything: the honest answer is the
-// straight-line estimate. Not a 500, and not a snapped route 60 km away.
+// A pin past the edge-projection snap radius is not covered by anything: the
+// honest answer is the straight-line estimate. Not a 500, and not a snapped
+// route tens of km away. This covers both the just-past-boundary band pin and
+// a pin 60 km from the road.
 func TestRealUncoveredPinIsAnEstimate(t *testing.T) {
 	db := seedServiceRegion(t)
 	repo := repository.NewNavigationRepo(db, bandRadiusM)
 	svc := NewNavigationService(repo)
 
-	lat, lng := pinSouthOfBandVertex(60000)
-	dropLat, dropLng := lat+0.01, lng+0.01
+	for _, distanceM := range []float64{50113, 60000} {
+		lat, lng := pinSouthOfBandVertex(distanceM)
+		dropLat, dropLng := lat+0.01, lng+0.01
 
-	// The resolver finds nothing, so the router is never reached.
-	got, err := svc.GetRoute(lat, lng, dropLat, dropLng)
-	if err != nil {
-		t.Fatalf("an uncovered pin answered %v, not an estimate", err)
-	}
-	if !got.IsEstimate {
-		t.Error("a pin no region covers must answer is_estimate")
-	}
-	if want := int(math.Round(routing.HaversineMeters(lat, lng, dropLat, dropLng))); got.DistanceMeters != want {
-		t.Errorf("distance = %d m, want the straight line %d m", got.DistanceMeters, want)
+		// The resolver finds nothing, so the router is never reached.
+		got, err := svc.GetRoute(lat, lng, dropLat, dropLng)
+		if err != nil {
+			t.Fatalf("an uncovered pin (%.0f m) answered %v, not an estimate", distanceM, err)
+		}
+		if !got.IsEstimate {
+			t.Errorf("a pin %.0f m from the road must answer is_estimate", distanceM)
+		}
+		if want := int(math.Round(routing.HaversineMeters(lat, lng, dropLat, dropLng))); got.DistanceMeters != want {
+			t.Errorf("distance (%.0f m pin) = %d m, want the straight line %d m", distanceM, got.DistanceMeters, want)
+		}
 	}
 }

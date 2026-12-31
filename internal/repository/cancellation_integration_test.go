@@ -50,26 +50,6 @@ func setupCancellationScratchSchema(t *testing.T) *sqlx.DB {
 			last4 TEXT NOT NULL DEFAULT '',
 			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 		)`,
-		`CREATE TABLE rides (
-			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-			rider_id UUID NOT NULL,
-			driver_id UUID,
-			status TEXT NOT NULL DEFAULT 'pending',
-			fare_region_id TEXT,
-			fare_currency TEXT,
-			total_fare DOUBLE PRECISION NOT NULL DEFAULT 0,
-			payment_method_id UUID,
-			payment_status TEXT NOT NULL DEFAULT 'pending',
-			requested_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			accepted_at TIMESTAMPTZ,
-			driver_arrived_at TIMESTAMPTZ,
-			started_at TIMESTAMPTZ,
-			completed_at TIMESTAMPTZ,
-			cancelled_at TIMESTAMPTZ,
-			created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-			version BIGINT NOT NULL DEFAULT 1
-		)`,
 		`CREATE TABLE payments (
 			id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 			ride_id UUID NOT NULL,
@@ -133,6 +113,7 @@ func setupCancellationScratchSchema(t *testing.T) *sqlx.DB {
 	for _, q := range ddl {
 		mustExec(t, db, q)
 	}
+	createRidesTableInSchema(t, db)
 	raw, err := os.ReadFile("../database/migrations/046_cancellation_fees_and_reasons.up.sql")
 	if err != nil {
 		t.Fatalf("read migration 046: %v", err)
@@ -150,9 +131,13 @@ func cancellationUserID(n int) string {
 
 func seedCancellationRide(t *testing.T, db *sqlx.DB, id, region, currency, status string, totalFare float64, requestedAt time.Time) {
 	t.Helper()
+	// Cancellation-fee obligations are card/platform-only (migration 051): seed
+	// the rides as card so a fee-bearing policy actually assesses a fee.
 	mustExec(t, db, `
-		INSERT INTO rides (id, rider_id, status, fare_region_id, fare_currency, total_fare, requested_at)
-		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6, $7)`,
+		INSERT INTO rides (id, rider_id, status, fare_region_id, fare_currency, total_fare,
+			payment_method_type, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, requested_at)
+		VALUES ($1, $2, $3, NULLIF($4, ''), NULLIF($5, ''), $6, 'card',
+			9.93, -84.08, 9.94, -84.09, $7)`,
 		id, cancellationUserID(900), status, region, currency, totalFare, requestedAt)
 }
 

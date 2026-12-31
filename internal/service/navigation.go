@@ -54,7 +54,26 @@ type RouteInfo struct {
 	// leaves it nil, and the fare layer then synthesizes a single leg from the
 	// aggregate. Its length is len(waypoints)-1, or 0 on the two-point path.
 	Legs []RouteLeg
+	// SnappedWaypoints is the ordered raw+snapped waypoint record for every
+	// request waypoint (pickup, stops..., dropoff). Ready road routes carry the
+	// projected road-edge coordinates; estimates carry raw coordinates with nil
+	// snapped fields (never a fabricated snap). Additive wire field
+	// `snapped_waypoints` (RESOLVED 2026-12-30); callers such as ride booking
+	// consume the same route outcome instead of re-snapping.
+	SnappedWaypoints []WaypointSnap
 }
+
+// WaypointSnap is one request waypoint with its optional road-edge projection.
+// SnappedLat/SnappedLng are nil on estimates/estimates legs and non-nil on a
+// covered single-region road route.
+type WaypointSnap struct {
+	RawLat     float64
+	RawLng     float64
+	SnappedLat *float64
+	SnappedLng *float64
+}
+
+func snappedCoordPtr(v float64) *float64 { return &v }
 
 // RouteLeg is one consecutive-waypoint slice of an itinerary route: the summed
 // geometry is the aggregate, the per-leg distances/durations are the additive
@@ -158,6 +177,15 @@ func NewNavigationService(navRepo repository.NavigationRepository) *NavigationSe
 // GetRoute returns the road-following route between two pins, or a
 // straight-line estimate when the pins are outside every imported region.
 //
+// Every endpoint is snapped ONCE to the nearest routable road-edge projection
+// through the required EdgeSnapRepository capability, then routed between
+// those exact projections through the required EdgeSnapRouteRepository
+// (partial-edge A*; same-edge direct admitted). A repository missing either
+// capability fails closed as an internal error (HTTP 500) — there is no
+// vertex-only or raw-pin fallback. Route polylines start/end at the snapped
+// projections with no off-road connector; estimates keep raw straight-line
+// geometry between the RAW request pins.
+//
 // Resolution order (api_plans/05): the pickup and dropoff must resolve through
 // the routing_regions registry to the SAME region; then routing runs
 // region-scoped against exactly that region (and its datasource). There is no
@@ -172,12 +200,11 @@ func NewNavigationService(navRepo repository.NavigationRepository) *NavigationSe
 //
 // Coverage/data-gap answers degrade to an estimate: an uncovered pin, a
 // cross-region pair, a datasource outage, or a radius-band disagreement never
-// becomes a 500. A pin this method accepted through Snap is routed from that
-// exact snapped vertex (single-source snapping), so a self-loop-only or
-// dangling vertex can no longer turn a covered pin into ErrNoRoute. A genuine
-// disconnected graph (two routable components with no path between them) still
-// surfaces routing.ErrNoRoute as an honest routing failure — it is NOT
-// flattened to a straight-line estimate.
+// becomes a 500. A pin this method accepted through SnapEdgeWithError is
+// routed from that exact edge projection. A genuine disconnected graph (two
+// routable components with no path between them) still surfaces
+// routing.ErrNoRoute as an honest routing failure — it is NOT flattened to a
+// straight-line estimate.
 func (s *NavigationService) GetRoute(fromLat, fromLng, toLat, toLng float64) (*RouteInfo, error) {
 	return s.GetRouteContext(context.Background(), fromLat, fromLng, toLat, toLng)
 }
@@ -196,12 +223,16 @@ func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLn
 	if cerr := ctx.Err(); cerr != nil {
 		return nil, fmt.Errorf("route context canceled: %w", cerr)
 	}
+	_, routeRepo, capErr := s.edgeSnapRepos()
+	if capErr != nil {
+		return nil, capErr
+	}
 	fromRegion, fromSnap, err := s.resolveRegion(fromLat, fromLng)
 	if err != nil {
 		// The registry itself is unreadable (e.g. a database whose migrations
-		// predate the region schema). Fail closed as an internal error rather
-		// than silently routing outside a region or flattening every route to
-		// an estimate.
+		// predate the region schema) or the edge-snap capability is missing /
+		// failed. Fail closed as an internal error rather than silently routing
+		// outside a region or flattening every route to an estimate.
 		return nil, fmt.Errorf("resolve pickup region: %w", err)
 	}
 	if fromRegion == nil {
@@ -214,7 +245,8 @@ func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLn
 	}
 	// Uncovered dropoff, or a dropoff owned by another region: the trip is not
 	// a within-region hop. Cross-region planning is the deferred intercity seam
-	// (plan 07), so an estimate is the honest answer.
+	// (plan 07), so an estimate is the honest answer. The estimate carries the
+	// RAW request pins, never a partial/fabricated snap.
 	if toRegion == nil || toRegion.RegionID != fromRegion.RegionID {
 		return estimateRoute(fromLat, fromLng, toLat, toLng), nil
 	}
@@ -222,13 +254,7 @@ func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLn
 	if cerr := ctx.Err(); cerr != nil {
 		return nil, fmt.Errorf("route context canceled: %w", cerr)
 	}
-	var nodes []repository.RouteResult
-	var rerr error
-	if vr, ok := s.navRepo.(repository.VertexNavigationRepository); ok {
-		nodes, rerr = vr.RouteInRegionVertices(fromRegion.RegionID, fromRegion.Datasource, fromSnap.VertexID, toSnap.VertexID)
-	} else {
-		nodes, rerr = s.navRepo.RouteInRegion(fromRegion.RegionID, fromRegion.Datasource, fromLat, fromLng, toLat, toLng)
-	}
+	nodes, rerr := routeRepo.RouteInRegionEdges(fromRegion.RegionID, fromRegion.Datasource, fromSnap.Edge, toSnap.Edge)
 	if rerr != nil {
 		if routingDataGap(rerr) {
 			if errors.Is(rerr, repository.ErrDatasourceUnavailable) {
@@ -244,10 +270,10 @@ func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLn
 			return estimateRoute(fromLat, fromLng, toLat, toLng), nil
 		}
 		return nil, fmt.Errorf(
-			"route in region %q datasource=%q from=(%.6f,%.6f) vertex=%d dist=%.1fm to=(%.6f,%.6f) vertex=%d dist=%.1fm: %w",
+			"route in region %q datasource=%q from=(%.6f,%.6f) edge=%d vertex=%d dist=%.1fm to=(%.6f,%.6f) edge=%d vertex=%d dist=%.1fm: %w",
 			fromRegion.RegionID, fromRegion.Datasource,
-			fromLat, fromLng, fromSnap.VertexID, fromSnap.DistanceM,
-			toLat, toLng, toSnap.VertexID, toSnap.DistanceM,
+			fromLat, fromLng, fromSnap.Edge.EdgeID, fromSnap.VertexID, fromSnap.DistanceM,
+			toLat, toLng, toSnap.Edge.EdgeID, toSnap.VertexID, toSnap.DistanceM,
 			rerr,
 		)
 	}
@@ -260,13 +286,50 @@ func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLn
 	// never re-resolves the pin (a second bbox/snapping decision could
 	// disagree). estimateRoute deliberately leaves it empty.
 	info.RegionID = fromRegion.RegionID
+	info.SnappedWaypoints = []WaypointSnap{
+		snappedWaypoint(fromLat, fromLng, fromSnap),
+		snappedWaypoint(toLat, toLng, toSnap),
+	}
 	return info, nil
 }
 
+// edgeSnapRepos returns the REQUIRED edge-snap capabilities. A repository that
+// lacks either fails closed (HTTP 500) — never a vertex-only or raw fallback.
+func (s *NavigationService) edgeSnapRepos() (repository.EdgeSnapRepository, repository.EdgeSnapRouteRepository, error) {
+	if s == nil || s.navRepo == nil {
+		return nil, nil, fmt.Errorf("navigation repository is not configured")
+	}
+	snapRepo, ok := s.navRepo.(repository.EdgeSnapRepository)
+	if !ok {
+		return nil, nil, fmt.Errorf("navigation repository %T does not implement required edge-snap capability", s.navRepo)
+	}
+	routeRepo, ok := s.navRepo.(repository.EdgeSnapRouteRepository)
+	if !ok {
+		return nil, nil, fmt.Errorf("navigation repository %T does not implement required edge-snap routing capability", s.navRepo)
+	}
+	return snapRepo, routeRepo, nil
+}
+
+func snappedWaypoint(rawLat, rawLng float64, snap model.SnapResult) WaypointSnap {
+	lat, lng := snap.Edge.Lat, snap.Edge.Lng
+	if !snap.Edge.Valid {
+		lat, lng = snap.Lat, snap.Lng
+	}
+	return WaypointSnap{
+		RawLat:     rawLat,
+		RawLng:     rawLng,
+		SnappedLat: snappedCoordPtr(lat),
+		SnappedLng: snappedCoordPtr(lng),
+	}
+}
+
 // GetItineraryRoute composes an ordered waypoint itinerary
-// [pickup, stop1, …, stopN, dropoff] (len >= 2) from consecutive two-point
-// GetRoute calls (api_plans/STATUS.md [fare] §3.2). Routing exposes no
-// via-point API, so the itinerary route is a sum of its legs.
+// [pickup, stop1, …, stopN, dropoff] (len >= 2) from consecutive legs
+// (api_plans/STATUS.md [fare] §3.2). Routing exposes no via-point API, so the
+// itinerary route is a sum of its legs. Every waypoint is snapped ONCE to its
+// nearest road-edge projection and each leg reuses the same snapped endpoint as
+// the next leg's start, so legs join on the road; RouteInfo.SnappedWaypoints
+// carries the ordered raw+snapped waypoint records.
 //
 // The region rule is chosen once for the WHOLE itinerary, never per leg:
 //
@@ -276,14 +339,25 @@ func (s *NavigationService) GetRouteContext(ctx context.Context, fromLat, fromLn
 //     (AscentM=DescentM=0, ElevationAware=false), because mixing real ascent
 //     with a flat leg would fabricate a climb.
 //   - any leg is itself an estimate, or the legs resolved to different regions
-//     → the whole itinerary is a straight-line estimate: distance is the sum
-//     of the consecutive haversines, duration is distance/avgSpeedMps, the
-//     elevation totals are 0/false, RegionID is empty (so the fare layer uses
-//     the default card), and IsEstimate is true. A real region-A leg is NEVER
-//     summed with another region's data and priced against region A's card.
+//     → the whole itinerary is a straight-line estimate through the RAW request
+//     waypoints: distance is the sum of the consecutive haversines, duration is
+//     distance/avgSpeedMps, the elevation totals are 0/false, RegionID is empty
+//     (so the fare layer uses the default card), and IsEstimate is true. A real
+//     region-A leg is NEVER summed with another region's data and priced
+//     against region A's card.
 //
-// A genuine routing failure on any leg propagates unchanged (HTTP 500), as a
-// single GetRoute would. A zero-length leg (a repeated waypoint) is harmless.
+// Coverage/region is pre-checked across EVERY waypoint before any covered leg
+// is routed: if any waypoint is uncovered or the waypoints resolve to different
+// regions, the whole itinerary immediately answers the raw-pin straight-line
+// estimate (with one estimate outcome observation per leg) without calling the
+// router for covered legs. A later disconnected covered leg can therefore never
+// turn an already-mixed itinerary into ErrNoRoute (HTTP 500).
+//
+// A genuine routing failure on a fully covered same-region itinerary propagates
+// unchanged (HTTP 500), as a single GetRoute would. A zero-length leg (a
+// repeated waypoint) produces zero length; consecutive duplicate polyline
+// points are deduplicated, and a route whose geometry collapses to a single
+// point still emits a degenerate two-point polyline so strict clients accept it.
 //
 // len == 2 delegates straight to GetRoute, so the single-leg path stays
 // byte-for-byte identical; Legs is left nil and the fare layer synthesizes the
@@ -293,10 +367,11 @@ func (s *NavigationService) GetItineraryRoute(waypoints []model.LatLng) (*RouteI
 }
 
 // GetItineraryRouteContext is GetItineraryRoute with a caller context: the
-// context is propagated through every leg call so a canceled request or an
-// expired timeout stops between legs instead of continuing the itinerary. It
-// also emits exactly one itinerary outcome observation (route/estimate/error/
-// empty) per call, in addition to the existing per-leg GetRoute observations.
+// context is checked while snapping each waypoint and before every leg so a
+// canceled request or an expired timeout stops instead of continuing the
+// itinerary. It also emits exactly one itinerary outcome observation
+// (route/estimate/error/empty) per call, in addition to the per-leg route
+// observations (route/estimate/error).
 func (s *NavigationService) GetItineraryRouteContext(ctx context.Context, waypoints []model.LatLng) (info *RouteInfo, err error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -309,6 +384,40 @@ func (s *NavigationService) GetItineraryRouteContext(ctx context.Context, waypoi
 	}
 	if len(waypoints) == 2 {
 		return s.GetRouteContext(ctx, waypoints[0].Lat, waypoints[0].Lng, waypoints[1].Lat, waypoints[1].Lng)
+	}
+	_, routeRepo, capErr := s.edgeSnapRepos()
+	if capErr != nil {
+		return nil, capErr
+	}
+
+	// Snap EACH waypoint once (pickup, ordered stops, dropoff). A leg reuses
+	// the same snapped projection as the previous leg's endpoint so consecutive
+	// legs join on the road exactly.
+	snaps := make([]model.SnapResult, len(waypoints))
+	regions := make([]*model.RegionRef, len(waypoints))
+	for i, wp := range waypoints {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, fmt.Errorf("itinerary waypoint %d/%d context canceled: %w",
+				i+1, len(waypoints), cerr)
+		}
+		ref, snap, rerr := s.resolveRegion(wp.Lat, wp.Lng)
+		if rerr != nil {
+			return nil, fmt.Errorf("itinerary waypoint %d/%d at=(%.6f,%.6f): %w",
+				i+1, len(waypoints), wp.Lat, wp.Lng, rerr)
+		}
+		regions[i] = ref
+		snaps[i] = snap
+	}
+
+	// Pre-check ALL waypoint coverage/regions before routing any covered leg.
+	// An uncovered or cross-region waypoint makes the whole itinerary a raw-pin
+	// estimate immediately, so a covered-but-disconnected later leg cannot fail
+	// the request with ErrNoRoute.
+	if itineraryNeedsEstimate(regions) {
+		for i := 0; i+1 < len(waypoints); i++ {
+			s.observeRoute("estimate")
+		}
+		return itineraryEstimate(waypoints), nil
 	}
 
 	legs := make([]RouteLeg, 0, len(waypoints)-1)
@@ -325,33 +434,61 @@ func (s *NavigationService) GetItineraryRouteContext(ctx context.Context, waypoi
 			return nil, fmt.Errorf("itinerary leg %d/%d context canceled: %w",
 				i+1, len(waypoints)-1, cerr)
 		}
-		leg, err := s.GetRouteContext(ctx, from.Lat, from.Lng, to.Lat, to.Lng)
-		if err != nil {
-			return nil, fmt.Errorf("itinerary leg %d/%d from=(%.6f,%.6f) to=(%.6f,%.6f): %w",
-				i+1, len(waypoints)-1, from.Lat, from.Lng, to.Lat, to.Lng, err)
+		region := regions[i]
+		nodes, rerr := routeRepo.RouteInRegionEdges(region.RegionID, region.Datasource, snaps[i].Edge, snaps[i+1].Edge)
+		if rerr != nil {
+			if routingDataGap(rerr) {
+				if errors.Is(rerr, repository.ErrDatasourceUnavailable) {
+					log.Printf("[navigation] itinerary leg %d/%d routing datasource unavailable for region %q, serving an estimate: %v",
+						i+1, len(waypoints)-1, region.RegionID, rerr)
+				} else {
+					log.Printf("[navigation] itinerary leg %d/%d pin beyond the snap radius in region %q, serving an estimate: %v",
+						i+1, len(waypoints)-1, region.RegionID, rerr)
+				}
+				s.observeRoute("estimate")
+				anyEstimate = true
+				continue
+			}
+			s.observeRoute("error")
+			return nil, fmt.Errorf(
+				"itinerary leg %d/%d route in region %q datasource=%q from=(%.6f,%.6f) edge=%d vertex=%d dist=%.1fm to=(%.6f,%.6f) edge=%d vertex=%d dist=%.1fm: %w",
+				i+1, len(waypoints)-1, region.RegionID, region.Datasource,
+				from.Lat, from.Lng, snaps[i].Edge.EdgeID, snaps[i].VertexID, snaps[i].DistanceM,
+				to.Lat, to.Lng, snaps[i+1].Edge.EdgeID, snaps[i+1].VertexID, snaps[i+1].DistanceM,
+				rerr,
+			)
 		}
+		legInfo, lerr := routeInfo(from.Lat, from.Lng, to.Lat, to.Lng, nodes)
+		if lerr != nil {
+			s.observeRoute("error")
+			return nil, fmt.Errorf("itinerary leg %d/%d from=(%.6f,%.6f) to=(%.6f,%.6f): %w",
+				i+1, len(waypoints)-1, from.Lat, from.Lng, to.Lat, to.Lng, lerr)
+		}
+		s.observeRoute("route")
 		legs = append(legs, RouteLeg{
-			DistanceMeters: leg.DistanceMeters,
-			DurationSecs:   leg.DurationSecs,
-			AscentM:        leg.AscentM,
-			DescentM:       leg.DescentM,
+			DistanceMeters: legInfo.DistanceMeters,
+			DurationSecs:   legInfo.DurationSecs,
+			AscentM:        legInfo.AscentM,
+			DescentM:       legInfo.DescentM,
 		})
-		legRegions = append(legRegions, leg.RegionID)
-		totalDistance += leg.DistanceMeters
-		totalDuration += leg.DurationSecs
-		totalAscent += leg.AscentM
-		totalDescent += leg.DescentM
-		if !leg.ElevationAware {
+		legRegions = append(legRegions, region.RegionID)
+		totalDistance += legInfo.DistanceMeters
+		totalDuration += legInfo.DurationSecs
+		totalAscent += legInfo.AscentM
+		totalDescent += legInfo.DescentM
+		if !legInfo.ElevationAware {
 			allElevationAware = false
 		}
-		if leg.IsEstimate {
-			anyEstimate = true
-		}
-		for _, p := range leg.Polyline {
+		for _, p := range legInfo.Polyline {
 			polyline = appendPoint(polyline, p)
 		}
 	}
 
+	// Any estimated/mixed-region leg collapses the WHOLE itinerary to one
+	// straight-line estimate through the RAW request waypoints.
+	if anyEstimate {
+		return itineraryEstimate(waypoints), nil
+	}
 	regionID := legRegions[0]
 	mixedRegions := false
 	for _, r := range legRegions[1:] {
@@ -360,9 +497,7 @@ func (s *NavigationService) GetItineraryRouteContext(ctx context.Context, waypoi
 			break
 		}
 	}
-	// An estimate if any leg was uncovered, or the legs disagree on their
-	// owning region.
-	if anyEstimate || mixedRegions {
+	if mixedRegions {
 		return itineraryEstimate(waypoints), nil
 	}
 
@@ -375,17 +510,42 @@ func (s *NavigationService) GetItineraryRouteContext(ctx context.Context, waypoi
 		}
 	}
 
+	snappedWaypoints := make([]WaypointSnap, 0, len(waypoints))
+	for i, wp := range waypoints {
+		snappedWaypoints = append(snappedWaypoints, snappedWaypoint(wp.Lat, wp.Lng, snaps[i]))
+	}
+
 	return &RouteInfo{
-		DistanceMeters: totalDistance,
-		DurationSecs:   totalDuration,
-		Polyline:       polyline,
-		IsEstimate:     false,
-		RegionID:       regionID,
-		AscentM:        totalAscent,
-		DescentM:       totalDescent,
-		ElevationAware: allElevationAware,
-		Legs:           legs,
+		DistanceMeters:   totalDistance,
+		DurationSecs:     totalDuration,
+		Polyline:         ensureTwoPointPolyline(polyline),
+		IsEstimate:       false,
+		RegionID:         regionID,
+		AscentM:          totalAscent,
+		DescentM:         totalDescent,
+		ElevationAware:   allElevationAware,
+		Legs:             legs,
+		SnappedWaypoints: snappedWaypoints,
 	}, nil
+}
+
+// itineraryNeedsEstimate reports whether ANY waypoint is uncovered or the
+// waypoints resolve to different regions; the whole itinerary must then be a
+// raw-pin straight-line estimate before any covered leg is routed.
+func itineraryNeedsEstimate(regions []*model.RegionRef) bool {
+	if len(regions) == 0 {
+		return false
+	}
+	first := regions[0]
+	if first == nil {
+		return true
+	}
+	for _, ref := range regions[1:] {
+		if ref == nil || ref.RegionID != first.RegionID {
+			return true
+		}
+	}
+	return false
 }
 
 // itineraryEstimate is the whole-itinerary straight-line answer for a
@@ -413,12 +573,17 @@ func itineraryEstimate(waypoints []model.LatLng) *RouteInfo {
 		polyline = appendPoint(polyline, from)
 		polyline = appendPoint(polyline, to)
 	}
+	snappedWaypoints := make([]WaypointSnap, 0, len(waypoints))
+	for _, wp := range waypoints {
+		snappedWaypoints = append(snappedWaypoints, WaypointSnap{RawLat: wp.Lat, RawLng: wp.Lng})
+	}
 	return &RouteInfo{
-		DistanceMeters: totalDistance,
-		DurationSecs:   totalDuration,
-		Polyline:       polyline,
-		IsEstimate:     true,
-		Legs:           legs,
+		DistanceMeters:   totalDistance,
+		DurationSecs:     totalDuration,
+		Polyline:         ensureTwoPointPolyline(polyline),
+		IsEstimate:       true,
+		Legs:             legs,
+		SnappedWaypoints: snappedWaypoints,
 	}
 }
 
@@ -432,10 +597,12 @@ func routingDataGap(err error) bool {
 	return errors.Is(err, repository.ErrPinUncovered) || errors.Is(err, repository.ErrDatasourceUnavailable)
 }
 
-// ResolveRegion returns the single region that serves a pin plus the vertex it
-// snapped to. ok=false means no registered region covers the pin (or the
-// registry could not be read); the route endpoints use resolveRegion directly
-// so a registry failure fails closed instead of reading as no coverage.
+// ResolveRegion returns the single region that serves a pin plus its road-edge
+// snap projection (coverage distance is the perpendicular edge-projection
+// distance). ok=false means no registered region covers the pin (or the
+// registry could not be read / the repository lacks edge-snap capability); the
+// route endpoints use resolveRegion directly so a failure fails closed instead
+// of reading as no coverage.
 //
 // Snap-first by design: candidates (every registry row) are tried in order of
 // how close their bbox center is to the pin, and the first real snap wins — so
@@ -456,6 +623,13 @@ func (s *NavigationService) ResolveRegion(lat, lng float64) (model.RegionRef, mo
 // for "no coverage" — GetRoute needs the error to tell a broken registry from
 // an uncovered pin and fails closed on it.
 func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, model.SnapResult, error) {
+	if s == nil || s.navRepo == nil {
+		return nil, model.SnapResult{}, fmt.Errorf("navigation repository is not configured")
+	}
+	snapRepo, ok := s.navRepo.(repository.EdgeSnapRepository)
+	if !ok {
+		return nil, model.SnapResult{}, fmt.Errorf("navigation repository %T does not implement required edge-snap capability", s.navRepo)
+	}
 	regions, err := s.navRepo.RegisteredRegions()
 	if err != nil {
 		return nil, model.SnapResult{}, err
@@ -464,33 +638,42 @@ func (s *NavigationService) resolveRegion(lat, lng float64) (*model.RegionRef, m
 	candidates := s.orderedRegionsByProximity(regions, lat, lng)
 	attempted := make(map[string]bool, len(candidates))
 	snapRegion := func(ref model.RegionRef) (model.SnapResult, bool, error) {
-		if detailed, ok := s.navRepo.(repository.SnapWithErrorRepository); ok {
-			return detailed.SnapWithError(lat, lng, ref.Datasource, ref.RegionID)
+		return snapRepo.SnapEdgeWithError(lat, lng, ref.Datasource, ref.RegionID)
+	}
+	accept := func(ref model.RegionRef) (*model.RegionRef, model.SnapResult, bool, error) {
+		snap, snapped, serr := snapRegion(ref)
+		if serr != nil {
+			return nil, model.SnapResult{}, false, fmt.Errorf("snap in region %q: %w", ref.RegionID, serr)
 		}
-		snap, snapped := s.navRepo.Snap(lat, lng, ref.Datasource, ref.RegionID)
-		return snap, snapped, nil
+		if !snapped {
+			return nil, model.SnapResult{}, false, nil
+		}
+		if !snap.Edge.Valid {
+			return nil, model.SnapResult{}, false, fmt.Errorf("snap in region %q returned an invalid edge snap", ref.RegionID)
+		}
+		return &ref, snap, true, nil
 	}
 	for i := range candidates {
 		ref := candidates[i]
 		attempted[ref.RegionID] = true
-		snap, snapped, serr := snapRegion(ref)
+		accepted, snap, snapped, serr := accept(ref)
 		if serr != nil {
-			return nil, model.SnapResult{}, fmt.Errorf("snap in region %q: %w", ref.RegionID, serr)
+			return nil, model.SnapResult{}, serr
 		}
 		if snapped {
-			return &ref, snap, nil
+			return accepted, snap, nil
 		}
 	}
 
 	// No candidate covered the pin: give the default region its own attempt.
 	fallback, ok := s.defaultRegion(candidates)
 	if ok && !attempted[fallback.RegionID] {
-		snap, snapped, serr := snapRegion(fallback)
+		accepted, snap, snapped, serr := accept(fallback)
 		if serr != nil {
-			return nil, model.SnapResult{}, fmt.Errorf("snap in region %q: %w", fallback.RegionID, serr)
+			return nil, model.SnapResult{}, serr
 		}
 		if snapped {
-			return &fallback, snap, nil
+			return accepted, snap, nil
 		}
 	}
 	return nil, model.SnapResult{}, nil
@@ -585,27 +768,34 @@ func bboxCenterDistance(ref model.RegionRef, lat, lng float64) float64 {
 	return routing.HaversineMeters(centerLat, centerLng, lat, lng)
 }
 
-// routeInfo turns routed nodes into the wire shape: the polyline is anchored
-// to the exact pins (not just the snapped nodes) and the distance is the last
-// node's accumulated edge cost, which is the route length in meters.
-func routeInfo(fromLat, fromLng, toLat, toLng float64, nodes []repository.RouteResult) (*RouteInfo, error) {
+// routeInfo turns routed nodes into the wire shape. The repository rows are
+// ALREADY the snapped road polyline (edge-snapped routes start at the projected
+// start point and end at the projected goal point), so NO raw request pin is
+// prepended/appended: there is no off-road connector. Consecutive duplicate
+// points are removed, except that a zero-length route (all nodes collapse to
+// one point) keeps a degenerate two-point polyline [p,p] so the API contract
+// always has at least two points for strict clients. The distance is the last row's accumulated meters,
+// truncated to int exactly as before (route/fare/create share the outcome);
+// duration uses the supplied grade-aware DurationS when >0 or the documented
+// flat distance/avgSpeedMps fallback (0).
+//
+// from/to parameters are retained for legacy test call compatibility only and
+// are intentionally not inserted into the polyline.
+func routeInfo(_, _ float64, _ float64, _ float64, nodes []repository.RouteResult) (*RouteInfo, error) {
 	if len(nodes) == 0 {
 		return nil, fmt.Errorf("no route found")
 	}
 
 	var polyline []model.LatLng
-	// Anchor the drawn line to the exact pins, not just the snapped nodes.
-	polyline = appendPoint(polyline, model.LatLng{Lat: fromLat, Lng: fromLng})
 	for _, n := range nodes {
 		polyline = appendPoint(polyline, model.LatLng{Lat: n.Lat, Lng: n.Lng})
 	}
-	polyline = appendPoint(polyline, model.LatLng{Lat: toLat, Lng: toLng})
 
 	totalDistance := int(nodes[len(nodes)-1].AggCost)
 	last := nodes[len(nodes)-1]
 	// Use the grade-aware duration the native engine accumulated when present.
-	// A repository that supplies 0 (pgRouting, test doubles) keeps the
-	// documented flat fallback distance / avgSpeedMps.
+	// A repository that supplies 0 (test doubles / legacy) keeps the documented
+	// flat fallback distance / avgSpeedMps.
 	duration := totalDistance / avgSpeedMps
 	if last.DurationS > 0 {
 		duration = int(last.DurationS)
@@ -614,7 +804,7 @@ func routeInfo(fromLat, fromLng, toLat, toLng float64, nodes []repository.RouteR
 	return &RouteInfo{
 		DistanceMeters: totalDistance,
 		DurationSecs:   duration,
-		Polyline:       polyline,
+		Polyline:       ensureTwoPointPolyline(polyline),
 		AscentM:        last.AscentM,
 		DescentM:       last.DescentM,
 		ElevationAware: last.ElevationAware,
@@ -634,8 +824,12 @@ func estimateRoute(fromLat, fromLng, toLat, toLng float64) *RouteInfo {
 	return &RouteInfo{
 		DistanceMeters: distance,
 		DurationSecs:   distance / avgSpeedMps,
-		Polyline:       polyline,
+		Polyline:       ensureTwoPointPolyline(polyline),
 		IsEstimate:     true,
+		SnappedWaypoints: []WaypointSnap{
+			{RawLat: fromLat, RawLng: fromLng},
+			{RawLat: toLat, RawLng: toLng},
+		},
 	}
 }
 
@@ -647,4 +841,16 @@ func appendPoint(points []model.LatLng, p model.LatLng) []model.LatLng {
 		}
 	}
 	return append(points, p)
+}
+
+// ensureTwoPointPolyline enforces the API route polyline contract: every route
+// geometry carries at least two points so strict clients (mapkit
+// routeStateFromResponse) never reject a zero-length route as malformed. A
+// zero-length route (identical pins / repeated waypoints) is represented by a
+// degenerate two-point line [p,p] with total_distance_m 0.
+func ensureTwoPointPolyline(points []model.LatLng) []model.LatLng {
+	if len(points) == 1 {
+		return append(points, points[0])
+	}
+	return points
 }

@@ -16,22 +16,22 @@ func TestCanModifyRidePaymentRecoveryStates(t *testing.T) {
 		want   Decision
 	}{
 		{
-			name:   "completed pending with method editable",
+			name:   "completed pending with method locked",
 			ride:   model.Ride{ID: rideID, RiderID: riderA, Status: "completed", PaymentStatus: model.PaymentStatusPending, PaymentMethodID: strptr("pm-1")},
 			action: RideActionUpdatePaymentMethod,
-			want:   Allow(),
+			want:   Deny(ReasonInvalidState),
 		},
 		{
-			name:   "completed pending without method editable",
+			name:   "completed pending without method locked",
 			ride:   model.Ride{ID: rideID, RiderID: riderA, Status: "completed", PaymentStatus: model.PaymentStatusPending},
 			action: RideActionUpdatePaymentMethod,
-			want:   Allow(),
+			want:   Deny(ReasonInvalidState),
 		},
 		{
-			name:   "completed failed editable",
+			name:   "completed failed locked",
 			ride:   model.Ride{ID: rideID, RiderID: riderA, Status: "completed", PaymentStatus: model.PaymentStatusFailed},
 			action: RideActionUpdatePaymentMethod,
-			want:   Allow(),
+			want:   Deny(ReasonInvalidState),
 		},
 		{
 			name:   "completed paid locked",
@@ -60,6 +60,12 @@ func TestCanModifyRidePaymentRecoveryStates(t *testing.T) {
 		{
 			name:   "completed pending with method retry allowed",
 			ride:   model.Ride{ID: rideID, RiderID: riderA, Status: "completed", PaymentStatus: model.PaymentStatusPending, PaymentMethodID: strptr("pm-1")},
+			action: RideActionRetryPayment,
+			want:   Allow(),
+		},
+		{
+			name:   "completed cash retry passes to service for fixed cash conflict",
+			ride:   model.Ride{ID: rideID, RiderID: riderA, Status: "completed", PaymentStatus: model.PaymentStatusPending, PaymentMethodType: model.PaymentMethodTypeCash},
 			action: RideActionRetryPayment,
 			want:   Allow(),
 		},

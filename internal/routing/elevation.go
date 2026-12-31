@@ -49,6 +49,11 @@ type Path struct {
 	AscentM   float64
 	DescentM  float64
 	Expanded  int
+	// Polyline is the road-following geometry in order. For vertex routes it
+	// mirrors the node coordinates; for edge-snapped routes it starts at the
+	// projected start point and ends at the projected goal point with no raw
+	// pin connector. Consecutive duplicate points are omitted.
+	Polyline []Point
 }
 
 // edgeGrade is the signed grade of an edge under the given weights: deadbanded

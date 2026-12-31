@@ -13,6 +13,7 @@ package repository
 // single-connection handle, so the real SJ import is never touched.
 
 import (
+	"math"
 	"testing"
 
 	"github.com/jmoiron/sqlx"
@@ -83,8 +84,12 @@ func TestRealSnapAndEngineGateAgreeOnSingleSnapSource(t *testing.T) {
 	if !covered {
 		t.Fatalf("a pin ~49500 m from the vertex must be covered under %.0f m", bandRadiusM)
 	}
-	if snap.DistanceM >= bandRadiusM || snap.DistanceM != routing.HaversineMeters(coveredLat, coveredLng, bandVertexAt, bandVertexNg) {
-		t.Fatalf("snap distance = %.1f m, want the graph haversine under %.0f m", snap.DistanceM, bandRadiusM)
+	// The snap distance is the edge-projection (point-to-segment) distance;
+	// for a pin due south of the first vertex it clamps to that vertex and
+	// agrees with the great-circle distance within floating-point tolerance.
+	wantDist := routing.HaversineMeters(coveredLat, coveredLng, bandVertexAt, bandVertexNg)
+	if snap.DistanceM >= bandRadiusM || math.Abs(snap.DistanceM-wantDist) > 0.5 {
+		t.Fatalf("snap distance = %.1f m, want the graph distance ~%.1f m under %.0f m", snap.DistanceM, wantDist, bandRadiusM)
 	}
 	nodes, err := repo.RouteInRegionVertices(bandRegion, "", snap.VertexID, 2)
 	if err != nil || len(nodes) == 0 || nodes[len(nodes)-1].AggCost != 1112 {

@@ -20,14 +20,15 @@ import (
 // without a matching model.Ride db tag would otherwise make every ride read
 // fail at scan time (sqlx strict mapping).
 const rideColumns = `id, rider_id, driver_id, status, pickup_lat, pickup_lng,
-	dropoff_lat, dropoff_lng, pickup_address, dropoff_address, vehicle_type,
+	dropoff_lat, dropoff_lng, pickup_snapped_lat, pickup_snapped_lng,
+	dropoff_snapped_lat, dropoff_snapped_lng, pickup_address, dropoff_address, vehicle_type,
 	idempotency_key, base_fare, distance_fare, time_fare, surge_multiplier,
 	total_fare, requested_at, accepted_at, driver_arrived_at, started_at,
 	completed_at, cancelled_at, created_at, updated_at, fare_region_id,
 	fare_rate_id, fare_currency, grade_uplift_pct, grade_ascent_m,
 	actual_duration_s, actual_distance_m, quoted_base_fare, quoted_distance_fare,
 	quoted_time_fare, quoted_surge_multiplier, quoted_total_fare,
-	quoted_grade_uplift_pct, payment_method_id, payment_status, payment_paid_at,
+	quoted_grade_uplift_pct, payment_method_id, payment_method_type, payment_status, payment_paid_at,
 	payment_failed_at, payment_failure_reason, fare_minor_unit_exponent,
 	fare_base_minor, fare_distance_minor, fare_time_minor, fare_subtotal_minor,
 	fare_tax_minor, fare_tax_added_minor, fare_tax_included_minor, fare_fee_minor,
@@ -104,7 +105,35 @@ type UpdateRidePaymentMethodRequest struct {
 	RideID          string
 	RiderID         string
 	PaymentMethodID *string
-	ExpectedVersion *int64
+	// PaymentMethodType is the explicit selection: "cash" selects Cash (with
+	// PaymentMethodID nil); "" with a PaymentMethodID selects that saved method
+	// and snapshots its actual card/wallet type. Any other combination is
+	// rejected by validation before reaching the repository.
+	PaymentMethodType string
+	ExpectedVersion   *int64
+}
+
+// RideStopSnap is the snapped coordinate pair for one intermediate ride stop,
+// keyed by its 1-based sequence (migration 052).
+type RideStopSnap struct {
+	Sequence   int
+	SnappedLat *float64
+	SnappedLng *float64
+}
+
+// DestinationChange is the whole-itinerary destination-change write: the new
+// destination scalars/stop row plus the all-or-nothing snapped coordinates
+// re-derived from the stored raw itinerary. Pickup/Dropoff snapped pairs and
+// every intermediate StopSnaps entry are persisted atomically with the ride
+// row and its destination sentinel in one transaction/version bump. Missing or
+// partial snaps are normalized to "clear all snaps".
+type DestinationChange struct {
+	Destination       model.RideStop
+	PickupSnappedLat  *float64
+	PickupSnappedLng  *float64
+	DropoffSnappedLat *float64
+	DropoffSnappedLng *float64
+	StopSnaps         []RideStopSnap
 }
 
 // RideTransitionRequest is the shared expected-state transition contract for
@@ -166,22 +195,37 @@ func (r *RideRepo) CreateRide(ride *model.Ride) error {
 	}
 	defer func() { _ = tx.Rollback() }() // no-op once Commit has succeeded
 
+	// Mirror migration 051's NOT NULL method snapshot for direct repository
+	// callers/tests (the service always supplies the explicit selection): an
+	// empty snapshot defaults like the DB/MockRideRepo instead of violating the
+	// CHECK constraint.
+	if ride.PaymentMethodType == "" {
+		if ride.PaymentMethodID != nil {
+			ride.PaymentMethodType = model.PaymentMethodTypeCard
+		} else {
+			ride.PaymentMethodType = model.PaymentMethodTypeCash
+		}
+	}
+
 	query := `
 		INSERT INTO rides (rider_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
 			pickup_address, dropoff_address, vehicle_type, idempotency_key, status, requested_at,
 			base_fare, distance_fare, time_fare, surge_multiplier, total_fare,
 			fare_region_id, fare_rate_id, fare_currency, grade_uplift_pct, grade_ascent_m,
-			payment_method_id)
+			payment_method_id, payment_method_type,
+			pickup_snapped_lat, pickup_snapped_lng, dropoff_snapped_lat, dropoff_snapped_lng)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', NOW(),
-			$10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
-		RETURNING id, status, payment_status, created_at, updated_at`
+			$10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
+			$22, $23, $24, $25)
+		RETURNING id, status, payment_method_type, payment_status, created_at, updated_at`
 	if err := tx.QueryRow(query, ride.RiderID, ride.PickupLat, ride.PickupLng,
 		ride.DropoffLat, ride.DropoffLng, ride.PickupAddress, ride.DropoffAddress,
 		ride.VehicleType, ride.IdempotencyKey,
 		ride.BaseFare, ride.DistanceFare, ride.TimeFare, ride.SurgeMultiplier, ride.TotalFare,
 		ride.FareRegionID, ride.FareRateID, ride.FareCurrency, ride.GradeUpliftPct, ride.GradeAscentM,
-		ride.PaymentMethodID).
-		Scan(&ride.ID, &ride.Status, &ride.PaymentStatus, &ride.CreatedAt, &ride.UpdatedAt); err != nil {
+		ride.PaymentMethodID, ride.PaymentMethodType,
+		ride.PickupSnappedLat, ride.PickupSnappedLng, ride.DropoffSnappedLat, ride.DropoffSnappedLng).
+		Scan(&ride.ID, &ride.Status, &ride.PaymentMethodType, &ride.PaymentStatus, &ride.CreatedAt, &ride.UpdatedAt); err != nil {
 		return wrapDB("create ride", err)
 	}
 
@@ -189,10 +233,11 @@ func (r *RideRepo) CreateRide(ride *model.Ride) error {
 		stop := &ride.Stops[i]
 		stop.RideID = ride.ID
 		if err := tx.QueryRow(`
-			INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, address)
-			VALUES ($1, $2, $3, $4, $5, $6)
+			INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng, address)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 			RETURNING id, status, passed_at, created_at, updated_at`,
-			stop.RideID, stop.Sequence, stop.Kind, stop.Lat, stop.Lng, stop.Address).
+			stop.RideID, stop.Sequence, stop.Kind, stop.Lat, stop.Lng,
+			stop.SnappedLat, stop.SnappedLng, stop.Address).
 			Scan(&stop.ID, &stop.Status, &stop.PassedAt, &stop.CreatedAt, &stop.UpdatedAt); err != nil {
 			return wrapDB("create ride stop", err)
 		}
@@ -215,7 +260,8 @@ func (r *RideRepo) FindStopsByRideID(rideID string) ([]model.RideStop, error) {
 	// tell "no stops" from "not loaded".
 	stops := []model.RideStop{}
 	if err := r.db.Select(&stops, `
-		SELECT id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at
+		SELECT id, ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng,
+		       address, status, passed_at, created_at, updated_at
 		FROM ride_stops WHERE ride_id = $1 ORDER BY sequence`, rideID); err != nil {
 		return nil, wrapDB("load ride stops", err)
 	}
@@ -239,21 +285,24 @@ func (r *RideRepo) FindStopsByRideIDs(rideIDs []string) (map[string][]model.Ride
 		byRide[id] = []model.RideStop{}
 	}
 
-	query := `SELECT id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at
+	query := `SELECT id, ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng,
+		       address, status, passed_at, created_at, updated_at
 		FROM ride_stops WHERE ride_id = ANY($1) ORDER BY ride_id, sequence`
 
 	var rows []struct {
-		ID        string     `db:"id"`
-		RideID    string     `db:"ride_id"`
-		Sequence  int        `db:"sequence"`
-		Kind      string     `db:"kind"`
-		Lat       float64    `db:"lat"`
-		Lng       float64    `db:"lng"`
-		Address   string     `db:"address"`
-		Status    string     `db:"status"`
-		PassedAt  *time.Time `db:"passed_at"`
-		CreatedAt time.Time  `db:"created_at"`
-		UpdatedAt time.Time  `db:"updated_at"`
+		ID         string     `db:"id"`
+		RideID     string     `db:"ride_id"`
+		Sequence   int        `db:"sequence"`
+		Kind       string     `db:"kind"`
+		Lat        float64    `db:"lat"`
+		Lng        float64    `db:"lng"`
+		SnappedLat *float64   `db:"snapped_lat"`
+		SnappedLng *float64   `db:"snapped_lng"`
+		Address    string     `db:"address"`
+		Status     string     `db:"status"`
+		PassedAt   *time.Time `db:"passed_at"`
+		CreatedAt  time.Time  `db:"created_at"`
+		UpdatedAt  time.Time  `db:"updated_at"`
 	}
 	if err := r.db.Select(&rows, query, pq.Array(rideIDs)); err != nil {
 		return nil, wrapDB("load ride stops", err)
@@ -261,8 +310,10 @@ func (r *RideRepo) FindStopsByRideIDs(rideIDs []string) (map[string][]model.Ride
 	for _, row := range rows {
 		byRide[row.RideID] = append(byRide[row.RideID], model.RideStop{
 			ID: row.ID, RideID: row.RideID, Sequence: row.Sequence, Kind: row.Kind,
-			Lat: row.Lat, Lng: row.Lng, Address: row.Address,
-			Status: row.Status, PassedAt: row.PassedAt,
+			Lat: row.Lat, Lng: row.Lng,
+			SnappedLat: row.SnappedLat, SnappedLng: row.SnappedLng,
+			Address: row.Address,
+			Status:  row.Status, PassedAt: row.PassedAt,
 			CreatedAt: row.CreatedAt, UpdatedAt: row.UpdatedAt,
 		})
 	}
@@ -296,7 +347,8 @@ func (r *RideRepo) PassRideStop(rideID string, sequence int) (*model.RideStop, b
 
 	stop := &model.RideStop{}
 	err = tx.GetContext(ctx, stop, `
-		SELECT id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at
+		SELECT id, ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng,
+		       address, status, passed_at, created_at, updated_at
 		FROM ride_stops WHERE ride_id=$1 AND sequence=$2 FOR UPDATE`, rideID, sequence)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -328,7 +380,8 @@ func (r *RideRepo) PassRideStop(rideID string, sequence int) (*model.RideStop, b
 		UPDATE ride_stops
 		SET status='passed', passed_at=NOW(), updated_at=NOW()
 		WHERE id=$1 AND status='pending'
-		RETURNING id, ride_id, sequence, kind, lat, lng, address, status, passed_at, created_at, updated_at`,
+		RETURNING id, ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng,
+		          address, status, passed_at, created_at, updated_at`,
 		stop.ID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -345,7 +398,8 @@ func (r *RideRepo) PassRideStop(rideID string, sequence int) (*model.RideStop, b
 
 // ReplaceDestination changes a ride's final destination: the rides.dropoff_*
 // scalars (authoritative for routing, fare and receipt) and the itinerary's
-// kind='destination' row move together or not at all.
+// kind='destination' row move together or not at all. It carries no snapped
+// route outcome, so all persisted snapped columns are cleared (all-or-nothing).
 //
 // dest.Sequence and dest.Kind are ignored — the destination is always the last
 // waypoint and always kind='destination'. A ride whose itinerary has no
@@ -361,32 +415,68 @@ func (r *RideRepo) PassRideStop(rideID string, sequence int) (*model.RideStop, b
 // zero-row write for an existing ride is a typed conflict (409), never a
 // silent overwrite of a cancelled/completed ride or a lost update.
 func (r *RideRepo) ReplaceDestination(rideID string, dest model.RideStop) error {
-	_, err := r.ReplaceDestinationIfVersion(context.Background(), rideID, nil, dest)
+	_, err := r.ReplaceDestinationWithSnaps(context.Background(), rideID, nil,
+		DestinationChange{Destination: dest})
 	return err
 }
 
 // ReplaceDestinationIfVersion is ReplaceDestination with an optional expected
 // rides.version. It returns the committed ride row (including the bumped
-// version and database updated_at).
+// version and database updated_at). Because it carries no snap outcome it
+// clears all persisted snapped coordinates.
 func (r *RideRepo) ReplaceDestinationIfVersion(ctx context.Context, rideID string, expectedVersion *int64, dest model.RideStop) (*model.Ride, error) {
+	return r.ReplaceDestinationWithSnaps(ctx, rideID, expectedVersion, DestinationChange{Destination: dest})
+}
+
+// ReplaceDestinationWithSnaps is the atomic destination-change write used by
+// the service (migration 052): the new destination scalars, the itinerary's
+// destination sentinel, the whole itinerary's all-or-nothing snapped
+// coordinates (pickup, intermediate stops, dropoff/sentinel) and the
+// rides.version bump all commit together in ONE transaction. Partial/invalid
+// snap outcomes are normalized to NULL across every column.
+func (r *RideRepo) ReplaceDestinationWithSnaps(ctx context.Context, rideID string, expectedVersion *int64, change DestinationChange) (*model.Ride, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	change = normalizeDestinationChange(change)
+	dest := change.Destination
 	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return nil, wrapDB("begin destination transaction", err)
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// Validate the stop-snap mapping against the actual intermediate stop rows
+	// inside the transaction: it must map one-to-one to every kind='stop' row
+	// (no missing stop, unknown sequence, or duplicate sequence). Any mismatch
+	// clears ALL persisted snaps, preserving the all-or-nothing contract.
+	var stopSeqs []int
+	if qerr := tx.SelectContext(ctx, &stopSeqs, `
+		SELECT sequence FROM ride_stops WHERE ride_id=$1 AND kind='stop' ORDER BY sequence`, rideID); qerr != nil {
+		return nil, wrapDB("load intermediate stop sequences", qerr)
+	}
+	if !stopSnapMappingMatches(stopSeqs, change.StopSnaps) {
+		change.PickupSnappedLat, change.PickupSnappedLng = nil, nil
+		change.DropoffSnappedLat, change.DropoffSnappedLng = nil, nil
+		change.StopSnaps = nil
+	}
+
 	query := `
 		UPDATE rides
 		SET dropoff_lat=$1, dropoff_lng=$2, dropoff_address=$3,
+		    dropoff_snapped_lat=$4, dropoff_snapped_lng=$5,
+		    pickup_snapped_lat=$6, pickup_snapped_lng=$7,
 		    updated_at=NOW(), version=version+1
-		WHERE id=$4
+		WHERE id=$8
 		  AND status IN ('pending', 'accepted', 'driver_arrived', 'in_progress')`
-	args := []any{dest.Lat, dest.Lng, dest.Address, rideID}
+	args := []any{
+		dest.Lat, dest.Lng, dest.Address,
+		change.DropoffSnappedLat, change.DropoffSnappedLng,
+		change.PickupSnappedLat, change.PickupSnappedLng,
+		rideID,
+	}
 	if expectedVersion != nil {
-		query += ` AND version=$5`
+		query += ` AND version=$9`
 		args = append(args, *expectedVersion)
 	}
 	query += ` RETURNING *`
@@ -414,8 +504,11 @@ func (r *RideRepo) ReplaceDestinationIfVersion(ctx context.Context, rideID strin
 	}
 
 	res, err := tx.ExecContext(ctx, `
-		UPDATE ride_stops SET lat=$1, lng=$2, address=$3, updated_at=NOW()
-		WHERE ride_id=$4 AND kind='destination'`, dest.Lat, dest.Lng, dest.Address, rideID)
+		UPDATE ride_stops
+		SET lat=$1, lng=$2, address=$3, snapped_lat=$4, snapped_lng=$5, updated_at=NOW()
+		WHERE ride_id=$6 AND kind='destination'`,
+		dest.Lat, dest.Lng, dest.Address,
+		change.DropoffSnappedLat, change.DropoffSnappedLng, rideID)
 	if err != nil {
 		return nil, wrapDB("update destination stop", err)
 	}
@@ -427,11 +520,38 @@ func (r *RideRepo) ReplaceDestinationIfVersion(ctx context.Context, rideID strin
 		// COALESCE keeps the append correct for a ride with no stops at all:
 		// the aggregate still yields exactly one row.
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, address)
-			SELECT $1, COALESCE(MAX(sequence), 0) + 1, 'destination', $2, $3, $4
+			INSERT INTO ride_stops (ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng, address)
+			SELECT $1, COALESCE(MAX(sequence), 0) + 1, 'destination', $2, $3, $4, $5, $6
 			FROM ride_stops WHERE ride_id = $1`,
-			rideID, dest.Lat, dest.Lng, dest.Address); err != nil {
+			rideID, dest.Lat, dest.Lng,
+			change.DropoffSnappedLat, change.DropoffSnappedLng, dest.Address); err != nil {
 			return nil, wrapDB("append destination stop", err)
+		}
+	}
+
+	// Whole-itinerary all-or-nothing stop snapped columns: first clear every
+	// intermediate stop's snapped pair, then apply the validated mapping. This
+	// guarantees a stop omitted from the outcome cannot keep a stale snap.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE ride_stops SET snapped_lat=NULL, snapped_lng=NULL, updated_at=NOW()
+		WHERE ride_id=$1 AND kind='stop'`, rideID); err != nil {
+		return nil, wrapDB("clear intermediate stop snaps", err)
+	}
+	for _, stopSnap := range change.StopSnaps {
+		res, uerr := tx.ExecContext(ctx, `
+			UPDATE ride_stops SET snapped_lat=$1, snapped_lng=$2, updated_at=NOW()
+			WHERE ride_id=$3 AND kind='stop' AND sequence=$4`,
+			stopSnap.SnappedLat, stopSnap.SnappedLng, rideID, stopSnap.Sequence)
+		if uerr != nil {
+			return nil, wrapDB("update intermediate stop snaps", uerr)
+		}
+		affected, aerr := res.RowsAffected()
+		if aerr != nil {
+			return nil, wrapDB("update intermediate stop snaps", aerr)
+		}
+		if affected != 1 {
+			return nil, wrapDB("update intermediate stop snaps",
+				fmt.Errorf("sequence %d affected %d rows, want 1", stopSnap.Sequence, affected))
 		}
 	}
 
@@ -439,6 +559,50 @@ func (r *RideRepo) ReplaceDestinationIfVersion(ctx context.Context, rideID strin
 		return nil, wrapDB("commit destination transaction", err)
 	}
 	return updated, nil
+}
+
+// stopSnapMappingMatches reports whether snaps map one-to-one onto every
+// intermediate stop sequence: the counts must match, every supplied sequence
+// must be a known stop, and no sequence may repeat.
+func stopSnapMappingMatches(stopSeqs []int, snaps []RideStopSnap) bool {
+	if len(stopSeqs) != len(snaps) {
+		return false
+	}
+	expected := make(map[int]bool, len(stopSeqs))
+	for _, seq := range stopSeqs {
+		expected[seq] = true
+	}
+	seen := make(map[int]bool, len(snaps))
+	for _, snap := range snaps {
+		if !expected[snap.Sequence] || seen[snap.Sequence] {
+			return false
+		}
+		seen[snap.Sequence] = true
+	}
+	return len(seen) == len(expected)
+}
+
+// normalizeDestinationChange enforces the all-or-nothing snap contract before
+// any SQL runs: the pickup/dropoff pairs and every intermediate stop pair must
+// all be valid, otherwise every snap field is cleared. The stop mapping is also
+// checked against the actual kind='stop' rows inside the transaction.
+func normalizeDestinationChange(change DestinationChange) DestinationChange {
+	allValid := model.ValidSnappedPair(change.PickupSnappedLat, change.PickupSnappedLng) &&
+		model.ValidSnappedPair(change.DropoffSnappedLat, change.DropoffSnappedLng)
+	if allValid {
+		for _, snap := range change.StopSnaps {
+			if !model.ValidSnappedPair(snap.SnappedLat, snap.SnappedLng) {
+				allValid = false
+				break
+			}
+		}
+	}
+	if !allValid {
+		change.PickupSnappedLat, change.PickupSnappedLng = nil, nil
+		change.DropoffSnappedLat, change.DropoffSnappedLng = nil, nil
+		change.StopSnaps = nil
+	}
+	return change
 }
 
 func (r *RideRepo) FindByID(id string) (*model.Ride, error) {
@@ -835,7 +999,7 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 	if ride.RiderID != req.RiderID {
 		return nil, fmt.Errorf("lock ride for payment method update: %w: %w", ErrNotFound, sql.ErrNoRows)
 	}
-	if !model.RidePaymentMethodChangeAllowed(ride.Status, ride.PaymentStatus) {
+	if !model.RidePaymentMethodChangeAllowed(ride.Status) {
 		return nil, fmt.Errorf("update ride payment method: %w", ErrPaymentMethodLocked)
 	}
 	active, aerr := hasActivePaymentAttempt(ctx, tx, req.RideID)
@@ -846,7 +1010,14 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 		return nil, ErrPaymentAttemptInProgress
 	}
 	methodType, methodBrand, methodLast4 := "", "", ""
-	if req.PaymentMethodID != nil {
+	paymentMethodID := req.PaymentMethodID
+	var selectedType string
+	switch {
+	case req.PaymentMethodType == model.PaymentMethodTypeCash:
+		paymentMethodID = nil
+		methodType = model.PaymentMethodTypeCash
+		selectedType = model.PaymentMethodTypeCash
+	case paymentMethodID != nil:
 		var method struct {
 			ID         string `db:"id"`
 			MethodType string `db:"method_type"`
@@ -856,7 +1027,7 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 		merr := tx.GetContext(ctx, &method, `
 			SELECT id, method_type, brand, last4 FROM rider_payment_methods
 			WHERE id = $1 AND rider_id = $2
-			FOR KEY SHARE`, *req.PaymentMethodID, ride.RiderID)
+			FOR KEY SHARE`, *paymentMethodID, ride.RiderID)
 		if errors.Is(merr, sql.ErrNoRows) {
 			return nil, fmt.Errorf("check payment method ownership: %w: %w", ErrPaymentMethodNotFound, sql.ErrNoRows)
 		}
@@ -864,31 +1035,36 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 			return nil, wrapDB("check payment method ownership", merr)
 		}
 		methodType, methodBrand, methodLast4 = method.MethodType, method.Brand, method.Last4
+		selectedType = method.MethodType
+	default:
+		return nil, fmt.Errorf("update ride payment method: payment_method_id or payment_method_type is required: %w", ErrConflict)
 	}
 
 	updated := &model.Ride{}
 	updateQuery := `
 		UPDATE rides
 		SET payment_method_id = $1,
+		    payment_method_type = $2,
 		    payment_status = 'pending',
 		    payment_paid_at = NULL,
 		    payment_failed_at = NULL,
 		    payment_failure_reason = '',
 		    updated_at = NOW()
-		WHERE id = $2
+		WHERE id = $3
 		RETURNING *`
-	updateArgs := []any{req.PaymentMethodID, req.RideID}
+	updateArgs := []any{paymentMethodID, selectedType, req.RideID}
 	if req.ExpectedVersion != nil {
 		updateQuery = `
 			UPDATE rides
 			SET payment_method_id = $1,
+			    payment_method_type = $2,
 			    payment_status = 'pending',
 			    payment_paid_at = NULL,
 			    payment_failed_at = NULL,
 			    payment_failure_reason = '',
 			    updated_at = NOW(),
 			    version = version + 1
-			WHERE id = $2 AND version = $3
+			WHERE id = $3 AND version = $4
 			RETURNING *`
 		updateArgs = append(updateArgs, *req.ExpectedVersion)
 	}
@@ -900,7 +1076,8 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 	}
 	// Keep the logical obligation's method snapshot and pending lifecycle in
 	// sync with the ride. Historical attempts keep the snapshot of the method
-	// they actually charged.
+	// they actually charged. Cash clears the saved method snapshot and brand/
+	// last4 (pre-completion only; completed rides are locked above).
 	if _, perr := tx.ExecContext(ctx, `
 		UPDATE payments
 		SET payment_method_id = $1,
@@ -913,7 +1090,7 @@ func (r *RideRepo) UpdateRidePaymentMethodForRider(ctx context.Context, req Upda
 		    failure_reason = '',
 		    updated_at = NOW()
 		WHERE ride_id = $5 AND kind = 'ride_fare' AND status <> 'paid'`,
-		req.PaymentMethodID, methodType, methodBrand, methodLast4, req.RideID); perr != nil {
+		paymentMethodID, methodType, methodBrand, methodLast4, req.RideID); perr != nil {
 		return nil, wrapDB("reset payment obligation for method change", perr)
 	}
 	if err := tx.Commit(); err != nil {

@@ -1,5 +1,7 @@
 package model
 
+import "ride-hailing-api/internal/routing"
+
 // RegionRef is one row of the routing regions registry (plan 04): a named,
 // bounded slice of the world whose road network this API can route on. It is
 // the position -> region key the resolver loads (api_plans/05).
@@ -31,15 +33,22 @@ type RegionRef struct {
 	Datasource string
 }
 
-// SnapResult is the outcome of snapping a pin to the nearest road vertex
-// inside one region. ok=false means "not covered": no vertex, or the nearest
-// one is farther than the configured snap radius.
+// SnapResult is the outcome of snapping a pin to the nearest routable road
+// edge inside one region (nearest road-edge projection, not merely the nearest
+// vertex). ok=false means "not covered": no routable edge, or the perpendicular
+// projection distance is beyond the configured snap radius.
 type SnapResult struct {
-	// VertexID is the road vertex the pin snapped to.
+	// VertexID is the nearest endpoint of the snapped edge (kept for log /
+	// compatibility context; routing uses Edge).
 	VertexID int64
-	// DistanceM is the geodesic distance from pin to vertex, in meters.
+	// DistanceM is the perpendicular projection distance from pin to edge, in
+	// meters — the single coverage-radius distance.
 	DistanceM float64
-	// Lat/Lng are the snapped vertex coordinates.
+	// Lat/Lng are the projected point on the snapped edge.
 	Lat float64
 	Lng float64
+	// Edge is the full edge-projection result (edge id, orientation, fraction
+	// t, offset, perpendicular distance, validity). Routing must fail closed
+	// if it is invalid.
+	Edge routing.EdgeSnapResult
 }

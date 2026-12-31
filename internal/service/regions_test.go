@@ -60,6 +60,7 @@ type regionRepoFake struct {
 	routesErr      error
 	routeIDs       []routeCall
 	routeVertexIDs []vertexRouteCall
+	edgeRouteIDs   []edgeRouteCall
 }
 
 type vertexRouteCall struct {
@@ -67,6 +68,26 @@ type vertexRouteCall struct {
 	Datasource   string
 	FromVertexID int64
 	ToVertexID   int64
+}
+
+type edgeRouteCall struct {
+	RegionID   string
+	Datasource string
+	From       routing.EdgeSnapResult
+	To         routing.EdgeSnapResult
+}
+
+func fakeSnap(lat, lng float64, vertexID int64) model.SnapResult {
+	return model.SnapResult{
+		VertexID:  vertexID,
+		DistanceM: 12.5,
+		Lat:       lat,
+		Lng:       lng,
+		Edge: routing.EdgeSnapResult{
+			Valid: true, Lat: lat, Lng: lng, EdgeID: vertexID, Source: vertexID, Target: vertexID + 1,
+			SourceLat: lat, SourceLng: lng, TargetLat: lat, TargetLng: lng,
+		},
+	}
 }
 
 func newRegionRepo(regions []model.RegionRef, covered coverage) *regionRepoFake {
@@ -89,6 +110,10 @@ func (f *regionRepoFake) Snap(lat, lng float64, datasource, regionID string) (mo
 }
 
 func (f *regionRepoFake) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	return f.SnapEdgeWithError(lat, lng, datasource, regionID)
+}
+
+func (f *regionRepoFake) SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
 	f.snapCalls = append(f.snapCalls, snapCall{Lat: lat, Lng: lng, Datasource: datasource, RegionID: regionID})
 	if f.snapErr != nil {
 		return model.SnapResult{}, false, f.snapErr
@@ -100,7 +125,7 @@ func (f *regionRepoFake) SnapWithError(lat, lng float64, datasource, regionID st
 	if id, ok := f.vertexIDs[pinKey{lat, lng}]; ok {
 		vertexID = id
 	}
-	return model.SnapResult{VertexID: vertexID, DistanceM: 12.5, Lat: lat, Lng: lng}, true, nil
+	return fakeSnap(lat, lng, vertexID), true, nil
 }
 
 // routeCall is one recorded RouteInRegion call: the region the resolver picked
@@ -121,6 +146,12 @@ func (f *regionRepoFake) RouteInRegionVertices(regionID, datasource string, from
 		RegionID: regionID, Datasource: datasource,
 		FromVertexID: fromVertexID, ToVertexID: toVertexID,
 	})
+	return f.routesFor(regionID)
+}
+
+func (f *regionRepoFake) RouteInRegionEdges(regionID, datasource string, from, to routing.EdgeSnapResult) ([]repository.RouteResult, error) {
+	f.routeIDs = append(f.routeIDs, routeCall{RegionID: regionID, Datasource: datasource})
+	f.edgeRouteIDs = append(f.edgeRouteIDs, edgeRouteCall{RegionID: regionID, Datasource: datasource, From: from, To: to})
 	return f.routesFor(regionID)
 }
 
@@ -149,11 +180,15 @@ func TestGetRouteUsesResolvedVertexIDsWithoutResnap(t *testing.T) {
 	if _, err := NewNavigationService(repo).GetRoute(sjPin[0], sjPin[1], sjDropPin[0], sjDropPin[1]); err != nil {
 		t.Fatalf("GetRoute: %v", err)
 	}
-	if len(repo.routeVertexIDs) != 1 {
-		t.Fatalf("vertex route calls = %+v, want exactly one", repo.routeVertexIDs)
+	if len(repo.edgeRouteIDs) != 1 {
+		t.Fatalf("edge route calls = %+v, want exactly one", repo.edgeRouteIDs)
 	}
-	if got := repo.routeVertexIDs[0]; got.FromVertexID != 11 || got.ToVertexID != 22 {
-		t.Fatalf("routed vertices = %+v, want the snapped 11 -> 22", got)
+	if got := repo.edgeRouteIDs[0]; got.From.EdgeID != 11 || got.To.EdgeID != 22 {
+		t.Fatalf("routed edge snaps = %+v, want the snapped edges 11 -> 22", got)
+	}
+	// Each waypoint is snapped once; the route uses those exact snap results.
+	if len(repo.snapCalls) != 2 {
+		t.Fatalf("snap calls = %d, want one per waypoint (2)", len(repo.snapCalls))
 	}
 }
 
@@ -445,20 +480,27 @@ func TestGetRouteRoutesInResolvedRegion(t *testing.T) {
 	if got.DistanceMeters != 2094 || got.DurationSecs != 2094/11 {
 		t.Errorf("got %d m / %d s, want 2094 m / %d s", got.DistanceMeters, got.DurationSecs, 2094/11)
 	}
-	// Pinned origin, the first routed node, then the pinned dropoff — the last
-	// routed node sits on the pin and is deduped by appendPoint.
+	// The service uses the repository's snapped road polyline as-is: NO raw
+	// request pins are prepended/appended around it.
 	want := []model.LatLng{
-		{Lat: sjPin[0], Lng: sjPin[1]},
 		{Lat: 9.9350, Lng: -84.0800},
-		{Lat: sjDropPin[0], Lng: sjDropPin[1]},
+		{Lat: 9.9433, Lng: -84.0733},
 	}
 	if len(got.Polyline) != len(want) {
-		t.Fatalf("polyline = %+v, want %d points", got.Polyline, len(want))
+		t.Fatalf("polyline = %+v, want %d snapped road points", got.Polyline, len(want))
 	}
 	for i := range want {
 		if got.Polyline[i] != want[i] {
 			t.Errorf("polyline[%d] = %+v, want %+v", i, got.Polyline[i], want[i])
 		}
+	}
+	if len(got.SnappedWaypoints) != 2 {
+		t.Fatalf("snapped waypoints = %+v, want 2 ordered records", got.SnappedWaypoints)
+	}
+	if got.SnappedWaypoints[0].RawLat != sjPin[0] || got.SnappedWaypoints[0].RawLng != sjPin[1] ||
+		got.SnappedWaypoints[1].RawLat != sjDropPin[0] ||
+		got.SnappedWaypoints[0].SnappedLat == nil || got.SnappedWaypoints[1].SnappedLng == nil {
+		t.Errorf("snapped waypoints = %+v, want raw pickup/dropoff with non-nil snaps", got.SnappedWaypoints)
 	}
 	if len(repo.routeIDs) != 1 {
 		t.Errorf("expected exactly one region-scoped route call, got %v", repo.routeIDs)
@@ -637,24 +679,31 @@ func newRadiusRepo(regions []model.RegionRef, cfg *config.Config, snapDistM map[
 }
 
 func (f *radiusRepoFake) Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool) {
+	snap, ok, _ := f.SnapEdgeWithError(lat, lng, datasource, regionID)
+	return snap, ok
+}
+
+func (f *radiusRepoFake) SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
 	pin := pinKey{lat, lng}
 	f.snapCalls = append(f.snapCalls, snapCall{Lat: lat, Lng: lng, Datasource: datasource, RegionID: regionID})
 	dist, hasVertex := f.snapDistM[pin]
 	if !hasVertex {
-		// No road vertex at all in range for this pin (a region that simply
+		// No road edge at all in range for this pin (a region that simply
 		// does not cover it).
-		return model.SnapResult{}, false
+		return model.SnapResult{}, false, nil
 	}
 	if !repository.WithinSnapRadius(dist, f.radiusM) {
 		// The real repo's rule: beyond the radius is "not covered".
-		return model.SnapResult{}, false
+		return model.SnapResult{}, false, nil
 	}
-	return model.SnapResult{VertexID: 1, DistanceM: dist, Lat: lat, Lng: lng}, true
+	snap := fakeSnap(lat, lng, 1)
+	snap.DistanceM = dist
+	snap.Edge.PerpendicularDistanceM = dist
+	return snap, true, nil
 }
 
 func (f *radiusRepoFake) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
-	snap, ok := f.Snap(lat, lng, datasource, regionID)
-	return snap, ok, nil
+	return f.SnapEdgeWithError(lat, lng, datasource, regionID)
 }
 
 // routesInEveryRegion lets a test assert on the ROUTE without pinning which

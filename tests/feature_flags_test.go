@@ -55,13 +55,14 @@ func seedCompletedRideWithRegion(t *testing.T, srv *riderServicesFixture, riderI
 	t.Helper()
 	currency := "USD"
 	ride := &model.Ride{
-		RiderID:      riderID,
-		PickupLat:    40.71,
-		PickupLng:    -74.01,
-		DropoffLat:   40.72,
-		DropoffLng:   -74.02,
-		FareCurrency: &currency,
-		TotalFare:    12.5,
+		RiderID:           riderID,
+		PickupLat:         40.71,
+		PickupLng:         -74.01,
+		DropoffLat:        40.72,
+		DropoffLng:        -74.02,
+		PaymentMethodType: model.PaymentMethodTypeCard,
+		FareCurrency:      &currency,
+		TotalFare:         12.5,
 	}
 	if regionID != "" {
 		region := regionID

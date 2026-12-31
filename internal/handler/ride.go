@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -93,32 +94,204 @@ type coordinateStopsRequest struct {
 	Stops []stopRequest `json:"stops"`
 }
 
+type paymentSelectionFields struct {
+	// PaymentMethodID is a saved rider-owned method UUID; PaymentMethodType is
+	// the explicit "cash" selection (case/whitespace-strict). Exactly one must
+	// be present (migration 051); same-rider default lookup is client-side.
+	PaymentMethodID   *string `json:"payment_method_id"`
+	PaymentMethodType *string `json:"payment_method_type" enums:"cash"`
+
+	methodIDPresent   bool
+	methodTypePresent bool
+	methodIDInvalid   bool
+	methodTypeInvalid bool
+}
+
+// decodePaymentSelectionFields decodes the two explicit-selection keys with
+// presence tracking. A wrong JSON type is recorded as an invalid field (422)
+// rather than a malformed-body 400; JSON syntax errors still fall through to
+// the caller's decoder error.
+func decodePaymentSelectionFields(methodIDRaw, methodTypeRaw json.RawMessage) paymentSelectionFields {
+	var out paymentSelectionFields
+	if methodIDRaw != nil {
+		out.methodIDPresent = true
+		if string(bytes.TrimSpace(methodIDRaw)) != "null" {
+			var id string
+			if err := json.Unmarshal(methodIDRaw, &id); err != nil {
+				out.methodIDInvalid = true
+			} else {
+				out.PaymentMethodID = &id
+			}
+		}
+	}
+	if methodTypeRaw != nil {
+		out.methodTypePresent = true
+		if string(bytes.TrimSpace(methodTypeRaw)) != "null" {
+			var typ string
+			if err := json.Unmarshal(methodTypeRaw, &typ); err != nil {
+				out.methodTypeInvalid = true
+			} else {
+				out.PaymentMethodType = &typ
+			}
+		}
+	}
+	return out
+}
+
+// validatePaymentSelection enforces the explicit-only matrix: exactly one of a
+// saved method UUID or payment_method_type "cash". Omitted/null/both/empty/
+// unknown/wrong-case/wrong-whitespace are 422 VALIDATION_ERROR naming the
+// public fields; there is no unlink/default fallback.
+func validatePaymentSelection(sel paymentSelectionFields, logCtx string) (paymentMethodID *string, paymentMethodType string, publicMsg string, cause error) {
+	if sel.methodIDPresent && sel.methodTypePresent {
+		return nil, "", "Provide either payment_method_id or payment_method_type, not both",
+			fmt.Errorf("%s both payment_method_id and payment_method_type supplied", logCtx)
+	}
+	if !sel.methodIDPresent && !sel.methodTypePresent {
+		return nil, "", "payment_method_id or payment_method_type is required",
+			fmt.Errorf("%s missing payment_method_id and payment_method_type", logCtx)
+	}
+	if sel.methodIDPresent {
+		if sel.methodIDInvalid || sel.PaymentMethodID == nil {
+			return nil, "", "Invalid payment_method_id",
+				fmt.Errorf("%s payment_method_id must be a string UUID", logCtx)
+		}
+		trimmed := strings.TrimSpace(*sel.PaymentMethodID)
+		if trimmed == "" || !uuidRE.MatchString(trimmed) {
+			return nil, "", "Invalid payment_method_id",
+				fmt.Errorf("%s invalid payment_method_id value=%q", logCtx, *sel.PaymentMethodID)
+		}
+		if sel.methodTypePresent {
+			return nil, "", "Provide either payment_method_id or payment_method_type, not both",
+				fmt.Errorf("%s both payment_method_id and payment_method_type supplied", logCtx)
+		}
+		return &trimmed, "", "", nil
+	}
+	if sel.methodTypeInvalid || sel.PaymentMethodType == nil {
+		return nil, "", "Invalid payment_method_type",
+			fmt.Errorf("%s payment_method_type must be a string", logCtx)
+	}
+	if *sel.PaymentMethodType != model.PaymentMethodTypeCash {
+		return nil, "", "Invalid payment_method_type",
+			fmt.Errorf("%s invalid payment_method_type value=%q", logCtx, *sel.PaymentMethodType)
+	}
+	return nil, model.PaymentMethodTypeCash, "", nil
+}
+
 type rideRequest struct {
 	coordinateStopsRequest
-	PickupAddress   string  `json:"pickup_address"`
-	DropoffAddress  string  `json:"dropoff_address"`
-	VehicleType     string  `json:"vehicle_type"`
-	PaymentMethodID *string `json:"payment_method_id"`
+	PickupAddress  string `json:"pickup_address"`
+	DropoffAddress string `json:"dropoff_address"`
+	VehicleType    string `json:"vehicle_type"`
+	// Explicit selection: exactly one of saved payment_method_id (UUID) or
+	// payment_method_type "cash" (migration 051).
+	PaymentMethodID   *string `json:"payment_method_id"`
+	PaymentMethodType *string `json:"payment_method_type" enums:"cash"`
+
+	paymentMethodIDPresent   bool
+	paymentMethodTypePresent bool
+	paymentMethodIDInvalid   bool
+	paymentMethodTypeInvalid bool
+}
+
+// UnmarshalJSON preserves the embedded coordinate/stop fields while
+// presence-tracking payment_method_id and payment_method_type so explicit Cash
+// and explicit saved-method selection cannot be confused with omission/null.
+// Unknown fields are rejected (strict validation matrix, matching PUT).
+func (r *rideRequest) UnmarshalJSON(data []byte) error {
+	var raw struct {
+		coordinateStopsRequest
+		PickupAddress     string          `json:"pickup_address"`
+		DropoffAddress    string          `json:"dropoff_address"`
+		VehicleType       string          `json:"vehicle_type"`
+		PaymentMethodID   json.RawMessage `json:"payment_method_id"`
+		PaymentMethodType json.RawMessage `json:"payment_method_type"`
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	r.coordinateStopsRequest = raw.coordinateStopsRequest
+	r.PickupAddress = raw.PickupAddress
+	r.DropoffAddress = raw.DropoffAddress
+	r.VehicleType = raw.VehicleType
+	sel := decodePaymentSelectionFields(raw.PaymentMethodID, raw.PaymentMethodType)
+	r.PaymentMethodID = sel.PaymentMethodID
+	r.PaymentMethodType = sel.PaymentMethodType
+	r.paymentMethodIDPresent = sel.methodIDPresent
+	r.paymentMethodTypePresent = sel.methodTypePresent
+	r.paymentMethodIDInvalid = sel.methodIDInvalid
+	r.paymentMethodTypeInvalid = sel.methodTypeInvalid
+	return nil
+}
+
+// bindCreateRideJSON decodes a create-ride body with strict unknown-field
+// rejection while preserving the existing create validation matrix: unknown
+// fields and missing required coordinates are 422 VALIDATION_ERROR, while
+// malformed JSON/type errors stay 400 BAD_REQUEST.
+func bindCreateRideJSON(c *gin.Context, req *rideRequest) bool {
+	dec := json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(req); err != nil {
+		if field := unknownJSONField(err); field != "" {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid "+field,
+				fmt.Errorf("[rides] create %w", err))
+			return false
+		}
+		fail(c, http.StatusBadRequest, "BAD_REQUEST", "Malformed request body",
+			fmt.Errorf("[rides] create %w", err))
+		return false
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		fail(c, http.StatusBadRequest, "BAD_REQUEST", "Malformed request body",
+			fmt.Errorf("[rides] create trailing data: %v", err))
+		return false
+	}
+	missing := make([]string, 0, 4)
+	if req.PickupLat == nil {
+		missing = append(missing, fieldName["pickup_lat"])
+	}
+	if req.PickupLng == nil {
+		missing = append(missing, fieldName["pickup_lng"])
+	}
+	if req.DropoffLat == nil {
+		missing = append(missing, fieldName["dropoff_lat"])
+	}
+	if req.DropoffLng == nil {
+		missing = append(missing, fieldName["dropoff_lng"])
+	}
+	if len(missing) > 0 {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR",
+			"Invalid "+strings.Join(missing, ", "), nil)
+		return false
+	}
+	return true
 }
 
 type updateRidePaymentMethodRequest struct {
-	PaymentMethodID *string `json:"payment_method_id"`
+	// Exactly one of saved payment_method_id (UUID) or payment_method_type
+	// "cash" is required; explicit null is invalid (never unlink/Cash).
+	PaymentMethodID   *string `json:"payment_method_id"`
+	PaymentMethodType *string `json:"payment_method_type" enums:"cash"`
 	// ExpectedVersion optionally guards the update against a stale ride
 	// version (409 CONFLICT when it no longer matches).
 	ExpectedVersion *int64 `json:"expected_version"`
-	// Present records whether the request body actually carried the
-	// payment_method_id key. Absent and explicit null both decode the pointer
-	// as nil, but null means unlink while absent is a 422.
-	Present bool `json:"-"`
+
+	paymentMethodIDPresent   bool
+	paymentMethodTypePresent bool
+	paymentMethodIDInvalid   bool
+	paymentMethodTypeInvalid bool
 }
 
 // UnmarshalJSON decodes the payment-method update body while keeping the
-// strict unknown-field rejection of bindStrictJSON and distinguishing a
-// missing payment_method_id from an explicit null (unlink).
+// strict unknown-field rejection of bindStrictJSON and presence-tracking both
+// explicit selection keys. Explicit null is invalid (never unlink/Cash).
 func (r *updateRidePaymentMethodRequest) UnmarshalJSON(data []byte) error {
 	var raw struct {
-		PaymentMethodID json.RawMessage `json:"payment_method_id"`
-		ExpectedVersion *int64          `json:"expected_version"`
+		PaymentMethodID   json.RawMessage `json:"payment_method_id"`
+		PaymentMethodType json.RawMessage `json:"payment_method_type"`
+		ExpectedVersion   *int64          `json:"expected_version"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -126,19 +299,30 @@ func (r *updateRidePaymentMethodRequest) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	r.ExpectedVersion = raw.ExpectedVersion
-	if raw.PaymentMethodID == nil {
-		return nil
-	}
-	r.Present = true
-	if string(raw.PaymentMethodID) == "null" {
-		return nil
-	}
-	var id string
-	if err := json.Unmarshal(raw.PaymentMethodID, &id); err != nil {
-		return err
-	}
-	r.PaymentMethodID = &id
+	sel := decodePaymentSelectionFields(raw.PaymentMethodID, raw.PaymentMethodType)
+	r.PaymentMethodID = sel.PaymentMethodID
+	r.PaymentMethodType = sel.PaymentMethodType
+	r.paymentMethodIDPresent = sel.methodIDPresent
+	r.paymentMethodTypePresent = sel.methodTypePresent
+	r.paymentMethodIDInvalid = sel.methodIDInvalid
+	r.paymentMethodTypeInvalid = sel.methodTypeInvalid
 	return nil
+}
+
+func (r *rideRequest) paymentSelection() paymentSelectionFields {
+	return paymentSelectionFields{
+		PaymentMethodID: r.PaymentMethodID, PaymentMethodType: r.PaymentMethodType,
+		methodIDPresent: r.paymentMethodIDPresent, methodTypePresent: r.paymentMethodTypePresent,
+		methodIDInvalid: r.paymentMethodIDInvalid, methodTypeInvalid: r.paymentMethodTypeInvalid,
+	}
+}
+
+func (r *updateRidePaymentMethodRequest) paymentSelection() paymentSelectionFields {
+	return paymentSelectionFields{
+		PaymentMethodID: r.PaymentMethodID, PaymentMethodType: r.PaymentMethodType,
+		methodIDPresent: r.paymentMethodIDPresent, methodTypePresent: r.paymentMethodTypePresent,
+		methodIDInvalid: r.paymentMethodIDInvalid, methodTypeInvalid: r.paymentMethodTypeInvalid,
+	}
 }
 
 // stopRequest is one waypoint of a ride request.
@@ -233,7 +417,7 @@ func stopInputs(stops []stopRequest) ([]service.StopInput, string) {
 // CreateRide godoc
 //
 //	@Summary		Request a new ride
-//	@Description	Creates a ride request and dispatches it to nearby drivers.
+//	@Description	Creates a ride request and dispatches it to nearby drivers. The body must explicitly select exactly one of a saved rider-owned payment_method_id (UUID) or payment_method_type "cash"; omitted/null/both/invalid selection is 422 VALIDATION_ERROR. There is no implicit default lookup or unlink.
 //	@Tags			rides
 //	@Accept			json
 //	@Produce		json
@@ -247,11 +431,11 @@ func (h *RideHandler) CreateRide(c *gin.Context) {
 	riderID, _ := c.Get("user_id")
 
 	var req rideRequest
-	if !bindJSON(c, &req, "") {
+	if !bindCreateRideJSON(c, &req) {
 		return
 	}
 
-	// `binding:"required"` guarantees only PRESENCE (non-nil pointer); the
+	// Presence of the four coordinates is checked by bindCreateRideJSON; the
 	// range is checked here. A literal 0 is a coordinate (the equator / prime
 	// meridian), not a missing field.
 	if msg, cause := validateCreateCoordinates(&req); cause != nil {
@@ -285,16 +469,10 @@ func (h *RideHandler) CreateRide(c *gin.Context) {
 		return
 	}
 
-	var paymentMethodID *string
-	if req.PaymentMethodID != nil {
-		if id := strings.TrimSpace(*req.PaymentMethodID); id != "" {
-			if !uuidRE.MatchString(id) {
-				fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid payment_method_id",
-					fmt.Errorf("[rides] create: invalid payment_method_id value=%q", id))
-				return
-			}
-			paymentMethodID = &id
-		}
+	paymentMethodID, paymentMethodType, selectMsg, selectCause := validatePaymentSelection(req.paymentSelection(), "[rides] create:")
+	if selectCause != nil {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", selectMsg, selectCause)
+		return
 	}
 
 	idempotencyKey, _ := c.Get("idempotency_key")
@@ -304,7 +482,7 @@ func (h *RideHandler) CreateRide(c *gin.Context) {
 		*req.PickupLat, *req.PickupLng,
 		*req.DropoffLat, *req.DropoffLng,
 		req.PickupAddress, req.DropoffAddress,
-		vehicleType, idKey, stops, paymentMethodID)
+		vehicleType, idKey, stops, paymentMethodID, paymentMethodType)
 
 	if err != nil {
 		if errors.Is(err, repository.ErrPaymentMethodNotFound) {
@@ -385,30 +563,70 @@ func (h *RideHandler) GetCurrentRide(c *gin.Context) {
 }
 
 // driverDisplayRole reports whether a caller should receive the driver-safe
-// ride projection. Drivers may see the ride and its settled public payment
-// status, but never payment-method metadata (method id).
+// ride projection. Drivers see valid payment status/method type values allowed
+// by authz.DriverPaymentStatus / authz.DriverPaymentMethodType: pending/paid/
+// failed status and cash/card/wallet method type read-only (including pending
+// Cash for the confirmation UI and read-only pending card/wallet), plus the
+// public payment_failure_reason code for a visible failure. Invalid/legacy
+// enum values are omitted from the wire, and the saved payment_method_id,
+// brand, last4, provider data and failure detail are never exposed.
 func driverDisplayRole(role any) bool {
 	s, _ := role.(string)
 	return s == string(authz.RoleDriver)
 }
 
+// driverSafeRide applies the driver-safe payment projection through the authz
+// DriverPaymentStatus/DriverPaymentMethodType oracles. It returns nil for a
+// nil ride.
 func driverSafeRide(ride *model.Ride) *model.Ride {
 	if ride == nil {
 		return nil
 	}
 	cp := *ride
-	cp.PaymentMethodID = nil
+	redactDriverPaymentProjection(&cp)
 	return &cp
 }
 
 func driverSafeRides(rides []model.Ride) []model.Ride {
 	out := make([]model.Ride, len(rides))
 	for i := range rides {
-		cp := rides[i]
-		cp.PaymentMethodID = nil
-		out[i] = cp
+		out[i] = rides[i]
+		redactDriverPaymentProjection(&out[i])
 	}
 	return out
+}
+
+// redactDriverPaymentProjection enforces the single driver-safe payment rule
+// over a copied ride row. Saved payment method ids are always stripped; valid
+// payment status and payment method type are preserved read-only through
+// authz.DriverPaymentStatus / authz.DriverPaymentMethodType, while invalid or
+// legacy enum values are cleared so the omitempty JSON tags omit them instead
+// of emitting a schema-invalid empty string. Companion timestamps and the
+// public failure code only survive for their matching paid/failed status.
+// Provider/detail data is never part of this ride projection.
+func redactDriverPaymentProjection(ride *model.Ride) {
+	ride.PaymentMethodID = nil
+
+	status, hasStatus := authz.DriverPaymentStatus(*ride)
+	if hasStatus {
+		ride.PaymentStatus = status
+	} else {
+		ride.PaymentStatus = ""
+	}
+	methodType, hasMethodType := authz.DriverPaymentMethodType(*ride)
+	if hasMethodType {
+		ride.PaymentMethodType = methodType
+	} else {
+		ride.PaymentMethodType = ""
+	}
+
+	if !hasStatus || status != model.PaymentStatusPaid {
+		ride.PaymentPaidAt = nil
+	}
+	if !hasStatus || status != model.PaymentStatusFailed {
+		ride.PaymentFailedAt = nil
+		ride.PaymentFailureReason = ""
+	}
 }
 
 // GetRideByID godoc
@@ -461,8 +679,9 @@ func (h *RideHandler) GetRideByID(c *gin.Context) {
 //	@Description	(pending, accepted, driver_arrived or in_progress).
 //	@Description	Only the ride's own rider may do this, and only the ride's own
 //	@Description	rider. The booking-time fare is unchanged and no status transition
-//	@Description	occurs: this is a data mutation. Re-request
-//	@Description	`GET /api/v1/navigation/route` for the new leg.
+//	@Description	occurs: this is a data mutation. Re-request the route for the new leg via
+//	@Description	`POST /api/v1/navigation/route` (raw waypoint body) or the legacy
+//	@Description	two-point `GET /api/v1/navigation/route`.
 //	@Tags			rides
 //	@Accept			json
 //	@Produce		json
@@ -562,21 +781,14 @@ func (h *RideHandler) UpdateDestination(c *gin.Context) {
 
 // UpdatePaymentMethod godoc
 //
-//	@Summary		Change or unlink a ride's payment method
-//	@Description	Links a rider-owned payment method to a ride that is still open
-//	@Description	(pending, accepted, driver_arrived or in_progress), or to a ride
-//	@Description	whose payment previously failed so the rider can recover. Send
-//	@Description	payment_method_id: null to unlink the method; unlinking does not
-//	@Description	fall back to the rider's default method (the default is only a
-//	@Description	request-UI preference). The payment lifecycle resets to pending
-//	@Description	and any prior failure is cleared. Completed/paid or cancelled
-//	@Description	rides are locked.
+//	@Summary		Change a ride's payment method
+//	@Description	Explicitly selects exactly one of a saved rider-owned payment_method_id (UUID) or payment_method_type "cash" on a ride that is still open (pending, accepted, driver_arrived or in_progress). Omitted/null/both/empty/invalid selection is 422 VALIDATION_ERROR; payment_method_id:null is invalid (never Cash/unlink) and there is no default fallback. The payment lifecycle resets to pending and any prior failure is cleared. There is no payment-method switch after completion: completed/paid/cancelled rides answer 409 CONFLICT.
 //	@Tags			rides
 //	@Accept			json
 //	@Produce		json
 //	@Security		BearerAuth
 //	@Param			id					path		string							true	"Ride ID"
-//	@Param			body				body		updateRidePaymentMethodRequest	true	"Payment method id, or null to unlink (optional expected_version body field)"
+//	@Param			body				body		updateRidePaymentMethodRequest	true	"Exactly one of payment_method_id (saved UUID) or payment_method_type (cash), plus optional expected_version"
 //	@Param			X-Expected-Version	header		string							false	"Optimistic-concurrency version; alternative to expected_version in the body"
 //	@Param			If-Match			header		string							false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
 //	@Param			expected_version	query		string							false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
@@ -606,25 +818,10 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if !req.Present {
-		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "payment_method_id is required",
-			fmt.Errorf("[rides] update payment method: missing payment_method_id"))
+	paymentMethodID, paymentMethodType, selectMsg, selectCause := validatePaymentSelection(req.paymentSelection(), "[rides] update payment method:")
+	if selectCause != nil {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", selectMsg, selectCause)
 		return
-	}
-	var paymentMethodID *string
-	if req.PaymentMethodID != nil {
-		trimmed := strings.TrimSpace(*req.PaymentMethodID)
-		if trimmed == "" {
-			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "payment_method_id is required",
-				fmt.Errorf("[rides] update payment method: empty payment_method_id"))
-			return
-		}
-		if !uuidRE.MatchString(trimmed) {
-			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid payment_method_id",
-				fmt.Errorf("[rides] update payment method: invalid payment_method_id value=%q", trimmed))
-			return
-		}
-		paymentMethodID = &trimmed
 	}
 
 	current, err := h.rideRepo.FindByID(id)
@@ -641,15 +838,17 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 	}, nil) {
 		return
 	}
-	auditAction := "payment_method.unlink"
-	if paymentMethodID != nil {
-		auditAction = "payment_method.link"
-	}
+	// Audit distinguishes Cash selection from linking a saved method (there is
+	// no unlink action anymore).
+	auditAction := "payment_method.link"
 	auditMetadata := map[string]any{"ride_id": id}
-	if paymentMethodID != nil {
+	if paymentMethodType == model.PaymentMethodTypeCash {
+		auditAction = "payment_method.cash"
+		auditMetadata["payment_method_type"] = model.PaymentMethodTypeCash
+	} else if paymentMethodID != nil {
 		auditMetadata["payment_method_id"] = *paymentMethodID
 	}
-	ride, err := h.rideService.UpdatePaymentMethodWithVersion(id, actor.UserID, paymentMethodID, expectedVersion)
+	ride, err := h.rideService.UpdatePaymentMethodWithVersion(id, actor.UserID, paymentMethodID, paymentMethodType, expectedVersion)
 	if err != nil {
 		auditFailure(c, h.auditor, auditAction, "ride", id, err, auditMetadata)
 		switch {
@@ -674,9 +873,9 @@ func (h *RideHandler) UpdatePaymentMethod(c *gin.Context) {
 // CreatePaymentAttempt godoc
 //
 //	@Summary		Retry a failed ride payment
-//	@Description	Creates and claims a new payment attempt for a completed ride that is
-//	@Description	not already paid, usually after the rider changed the payment method
-//	@Description	(or to recover a completed non-paid ride). No request body is
+//	@Description	Creates and claims a new payment attempt to recover/retry payment for a
+//	@Description	completed non-paid card or wallet ride using its existing saved method
+//	@Description	(there is no payment-method switch after completion). No request body is
 //	@Description	required; Idempotency-Key is honored when supplied. A provider-adapter
 //	@Description	decline is recorded as payment_status=failed plus the public
 //	@Description	failure code and returned on the ride; no fake success is ever written.
@@ -706,13 +905,23 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 		return
 	}
 	actor := actorFromContext(c)
-	if failAuthz(c, authz.CanModifyRide(actor, *current, authz.RideActionRetryPayment), authzErrorMessages{
-		hidden:          "ride not found",
-		forbidden:       "forbidden",
-		invalidState:    "payment cannot be retried",
-		unauthenticated: "authentication required",
-	}, nil) {
-		return
+	decision := authz.CanModifyRide(actor, *current, authz.RideActionRetryPayment)
+	if !decision.Allowed {
+		// Cash rides are card-attempt-free regardless of status; still keep the
+		// authorization outcome hidden/forbidden for non-owners first.
+		if decision.Reason == authz.ReasonInvalidState && current.PaymentMethodType == model.PaymentMethodTypeCash {
+			auditFailure(c, h.auditor, "payment_attempt.create", "ride", id, service.ErrCashPaymentAttemptNotAllowed, nil)
+			fail(c, http.StatusConflict, "CONFLICT", service.MsgCashPaymentAttemptNotAllowed, service.ErrCashPaymentAttemptNotAllowed)
+			return
+		}
+		if failAuthz(c, decision, authzErrorMessages{
+			hidden:          "ride not found",
+			forbidden:       "forbidden",
+			invalidState:    "payment cannot be retried",
+			unauthenticated: "authentication required",
+		}, nil) {
+			return
+		}
 	}
 	ride, err := h.rideService.RetryPayment(id, actor.UserID)
 	if err != nil {
@@ -720,6 +929,8 @@ func (h *RideHandler) CreatePaymentAttempt(c *gin.Context) {
 		switch {
 		case errors.Is(err, service.ErrNotRideRider), errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
+		case errors.Is(err, service.ErrCashPaymentAttemptNotAllowed):
+			fail(c, http.StatusConflict, "CONFLICT", service.MsgCashPaymentAttemptNotAllowed, err)
 		case errors.Is(err, service.ErrPaymentRetryNotAllowed),
 			errors.Is(err, repository.ErrPaymentAttemptInProgress),
 			errors.Is(err, repository.ErrPaymentAttemptConflict),
@@ -1051,6 +1262,148 @@ func (h *RideHandler) PassStop(c *gin.Context) {
 		"sequence": sequence, "stop_id": stop.ID, "changed": changed,
 	})
 	c.JSON(http.StatusOK, RideStopProgressResponse{RideID: id, Stop: *stop})
+}
+
+type confirmCashReceivedRequest struct {
+	ExpectedVersion *int64 `json:"expected_version"`
+}
+
+// decodeOptionalConfirmCashBody accepts an absent/empty body or an optional
+// strict JSON object carrying expected_version; any other field is 422.
+func decodeOptionalConfirmCashBody(c *gin.Context) (confirmCashReceivedRequest, bool) {
+	var req confirmCashReceivedRequest
+	if c.Request == nil || c.Request.Body == nil {
+		return req, true
+	}
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxPaymentMethodBodyBytes+1))
+	if err != nil {
+		fail(c, http.StatusBadRequest, "BAD_REQUEST", "Malformed request body",
+			fmt.Errorf("[rides] confirm cash received read body: %w", err))
+		return req, false
+	}
+	if int64(len(body)) > maxPaymentMethodBodyBytes {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Request body too large",
+			fmt.Errorf("[rides] confirm cash received body exceeds %d bytes", maxPaymentMethodBodyBytes))
+		return req, false
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return req, true
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &typeErr) {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid expected_version",
+				fmt.Errorf("[rides] confirm cash received: %w", err))
+			return req, false
+		}
+		if field := unknownJSONField(err); field != "" {
+			fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "Invalid "+field,
+				fmt.Errorf("[rides] confirm cash received: %w", err))
+			return req, false
+		}
+		fail(c, http.StatusBadRequest, "BAD_REQUEST", "Malformed request body",
+			fmt.Errorf("[rides] confirm cash received: %w", err))
+		return req, false
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		fail(c, http.StatusBadRequest, "BAD_REQUEST", "Malformed request body",
+			fmt.Errorf("[rides] confirm cash received trailing data: %v", err))
+		return req, false
+	}
+	return req, true
+}
+
+// ConfirmCashReceived godoc
+//
+//	@Summary		Confirm receipt of a Cash ride payment
+//	@Description	Assigned driver records that the rider paid the Cash fare directly. Only a completed Cash ride with a pending payment can transition to paid; repeating on an already-paid Cash ride returns the current driver-safe ride/version idempotently without a version bump or duplicate ledger/earning/outbox/audit side effects. Non-cash or non-completed rides answer 409 CONFLICT (non-cash rejected first). The response carries the bumped ride.version and X-Entity-Version header; no WebSocket payment frame is broadcast. Requires Idempotency-Key.
+//	@Tags			rides
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id					path		string						true	"Ride ID"
+//	@Param			Idempotency-Key		header		string						true	"Idempotency key"
+//	@Param			body				body		confirmCashReceivedRequest	false	"Optional expected_version (body field; header/query alternatives also accepted)"
+//	@Param			X-Expected-Version	header		string						false	"Optimistic-concurrency version; alternative to expected_version"
+//	@Param			If-Match			header		string						false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param			expected_version	query		string						false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success		200					{object}	RideWithStopsResponse
+//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version of the ride"
+//	@Failure		400					{object}	ErrorResponse		"Malformed request body"
+//	@Failure		401					{object}	ErrorResponse		"Authentication required"
+//	@Failure		403					{object}	ErrorResponse		"Driver access required"
+//	@Failure		404					{object}	ErrorResponse		"Ride not found"
+//	@Failure		409					{object}	ErrorResponse		"Ride is not a completed Cash ride, payment is not pending, or the expected version is stale"
+//	@Failure		422					{object}	ErrorResponse		"Validation error or missing/invalid Idempotency-Key"
+//	@Failure		500					{object}	ErrorResponse		"Failed to confirm cash payment received"
+//	@Router			/api/v1/driver/rides/{id}/payment/received [post]
+func (h *RideHandler) ConfirmCashReceived(c *gin.Context) {
+	id := c.Param("id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[rides] confirm cash received: invalid ride_id value=%q", id))
+		return
+	}
+	req, ok := decodeOptionalConfirmCashBody(c)
+	if !ok {
+		return
+	}
+	expectedVersion, ok := parseExpectedVersion(c, req.ExpectedVersion)
+	if !ok {
+		return
+	}
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to confirm cash payment received")
+		return
+	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanModifyRide(actor, *current, authz.RideActionConfirmCashReceived), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+	if h.rideService == nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to confirm cash payment received",
+			errors.New("ride service is not configured"))
+		return
+	}
+	// Load the itinerary before committing the confirmation. Confirmation only
+	// transitions a completed ride, whose stops are immutable (stop passing is
+	// in_progress-only and destination edits stop at completion), so preloading
+	// cannot serve stale stops; a stop-read failure answers 500 before any
+	// payment/earning/ledger/outbox/audit mutation instead of after commit.
+	stops, serr := h.rideRepo.FindStopsByRideID(id)
+	if serr != nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride stops", serr)
+		return
+	}
+	ride, err := h.rideService.ConfirmCashReceived(c.Request.Context(), id, actor.UserID, expectedVersion)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrNotRideDriver), errors.Is(err, repository.ErrNotFound):
+			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
+		case errors.Is(err, repository.ErrCashPaymentNotSupported):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment confirmation is only available for cash rides", err)
+		case errors.Is(err, repository.ErrCashPaymentNotCompleted):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment can only be confirmed after the ride is completed", err)
+		case errors.Is(err, repository.ErrCashPaymentNotConfirmable):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment cannot be confirmed in its current state", err)
+		case errors.Is(err, repository.ErrStaleVersion):
+			fail(c, http.StatusConflict, "CONFLICT", "ride state changed, please retry", err)
+		case errors.Is(err, repository.ErrConflict):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment cannot be confirmed in its current state", err)
+		default:
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to confirm cash payment received", err)
+		}
+		return
+	}
+	setEntityVersionHeader(c, ride.Version)
+	c.JSON(http.StatusOK, RideWithStopsResponse{Ride: driverSafeRide(ride), Stops: stops})
 }
 
 // AdvanceStatus godoc

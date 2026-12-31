@@ -98,6 +98,7 @@ export const API_PATHS = {
   postDriverRidesByIdAccept: "/api/v1/driver/rides/:id/accept",
   postDriverRidesByIdCancel: "/api/v1/driver/rides/:id/cancel",
   postDriverRidesByIdDecline: "/api/v1/driver/rides/:id/decline",
+  postDriverRidesByIdPaymentReceived: "/api/v1/driver/rides/:id/payment/received",
   postDriverRidesByIdRate: "/api/v1/driver/rides/:id/rate",
   postDriverRidesByIdStopsByIdPass: "/api/v1/driver/rides/:id/stops/:sequence/pass",
   postEstimatesPrice: "/api/v1/estimates/price",
@@ -1141,6 +1142,19 @@ export const OPERATIONS = {
     auth: true,
     idempotencyKeyRequired: true,
     response: schemas.HandlerMessageResponseSchema,
+  }),
+  /** POST /api/v1/driver/rides/{id}/payment/received — spec operationId: postDriver-rides-ByID-payment-received */
+  postDriverRidesByIdPaymentReceived: defineOperation({
+    id: "postDriverRidesByIdPaymentReceived",
+    specOperationId: "postDriver-rides-ByID-payment-received",
+    method: "POST",
+    path: "/api/v1/driver/rides/:id/payment/received",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    idempotencyKeyRequired: true,
+    requestBodySchema: schemas.HandlerConfirmCashReceivedRequestSchema,
+    response: schemas.HandlerRideWithStopsResponseSchema,
   }),
   /** POST /api/v1/driver/rides/{id}/rate — spec operationId: postDriver-rides-ByID-rate */
   postDriverRidesByIdRate: defineOperation({
@@ -2207,6 +2221,16 @@ export class ApiClient {
     headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerMessageResponse> {
     return this.call(OPERATIONS.postDriverRidesByIdDecline, { path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/driver/rides/{id}/payment/received */
+  postDriverRidesByIdPaymentReceived(args: {
+    "id": string,
+    "expected_version"?: string,
+    body: types.HandlerConfirmCashReceivedRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
+    return this.call(OPERATIONS.postDriverRidesByIdPaymentReceived, { body: args.body, path: { "id": String(args.id) }, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/driver/rides/{id}/rate */

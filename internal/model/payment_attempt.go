@@ -55,15 +55,12 @@ func IsOpenRideStatus(status string) bool {
 }
 
 // RidePaymentMethodChangeAllowed is the ONE status predicate that allows a
-// rider to attach/replace a ride's payment method: any still-open ride, or a
-// completed ride whose payment is not already paid (pending/failed, including
-// a completed ride with no method attached yet, so the rider can recover it).
-// Paid or cancelled rides and non-completed terminal statuses such as
-// no_driver_available stay locked. Used by the production transaction, the
-// authz policy and the in-memory mock.
-func RidePaymentMethodChangeAllowed(status, paymentStatus string) bool {
-	if IsOpenRideStatus(status) {
-		return true
-	}
-	return status == "completed" && paymentStatus != PaymentStatusPaid
+// rider to attach/replace a ride's payment method: only a still-open ride
+// (pending, accepted, driver_arrived, in_progress). There is NO payment-method
+// switch after completion for any transition (card/wallet/Cash), including a
+// completed ride whose payment is pending or failed: completed, cancelled and
+// other terminal statuses such as no_driver_available stay locked. Used by the
+// production transaction, the authz policy and the in-memory mock.
+func RidePaymentMethodChangeAllowed(status string) bool {
+	return IsOpenRideStatus(status)
 }

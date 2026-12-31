@@ -42,20 +42,17 @@ func TestCompletedPendingRidePaymentMethodUpdateAndRetryStates(t *testing.T) {
 	seedPaymentRide(t, db, paymentITRide1, paymentITRider, paymentITMethod, "completed", "pending", 12.5)
 	rideRepo := NewRideRepo(db)
 
-	updated, err := rideRepo.UpdateRidePaymentMethodForRider(context.Background(), UpdateRidePaymentMethodRequest{
+	// No payment-method switch after completion, even when payment is pending
+	// or failed (resolved 2026-12-30).
+	if _, err := rideRepo.UpdateRidePaymentMethodForRider(context.Background(), UpdateRidePaymentMethodRequest{
 		RideID:          paymentITRide1,
 		RiderID:         paymentITRider,
 		PaymentMethodID: strPtr(paymentITMethod2),
-	})
-	if err != nil {
-		t.Fatalf("completed pending update: %v", err)
-	}
-	if updated.PaymentMethodID == nil || *updated.PaymentMethodID != paymentITMethod2 ||
-		updated.PaymentStatus != model.PaymentStatusPending {
-		t.Fatalf("updated ride = %+v", updated)
+	}); !errors.Is(err, ErrPaymentMethodLocked) {
+		t.Fatalf("completed pending update error = %v, want ErrPaymentMethodLocked", err)
 	}
 
-	// Completed paid is locked.
+	// Completed paid is locked too.
 	seedPaymentRide(t, db, paymentITRide2, paymentITRider, paymentITMethod, "completed", "paid", 12.5)
 	if _, err := rideRepo.UpdateRidePaymentMethodForRider(context.Background(), UpdateRidePaymentMethodRequest{
 		RideID:          paymentITRide2,
@@ -63,5 +60,20 @@ func TestCompletedPendingRidePaymentMethodUpdateAndRetryStates(t *testing.T) {
 		PaymentMethodID: strPtr(paymentITMethod2),
 	}); !errors.Is(err, ErrPaymentMethodLocked) {
 		t.Fatalf("completed paid update error = %v, want ErrPaymentMethodLocked", err)
+	}
+
+	// Pre-completion Cash selection is still allowed and snapshots cash with no
+	// saved method id.
+	mustExec(t, db, `UPDATE rides SET status='in_progress', payment_status='pending' WHERE id=$1`, paymentITRide1)
+	cashRide, err := rideRepo.UpdateRidePaymentMethodForRider(context.Background(), UpdateRidePaymentMethodRequest{
+		RideID:            paymentITRide1,
+		RiderID:           paymentITRider,
+		PaymentMethodType: model.PaymentMethodTypeCash,
+	})
+	if err != nil {
+		t.Fatalf("in-progress cash selection: %v", err)
+	}
+	if cashRide.PaymentMethodID != nil || cashRide.PaymentMethodType != model.PaymentMethodTypeCash {
+		t.Fatalf("cash ride snapshot = %+v", cashRide)
 	}
 }

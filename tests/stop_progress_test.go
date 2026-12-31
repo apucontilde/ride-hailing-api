@@ -121,7 +121,8 @@ func TestStopProgressManualEndpointWSAndPayloads(t *testing.T) {
 
 	// Create response carries additive status/passed_at on every stop.
 	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
-		"pickup_lat": 40.7128, "pickup_lng": -74.0060,
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128, "pickup_lng": -74.0060,
 		"dropoff_lat": 40.7580, "dropoff_lng": -73.9855,
 		"dropoff_address": "Destination",
 		"stops": []map[string]any{

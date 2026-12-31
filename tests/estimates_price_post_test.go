@@ -174,7 +174,8 @@ func TestStopCapSharedByCreateAndEstimate(t *testing.T) {
 
 	t.Run("create above the cap is 422", func(t *testing.T) {
 		body := map[string]interface{}{
-			"pickup_lat": 40.7128, "pickup_lng": -74.0060,
+			"payment_method_type": "cash",
+			"pickup_lat":          40.7128, "pickup_lng": -74.0060,
 			"dropoff_lat": 40.7580, "dropoff_lng": -73.9855,
 			"stops": nStops(9),
 		}
@@ -188,7 +189,8 @@ func TestStopCapSharedByCreateAndEstimate(t *testing.T) {
 
 	t.Run("create at the cap succeeds", func(t *testing.T) {
 		body := map[string]interface{}{
-			"pickup_lat": 40.7128, "pickup_lng": -74.0060,
+			"payment_method_type": "cash",
+			"pickup_lat":          40.7128, "pickup_lng": -74.0060,
 			"dropoff_lat": 40.7580, "dropoff_lng": -73.9855,
 			"stops": nStops(8),
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -79,20 +80,27 @@ func (p *fakePaymentProviderAdapter) hasDeadlines() []bool {
 func seedRideWithPayment(t *testing.T, srv *riderServicesFixture, riderID, driverID, methodID, status, payStatus string) *model.Ride {
 	t.Helper()
 	currency := "USD"
+	paymentMethodType := model.PaymentMethodTypeCash
+	var paymentMethodID *string
+	if methodID != "" {
+		paymentMethodType = model.PaymentMethodTypeCard
+		paymentMethodID = &methodID
+	}
 	ride := &model.Ride{
-		RiderID:         riderID,
-		PickupLat:       40.71,
-		PickupLng:       -74.01,
-		DropoffLat:      40.72,
-		DropoffLng:      -74.02,
-		PaymentMethodID: &methodID,
-		PaymentStatus:   payStatus,
-		TotalFare:       12.5,
-		BaseFare:        2,
-		DistanceFare:    8,
-		TimeFare:        2.5,
-		SurgeMultiplier: 1,
-		FareCurrency:    &currency,
+		RiderID:           riderID,
+		PickupLat:         40.71,
+		PickupLng:         -74.01,
+		DropoffLat:        40.72,
+		DropoffLng:        -74.02,
+		PaymentMethodID:   paymentMethodID,
+		PaymentMethodType: paymentMethodType,
+		PaymentStatus:     payStatus,
+		TotalFare:         12.5,
+		BaseFare:          2,
+		DistanceFare:      8,
+		TimeFare:          2.5,
+		SurgeMultiplier:   1,
+		FareCurrency:      &currency,
 	}
 	if driverID != "" {
 		ride.DriverID = &driverID
@@ -119,6 +127,8 @@ func createRideBody(paymentMethodID string) map[string]any {
 	}
 	if paymentMethodID != "" {
 		body["payment_method_id"] = paymentMethodID
+	} else {
+		body["payment_method_type"] = "cash"
 	}
 	return body
 }
@@ -134,6 +144,7 @@ func TestCreateRideLinksRiderPaymentMethod(t *testing.T) {
 	created := srv.DoRequest("POST", "/api/v1/rides", token, createRideBody(pmID))
 	created.AssertStatus(t, http.StatusCreated)
 	created.AssertJSONHas(t, "ride.payment_method_id", pmID)
+	created.AssertJSONHas(t, "ride.payment_method_type", "card")
 	created.AssertJSONHas(t, "ride.payment_status", "pending")
 	created.AssertJSONHas(t, "ride.payment_paid_at", nil)
 	created.AssertJSONHas(t, "ride.payment_failed_at", nil)
@@ -151,11 +162,13 @@ func TestCreateRideLinksRiderPaymentMethod(t *testing.T) {
 	malformed := srv.DoRequest("POST", "/api/v1/rides", token, createRideBody("not-a-uuid"))
 	assertErrorCode(t, malformed, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
 
-	// Omitting the method stays backwards compatible and keeps pending honest.
-	noMethod := srv.DoRequest("POST", "/api/v1/rides", token, createRideBody(""))
-	noMethod.AssertStatus(t, http.StatusCreated)
-	noMethod.AssertJSONHas(t, "ride.payment_status", "pending")
-	noMethod.AssertJSONHas(t, "ride.payment_method_id", nil)
+	// Explicit Cash selection creates a cash ride (no saved method id) and
+	// keeps pending honest.
+	cashRide := srv.DoRequest("POST", "/api/v1/rides", token, createRideBody(""))
+	cashRide.AssertStatus(t, http.StatusCreated)
+	cashRide.AssertJSONHas(t, "ride.payment_status", "pending")
+	cashRide.AssertJSONHas(t, "ride.payment_method_id", nil)
+	cashRide.AssertJSONHas(t, "ride.payment_method_type", "cash")
 }
 
 func TestRidePaymentMethodUpdateRulesAndDeleteConflict(t *testing.T) {
@@ -174,6 +187,7 @@ func TestRidePaymentMethodUpdateRulesAndDeleteConflict(t *testing.T) {
 	})
 	update.AssertStatus(t, http.StatusOK)
 	update.AssertJSONHas(t, "ride.payment_method_id", pm2)
+	update.AssertJSONHas(t, "ride.payment_method_type", "card")
 	update.AssertJSONHas(t, "ride.payment_status", "pending")
 
 	// Foreign/malformed/missing ids.
@@ -211,36 +225,62 @@ func TestRidePaymentMethodUpdateRulesAndDeleteConflict(t *testing.T) {
 	})
 	assertErrorCode(t, locked, http.StatusConflict, "CONFLICT")
 
-	// A failed payment reopens the method for recovery even after completion.
+	// No payment-method switch after completion, even when the previous
+	// payment failed (card/wallet recovery before completion only).
 	if err := srv.RideRepo.UpdateRidePaymentStatus(ride.ID, model.PaymentStatusFailed, "card_declined", time.Now()); err != nil {
 		t.Fatalf("mark failed: %v", err)
 	}
-	recover := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{
+	lockedFailed := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{
 		"payment_method_id": pm1,
 	})
-	recover.AssertStatus(t, http.StatusOK)
-	recover.AssertJSONHas(t, "ride.payment_method_id", pm1)
-	recover.AssertJSONHas(t, "ride.payment_status", "pending")
-	recover.AssertJSONHas(t, "ride.payment_failure_reason", "")
-	recover.AssertJSONHas(t, "ride.payment_failed_at", nil)
+	assertErrorCode(t, lockedFailed, http.StatusConflict, "CONFLICT")
+	lockedCash := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{
+		"payment_method_type": "cash",
+	})
+	assertErrorCode(t, lockedCash, http.StatusConflict, "CONFLICT")
 }
 
-func TestRidePaymentUnlinkWithNullAndRemovedLegacyRoutes(t *testing.T) {
+func TestRidePaymentExplicitSelectionValidationAndRemovedLegacyRoutes(t *testing.T) {
 	srv := newRiderServicesFixture(t)
-	token, riderID := srv.register(t, "pay.unlink@test.com", "+12000000114")
+	token, riderID := srv.register(t, "pay.selection@test.com", "+12000000114")
 	pmID := createPaymentMethod(t, srv, token)
 	ride := seedRideWithPayment(t, srv, riderID, "", pmID, "pending", "pending")
 
-	unlinked := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{
+	// Explicit null is invalid (never unlink/Cash).
+	invalidNull := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{
 		"payment_method_id": nil,
 	})
-	unlinked.AssertStatus(t, http.StatusOK)
-	unlinked.AssertJSONHas(t, "ride.payment_method_id", nil)
-	unlinked.AssertJSONHas(t, "ride.payment_status", "pending")
+	assertErrorCode(t, invalidNull, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
+	invalidTypeNull := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{
+		"payment_method_type": nil,
+	})
+	assertErrorCode(t, invalidTypeNull, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
 
-	// null is a valid unlink, but a missing field is still a 422.
-	missing := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{})
-	assertErrorCode(t, missing, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
+	// Missing both, both supplied, wrong case/whitespace/unknown type -> 422.
+	for name, body := range map[string]map[string]any{
+		"missing both":    {},
+		"both fields":     {"payment_method_id": pmID, "payment_method_type": "cash"},
+		"wrong case":      {"payment_method_type": "CASH"},
+		"whitespace type": {"payment_method_type": " cash "},
+		"unknown type":    {"payment_method_type": "card"},
+		"wrong type json": {"payment_method_type": 123},
+	} {
+		resp := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, body)
+		assertErrorCode(t, resp, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
+		if msg, _ := decodeJSONBody(t, resp)["error"].(map[string]any)["message"].(string); !strings.Contains(msg, "payment_method") {
+			t.Errorf("%s: validation message %q does not name the payment field", name, msg)
+		}
+	}
+
+	// Explicit Cash selection switches the open ride to Cash and clears the
+	// saved method snapshot.
+	switched := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", token, map[string]any{
+		"payment_method_type": "cash",
+	})
+	switched.AssertStatus(t, http.StatusOK)
+	switched.AssertJSONHas(t, "ride.payment_method_id", nil)
+	switched.AssertJSONHas(t, "ride.payment_method_type", "cash")
+	switched.AssertJSONHas(t, "ride.payment_status", "pending")
 
 	// The legacy route names are gone (no alias).
 	oldMethod := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment-method", token, map[string]any{
@@ -272,14 +312,14 @@ func TestCompletionRecordsFailedPaymentAndRetryRecovers(t *testing.T) {
 		t.Fatalf("charge calls = %d, want 1", proc.callCount())
 	}
 
-	// Rider changes the failed method; the lifecycle resets to pending.
+	// No payment-method switch after completion, even when the payment failed.
 	changed := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", riderToken, map[string]any{
 		"payment_method_id": pm2,
 	})
-	changed.AssertStatus(t, http.StatusOK)
-	changed.AssertJSONHas(t, "ride.payment_status", "pending")
+	assertErrorCode(t, changed, http.StatusConflict, "CONFLICT")
 
-	// Retry succeeds through the injected processor and records paid.
+	// Retry on the existing method still succeeds through the injected
+	// processor and records paid.
 	proc.setErr(nil)
 	retried := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/payment/attempts", riderToken, nil)
 	retried.AssertStatus(t, http.StatusOK)
@@ -375,7 +415,9 @@ func TestPaymentMethodUpdateAndRetryRejectActiveAttempt(t *testing.T) {
 		t.Fatalf("blocked retry invoked provider %d times, want 0", proc.callCount())
 	}
 
-	// Finalize the attempt terminal; both operations become possible again.
+	// Finalize the attempt terminal; retry becomes possible again, while the
+	// completed ride still rejects payment-method switches (no switch after
+	// completion).
 	if _, err := srv.attempts.FinalizeAttempt(context.Background(), repository.FinalizeAttemptRequest{
 		AttemptID: attempt.ID, Status: model.PaymentAttemptStatusFailed, FailureCode: "card_declined",
 	}); err != nil {
@@ -384,8 +426,10 @@ func TestPaymentMethodUpdateAndRetryRejectActiveAttempt(t *testing.T) {
 	update := srv.DoRequest("PUT", "/api/v1/rides/"+ride.ID+"/payment", riderToken, map[string]any{
 		"payment_method_id": pm2,
 	})
-	update.AssertStatus(t, http.StatusOK)
-	update.AssertJSONHas(t, "ride.payment_method_id", pm2)
+	assertErrorCode(t, update, http.StatusConflict, "CONFLICT")
+	retried := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/payment/attempts", riderToken, nil)
+	retried.AssertStatus(t, http.StatusOK)
+	retried.AssertJSONHas(t, "ride.payment_status", "paid")
 }
 
 func TestPaymentFinalizePersistenceFailureAnswers500(t *testing.T) {

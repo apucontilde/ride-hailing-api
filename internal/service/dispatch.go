@@ -268,7 +268,7 @@ func (s *DispatchService) finishWithoutDriver(ride *model.Ride) {
 		s.traceRecorder().end(ride.ID)
 	}()
 
-	_, updated, err := executeRideTransition(context.Background(), s.rideRepo, ride.ID,
+	transitioned, updated, err := executeRideTransition(context.Background(), s.rideRepo, ride.ID,
 		"pending", "no_driver_available", "system", "", []string{"pending"}, nil, nil)
 	if err != nil {
 		s.traceRecorder().noteTerminalError(ride.ID, fmt.Errorf("persist no_driver_available: %w", err))
@@ -281,6 +281,9 @@ func (s *DispatchService) finishWithoutDriver(ride *model.Ride) {
 		log.Printf("ride %s: not marking no_driver_available: ride is no longer pending", ride.ID)
 		return
 	}
+	if transitioned != nil {
+		ride = transitioned
+	}
 	s.pushNoDriverAvailable(ride)
 }
 
@@ -289,6 +292,7 @@ func (s *DispatchService) pushNoDriverAvailable(ride *model.Ride) {
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
 			RideID:    ride.ID,
+			Version:   ride.Version,
 			Status:    "no_driver_available",
 			Timestamp: time.Now(),
 		},
@@ -690,6 +694,7 @@ func (s *DispatchService) notifyAcceptFailureTerminalState(driverID, rideID stri
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
 			RideID:    rideID,
+			Version:   current.Version,
 			Status:    current.Status,
 			Timestamp: time.Now(),
 		},
@@ -761,13 +766,26 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 		return errConflict
 	}
 
+	var acceptedRide *model.Ride
 	if withOutbox, ok := s.rideRepo.(assignDriverOutboxRepo); ok {
 		event := rideUpdatedOutboxEvent(rideID, "pending", "accepted", "driver", "", time.Now())
-		if _, err := withOutbox.AssignDriverWithOutbox(context.Background(), rideID, driverID, []model.OutboxEvent{event}); err != nil {
+		updated, err := withOutbox.AssignDriverWithOutbox(context.Background(), rideID, driverID, []model.OutboxEvent{event})
+		if err != nil {
 			return err
 		}
+		acceptedRide = updated
 	} else if err := s.rideRepo.AssignDriver(rideID, driverID); err != nil {
 		return err
+	}
+	acceptedVersion := ride.Version
+	if acceptedRide != nil && acceptedRide.Version > 0 {
+		acceptedVersion = acceptedRide.Version
+	} else if acceptedRide == nil {
+		// Legacy/fake repositories only report the write error; re-read the
+		// committed row so the broadcast still carries its authoritative version.
+		if fresh, ferr := s.rideRepo.FindByID(rideID); ferr == nil && fresh != nil && fresh.Version > 0 {
+			acceptedVersion = fresh.Version
+		}
 	}
 
 	if err := s.rideRepo.CreateEvent(&model.RideEvent{
@@ -812,7 +830,8 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 				Heading: loc.Heading,
 			}
 			if s.navSvc != nil {
-				if route, err := s.navSvc.GetRoute(loc.Lat, loc.Lng, ride.PickupLat, ride.PickupLng); err == nil && route.DurationSecs > 0 {
+				pickupLat, pickupLng := ride.EffectivePickup()
+				if route, err := s.navSvc.GetRoute(loc.Lat, loc.Lng, pickupLat, pickupLng); err == nil && route.DurationSecs > 0 {
 					etaSeconds = route.DurationSecs
 				}
 			}
@@ -827,13 +846,14 @@ func (s *DispatchService) acceptRide(rideID, driverID string) error {
 		}
 	}
 
-	pickup := &websocket.PlaceInfo{Lat: ride.PickupLat, Lng: ride.PickupLng, Address: ride.PickupAddress}
-	dropoff := &websocket.PlaceInfo{Lat: ride.DropoffLat, Lng: ride.DropoffLng, Address: ride.DropoffAddress}
+	pickup := ridePickupPlaceInfo(ride)
+	dropoff := rideDropoffPlaceInfo(ride)
 
 	msg := websocket.OutgoingMessage{
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
 			RideID:     rideID,
+			Version:    acceptedVersion,
 			Status:     "accepted",
 			Timestamp:  time.Now(),
 			Driver:     driverInfo,

@@ -76,6 +76,10 @@ func setupServicePaymentSchema(t *testing.T) *sqlx.DB {
 			pickup_lng DOUBLE PRECISION NOT NULL DEFAULT 0,
 			dropoff_lat DOUBLE PRECISION NOT NULL DEFAULT 0,
 			dropoff_lng DOUBLE PRECISION NOT NULL DEFAULT 0,
+			pickup_snapped_lat DOUBLE PRECISION,
+			pickup_snapped_lng DOUBLE PRECISION,
+			dropoff_snapped_lat DOUBLE PRECISION,
+			dropoff_snapped_lng DOUBLE PRECISION,
 			pickup_address TEXT NOT NULL DEFAULT '',
 			dropoff_address TEXT NOT NULL DEFAULT '',
 			vehicle_type TEXT NOT NULL DEFAULT 'sedan',
@@ -107,6 +111,7 @@ func setupServicePaymentSchema(t *testing.T) *sqlx.DB {
 			actual_duration_s INTEGER,
 			actual_distance_m DOUBLE PRECISION,
 			payment_method_id UUID REFERENCES rider_payment_methods(id) ON DELETE SET NULL,
+			payment_method_type TEXT NOT NULL DEFAULT 'cash',
 			payment_status TEXT NOT NULL DEFAULT 'pending'
 				CHECK (payment_status IN ('pending','paid','failed')),
 			payment_paid_at TIMESTAMPTZ,
@@ -201,8 +206,8 @@ func seedServicePaymentFixture(t *testing.T, db *sqlx.DB, status, paymentStatus 
 		t.Fatalf("seed method: %v", err)
 	}
 	if _, err := db.Exec(`INSERT INTO rides (id, rider_id, driver_id, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
-			payment_method_id, payment_status, total_fare, fare_currency, base_fare, distance_fare, time_fare)
-		VALUES ($1, $2, $3, $4, 9.93, -84.08, 9.94, -84.07, $5, $6, 12.5, 'USD', 2, 8, 2.5)`,
+			payment_method_id, payment_method_type, payment_status, total_fare, fare_currency, base_fare, distance_fare, time_fare)
+		VALUES ($1, $2, $3, $4, 9.93, -84.08, 9.94, -84.07, $5, 'card', $6, 12.5, 'USD', 2, 8, 2.5)`,
 		paymentSvcRide, paymentSvcRider, paymentSvcDriver, status, paymentSvcMethod, paymentStatus); err != nil {
 		t.Fatalf("seed ride: %v", err)
 	}

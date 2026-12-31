@@ -223,17 +223,20 @@ type RideReceiptChargeLine struct {
 
 // RideReceiptPayment is the receipt's additive ledger-derived summary. Every
 // money value is integer cents and comes from immutable payment_ledger_entries,
-// never from floats.
+// never from floats. PaymentMethodType is additive (migration 051: cash/card/
+// wallet) so the rider receipt can derive Cash labels/status from the API
+// payload without inspecting the ride or saved methods.
 type RideReceiptPayment struct {
-	PaymentID       string `json:"payment_id"`
-	Status          string `json:"status"`
-	AmountCents     int64  `json:"amount_cents"`
-	CapturedCents   int64  `json:"captured_cents"`
-	RefundedCents   int64  `json:"refunded_cents"`
-	ChargebackCents int64  `json:"chargeback_cents"`
-	AdjustmentCents int64  `json:"adjustment_cents"`
-	NetCents        int64  `json:"net_cents"`
-	Currency        string `json:"currency"`
+	PaymentID         string `json:"payment_id"`
+	Status            string `json:"status"`
+	PaymentMethodType string `json:"payment_method_type" enums:"cash,card,wallet"`
+	AmountCents       int64  `json:"amount_cents"`
+	CapturedCents     int64  `json:"captured_cents"`
+	RefundedCents     int64  `json:"refunded_cents"`
+	ChargebackCents   int64  `json:"chargeback_cents"`
+	AdjustmentCents   int64  `json:"adjustment_cents"`
+	NetCents          int64  `json:"net_cents"`
+	Currency          string `json:"currency"`
 }
 
 // PaymentMethodListResponse is returned by GET /api/v1/rider/payment-methods.
@@ -375,25 +378,41 @@ type PolylinePoint struct {
 	Lng float64 `json:"lng"`
 }
 
+// SnappedWaypoint is one ordered request waypoint record on the route wire
+// contract (api_plans/STATUS.md [routing]). RawLat/RawLng
+// echo the request waypoint; SnappedLat/SnappedLng are the projected road-edge
+// coordinates on a covered route and omitted (optional nullable) on estimates.
+type SnappedWaypoint struct {
+	RawLat     float64  `json:"raw_lat"`
+	RawLng     float64  `json:"raw_lng"`
+	SnappedLat *float64 `json:"snapped_lat,omitempty" extensions:"x-nullable"`
+	SnappedLng *float64 `json:"snapped_lng,omitempty" extensions:"x-nullable"`
+}
+
 // NavigationRouteResponse is returned by GET /api/v1/navigation/route (two
 // points) and POST /api/v1/navigation/route (ordered pickup/stops/dropoff
 // waypoints; api_plans/STATUS.md [routing]). IsEstimate is
 // true when the whole itinerary is a straight-line estimate rather than a road
 // path (api_plans/05); a mixed/estimated leg collapses the whole response to
-// one straight-line estimate. Polyline endpoints are pinned to every waypoint
-// in visit order. TotalAscentM/TotalDescentM/ElevationAware are additive
-// elevation fields (api_plans [elevation] stage 01): the raw metres climbed and
-// descended, and whether elevation routing was live for this response. They are
-// always present (0/false when off) so the shape is stable. No per-leg array is
-// exposed on this route contract.
+// one straight-line estimate. On a covered road route the polyline starts/ends
+// at the snapped projections and visits every waypoint's snapped projection in
+// visit order with no raw-pin connector; estimates keep the raw straight-line
+// geometry through raw request pins. TotalAscentM/TotalDescentM/ElevationAware
+// are additive elevation fields (api_plans [elevation] stage 01): the raw
+// metres climbed and descended, and whether elevation routing was live for
+// this response. They are always present (0/false when off) so the shape is
+// stable. No per-leg array is exposed on this route contract.
+// SnappedWaypoints is additive: ordered pickup, stops…, dropoff with each
+// waypoint's raw+snapped coordinates (estimate entries omit the null snaps).
 type NavigationRouteResponse struct {
-	Polyline       []PolylinePoint `json:"polyline"`
-	TotalDistanceM float64         `json:"total_distance_m"`
-	TotalDurationS float64         `json:"total_duration_s"`
-	TotalAscentM   float64         `json:"total_ascent_m"`
-	TotalDescentM  float64         `json:"total_descent_m"`
-	ElevationAware bool            `json:"elevation_aware"`
-	IsEstimate     bool            `json:"is_estimate"`
+	Polyline         []PolylinePoint   `json:"polyline"`
+	TotalDistanceM   float64           `json:"total_distance_m"`
+	TotalDurationS   float64           `json:"total_duration_s"`
+	TotalAscentM     float64           `json:"total_ascent_m"`
+	TotalDescentM    float64           `json:"total_descent_m"`
+	ElevationAware   bool              `json:"elevation_aware"`
+	IsEstimate       bool              `json:"is_estimate"`
+	SnappedWaypoints []SnappedWaypoint `json:"snapped_waypoints"`
 }
 
 // PromotionsResponse is returned by GET /api/v1/promotions. Promotions is

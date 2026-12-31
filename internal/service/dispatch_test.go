@@ -18,6 +18,7 @@ import (
 	"ride-hailing-api/internal/cursor"
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
+	"ride-hailing-api/internal/routing"
 	"ride-hailing-api/internal/websocket"
 )
 
@@ -236,6 +237,29 @@ func (r *fakeRideRepo) AssignDriver(rideID, driverID string) error {
 	r.status = "accepted"
 	return nil
 }
+
+// AssignDriverWithOutbox mirrors the production accept write's authoritative
+// returned row, including the rides.version bump, so accept broadcast tests can
+// assert the version the real wire frame carries.
+func (r *fakeRideRepo) AssignDriverWithOutbox(ctx context.Context, rideID, driverID string, _ []model.OutboxEvent) (*model.Ride, error) {
+	if err := r.AssignDriver(rideID, driverID); err != nil {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	version := int64(1)
+	if r.ride != nil {
+		version = r.ride.Version + 1
+	}
+	driverIDCopy := driverID
+	return &model.Ride{
+		ID:       rideID,
+		RiderID:  r.riderID,
+		DriverID: &driverIDCopy,
+		Status:   "accepted",
+		Version:  version,
+	}, nil
+}
 func (r *fakeRideRepo) FindByID(id string) (*model.Ride, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -317,10 +341,25 @@ func (stubNavRepo) RegisteredRegions() ([]model.RegionRef, error) {
 }
 
 func (stubNavRepo) Snap(lat, lng float64, _, _ string) (model.SnapResult, bool) {
-	return model.SnapResult{VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng}, true
+	return model.SnapResult{
+		VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng,
+		Edge: routing.EdgeSnapResult{
+			Valid: true, Lat: lat, Lng: lng, EdgeID: 1, Source: 1, Target: 2,
+			SourceLat: lat, SourceLng: lng, TargetLat: lat, TargetLng: lng,
+		},
+	}, true
+}
+
+func (stubNavRepo) SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	snap, ok := stubNavRepo{}.Snap(lat, lng, datasource, regionID)
+	return snap, ok, nil
 }
 
 func (stubNavRepo) RouteInRegion(_, _ string, _, _, _, _ float64) ([]repository.RouteResult, error) {
+	return nil, errors.New("stub nav repo: no graph in unit tests")
+}
+
+func (stubNavRepo) RouteInRegionEdges(_, _ string, _, _ routing.EdgeSnapResult) ([]repository.RouteResult, error) {
 	return nil, errors.New("stub nav repo: no graph in unit tests")
 }
 

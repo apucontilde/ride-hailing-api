@@ -14,6 +14,9 @@ export const definitions = {
     properties: {
       available_cents: { type: 'integer' },
       pending_cents: { type: 'integer' },
+      cash_pending_cents: { type: 'integer' },
+      cash_confirmed_cents: { type: 'integer' },
+      cash_total_cents: { type: 'integer' },
       withdrawn_cents: { type: 'integer' },
       lifetime_cents: { type: 'integer' },
       currency: { type: 'string' },
@@ -36,6 +39,9 @@ export const definitions = {
     required: [
       'available_cents',
       'pending_cents',
+      'cash_pending_cents',
+      'cash_confirmed_cents',
+      'cash_total_cents',
       'withdrawn_cents',
       'lifetime_cents',
       'currency',
@@ -93,6 +99,37 @@ function patchProperties(definition, patches) {
   return { ...definition, properties };
 }
 
+// Explicit payment selection (migration 051) is exactly one of a saved
+// payment_method_id or payment_method_type "cash". Swag emits both as optional
+// properties; split them into an OpenAPI oneOf so the generated Zod schema
+// rejects an omitted/null/bad-type selection instead of advertising the old
+// nullable unlink/default behavior. Cross-field "both supplied" rejection
+// remains a server handler check (the generator collapses oneOf to z.union).
+function paymentSelectionDefinition(definition, variants) {
+  if (!definition) return definition;
+  const properties = { ...(definition.properties ?? {}) };
+  const idProp = properties.payment_method_id;
+  const typeProp = properties.payment_method_type;
+  delete properties.payment_method_id;
+  delete properties.payment_method_type;
+  const baseRequired = definition.required ?? [];
+  const branches = variants.map((variant) => {
+    const source = variant === 'payment_method_id' ? idProp : typeProp;
+    const schema = variant === 'payment_method_id'
+      ? { ...(source ?? {}), type: 'string' }
+      : { ...(source ?? {}), type: 'string', enum: ['cash'] };
+    return {
+      type: 'object',
+      properties: { ...properties, [variant]: schema },
+      required: [...new Set([...baseRequired, variant])],
+    };
+  });
+  return {
+    ...(definition.description ? { description: definition.description } : {}),
+    oneOf: branches,
+  };
+}
+
 // The OpenAPI 3.1 document expresses nullability with JSON Schema type unions
 // (`type: ["string", "null"]`). These overlays keep the documented SQL NULL
 // fields honest where swag's Go-to-schema emitter still drops pointer
@@ -130,6 +167,7 @@ export const definitionPatches = {
       actual_distance_m: { nullable: true },
       actual_duration_s: { nullable: true },
       payment_method_id: { nullable: true },
+      payment_method_type: { enum: ['cash', 'card', 'wallet'] },
       payment_status: { enum: ['pending', 'paid', 'failed'] },
       payment_paid_at: { nullable: true },
       payment_failed_at: { nullable: true },
@@ -142,6 +180,12 @@ export const definitionPatches = {
       // Additive cancellation snapshot pointers (migration 046).
       cancellation_fee_policy_id: { nullable: true },
       cancellation_assessed_at: { nullable: true },
+      // Additive road-edge snapped ride coordinates (migration 052): optional
+      // nullable pointers, omitted when the itinerary is an estimate/uncovered.
+      pickup_snapped_lat: { nullable: true },
+      pickup_snapped_lng: { nullable: true },
+      dropoff_snapped_lat: { nullable: true },
+      dropoff_snapped_lng: { nullable: true },
     });
     // The legacy cancellation_fee float mirror is removed from the model/API;
     // strip it defensively when overlaying a stale pre-cleanup spec.
@@ -167,31 +211,32 @@ export const definitionPatches = {
     required: ['fee_cents', 'currency'],
   }),
   // Ride stop progress (migration 048): status is the enum; passed_at is a
-  // pointer timestamp that serializes JSON null until the stop passes.
+  // pointer timestamp that serializes JSON null until the stop passes. The
+  // additive road-edge snapped coordinates (migration 052) are optional
+  // nullable pointers (omitted on estimates/uncovered/legacy rows).
   'ModelRideStop': (definition) => patchProperties(definition, {
     status: { enum: ['pending', 'passed'] },
     passed_at: { nullable: true },
+    snapped_lat: { nullable: true },
+    snapped_lng: { nullable: true },
   }),
   'HandlerRideStopProgressResponse': (definition) => ({
     ...definition,
     required: ['ride_id', 'stop'],
   }),
-  // POST /rides accepts an optional payment_method_id (and null/omitted means
-  // no linked method).
-  'HandlerRideRequest': (definition) => patchProperties(definition, {
-    payment_method_id: { nullable: true },
-  }),
-  // PUT /rides/:id/payment requires payment_method_id, but the value itself is
-  // nullable: explicit null unlinks the method while a missing key is a 422.
-  // expected_version is an optional pointer; explicit null means "no client
-  // expectation" (same as omitted).
-  'HandlerUpdateRidePaymentMethodRequest': (definition) => ({
-    ...patchProperties(definition, {
-      payment_method_id: { nullable: true },
-      expected_version: { nullable: true },
-    }),
-    required: ['payment_method_id'],
-  }),
+  // POST /rides and PUT /rides/:id/payment explicitly select exactly one of a
+  // saved payment_method_id (UUID string) or payment_method_type "cash"
+  // (migration 051). Explicit null is invalid (never unlink/Cash), there is no
+  // implicit default lookup, and expected_version is an optional nullable
+  // pointer (JSON null == omitted).
+  'HandlerRideRequest': (definition) => paymentSelectionDefinition(definition, [
+    'payment_method_id',
+    'payment_method_type',
+  ]),
+  'HandlerUpdateRidePaymentMethodRequest': (definition) => paymentSelectionDefinition(
+    patchProperties(definition, { expected_version: { nullable: true } }),
+    ['payment_method_id', 'payment_method_type'],
+  ),
   // Optional expected_version guards for the versioned aggregate writes. The
   // Go fields are *int64, so JSON null decodes as nil (equivalent to omitted).
   'HandlerChangeDestinationRequest': (definition) => patchProperties(definition, {
@@ -360,6 +405,65 @@ export const definitionPatches = {
   'HandlerPutDriverVehicleRequest': (definition) => ({
     ...patchProperties(definition, { expected_version: { nullable: true } }),
     required: ['make', 'model', 'color', 'year', 'plate_number', 'vehicle_type'],
+  }),
+  // Cash payment-received confirmation body is optional; expected_version is a
+  // nullable pointer (JSON null == omitted).
+  'HandlerConfirmCashReceivedRequest': (definition) => patchProperties(definition, {
+    expected_version: { nullable: true },
+  }),
+  // Payment snapshots are non-sensitive display metadata: method_type is
+  // always serialized; Cash carries method_type "cash" with brand/last4
+  // omitted (optional), while saved card/wallet rows include them.
+  'HandlerPaymentMethodSnapshotView': (definition) => ({
+    ...patchProperties(definition, {
+      method_type: { type: 'string', enum: ['cash', 'card', 'wallet'] },
+    }),
+    required: ['method_type'],
+  }),
+  // Receipt payment summary additive Cash/card/wallet method snapshot.
+  'HandlerRideReceiptPayment': (definition) => patchProperties(definition, {
+    payment_method_type: { type: 'string', enum: ['cash', 'card', 'wallet'] },
+  }),
+  // Admin ride list projection additive payment method snapshot (still
+  // coordinate-free / PII-minimized).
+  'HandlerAdminRideListItem': (definition) => patchProperties(definition, {
+    payment_method_type: { type: 'string', enum: ['cash', 'card', 'wallet'] },
+  }),
+  // Admin ride detail itinerary stays coordinate-free (AdminRideStop carries no
+  // raw or snapped coordinates). Both fields are always serialized.
+  'HandlerAdminRideDetailResponse': (definition) => ({
+    ...definition,
+    required: ['ride', 'stops'],
+  }),
+  'HandlerAdminRideStop': (definition) => ({
+    ...patchProperties(definition, {
+      passed_at: { nullable: true },
+    }),
+    required: [
+      'id',
+      'ride_id',
+      'sequence',
+      'kind',
+      'address',
+      'status',
+      'passed_at',
+      'created_at',
+      'updated_at',
+    ],
+  }),
+  // Route responses carry required additive snapped_waypoints: ordered
+  // coordinate-only pickup, stops..., dropoff records matching request order
+  // (no kind/sequence). Estimated entries omit/null the snapped pair.
+  'HandlerSnappedWaypoint': (definition) => ({
+    ...patchProperties(definition, {
+      snapped_lat: { nullable: true },
+      snapped_lng: { nullable: true },
+    }),
+    required: ['raw_lat', 'raw_lng'],
+  }),
+  'HandlerNavigationRouteResponse': (definition) => ({
+    ...definition,
+    required: ['snapped_waypoints'],
   }),
   'ModelRideTip': (definition) => ({
     ...definition,

@@ -60,8 +60,9 @@ func TestDriverAcceptAlreadyTaken(t *testing.T) {
 	driver1Conn := srv.DialWS(t, driver1Token)
 	defer func() { _ = driver1Conn.Close() }()
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat, "pickup_lng": pickupLng,
 		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)

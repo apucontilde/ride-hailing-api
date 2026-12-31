@@ -70,6 +70,8 @@ func TestIdempotencyRegistryNormalizesGinPathsAndValidatesKeys(t *testing.T) {
 		{"POST", "/api/v1/driver/rides/:id/decline", true},
 		{"POST", "/api/v1/driver/rides/:id/stops/:sequence/pass", true},
 		{"POST", "/api/v1/driver/rides/11111111-1111-1111-1111-111111111111/stops/2/pass", true},
+		{"POST", "/api/v1/driver/rides/:id/payment/received", true},
+		{"POST", "/api/v1/driver/rides/11111111-1111-1111-1111-111111111111/payment/received", true},
 		{"POST", "/api/v1/driver/earnings/withdraw", true},
 		{"PUT", "/api/v1/rider/payment-methods/11111111-1111-1111-1111-111111111111/default", true},
 		{"POST", "/api/v1/promotions/apply", false},

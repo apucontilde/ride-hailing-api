@@ -34,10 +34,30 @@ export interface RideOfferMessage {
   [key: string]: unknown;
 }
 
+/**
+ * `ride.updated` pickup/dropoff place payload. Raw request coordinates/address
+ * stay authoritative for labels, while additive snapped fields (when present
+ * and valid) are the road-projected map/route endpoints.
+ */
+export interface PlaceInfo {
+  lat: number;
+  lng: number;
+  address?: string;
+  /** Additive road-snapped coordinates; optional and nullable (missing/null = raw fallback). */
+  snapped_lat?: number | null;
+  snapped_lng?: number | null;
+  [key: string]: unknown;
+}
+
 export interface RideUpdatedMessage {
   type: 'ride.updated';
   ride_id?: string;
+  /** Additive authoritative rides.version; clients reject frames older than their local snapshot. */
+  version?: number;
   status?: 'pending' | 'accepted' | 'driver_arrived' | 'in_progress' | 'completed' | 'cancelled' | 'no_driver_available';
+  /** Additive on accept/create and destination-change events; raw + optional snapped pair. */
+  pickup?: PlaceInfo;
+  dropoff?: PlaceInfo;
   /** Additive on completion events; mirrors rides.payment_status. */
   payment_status?: 'pending' | 'paid' | 'failed';
   fare?: {

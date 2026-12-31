@@ -66,6 +66,11 @@ type FareEstimate struct {
 	// multiplier, so the trip's single base × multiplier plus the summed legs
 	// reproduces Total. Legs are informational, never independently quotable.
 	Legs []FareLeg
+	// SnappedWaypoints is the SAME ordered raw+snapped waypoint outcome the
+	// route composition used to price this estimate
+	// (api_plans/STATUS.md [routing]). Ride booking persists these
+	// all-or-nothing instead of re-snapping; estimates carry nil snaps.
+	SnappedWaypoints []WaypointSnap
 
 	// Additive tax/fee breakdown (api_plans/STATUS.md [fare]): integer minor-unit
 	// components/tax/fees/total reconciling exactly, plus the effective-dated
@@ -315,6 +320,7 @@ func (s *FareService) PriceRoute(route *RouteInfo, pickupLat, pickupLng float64,
 		AscentM:          route.AscentM,
 		IsEstimate:       route.IsEstimate,
 		Legs:             fareLegs(route, rate, gradeUpliftPct, rateCurrency),
+		SnappedWaypoints: append([]WaypointSnap(nil), route.SnappedWaypoints...),
 		Breakdown:        breakdown,
 		TaxFeeRules:      append([]model.FareTaxFeeRule(nil), rules...),
 	}, nil

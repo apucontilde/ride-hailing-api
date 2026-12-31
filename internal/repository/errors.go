@@ -49,6 +49,16 @@ var (
 	// ErrConflict as well so callers can map it to 409 CONFLICT while keeping
 	// the specific cause observable.
 	ErrStaleVersion = errors.New("stale version")
+
+	// Cash-payment confirmation outcomes (migration 051). The 409-class
+	// sentinels are also wrapped with ErrConflict so generic conflict mapping
+	// works; ErrCashPaymentInconsistent is an internal invariant failure (5xx,
+	// retryable) and never answers a partial paid.
+	ErrCashPaymentNotSupported    = errors.New("ride does not use cash payment")
+	ErrCashPaymentNotCompleted    = errors.New("ride is not completed")
+	ErrCashPaymentNotConfirmable  = errors.New("cash payment is not pending confirmation")
+	ErrCashPaymentInconsistent    = errors.New("cash payment state is inconsistent")
+	ErrCashPaymentOperationDenied = errors.New("cash payment operation is not allowed")
 )
 
 // staleVersionError annotates a zero-row guarded UPDATE. It is both

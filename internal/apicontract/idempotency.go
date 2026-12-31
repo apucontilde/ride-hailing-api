@@ -7,7 +7,7 @@ import (
 
 // Idempotency policy version. Bump when a route is added to or removed from
 // the required-key set, or when validation/replay semantics change.
-const IdempotencyPolicyVersion = "1.2"
+const IdempotencyPolicyVersion = "1.3"
 
 // IdempotencyKeyMaxLength is the maximum accepted length of an
 // Idempotency-Key header value.
@@ -43,6 +43,7 @@ var mutationPolicies = []MutationPolicy{
 	{Method: "PUT", Path: "/api/v1/driver/rides/{id}/status", Required: true, Category: "rides", Note: "manual ride status transition"},
 	{Method: "POST", Path: "/api/v1/driver/rides/{id}/stops/{sequence}/pass", Required: true, Category: "rides", Note: "server-authoritative stop progress pass"},
 	{Method: "POST", Path: "/api/v1/driver/rides/{id}/rate", Required: true, Category: "rides", Note: "rating write"},
+	{Method: "POST", Path: "/api/v1/driver/rides/{id}/payment/received", Required: true, Category: "payments", Note: "Cash payment received confirmation"},
 	{Method: "POST", Path: "/api/v1/rider/payment-methods", Required: true, Category: "payments", Note: "payment method create"},
 	{Method: "DELETE", Path: "/api/v1/rider/payment-methods/{id}", Required: true, Category: "payments", Note: "payment method delete"},
 	{Method: "PUT", Path: "/api/v1/rider/payment-methods/{id}/default", Required: true, Category: "payments", Note: "payment method set default"},

@@ -145,8 +145,25 @@ func TestCoveredTripStillReturnsTheRoadRoute(t *testing.T) {
 	if got.DistanceMeters != 2094 || got.DurationSecs != 2094/11 {
 		t.Errorf("got %d m / %d s, want the routed 2094 m / %d s", got.DistanceMeters, got.DurationSecs, 2094/11)
 	}
-	if len(got.Polyline) != 3 {
-		t.Errorf("polyline = %+v, want pin + node + pin", got.Polyline)
+	// The repository rows are the snapped road polyline; the service must NOT
+	// prepend/append raw request pins around them.
+	want := []model.LatLng{
+		{Lat: 9.9350, Lng: -84.0800},
+		{Lat: 9.9433, Lng: -84.0733},
+	}
+	if len(got.Polyline) != len(want) {
+		t.Fatalf("polyline = %+v, want the snapped repository polyline %+v (no raw-pin anchors)", got.Polyline, want)
+	}
+	for i := range want {
+		if got.Polyline[i] != want[i] {
+			t.Errorf("polyline[%d] = %+v, want %+v", i, got.Polyline[i], want[i])
+		}
+	}
+	if len(got.SnappedWaypoints) != 2 {
+		t.Fatalf("snapped_waypoints = %+v, want pickup+dropoff records", got.SnappedWaypoints)
+	}
+	if got.SnappedWaypoints[0].RawLat != sjPin[0] || got.SnappedWaypoints[0].SnappedLat == nil || *got.SnappedWaypoints[0].SnappedLat != sjPin[0] {
+		t.Errorf("pickup waypoint snap = %+v, want raw+snapped fake snap", got.SnappedWaypoints[0])
 	}
 }
 

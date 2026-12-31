@@ -50,25 +50,46 @@ type NavigationRepository interface {
 	RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error)
 }
 
-// VertexNavigationRepository is the single-source-snap routing path: the
-// caller already resolved both pins through Snap and passes the resolved
-// vertex IDs, so the engine must not snap again. Implemented by the native,
-// pgRouting and composite repos; older test doubles can keep implementing just
-// NavigationRepository and use the coordinate path.
+// VertexNavigationRepository is the legacy single-source vertex-snap routing
+// path retained for repository-level parity tests. The route service no longer
+// calls it: every served route uses EdgeSnapRepository + EdgeSnapRouteRepository.
 type VertexNavigationRepository interface {
 	RouteInRegionVertices(regionID, datasource string, fromVertexID, toVertexID int64) ([]RouteResult, error)
 }
 
-// SnapWithErrorRepository exposes the snap DB error instead of flattening it
-// into "not covered" (which would turn a schema/DB failure into an unlogged
-// 200 estimate). Optional for compatibility with simple test doubles.
+// EdgeSnapRepository is the REQUIRED edge-snap capability: it resolves a pin to
+// the nearest road-edge projection (perpendicular projection onto the straight
+// source->target chord), with the snap DB error exposed instead of flattening
+// it into "not covered". A navigation repository without this capability fails
+// closed (500) in the route service; there is no vertex/raw fallback.
+type EdgeSnapRepository interface {
+	SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error)
+}
+
+// EdgeSnapRouteRepository is the REQUIRED partial-edge routing capability:
+// both endpoints are already-resolved edge snap projections in the same
+// region, and the engine routes between those exact projections (virtual
+// start/goal on the snapped edges, same-edge direct admitted). Missing
+// implementation fails closed (500); there is no vertex/raw fallback.
+type EdgeSnapRouteRepository interface {
+	RouteInRegionEdges(regionID, datasource string, from, to routing.EdgeSnapResult) ([]RouteResult, error)
+}
+
+// SnapWithErrorRepository is the older optional snap-error seam. Production
+// native/composite repos implement both it and EdgeSnapRepository; the service
+// requires the edge-snap one.
 type SnapWithErrorRepository interface {
 	SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error)
 }
 
 var errRoadNetworkMissing = errors.New("road network not imported")
 
-var _ NavigationRepository = (*NativeNavigationRepo)(nil)
+var (
+	_ NavigationRepository    = (*NativeNavigationRepo)(nil)
+	_ EdgeSnapRepository      = (*NativeNavigationRepo)(nil)
+	_ EdgeSnapRouteRepository = (*NativeNavigationRepo)(nil)
+	_ SnapWithErrorRepository = (*NativeNavigationRepo)(nil)
+)
 
 // ValidRegionID reports whether a region id is safe to interpolate into SQL:
 // letters, digits, underscore and dash only. Registry ids are operator-provided
@@ -101,6 +122,7 @@ type roadNode struct {
 }
 
 type roadEdge struct {
+	ID     int64   `db:"id"`
 	Source int64   `db:"source"`
 	Target int64   `db:"target"`
 	Cost   float64 `db:"cost"`
@@ -184,7 +206,11 @@ func loadRegisteredRegions(db *sqlx.DB) ([]model.RegionRef, error) {
 }
 
 // WithinSnapRadius is the single definition of "this pin counts as covered":
-// the snap distance to the nearest road vertex must be within radiusM.
+// the perpendicular edge-projection distance to the nearest routable road edge
+// must be within radiusM. Coverage, region resolution, routing and later
+// persistence all use the SAME perpendicular-distance definition (the legacy
+// SQL vertex-snap compatibility path measures distance to a vertex, but the
+// production native/composite snap is edge-based).
 //
 // Only a positive finite radiusM can cover a pin. A non-positive or non-finite
 // radius fails closed as "not covered" (the config layer rejects such values
@@ -193,10 +219,6 @@ func loadRegisteredRegions(db *sqlx.DB) ([]model.RegionRef, error) {
 // region resolver skips that region, and the route endpoints answer 200 +
 // is_estimate instead of snapping to a road tens of km away
 // (config.DefaultRoutingSnapRadiusM = 50 km is the shipped default).
-//
-// The SQL snap path (snapInRegion) and the service-layer fakes that stand in
-// for a repository both use this rule; it used to be duplicated inline in the
-// two SQL snap paths, where the copies could drift.
 func WithinSnapRadius(distanceM, radiusM float64) bool {
 	if !(radiusM > 0) || math.IsInf(radiusM, 0) {
 		return false
@@ -617,10 +639,14 @@ func toRoutingNodes(rows []roadNode) ([]routing.Node, map[int64]bool) {
 }
 
 func loadRegionEdges(db *sqlx.DB, regionID string) ([]routing.Edge, error) {
+	// Deterministic edge order + stable per-region edge ID so snap tie-breaks
+	// and graph adjacency are reproducible. ORDER BY id preserves the exact
+	// pgr edge key through partial-edge routing.
 	query := `
-		SELECT source, target, cost
+		SELECT id, source, target, cost
 		FROM road_network_edges_pgr
 		WHERE region_id = $1
+		ORDER BY id
 	`
 	var rows []roadEdge
 	if err := db.Select(&rows, query, regionID); err != nil {
@@ -628,7 +654,7 @@ func loadRegionEdges(db *sqlx.DB, regionID string) ([]routing.Edge, error) {
 	}
 	edges := make([]routing.Edge, 0, len(rows))
 	for _, row := range rows {
-		edges = append(edges, routing.Edge{Source: row.Source, Target: row.Target, Cost: row.Cost})
+		edges = append(edges, routing.Edge{ID: row.ID, Source: row.Source, Target: row.Target, Cost: row.Cost})
 	}
 	return edges, nil
 }
@@ -656,45 +682,62 @@ func (r *NativeNavigationRepo) RegisteredRegions() ([]model.RegionRef, error) {
 	)
 }
 
-// Snap finds the nearest road vertex to a pin inside one region, in the pool
-// that region's datasource names. An unresolvable datasource is "not covered"
-// rather than an error: the resolver then tries the next candidate, and if none
-// covers the pin the request degrades to a straight-line estimate.
+// Snap finds the nearest road-edge projection to a pin inside one region, in
+// the pool that region's datasource names. An unresolvable datasource is "not
+// covered" rather than an error: the resolver then tries the next candidate,
+// and if none covers the pin the request degrades to a straight-line estimate.
 func (r *NativeNavigationRepo) Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool) {
-	snap, ok, err := r.SnapWithError(lat, lng, datasource, regionID)
+	snap, ok, err := r.SnapEdgeWithError(lat, lng, datasource, regionID)
 	if err != nil {
 		return model.SnapResult{}, false
 	}
 	return snap, ok
 }
 
-// SnapWithError satisfies SnapWithErrorRepository for the native repo. It snaps
-// against the same in-memory graph routing uses (single-source snapping), so
-// coverage and routing can never disagree on the vertex or the radius formula.
+// SnapWithError satisfies SnapWithErrorRepository; it delegates to the same
+// edge-snap authority as SnapEdgeWithError.
 func (r *NativeNavigationRepo) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	return r.SnapEdgeWithError(lat, lng, datasource, regionID)
+}
+
+// SnapEdgeWithError satisfies EdgeSnapRepository for the native repo. It snaps
+// against the same in-memory graph routing uses (single-source edge snapping),
+// so coverage, region resolution and routing can never disagree on the edge or
+// the perpendicular-distance radius formula.
+//
+// Error split: an unreachable remote datasource is a data gap (not covered, the
+// service serves a raw-pin estimate); a region with no imported road network is
+// a routing-layer failure and must propagate as an internal error (HTTP 500),
+// never flatten into "not covered".
+func (r *NativeNavigationRepo) SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
 	if db := poolFor(r.db, r.pools, datasource); db == nil {
 		return model.SnapResult{}, false, nil
 	}
 	g, _, err := r.regionGraph(regionID, datasource)
 	if err != nil {
-		if errors.Is(err, ErrDatasourceUnavailable) || errors.Is(err, errRoadNetworkMissing) {
+		if errors.Is(err, ErrDatasourceUnavailable) {
 			return model.SnapResult{}, false, nil
 		}
 		return model.SnapResult{}, false, err
 	}
-	n, ok := g.NearestNode(lat, lng)
+	best, ok := g.NearestEdge(lat, lng)
 	if !ok {
 		return model.SnapResult{}, false, nil
 	}
-	distanceM := routing.HaversineMeters(lat, lng, n.Lat, n.Lng)
-	if !WithinSnapRadius(distanceM, r.snapRadiusM) {
+	if !WithinSnapRadius(best.PerpendicularDistanceM, r.snapRadiusM) {
 		return model.SnapResult{}, false, nil
 	}
+	vertexID := best.Source
+	dSrc := routing.HaversineMeters(best.Lat, best.Lng, best.SourceLat, best.SourceLng)
+	if dTgt := routing.HaversineMeters(best.Lat, best.Lng, best.TargetLat, best.TargetLng); dTgt < dSrc {
+		vertexID = best.Target
+	}
 	return model.SnapResult{
-		VertexID:  n.ID,
-		DistanceM: distanceM,
-		Lat:       n.Lat,
-		Lng:       n.Lng,
+		VertexID:  vertexID,
+		DistanceM: best.PerpendicularDistanceM,
+		Lat:       best.Lat,
+		Lng:       best.Lng,
+		Edge:      best,
 	}, true, nil
 }
 
@@ -703,11 +746,10 @@ func (r *NativeNavigationRepo) SnapWithError(lat, lng float64, datasource, regio
 // ErrDatasourceUnavailable-wrapped error, which the service degrades to an
 // estimate rather than a 500.
 //
-// Coverage is NOT re-decided here: the service resolved both pins through Snap
-// (the same table, the same region filter, the same radius) before it called
-// this, and it already degraded an uncovered pin to an estimate on that answer.
-// Re-measuring the same pins with a different formula could only contradict a
-// decision already acted on.
+// This is the legacy vertex-snap coordinate seam kept for repository parity
+// tests; the route service uses RouteInRegionEdges with already-resolved edge
+// snap projections. Coverage is not re-decided here (neither legacy nor
+// edge-snap path re-measures the service's snap decision).
 func (r *NativeNavigationRepo) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
 	g, weights, err := r.regionGraph(regionID, datasource)
 	if err != nil {
@@ -717,7 +759,9 @@ func (r *NativeNavigationRepo) RouteInRegion(regionID, datasource string, fromLa
 }
 
 // RouteInRegionVertices satisfies VertexNavigationRepository: both vertex IDs
-// were resolved through Snap, so A* routes between those exact nodes.
+// were resolved through Snap, so A* routes between those exact nodes. This is
+// the legacy vertex-snap seam retained for parity tests; the route service
+// uses RouteInRegionEdges.
 func (r *NativeNavigationRepo) RouteInRegionVertices(regionID, datasource string, fromVertexID, toVertexID int64) ([]RouteResult, error) {
 	g, weights, err := r.regionGraph(regionID, datasource)
 	if err != nil {
@@ -726,16 +770,27 @@ func (r *NativeNavigationRepo) RouteInRegionVertices(regionID, datasource string
 	return routeResultsByVertices(g, weights, fromVertexID, toVertexID)
 }
 
-// routeResults runs A* on a graph and shapes the node list the service
-// consumes: NodeSeq is the path order and the LAST node carries the total
+// RouteInRegionEdges satisfies EdgeSnapRouteRepository: both endpoints are
+// exact edge-snap projections resolved by SnapEdgeWithError, so A* routes
+// between virtual start/goal nodes on those projected edges (partial-edge A*,
+// same-edge direct admitted) and returns the snapped road polyline. A covered
+// but disconnected graph still returns routing.ErrNoRoute (the service keeps it
+// as 500, never an estimate).
+func (r *NativeNavigationRepo) RouteInRegionEdges(regionID, datasource string, from, to routing.EdgeSnapResult) ([]RouteResult, error) {
+	g, weights, err := r.regionGraph(regionID, datasource)
+	if err != nil {
+		return nil, err
+	}
+	return routeResultsByEdges(g, weights, from, to)
+}
+
+// routeResults runs vertex-snap A* on a graph and shapes the node list (legacy
+// seam): NodeSeq is the path order and the LAST node carries the total
 // accumulated cost — the route distance in METERS, never the weighted search
 // cost (STATUS.md invariant: fare, duration and total_distance_m all derive
 // from Meters). weights is the elevation model the graph was built with (zero =
-// flat).
-//
-// The service already resolved both pins' coverage through its region Snap
-// before calling this, so an A* that genuinely finds no path between two
-// covered pins returns routing.ErrNoRoute unchanged.
+// flat). A* that genuinely finds no path returns routing.ErrNoRoute unchanged.
+// Served routes go through RouteInRegionEdges / routeResultsByEdges instead.
 func routeResults(g *routing.Graph, weights routing.CostWeights, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {
 	p, err := g.RouteWithWeights(fromLat, fromLng, toLat, toLng, weights)
 	if err != nil {
@@ -750,6 +805,46 @@ func routeResultsByVertices(g *routing.Graph, weights routing.CostWeights, fromV
 		return nil, err
 	}
 	return shapeRouteResults(g, p, weights)
+}
+
+func routeResultsByEdges(g *routing.Graph, weights routing.CostWeights, from, to routing.EdgeSnapResult) ([]RouteResult, error) {
+	p, err := g.RouteEdgeSnapped(from, to, weights)
+	if err != nil {
+		return nil, err
+	}
+	return shapeEdgeRouteResults(p, weights)
+}
+
+// shapeEdgeRouteResults turns an edge-snapped Path into the RouteResult rows
+// the service consumes. Rows mirror the snapped road polyline (first row is
+// the snapped start projection, last row the snapped end projection; virtual
+// points carry NodeID 0), and the LAST row carries the same additive totals as
+// shapeRouteResults (Meters as AggCost, grade-aware DurationS, raw
+// AscentM/DescentM, ElevationAware).
+func shapeEdgeRouteResults(p *routing.Path, weights routing.CostWeights) ([]RouteResult, error) {
+	if p == nil || len(p.Polyline) == 0 {
+		return nil, routing.ErrNoRoute
+	}
+	results := make([]RouteResult, 0, len(p.Polyline))
+	for i, pt := range p.Polyline {
+		results = append(results, RouteResult{
+			NodeSeq: i,
+			Lat:     pt.Lat,
+			Lng:     pt.Lng,
+		})
+	}
+	applyPathTotals(&results[len(results)-1], p, weights)
+	return results, nil
+}
+
+func applyPathTotals(last *RouteResult, p *routing.Path, weights routing.CostWeights) {
+	last.AggCost = p.Meters
+	last.DurationS = p.DurationS
+	last.ElevationAware = weights != (routing.CostWeights{})
+	if last.ElevationAware {
+		last.AscentM = p.AscentM
+		last.DescentM = p.DescentM
+	}
 }
 
 func shapeRouteResults(g *routing.Graph, p *routing.Path, weights routing.CostWeights) ([]RouteResult, error) {

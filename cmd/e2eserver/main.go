@@ -57,26 +57,45 @@ func main() {
 	geoRepo := testutil.NewStrictMockGeoRepo() // <- no fabricated drivers
 	navRepo := testutil.NewMockNavigationRepo()
 	placesRepo := testutil.NewMockPlacesRepo()
+	earningsRepo := testutil.NewMockEarningsRepo()
+	paymentMethods := testutil.NewMockPaymentMethodRepo()
+	paymentAttempts := testutil.NewMockPaymentAttemptRepo(rideRepo)
+	paymentDomain := testutil.NewMockPaymentDomainRepo()
+	paymentDomain.SetConfirmCashLinks(rideRepo, earningsRepo)
+	paymentAttempts.SetPaymentDomainRepository(paymentDomain)
+	rideRepo.SetPaymentMethodRepository(paymentMethods)
 
 	if *seedPlaces {
 		// Coordinates cluster near the pickup the e2e specs use, so the
 		// rider's "Where to?" search returns a hit. Address is a *string in
-		// model.PlaceSeed.
+		// model.PlaceSeed. Fixed UUIDs keep the rider-place-result-<id>
+		// testID stable for the Maestro flow without changing Playwright,
+		// which selects the first result.
 		addr1, addr2, addr3 := "1 E2E Way", "2 E2E Way", "3 E2E Way"
 		placesRepo.Seed(
-			model.PlaceSeed{Name: "E2E Destination Plaza", Category: "landmark", Address: &addr1, Lat: 40.7580, Lng: -73.9855},
-			model.PlaceSeed{Name: "E2E Transit Center", Category: "transit", Address: &addr2, Lat: 40.7600, Lng: -73.9800},
-			model.PlaceSeed{Name: "E2E Museum", Category: "landmark", Address: &addr3, Lat: 40.7550, Lng: -73.9900},
+			model.PlaceSeed{ID: "11111111-1111-4111-8111-111111111111", Name: "E2E Destination Plaza", Category: "landmark", Address: &addr1, Lat: 40.7580, Lng: -73.9855},
+			model.PlaceSeed{ID: "22222222-2222-4222-8222-222222222222", Name: "E2E Transit Center", Category: "transit", Address: &addr2, Lat: 40.7600, Lng: -73.9800},
+			model.PlaceSeed{ID: "33333333-3333-4333-8333-333333333333", Name: "E2E Museum", Category: "landmark", Address: &addr3, Lat: 40.7550, Lng: -73.9900},
 		)
 	}
+
+	preferences := testutil.NewMockPreferencesRepo()
+	tips := testutil.NewMockTipRepo(rideRepo, paymentMethods)
+	auditRepo := testutil.NewMockAuditRepo()
 
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
 		router.WithDeviceTokenRepository(testutil.NewMockDeviceTokenRepo()),
 		router.WithFeedbackRepository(testutil.NewMockFeedbackRepo()),
 		router.WithFareRepository(testutil.NewMockFareRepo()),
-		router.WithEarningsRepository(testutil.NewMockEarningsRepo()),
+		router.WithEarningsRepository(earningsRepo),
+		router.WithPaymentMethodRepository(paymentMethods),
+		router.WithPaymentAttemptRepository(paymentAttempts),
+		router.WithPaymentDomainRepository(paymentDomain),
+		router.WithPreferencesRepository(preferences),
+		router.WithTipRepository(tips),
 		router.WithCancellationRepository(testutil.NewMockCancellationRepo(rideRepo)),
 		router.WithDriverVehicleRepository(testutil.NewMockDriverVehicleRepo()),
+		router.WithAuditRepository(auditRepo),
 	)
 
 	srv := &http.Server{

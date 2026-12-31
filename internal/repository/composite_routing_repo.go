@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -28,6 +29,16 @@ type regionNavigationBackend interface {
 	VertexNavigationRepository
 }
 
+// nativeEdgeBackend is the native repo's full contract: the legacy seams plus
+// the REQUIRED edge-snap capability. Only native A* is the edge-snap authority
+// (resolved owner decision 2026-12-30); pgRouting never serves partial-edge
+// geometry.
+type nativeEdgeBackend interface {
+	regionNavigationBackend
+	EdgeSnapRepository
+	EdgeSnapRouteRepository
+}
+
 type extensionCacheEntry struct {
 	available bool
 	expires   time.Time
@@ -43,7 +54,7 @@ type extensionCacheEntry struct {
 //     region's datasource pool. Missing extension/flag degrades only that
 //     region to native with a warning, never boot failure.
 type CompositeNavigationRepo struct {
-	native    regionNavigationBackend
+	native    nativeEdgeBackend
 	pgrouting regionNavigationBackend
 	flags     features.Resolver
 
@@ -56,9 +67,10 @@ type CompositeNavigationRepo struct {
 	// extensionProbe is a test seam; nil uses the real pg_extension query.
 	extensionProbe func(datasource string) bool
 
-	mu        sync.Mutex
-	extCache  map[string]extensionCacheEntry
-	extWarned map[string]bool
+	mu             sync.Mutex
+	extCache       map[string]extensionCacheEntry
+	extWarned      map[string]bool
+	edgeSnapWarned map[string]bool
 }
 
 var (
@@ -74,6 +86,8 @@ var (
 	} = (*CompositeNavigationRepo)(nil)
 	_ VertexNavigationRepository = (*CompositeNavigationRepo)(nil)
 	_ SnapWithErrorRepository    = (*CompositeNavigationRepo)(nil)
+	_ EdgeSnapRepository         = (*CompositeNavigationRepo)(nil)
+	_ EdgeSnapRouteRepository    = (*CompositeNavigationRepo)(nil)
 )
 
 // NewCompositeNavigationRepo wraps the native and pgRouting engines behind the
@@ -149,6 +163,47 @@ func (r *CompositeNavigationRepo) Snap(lat, lng float64, datasource, regionID st
 // SnapWithError satisfies SnapWithErrorRepository (registry/snap stay native).
 func (r *CompositeNavigationRepo) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
 	return r.native.SnapWithError(lat, lng, datasource, regionID)
+}
+
+// SnapEdgeWithError satisfies EdgeSnapRepository; the native edge-snap
+// authority is the single snap for every route endpoint.
+func (r *CompositeNavigationRepo) SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	return r.native.SnapEdgeWithError(lat, lng, datasource, regionID)
+}
+
+// RouteInRegionEdges satisfies EdgeSnapRouteRepository. There is ONE
+// edge-snap routing authority: native A*. When pgRouting is selected for a
+// region (global flag on AND the extension exists on that datasource) we keep
+// the existing extension-probe cache/warning semantics and log a one-time
+// fallback warning, but still serve the route from the native partial-edge A*
+// engine rather than claiming pgRouting partial-edge geometry (pgr_with_points
+// parity is deferred). When the extension is missing or the flag is off the
+// legacy usePGRouting path already warns and returns false, so this is also
+// native.
+func (r *CompositeNavigationRepo) RouteInRegionEdges(regionID, datasource string, from, to routing.EdgeSnapResult) ([]RouteResult, error) {
+	if r == nil || r.native == nil {
+		return nil, fmt.Errorf("navigation repo is not configured: edge-snap routing requires the native engine")
+	}
+	if r.usePGRouting(regionID, datasource) {
+		r.warnEdgeSnapNativeFallback(regionID, datasource)
+	}
+	return r.native.RouteInRegionEdges(regionID, datasource, from, to)
+}
+
+func (r *CompositeNavigationRepo) warnEdgeSnapNativeFallback(regionID, datasource string) {
+	key := regionID + "\x00" + datasource
+	r.mu.Lock()
+	if r.edgeSnapWarned == nil {
+		r.edgeSnapWarned = make(map[string]bool)
+	}
+	if r.edgeSnapWarned[key] {
+		r.mu.Unlock()
+		return
+	}
+	r.edgeSnapWarned[key] = true
+	r.mu.Unlock()
+	log.Printf("[routing] pgRouting is selected for region %q on datasource %q; edge-snapped partial-edge routing uses the native A* fallback authority (pgr_with_points parity deferred)",
+		regionID, datasource)
 }
 
 func (r *CompositeNavigationRepo) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]RouteResult, error) {

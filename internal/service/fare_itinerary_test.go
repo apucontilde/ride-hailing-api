@@ -23,16 +23,17 @@ type legSpec struct {
 func legNav(specs ...legSpec) *NavigationService {
 	i := 0
 	return NewNavigationService(&mockNavRepo{
-		pathFunc: func(_, _, _, _ float64) ([]repository.RouteResult, error) {
+		pathFunc: func(fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
 			spec := legSpec{}
 			if i < len(specs) {
 				spec = specs[i]
 			}
 			i++
 			return []repository.RouteResult{
-				{NodeID: 1, AggCost: 0},
+				{NodeID: 1, Lat: fromLat, Lng: fromLng},
 				{NodeID: 2, AggCost: float64(spec.distance), DurationS: float64(spec.duration),
-					AscentM: spec.ascent, DescentM: spec.descent, ElevationAware: spec.elevationAware},
+					AscentM: spec.ascent, DescentM: spec.descent, ElevationAware: spec.elevationAware,
+					Lat: toLat, Lng: toLng},
 			}, nil
 		},
 	})

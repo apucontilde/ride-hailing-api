@@ -30,9 +30,10 @@ import (
 type ridesSchema int
 
 const (
-	// ridesFull mirrors migrations 005 + 019–023 + 027 + 043 + 046 and carries
-	// every column model.Ride maps (the explicit rideColumns projection), so a
-	// ride round-trips. Used by the ride_stops and fare_snapshot suites.
+	// ridesFull mirrors migrations 005 + 019–023 + 027 + 043 + 046 + 051 + 052 and
+	// carries every column model.Ride maps (the explicit rideColumns
+	// projection), so a ride round-trips. Used by the ride_stops and
+	// fare_snapshot suites.
 	ridesFull ridesSchema = iota
 	// ridesFareQuote is the money + quoted_* subset migration 022's guarded
 	// UPDATE reads and writes. It is explicit because that test inserts a bare
@@ -44,13 +45,11 @@ const (
 	ridesActuals
 )
 
-// createRidesTable creates a TEMP `rides` in one of the canonical shapes above.
-func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
-	tb.Helper()
-	var ddl string
-	switch schema {
-	case ridesFull:
-		ddl = `CREATE TEMP TABLE rides (
+// ridesFullColumnsDDL is the column/constraint body shared by every canonical
+// `rides` fixture: TEMP tables in this file and scratch-schema tables created by
+// suites that need multiple connections. Keeping one body means a migration
+// that adds a column read by rideColumns cannot silently drift a fixture.
+const ridesFullColumnsDDL = `
 			id                      UUID          PRIMARY KEY DEFAULT uuid_generate_v4(),
 			rider_id                UUID          NOT NULL,
 			driver_id               UUID,
@@ -59,6 +58,10 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 			pickup_lng              DOUBLE PRECISION NOT NULL,
 			dropoff_lat             DOUBLE PRECISION NOT NULL,
 			dropoff_lng             DOUBLE PRECISION NOT NULL,
+			pickup_snapped_lat      DOUBLE PRECISION,
+			pickup_snapped_lng      DOUBLE PRECISION,
+			dropoff_snapped_lat     DOUBLE PRECISION,
+			dropoff_snapped_lng     DOUBLE PRECISION,
 			pickup_address          TEXT          NOT NULL DEFAULT '',
 			dropoff_address         TEXT          NOT NULL DEFAULT '',
 			vehicle_type            TEXT          NOT NULL DEFAULT 'sedan',
@@ -76,6 +79,8 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 			actual_duration_s       INTEGER,
 			actual_distance_m       DOUBLE PRECISION,
 			payment_method_id       UUID,
+			payment_method_type     TEXT          NOT NULL DEFAULT 'cash'
+				CHECK (payment_method_type IN ('cash','card','wallet')),
 			payment_status          TEXT          NOT NULL DEFAULT 'pending'
 				CHECK (payment_status IN ('pending','paid','failed')),
 			payment_paid_at         TIMESTAMPTZ,
@@ -120,8 +125,21 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 			cancelled_at            TIMESTAMPTZ,
 			created_at              TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
 			updated_at              TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
-			version                 BIGINT        NOT NULL DEFAULT 1
-		)`
+			version                 BIGINT        NOT NULL DEFAULT 1,
+			CONSTRAINT rides_pickup_snapped_pair_check CHECK ((pickup_snapped_lat IS NULL) = (pickup_snapped_lng IS NULL)),
+			CONSTRAINT rides_pickup_snapped_lat_check CHECK (pickup_snapped_lat IS NULL OR (pickup_snapped_lat >= -90 AND pickup_snapped_lat <= 90)),
+			CONSTRAINT rides_pickup_snapped_lng_check CHECK (pickup_snapped_lng IS NULL OR (pickup_snapped_lng >= -180 AND pickup_snapped_lng <= 180)),
+			CONSTRAINT rides_dropoff_snapped_pair_check CHECK ((dropoff_snapped_lat IS NULL) = (dropoff_snapped_lng IS NULL)),
+			CONSTRAINT rides_dropoff_snapped_lat_check CHECK (dropoff_snapped_lat IS NULL OR (dropoff_snapped_lat >= -90 AND dropoff_snapped_lat <= 90)),
+			CONSTRAINT rides_dropoff_snapped_lng_check CHECK (dropoff_snapped_lng IS NULL OR (dropoff_snapped_lng >= -180 AND dropoff_snapped_lng <= 180))`
+
+// createRidesTable creates a TEMP `rides` in one of the canonical shapes above.
+func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
+	tb.Helper()
+	var ddl string
+	switch schema {
+	case ridesFull:
+		ddl = "CREATE TEMP TABLE rides (" + ridesFullColumnsDDL + ")"
 	case ridesFareQuote:
 		ddl = `CREATE TEMP TABLE rides (
 			id                      UUID PRIMARY KEY,
@@ -152,8 +170,17 @@ func createRidesTable(tb testing.TB, db *sqlx.DB, schema ridesSchema) {
 	mustExec(tb, db, ddl)
 }
 
-// createRideStopsTable creates the TEMP `ride_stops` with migration 016's real
-// CHECK and UNIQUE constraints reproduced verbatim — the part a mock cannot
+// createRidesTableInSchema creates the canonical `rides` table as a regular
+// table in the connection's current search_path schema. Scratch-schema suites
+// use multiple connections, so they cannot shadow the real table with a TEMP
+// table on a single session.
+func createRidesTableInSchema(tb testing.TB, db *sqlx.DB) {
+	tb.Helper()
+	mustExec(tb, db, "CREATE TABLE rides ("+ridesFullColumnsDDL+")")
+}
+
+// createRideStopsTable creates the TEMP `ride_stops` with migrations 016/048/052
+// real CHECK/UNIQUE constraints reproduced verbatim — the part a mock cannot
 // prove. It carries no FK because the fixture rides rows may be inserted with a
 // bare id in some suites; the repository never relies on the cascade.
 func createRideStopsTable(tb testing.TB, db *sqlx.DB) {
@@ -164,6 +191,8 @@ func createRideStopsTable(tb testing.TB, db *sqlx.DB) {
 		kind       TEXT        NOT NULL DEFAULT 'stop' CHECK (kind IN ('stop','destination')),
 		lat        DOUBLE PRECISION NOT NULL,
 		lng        DOUBLE PRECISION NOT NULL,
+		snapped_lat DOUBLE PRECISION,
+		snapped_lng DOUBLE PRECISION,
 		address    TEXT        NOT NULL DEFAULT '',
 		status     TEXT        NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','passed')),
 		passed_at  TIMESTAMPTZ,
@@ -171,7 +200,10 @@ func createRideStopsTable(tb testing.TB, db *sqlx.DB) {
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
 		UNIQUE (ride_id, sequence),
 		CONSTRAINT ride_stops_status_passed_at_check CHECK ((status = 'passed') = (passed_at IS NOT NULL)),
-		CONSTRAINT ride_stops_destination_pending_check CHECK (kind <> 'destination' OR (status = 'pending' AND passed_at IS NULL))
+		CONSTRAINT ride_stops_destination_pending_check CHECK (kind <> 'destination' OR (status = 'pending' AND passed_at IS NULL)),
+		CONSTRAINT ride_stops_snapped_pair_check CHECK ((snapped_lat IS NULL) = (snapped_lng IS NULL)),
+		CONSTRAINT ride_stops_snapped_lat_check CHECK (snapped_lat IS NULL OR (snapped_lat >= -90 AND snapped_lat <= 90)),
+		CONSTRAINT ride_stops_snapped_lng_check CHECK (snapped_lng IS NULL OR (snapped_lng >= -180 AND snapped_lng <= 180))
 	)`)
 }
 
@@ -278,7 +310,10 @@ func createDriverEarningsTable(tb testing.TB, db *sqlx.DB) {
 		kind            TEXT        NOT NULL CHECK (kind IN ('ride_earning','tip','adjustment','withdrawal')),
 		amount_cents    BIGINT      NOT NULL CHECK (amount_cents <> 0),
 		status          TEXT        NOT NULL DEFAULT 'available'
-		                    CHECK (status IN ('available','pending','paid','failed','reversed')),
+		                    CHECK (status IN ('available','pending','paid','failed','reversed')
+		                        OR (status = 'confirmed' AND kind = 'ride_earning' AND settlement_type = 'cash')),
+		settlement_type TEXT        NOT NULL DEFAULT 'platform'
+		                    CHECK (settlement_type IN ('platform','cash')),
 		currency        TEXT        NOT NULL DEFAULT 'USD',
 		idempotency_key TEXT        NOT NULL DEFAULT '',
 		created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),

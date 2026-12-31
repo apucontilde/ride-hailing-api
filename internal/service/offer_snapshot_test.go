@@ -11,6 +11,7 @@ import (
 
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
+	"ride-hailing-api/internal/routing"
 )
 
 // --- test seams -----------------------------------------------------------
@@ -42,10 +43,29 @@ func (r *snapshotNavRepo) RegisteredRegions() ([]model.RegionRef, error) {
 }
 
 func (r *snapshotNavRepo) Snap(lat, lng float64, _, _ string) (model.SnapResult, bool) {
-	return model.SnapResult{VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng}, true
+	return model.SnapResult{
+		VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng,
+		Edge: routing.EdgeSnapResult{
+			Valid: true, Lat: lat, Lng: lng, EdgeID: 1, Source: 1, Target: 2,
+			SourceLat: lat, SourceLng: lng, TargetLat: lat, TargetLng: lng,
+		},
+	}, true
+}
+
+func (r *snapshotNavRepo) SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	snap, ok := r.Snap(lat, lng, datasource, regionID)
+	return snap, ok, nil
 }
 
 func (r *snapshotNavRepo) RouteInRegion(_, _ string, fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
+	return r.routeInRegion(fromLat, fromLng, toLat, toLng)
+}
+
+func (r *snapshotNavRepo) RouteInRegionEdges(_, _ string, from, to routing.EdgeSnapResult) ([]repository.RouteResult, error) {
+	return r.routeInRegion(from.Lat, from.Lng, to.Lat, to.Lng)
+}
+
+func (r *snapshotNavRepo) routeInRegion(fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
 	r.mu.Lock()
 	r.calls = append(r.calls, navRouteCall{fromLat: fromLat, fromLng: fromLng, toLat: toLat, toLng: toLng})
 	fn := r.routeFn
@@ -264,7 +284,8 @@ func TestOfferSnapshotPayoutRoundingAndCommissionEdges(t *testing.T) {
 		{"half-up rounding", 10.01, currency("USD"), 0.10, false, 901, "USD", 2},
 		{"exact half rounds away from zero", 0.005, currency("USD"), 0, false, 1, "USD", 2},
 		{"lowercase currency canonicalized", 12.40, currency(" usd "), 0.15, false, 1054, "USD", 2},
-		{"JPY exponent", 1000, currency("JPY"), 0.10, false, 90000, "JPY", 0},
+		{"JPY exponent", 1000, currency("JPY"), 0.10, false, 900, "JPY", 0},
+		{"KWD exponent", 12.345, currency("KWD"), 0.15, false, 10493, "KWD", 3},
 		{"missing currency", 12.40, nil, 0.15, true, 0, "", 0},
 		{"blank currency", 12.40, currency("   "), 0.15, true, 0, "", 0},
 		{"unsupported currency", 12.40, currency("XYZ"), 0.15, true, 0, "", 0},

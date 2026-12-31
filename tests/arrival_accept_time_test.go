@@ -88,11 +88,12 @@ func setupAcceptTimeOffer(t *testing.T, srv *testutil.TestServer, riderEmail, ri
 		map[string]string{"status": "online"}).AssertStatus(t, http.StatusOK)
 	putLatLng(t, srv, driverToken, arrivalFixLat, arrivalPickupLng)
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat":  arrivalPickupLat,
-		"pickup_lng":  arrivalPickupLng,
-		"dropoff_lat": 40.8,
-		"dropoff_lng": -73.9,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          arrivalPickupLat,
+		"pickup_lng":          arrivalPickupLng,
+		"dropoff_lat":         40.8,
+		"dropoff_lng":         -73.9,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
 	var created struct {

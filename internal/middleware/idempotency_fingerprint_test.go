@@ -139,6 +139,23 @@ func TestIdempotencyFingerprintReadsButRestoresRequestBody(t *testing.T) {
 	}
 }
 
+func TestIdempotencyFingerprintCashSelectionFields(t *testing.T) {
+	baseBody := `{"pickup_lat":1,"payment_method_type":"cash"}`
+	reordered := `{"payment_method_type": "cash", "pickup_lat": 1}`
+	baseReq := httptest.NewRequest(http.MethodPost, "/api/v1/rides", strings.NewReader(baseBody))
+	baseFP := idempotencyRequestFingerprint(baseReq, "/api/v1/rides", []byte(baseBody))
+	reorderedReq := httptest.NewRequest(http.MethodPost, "/api/v1/rides", strings.NewReader(reordered))
+	if got := idempotencyRequestFingerprint(reorderedReq, "/api/v1/rides", []byte(reordered)); got != baseFP {
+		t.Fatalf("reordered cash selection fingerprint = %q, want %q", got, baseFP)
+	}
+	// A different explicit selection (saved method id vs cash) must conflict.
+	idBody := `{"pickup_lat":1,"payment_method_id":"33333333-3333-3333-3333-333333333333"}`
+	idReq := httptest.NewRequest(http.MethodPost, "/api/v1/rides", strings.NewReader(idBody))
+	if got := idempotencyRequestFingerprint(idReq, "/api/v1/rides", []byte(idBody)); got == baseFP {
+		t.Fatal("saved payment_method_id and payment_method_type cash produced the same fingerprint")
+	}
+}
+
 func TestIdempotencyFingerprintNormalization(t *testing.T) {
 	same := []struct {
 		name   string

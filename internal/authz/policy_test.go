@@ -141,8 +141,14 @@ func TestCanModifyRide(t *testing.T) {
 	completedFailed := completed
 	completedFailed.PaymentStatus = model.PaymentStatusFailed
 	completedFailed.PaymentMethodID = strptr("pm-1")
+	completedFailed.PaymentMethodType = model.PaymentMethodTypeCard
 	completedPaidWithMethod := completed
 	completedPaidWithMethod.PaymentMethodID = strptr("pm-1")
+	completedPaidWithMethod.PaymentMethodType = model.PaymentMethodTypeCard
+	cashPending := baseRide()
+	cashPending.Status = "completed"
+	cashPending.PaymentStatus = model.PaymentStatusPending
+	cashPending.PaymentMethodType = model.PaymentMethodTypeCash
 	cancelledPaid := ride
 	cancelledPaid.Status = "cancelled"
 	cancelledPaid.PaymentStatus = model.PaymentStatusPaid
@@ -186,18 +192,27 @@ func TestCanModifyRide(t *testing.T) {
 		// Payment method
 		{"owner method open ride", NewRiderActor(riderA), pending, RideActionUpdatePaymentMethod, Allow()},
 		{"owner method completed paid invalid state", NewRiderActor(riderA), completedPaidWithMethod, RideActionUpdatePaymentMethod, Deny(ReasonInvalidState)},
-		{"owner method completed failed allowed", NewRiderActor(riderA), completedFailed, RideActionUpdatePaymentMethod, Allow()},
+		{"owner method completed failed invalid state", NewRiderActor(riderA), completedFailed, RideActionUpdatePaymentMethod, Deny(ReasonInvalidState)},
+		{"owner method completed cash pending invalid state", NewRiderActor(riderA), cashPending, RideActionUpdatePaymentMethod, Deny(ReasonInvalidState)},
 		{"owner method cancelled paid invalid state", NewRiderActor(riderA), cancelledPaid, RideActionUpdatePaymentMethod, Deny(ReasonInvalidState)},
 		{"other rider method hidden", NewRiderActor(riderB), pending, RideActionUpdatePaymentMethod, Deny(ReasonHidden)},
 		{"driver method forbidden", NewDriverActor(driverA), accepted, RideActionUpdatePaymentMethod, Deny(ReasonForbidden)},
 
 		// Retry payment
 		{"owner retry completed failed with method", NewRiderActor(riderA), completedFailed, RideActionRetryPayment, Allow()},
+		{"owner retry cash pending passes to fixed conflict", NewRiderActor(riderA), cashPending, RideActionRetryPayment, Allow()},
 		{"owner retry legacy no method invalid state", NewRiderActor(riderA), legacyRide(), RideActionRetryPayment, Deny(ReasonInvalidState)},
 		{"owner retry paid invalid state", NewRiderActor(riderA), completedPaidWithMethod, RideActionRetryPayment, Deny(ReasonInvalidState)},
 		{"owner retry pending invalid state", NewRiderActor(riderA), pending, RideActionRetryPayment, Deny(ReasonInvalidState)},
 		{"other rider retry hidden", NewRiderActor(riderB), completedFailed, RideActionRetryPayment, Deny(ReasonHidden)},
 		{"driver retry forbidden", NewDriverActor(driverA), completedFailed, RideActionRetryPayment, Deny(ReasonForbidden)},
+
+		// Cash receipt confirmation (assigned driver only; hidden pattern)
+		{"assigned driver confirm cash allowed", NewDriverActor(driverA), cashPending, RideActionConfirmCashReceived, Allow()},
+		{"unassigned driver confirm cash hidden", NewDriverActor(driverB), cashPending, RideActionConfirmCashReceived, Deny(ReasonHidden)},
+		{"other driver confirm cash hidden", NewDriverActor(driverB), completedFailed, RideActionConfirmCashReceived, Deny(ReasonHidden)},
+		{"owner rider confirm cash hidden", NewRiderActor(riderA), cashPending, RideActionConfirmCashReceived, Deny(ReasonHidden)},
+		{"other rider confirm cash hidden", NewRiderActor(riderB), cashPending, RideActionConfirmCashReceived, Deny(ReasonHidden)},
 
 		// Rate
 		{"owner rate completed", NewRiderActor(riderA), completed, RideActionRate, Allow()},
@@ -365,6 +380,26 @@ func TestDriverPaymentStatusAndVisibility(t *testing.T) {
 	failed.PaymentMethodID = strptr("pm-secret")
 	pending := paid
 	pending.PaymentStatus = model.PaymentStatusPending
+	pending.PaymentMethodType = ""
+	cardPaid := paid
+	cardPaid.PaymentMethodType = model.PaymentMethodTypeCard
+	cardPaid.PaymentMethodID = strptr("pm-secret")
+	walletFailed := failed
+	walletFailed.PaymentMethodType = model.PaymentMethodTypeWallet
+	cardPending := paid
+	cardPending.PaymentStatus = model.PaymentStatusPending
+	cardPending.PaymentMethodType = model.PaymentMethodTypeCard
+	cardPending.PaymentMethodID = strptr("pm-secret")
+	walletPending := paid
+	walletPending.PaymentStatus = model.PaymentStatusPending
+	walletPending.PaymentMethodType = model.PaymentMethodTypeWallet
+	walletPending.PaymentMethodID = strptr("pm-secret")
+	cashPendingRide := paid
+	cashPendingRide.PaymentStatus = model.PaymentStatusPending
+	cashPendingRide.PaymentMethodType = model.PaymentMethodTypeCash
+	invalidStatus := paid
+	invalidStatus.PaymentStatus = "captured"
+	invalidStatus.PaymentMethodType = model.PaymentMethodTypeCard
 	legacy := legacyRide()
 
 	statusTests := []struct {
@@ -375,8 +410,14 @@ func TestDriverPaymentStatusAndVisibility(t *testing.T) {
 	}{
 		{"paid settled", paid, model.PaymentStatusPaid, true},
 		{"failed settled", failed, model.PaymentStatusFailed, true},
-		{"pending not settled", pending, "", false},
-		{"legacy empty not settled", legacy, "", false},
+		{"card paid settled", cardPaid, model.PaymentStatusPaid, true},
+		{"wallet failed settled", walletFailed, model.PaymentStatusFailed, true},
+		{"pending read-only", pending, model.PaymentStatusPending, true},
+		{"card pending read-only", cardPending, model.PaymentStatusPending, true},
+		{"wallet pending read-only", walletPending, model.PaymentStatusPending, true},
+		{"cash pending exposed for confirmation UI", cashPendingRide, model.PaymentStatusPending, true},
+		{"invalid status rejected", invalidStatus, "", false},
+		{"legacy empty invalid", legacy, "", false},
 	}
 	for _, tc := range statusTests {
 		t.Run("status/"+tc.name, func(t *testing.T) {
@@ -390,6 +431,27 @@ func TestDriverPaymentStatusAndVisibility(t *testing.T) {
 		})
 	}
 
+	methodTests := []struct {
+		name       string
+		ride       model.Ride
+		wantMethod string
+		wantOK     bool
+	}{
+		{"cash", cashPendingRide, model.PaymentMethodTypeCash, true},
+		{"card", cardPending, model.PaymentMethodTypeCard, true},
+		{"wallet", walletFailed, model.PaymentMethodTypeWallet, true},
+		{"legacy empty", legacy, "", false},
+		{"unknown rejected", model.Ride{PaymentMethodType: "bogus"}, "", false},
+	}
+	for _, tc := range methodTests {
+		t.Run("method/"+tc.name, func(t *testing.T) {
+			got, ok := DriverPaymentMethodType(tc.ride)
+			if got != tc.wantMethod || ok != tc.wantOK {
+				t.Fatalf("DriverPaymentMethodType() = (%q, %v), want (%q, %v)", got, ok, tc.wantMethod, tc.wantOK)
+			}
+		})
+	}
+
 	tests := []struct {
 		name  string
 		actor Actor
@@ -398,7 +460,13 @@ func TestDriverPaymentStatusAndVisibility(t *testing.T) {
 	}{
 		{"assigned driver paid", NewDriverActor(driverA), paid, Allow()},
 		{"assigned driver failed status only", NewDriverActor(driverA), failed, Allow()},
-		{"assigned driver pending forbidden", NewDriverActor(driverA), pending, Deny(ReasonForbidden)},
+		{"assigned driver card paid allowed", NewDriverActor(driverA), cardPaid, Allow()},
+		{"assigned driver wallet failed allowed", NewDriverActor(driverA), walletFailed, Allow()},
+		{"assigned driver pending allowed", NewDriverActor(driverA), pending, Allow()},
+		{"assigned driver card pending allowed", NewDriverActor(driverA), cardPending, Allow()},
+		{"assigned driver wallet pending allowed", NewDriverActor(driverA), walletPending, Allow()},
+		{"assigned driver cash pending allowed", NewDriverActor(driverA), cashPendingRide, Allow()},
+		{"assigned driver invalid status forbidden", NewDriverActor(driverA), invalidStatus, Deny(ReasonForbidden)},
 		{"assigned driver legacy forbidden", NewDriverActor(driverA), legacy, Deny(ReasonForbidden)},
 		{"unassigned driver pending hidden", NewDriverActor(driverB), pending, Deny(ReasonHidden)},
 		{"unassigned driver paid hidden", NewDriverActor(driverB), paid, Deny(ReasonHidden)},

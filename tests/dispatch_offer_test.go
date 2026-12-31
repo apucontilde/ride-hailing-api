@@ -171,8 +171,9 @@ func TestOfferReachesDriverWhenOnlineAndLocated(t *testing.T) {
 	driverConn := srv.DialWS(t, driverToken)
 	defer func() { _ = driverConn.Close() }()
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat, "pickup_lng": pickupLng,
 		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
@@ -228,8 +229,9 @@ func TestNoOfferWhenDriverNeverPushedLocation(t *testing.T) {
 	defer func() { _ = riderConn.Close() }()
 
 	pickupLat, pickupLng, dropoffLat, dropoffLng, _, _ := offerCoords(seed)
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat, "pickup_lng": pickupLng,
 		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
@@ -280,8 +282,9 @@ func TestNoOfferWhenDriverLocationIsStale(t *testing.T) {
 	// geolocator stream went quiet.
 	srv.GeoRepo.AgeDriverPosition(driverIDOf(t, srv, driverToken), 45*time.Second)
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat, "pickup_lng": pickupLng,
 		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
@@ -317,8 +320,9 @@ func TestNoOfferWhenDriverSocketIsDown(t *testing.T) {
 	riderConn := srv.DialWS(t, riderToken)
 	defer func() { _ = riderConn.Close() }()
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat, "pickup_lng": pickupLng,
 		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)

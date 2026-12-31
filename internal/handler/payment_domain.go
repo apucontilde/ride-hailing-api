@@ -64,11 +64,12 @@ func (h *PaymentHandler) observe(ctx context.Context, event service.PaymentMetri
 }
 
 // PaymentMethodSnapshotView is the non-sensitive display snapshot of the method
-// used for an obligation/attempt (preserved after method deletion).
+// used for an obligation/attempt (preserved after method deletion). Cash
+// obligations carry method_type "cash" with no brand/last4 (omitted).
 type PaymentMethodSnapshotView struct {
-	MethodType string `json:"method_type"`
-	Brand      string `json:"brand"`
-	Last4      string `json:"last4"`
+	MethodType string `json:"method_type" enums:"cash,card,wallet"`
+	Brand      string `json:"brand,omitempty"`
+	Last4      string `json:"last4,omitempty"`
 }
 
 // PaymentPublicView is the rider-safe payment projection: public outcomes only,
@@ -231,6 +232,9 @@ func paymentPublicView(p *model.Payment) PaymentPublicView {
 		UpdatedAt:     p.UpdatedAt,
 	}
 	if p.MethodType != "" || p.MethodBrand != "" || p.MethodLast4 != "" {
+		// Cash shape is {"method_type":"cash"}: method_type is non-empty so the
+		// object is present, and empty brand/last4 are omitted (never an empty
+		// brand/last4 object or a dropped method summary).
 		view.Method = &PaymentMethodSnapshotView{
 			MethodType: p.MethodType,
 			Brand:      p.MethodBrand,
@@ -697,6 +701,8 @@ func (h *PaymentHandler) AdminCreateRefund(c *gin.Context) {
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment not found", err)
+		case errors.Is(err, repository.ErrCashPaymentOperationDenied):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payments cannot be refunded", err)
 		case errors.Is(err, repository.ErrConflict):
 			fail(c, http.StatusConflict, "CONFLICT", "refund cannot be recorded", err)
 		default:
@@ -788,6 +794,8 @@ func (h *PaymentHandler) AdminCreateDispute(c *gin.Context) {
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment not found", err)
+		case errors.Is(err, repository.ErrCashPaymentOperationDenied):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payments cannot be disputed", err)
 		case errors.Is(err, repository.ErrConflict):
 			fail(c, http.StatusConflict, "CONFLICT", "dispute cannot be recorded", err)
 		default:
@@ -869,6 +877,8 @@ func (h *PaymentHandler) AdminResolveDispute(c *gin.Context) {
 		switch {
 		case errors.Is(err, repository.ErrNotFound):
 			fail(c, http.StatusNotFound, "NOT_FOUND", "dispute not found", err)
+		case errors.Is(err, repository.ErrCashPaymentOperationDenied):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payments cannot be disputed", err)
 		case errors.Is(err, repository.ErrConflict):
 			fail(c, http.StatusConflict, "CONFLICT", "dispute is already resolved", err)
 		default:
@@ -1039,14 +1049,15 @@ func loadRideReceiptPayment(ctx context.Context, repo repository.PaymentDomainRe
 		return nil, err
 	}
 	return &RideReceiptPayment{
-		PaymentID:       payment.ID,
-		Status:          payment.Status,
-		AmountCents:     totals.AmountCents,
-		CapturedCents:   totals.CapturedCents,
-		RefundedCents:   totals.RefundedCents,
-		ChargebackCents: totals.ChargebackCents,
-		AdjustmentCents: totals.AdjustmentCents,
-		NetCents:        totals.NetCents,
-		Currency:        totals.Currency,
+		PaymentID:         payment.ID,
+		Status:            payment.Status,
+		PaymentMethodType: payment.MethodType,
+		AmountCents:       totals.AmountCents,
+		CapturedCents:     totals.CapturedCents,
+		RefundedCents:     totals.RefundedCents,
+		ChargebackCents:   totals.ChargebackCents,
+		AdjustmentCents:   totals.AdjustmentCents,
+		NetCents:          totals.NetCents,
+		Currency:          totals.Currency,
 	}, nil
 }

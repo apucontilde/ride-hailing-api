@@ -37,11 +37,11 @@ func NewEarningsHandler(earnings repository.EarningsRepository, minWithdrawCents
 // GetEarnings godoc
 //
 //	@Summary		Get the driver's earnings summary
-//	@Description	Returns the ledger-derived earnings summary in INTEGER CENTS. A driver with no earnings gets a zeroed summary, never a 404.
+//	@Description	Returns the ledger-derived earnings summary in INTEGER CENTS. A driver with no earnings gets a zeroed summary, never a 404. available_cents and pending_cents are PLATFORM-only (Cash is excluded from withdrawable balance); cash_pending_cents/cash_confirmed_cents/cash_total_cents report Cash ride_earning credits (cash_total = pending + confirmed, excluding reversed/adjustments); lifetime_cents and month buckets include platform + Cash credits.
 //	@Tags			driver
 //	@Produce		json
 //	@Security		BearerAuth
-//	@Success		200	{object}	map[string]any	"{"earnings":{available_cents,pending_cents,withdrawn_cents,lifetime_cents,currency,month_total_cents,month_trips,completed_trips,months:[...]}}"
+//	@Success		200	{object}	map[string]any	"{"earnings":{available_cents,pending_cents,cash_pending_cents,cash_confirmed_cents,cash_total_cents,withdrawn_cents,lifetime_cents,currency,month_total_cents,month_trips,completed_trips,months:[...]}}"
 //	@Failure		500	{object}	ErrorResponse	"Earnings store unavailable"
 //	@Router			/api/v1/driver/me/earnings [get]
 func (h *EarningsHandler) GetEarnings(c *gin.Context) {
@@ -69,7 +69,7 @@ type withdrawRequest struct {
 // Withdraw godoc
 //
 //	@Summary		Request a withdrawal
-//	@Description	Records a PENDING ledger debit in integer cents — not a bank transfer; no external payout provider is wired. Idempotent per Idempotency-Key. Amount must be > 0 and >= PAYOUT_MIN_WITHDRAW_CENTS (422) and <= the available balance (409).
+//	@Description	Records a PENDING ledger debit in integer cents — not a bank transfer; no external payout provider is wired. Idempotent per Idempotency-Key. Amount must be > 0 and >= PAYOUT_MIN_WITHDRAW_CENTS (422) and <= the available PLATFORM balance (409; Cash earnings are excluded because the driver already holds the cash).
 //	@Tags			driver
 //	@Accept			json
 //	@Produce		json

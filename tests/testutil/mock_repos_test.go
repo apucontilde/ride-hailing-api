@@ -66,6 +66,123 @@ func TestAuthServiceRejectsExpiredRefreshToken(t *testing.T) {
 	}
 }
 
+// TestMockReplaceDestinationWithSnapsEnforcesStopSnapMapping mirrors the
+// production all-or-nothing validation: the stop-snap map must cover every
+// intermediate kind='stop' row exactly once (missing/unknown/duplicate sequence
+// clears ALL persisted snaps).
+func TestMockReplaceDestinationWithSnapsEnforcesStopSnapMapping(t *testing.T) {
+	fp := func(v float64) *float64 { return &v }
+	cases := []struct {
+		name      string
+		stopSnaps func() []repository.RideStopSnap
+		wantSnaps bool
+	}{
+		{
+			name: "valid one-to-one mapping persists",
+			stopSnaps: func() []repository.RideStopSnap {
+				return []repository.RideStopSnap{
+					{Sequence: 1, SnappedLat: fp(9.936), SnappedLng: fp(-84.076)},
+					{Sequence: 2, SnappedLat: fp(9.937), SnappedLng: fp(-84.075)},
+				}
+			},
+			wantSnaps: true,
+		},
+		{
+			name: "missing sequence clears all snaps",
+			stopSnaps: func() []repository.RideStopSnap {
+				return []repository.RideStopSnap{
+					{Sequence: 1, SnappedLat: fp(9.936), SnappedLng: fp(-84.076)},
+				}
+			},
+			wantSnaps: false,
+		},
+		{
+			name: "unknown sequence clears all snaps",
+			stopSnaps: func() []repository.RideStopSnap {
+				return []repository.RideStopSnap{
+					{Sequence: 1, SnappedLat: fp(9.936), SnappedLng: fp(-84.076)},
+					{Sequence: 99, SnappedLat: fp(9.937), SnappedLng: fp(-84.075)},
+				}
+			},
+			wantSnaps: false,
+		},
+		{
+			name: "duplicate sequence clears all snaps",
+			stopSnaps: func() []repository.RideStopSnap {
+				return []repository.RideStopSnap{
+					{Sequence: 1, SnappedLat: fp(9.936), SnappedLng: fp(-84.076)},
+					{Sequence: 1, SnappedLat: fp(9.937), SnappedLng: fp(-84.075)},
+				}
+			},
+			wantSnaps: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := NewMockRideRepo()
+			ride := &model.Ride{
+				RiderID:   "rider-snap-mapping",
+				PickupLat: 9.93, PickupLng: -84.08,
+				PickupSnappedLat: fp(9.931), PickupSnappedLng: fp(-84.081),
+				DropoffLat: 9.94, DropoffLng: -84.07,
+				DropoffSnappedLat: fp(9.941), DropoffSnappedLng: fp(-84.071),
+				Stops: []model.RideStop{
+					{Sequence: 1, Kind: model.StopKind, Lat: 9.935, Lng: -84.075,
+						SnappedLat: fp(9.9351), SnappedLng: fp(-84.0751), Address: "Stop 1"},
+					{Sequence: 2, Kind: model.StopKind, Lat: 9.936, Lng: -84.074,
+						SnappedLat: fp(9.9361), SnappedLng: fp(-84.0741), Address: "Stop 2"},
+					{Sequence: 3, Kind: model.DestinationKind, Lat: 9.94, Lng: -84.07,
+						SnappedLat: fp(9.941), SnappedLng: fp(-84.071), Address: "Old"},
+				},
+			}
+			if err := repo.CreateRide(ride); err != nil {
+				t.Fatalf("CreateRide: %v", err)
+			}
+			updated, err := repo.ReplaceDestinationWithSnaps(t.Context(), ride.ID, nil, repository.DestinationChange{
+				Destination:      model.RideStop{Kind: model.DestinationKind, Lat: 9.95, Lng: -84.06, Address: "New"},
+				PickupSnappedLat: fp(9.9311), PickupSnappedLng: fp(-84.0811),
+				DropoffSnappedLat: fp(9.951), DropoffSnappedLng: fp(-84.061),
+				StopSnaps: tc.stopSnaps(),
+			})
+			if err != nil {
+				t.Fatalf("ReplaceDestinationWithSnaps: %v", err)
+			}
+			stops, err := repo.FindStopsByRideID(ride.ID)
+			if err != nil {
+				t.Fatalf("FindStopsByRideID: %v", err)
+			}
+			if !tc.wantSnaps {
+				if updated.PickupSnappedLat != nil || updated.PickupSnappedLng != nil ||
+					updated.DropoffSnappedLat != nil || updated.DropoffSnappedLng != nil {
+					t.Fatalf("returned ride kept snaps on invalid mapping: %+v", updated)
+				}
+				for _, stop := range stops {
+					if stop.SnappedLat != nil || stop.SnappedLng != nil {
+						t.Fatalf("stop %d kept snaps on invalid mapping: %+v", stop.Sequence, stop)
+					}
+				}
+				return
+			}
+			if updated.PickupSnappedLat == nil || *updated.PickupSnappedLat != 9.9311 ||
+				updated.DropoffSnappedLat == nil || *updated.DropoffSnappedLat != 9.951 {
+				t.Fatalf("returned ride snaps = %+v, want persisted pairs", updated)
+			}
+			if len(stops) != 3 {
+				t.Fatalf("stops = %+v, want 3", stops)
+			}
+			for i, wantLat := range []float64{9.936, 9.937} {
+				if stops[i].SnappedLat == nil || *stops[i].SnappedLat != wantLat {
+					t.Fatalf("stop %d snaps = %+v, want lat %v", i+1, stops[i], wantLat)
+				}
+			}
+			if stops[2].SnappedLat == nil || *stops[2].SnappedLat != 9.951 ||
+				stops[2].Lat != 9.95 {
+				t.Fatalf("destination stop = %+v, want mirrored dropoff snap and new raw dest", stops[2])
+			}
+		})
+	}
+}
+
 // TestOfferIsNotFabricatedForUnknownDrivers guards the mock itself: with
 // FabricateNearbyDriver off, an empty service area must yield an empty result
 // set. If this regresses, every dispatch/offer test silently stops exercising

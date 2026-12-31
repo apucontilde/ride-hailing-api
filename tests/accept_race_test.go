@@ -43,8 +43,9 @@ func setupOfferFixture(t *testing.T, srv *testutil.TestServer, seed int) *offerF
 	riderConn := srv.DialWS(t, riderToken)
 	t.Cleanup(func() { _ = riderConn.Close() })
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat, "pickup_lng": pickupLng,
 		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
@@ -207,8 +208,9 @@ func TestWSAcceptFailedFrameOnExpiredOffer(t *testing.T) {
 	driverConn := srv.DialWS(t, driverToken)
 	defer func() { _ = driverConn.Close() }()
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": 40.7128, "pickup_lng": -74.0060,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128, "pickup_lng": -74.0060,
 		"dropoff_lat": 40.7580, "dropoff_lng": -73.9855,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
@@ -363,8 +365,9 @@ func TestAcceptRideHandlerStatuses(t *testing.T) {
 		defer srv.Close()
 		riderToken := strictRider(t, srv, 978)
 		driverToken := strictDriver(t, srv, 978)
-		createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-			"pickup_lat": 40.7128, "pickup_lng": -74.0060,
+		createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+			"payment_method_type": "cash",
+			"pickup_lat":          40.7128, "pickup_lng": -74.0060,
 			"dropoff_lat": 40.7580, "dropoff_lng": -73.9855,
 		})
 		createResp.AssertStatus(t, http.StatusCreated)

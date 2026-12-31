@@ -85,7 +85,10 @@ func (s *RideService) EvaluateArrival(ride *model.Ride, driverID string, lat, ln
 		return false, 0
 	}
 
-	d := HaversineMeters(lat, lng, ride.PickupLat, ride.PickupLng)
+	// Arrival/near-pickup geofence uses the persisted snapped pickup when valid,
+	// falling back to the raw pickup only when no snapped pickup exists.
+	pickupLat, pickupLng := ride.EffectivePickup()
+	d := HaversineMeters(lat, lng, pickupLat, pickupLng)
 
 	// Arrive gate. Deliberately evaluated BEFORE the min-move nearby debounce:
 	// a slow creep from 82 m to 77 m in sub-MIN_MOVE steps must still fire
@@ -118,7 +121,8 @@ func (s *RideService) EvaluateArrivalAtAccept(ride *model.Ride, driverID string,
 		return false
 	}
 
-	d := HaversineMeters(lat, lng, ride.PickupLat, ride.PickupLng)
+	pickupLat, pickupLng := ride.EffectivePickup()
+	d := HaversineMeters(lat, lng, pickupLat, pickupLng)
 	return s.advanceArrivalIfWithinRadius(ride, driverID, d)
 }
 
@@ -311,7 +315,11 @@ func (s *RideService) evaluateStopProgress(ride *model.Ride, driverID string, la
 		found := false
 		for _, stop := range stops {
 			if stop.Kind == model.StopKind && stop.Status != model.RideStopStatusPassed {
-				nextSeq, nextLat, nextLng = stop.Sequence, stop.Lat, stop.Lng
+				// Measure against the persisted snapped stop when valid (falling
+				// back to raw), matching pickup EffectivePickup behavior. The
+				// stop row/labels stay raw; only the geofence anchor uses the snap.
+				nextSeq = stop.Sequence
+				nextLat, nextLng = stop.EffectivePoint()
 				found = true
 				break
 			}

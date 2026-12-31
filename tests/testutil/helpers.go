@@ -53,6 +53,11 @@ type TestServer struct {
 	// DriverVehicleRepo is the in-memory driver self-service vehicle store
 	// behind GET/PUT /api/v1/driver/me/vehicle.
 	DriverVehicleRepo *MockDriverVehicleRepo
+	// PaymentMethods/PaymentAttempts/PaymentDomain are the in-memory payment
+	// stores wired into the default harness (Cash + saved-method flows).
+	PaymentMethods  *MockPaymentMethodRepo
+	PaymentAttempts *MockPaymentAttemptRepo
+	PaymentDomain   *MockPaymentDomainRepo
 }
 
 type TestResponse struct {
@@ -119,12 +124,24 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 	cancellationRepo := NewMockCancellationRepo(rideRepo)
 	fareRepo := NewMockFareRepo()
 	driverVehicleRepo := NewMockDriverVehicleRepo()
-
+	paymentsRepo := NewMockPaymentMethodRepo()
+	attemptsRepo := NewMockPaymentAttemptRepo(rideRepo)
+	domainRepo := NewMockPaymentDomainRepo()
+	domainRepo.SetConfirmCashLinks(rideRepo, earningsRepo)
+	attemptsRepo.SetPaymentDomainRepository(domainRepo)
+	rideRepo.SetPaymentMethodRepository(paymentsRepo)
+	rideRepo.SetActiveAttemptChecker(attemptsRepo.HasActiveAttempt)
+	paymentsRepo.SetInUseChecker(func(id string) bool {
+		return rideRepo.PaymentMethodInUse(id) || attemptsRepo.HasActiveAttemptForMethod(id)
+	})
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
 		router.WithDeviceTokenRepository(deviceRepo),
 		router.WithFeedbackRepository(feedbackRepo),
 		router.WithFareRepository(fareRepo),
 		router.WithEarningsRepository(earningsRepo),
+		router.WithPaymentMethodRepository(paymentsRepo),
+		router.WithPaymentAttemptRepository(attemptsRepo),
+		router.WithPaymentDomainRepository(domainRepo),
 		router.WithPromotionRepository(promotionsRepo),
 		router.WithCancellationRepository(cancellationRepo),
 		router.WithDriverVehicleRepository(driverVehicleRepo),
@@ -145,6 +162,9 @@ func newTestServerE(geoRepo *MockGeoRepo, navRepo *MockNavigationRepo) (*TestSer
 		CancellationRepo:  cancellationRepo,
 		FareRepo:          fareRepo,
 		DriverVehicleRepo: driverVehicleRepo,
+		PaymentMethods:    paymentsRepo,
+		PaymentAttempts:   attemptsRepo,
+		PaymentDomain:     domainRepo,
 	}, nil
 }
 

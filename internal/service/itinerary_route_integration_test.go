@@ -9,7 +9,8 @@ package service
 // routable vertex), but places the network around the reported San Pedro stop
 // coordinate (9.9360, -84.0500): a pickup -> waypoint -> dropoff itinerary
 // through that stop must compose one road route whose polyline passes through
-// the exact stop coordinate, never ErrNoRoute.
+// the stop's snapped road-edge projection (never the raw off-road pin, and
+// with no raw-pin connector), never ErrNoRoute.
 //
 // Needs PostGIS (`docker compose up -d`). TEMP tables on a single-connection
 // handle keep the real import untouched and the graph tiny.
@@ -122,28 +123,61 @@ func TestSanPedroStopSelfLoopArtifactItineraryRoute(t *testing.T) {
 	if got.IsEstimate {
 		t.Fatal("a covered San Pedro stop route must not degrade to an estimate")
 	}
-	if got.DistanceMeters != 6200 {
-		t.Errorf("distance = %d m, want the summed 6200 m road route", got.DistanceMeters)
+	// Each leg truncates its partial-edge meters to int: 3699 (pickup -> snapped
+	// stop on edge 1) + 2500 (snapped stop -> dropoff) = 6199, not the raw
+	// 6200 m vertex-to-vertex sum.
+	if got.DistanceMeters != 6199 {
+		t.Errorf("distance = %d m, want the summed snapped leg distance 6199 m (3699 + 2500)", got.DistanceMeters)
+	}
+	if len(got.SnappedWaypoints) != 3 {
+		t.Fatalf("snapped_waypoints = %+v, want pickup+stop+dropoff records", got.SnappedWaypoints)
+	}
+	for i, wp := range waypoints {
+		sw := got.SnappedWaypoints[i]
+		if sw.RawLat != wp.Lat || sw.RawLng != wp.Lng {
+			t.Errorf("snapped waypoint[%d] raw = (%v,%v), want (%v,%v)", i, sw.RawLat, sw.RawLng, wp.Lat, wp.Lng)
+		}
+		if sw.SnappedLat == nil || sw.SnappedLng == nil {
+			t.Fatalf("snapped waypoint[%d] missing snapped coords: %+v", i, sw)
+		}
+	}
+	snappedStop := model.LatLng{
+		Lat: *got.SnappedWaypoints[1].SnappedLat,
+		Lng: *got.SnappedWaypoints[1].SnappedLng,
+	}
+	if snappedStop == (model.LatLng{Lat: sanPedroStopLat, Lng: sanPedroStopLng}) {
+		t.Fatalf("fixture: stop pin %+v must snap off the raw pin onto the road edge", snappedStop)
 	}
 	if len(got.Polyline) < 2 {
 		t.Fatalf("polyline = %+v, want a routed line", got.Polyline)
 	}
-	// The polyline must pass through the exact stop coordinate, between pickup
-	// and dropoff in visit order (endpoint pinning per leg).
+	// The polyline must contain the snapped stop projection (not the raw
+	// off-road pin), between pickup and dropoff in visit order.
 	stopIdx := -1
 	for i, p := range got.Polyline {
-		if p.Lat == sanPedroStopLat && p.Lng == sanPedroStopLng {
+		if p == (model.LatLng{Lat: sanPedroStopLat, Lng: sanPedroStopLng}) {
+			t.Fatalf("polyline %+v must not contain the raw stop pin (%v,%v); it must stay snapped on the road edge",
+				got.Polyline, sanPedroStopLat, sanPedroStopLng)
+		}
+		if stopIdx < 0 && p == snappedStop {
 			stopIdx = i
-			break
 		}
 	}
 	if stopIdx <= 0 || stopIdx >= len(got.Polyline)-1 {
-		t.Fatalf("polyline %+v must contain the exact San Pedro stop (%v,%v) between the endpoints",
-			got.Polyline, sanPedroStopLat, sanPedroStopLng)
+		t.Fatalf("polyline %+v must contain the snapped stop projection %+v between the endpoints",
+			got.Polyline, snappedStop)
 	}
 	first, last := got.Polyline[0], got.Polyline[len(got.Polyline)-1]
-	if first != waypoints[0] || last != waypoints[2] {
-		t.Errorf("polyline endpoints = %+v..%+v, want pinned pickup %+v and dropoff %+v",
-			first, last, waypoints[0], waypoints[2])
+	wantFirst := model.LatLng{
+		Lat: *got.SnappedWaypoints[0].SnappedLat,
+		Lng: *got.SnappedWaypoints[0].SnappedLng,
+	}
+	wantLast := model.LatLng{
+		Lat: *got.SnappedWaypoints[2].SnappedLat,
+		Lng: *got.SnappedWaypoints[2].SnappedLng,
+	}
+	if first != wantFirst || last != wantLast {
+		t.Errorf("polyline endpoints = %+v..%+v, want snapped pickup %+v and dropoff %+v",
+			first, last, wantFirst, wantLast)
 	}
 }

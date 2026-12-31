@@ -715,8 +715,9 @@ func (h *PlatformHandler) NavigationWaypointRoute(c *gin.Context) {
 	route, err := h.navSvc.GetItineraryRouteContext(c.Request.Context(), waypoints)
 	if err != nil {
 		// The public message stays generic; leg index, region/datasource and
-		// snapped vertex IDs/distances are already wrapped into the cause by
-		// GetItineraryRoute/GetRoute and stay in the server log only.
+		// snapped edge/vertex IDs and perpendicular distances are already
+		// wrapped into the cause by GetItineraryRoute/GetRoute and stay in the
+		// server log only.
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to calculate route",
 			fmt.Errorf("[navigation] waypoint route failed pickup=(%.5f,%.5f) dropoff=(%.5f,%.5f) stops=%d [%s]: %w",
 				*req.PickupLat, *req.PickupLng, *req.DropoffLat, *req.DropoffLng,
@@ -729,21 +730,40 @@ func (h *PlatformHandler) NavigationWaypointRoute(c *gin.Context) {
 
 // writeNavigationRoute writes the stable route response shape shared by the GET
 // two-point endpoint and POST waypoint endpoint. Existing fields only — no
-// legs[] on the route wire contract.
+// legs[] on the route wire contract. Additive `snapped_waypoints` carries the
+// ordered raw+snapped waypoint records (pickup, stops..., dropoff); null snap
+// fields are omitted on estimates so clients can render server-snapped markers
+// and treat missing/null the same.
 func writeNavigationRoute(c *gin.Context, route *service.RouteInfo) {
 	var coords []gin.H
 	for _, p := range route.Polyline {
 		coords = append(coords, gin.H{"lat": p.Lat, "lng": p.Lng})
 	}
 
+	snappedWaypoints := make([]gin.H, 0, len(route.SnappedWaypoints))
+	for _, wp := range route.SnappedWaypoints {
+		item := gin.H{
+			"raw_lat": wp.RawLat,
+			"raw_lng": wp.RawLng,
+		}
+		if wp.SnappedLat != nil {
+			item["snapped_lat"] = *wp.SnappedLat
+		}
+		if wp.SnappedLng != nil {
+			item["snapped_lng"] = *wp.SnappedLng
+		}
+		snappedWaypoints = append(snappedWaypoints, item)
+	}
+
 	c.JSON(http.StatusOK, gin.H{
-		"polyline":         coords,
-		"total_distance_m": route.DistanceMeters,
-		"total_duration_s": route.DurationSecs,
-		"total_ascent_m":   route.AscentM,
-		"total_descent_m":  route.DescentM,
-		"elevation_aware":  route.ElevationAware,
-		"is_estimate":      route.IsEstimate,
+		"polyline":          coords,
+		"total_distance_m":  route.DistanceMeters,
+		"total_duration_s":  route.DurationSecs,
+		"total_ascent_m":    route.AscentM,
+		"total_descent_m":   route.DescentM,
+		"elevation_aware":   route.ElevationAware,
+		"is_estimate":       route.IsEstimate,
+		"snapped_waypoints": snappedWaypoints,
 	})
 }
 

@@ -21,7 +21,9 @@ import (
 // (region, id N) sits at (lat = N*0.001, lng = 0) in cr-sj and at
 // (lat = N*0.001 + 0.010, lng = 0.030) in cr-lc, so an UNSCOPED query would
 // answer with the wrong region's coordinates and every assertion below is
-// load-bearing.
+// load-bearing. The lone edge-less vertex 30 in cr-sj is an exception: it sits
+// beside routable vertex 4 (see sjLonePin) so a pin on it tests skipping an
+// unroutable vertex without leaving the chain's snap radius.
 //
 //	cr-sj: 1-2-3-4 (100 m hops) + lone vertex 30      cr-lc: 1-2 (250 m hop)
 const (
@@ -30,13 +32,20 @@ const (
 	// cr-lc's offset from cr-sj's coordinates, in degrees.
 	lcLatOffset = 0.010
 	lcLngOffset = 0.030
+	// sjLoneLat/Lng place cr-sj's disconnected vertex 30 beside routable
+	// vertex 4 (lat 0.004) so pgRouting's 1000 m snap radius covers it.
+	sjLoneLat = 0.0045
+	sjLoneLng = 0.0
 )
 
 // pinFn maps a vertex id to its coordinates inside a region.
 type pinFn func(id int64) (lat, lng float64)
 
-// sjPin returns the coordinates of vertex `id` inside cr-sj.
+// sjPin returns the coordinates of routable vertex `id` inside cr-sj.
 func sjPin(id int64) (lat, lng float64) { return float64(id) * 0.001, 0 }
+
+// sjLonePin returns the coordinates of cr-sj's disconnected vertex 30.
+func sjLonePin() (lat, lng float64) { return sjLoneLat, sjLoneLng }
 
 // lcPin returns the coordinates of vertex `id` inside cr-lc.
 func lcPin(id int64) (lat, lng float64) {
@@ -120,7 +129,8 @@ func seedRegionTables(t *testing.T) *sqlx.DB {
 		"('cr-sj', 'state', 'San Jose', 'cr', -0.001, 0.000, 0.001, 0.005, TRUE, NULL)")
 
 	createRegionTables(t, db)
-	insertRegionVertices(t, db, regionSJ, sjPin, 1, 2, 3, 4, 30)
+	insertRegionVertices(t, db, regionSJ, sjPin, 1, 2, 3, 4)
+	insertRegionVertices(t, db, regionSJ, func(int64) (float64, float64) { return sjLonePin() }, 30)
 	insertChain(t, db, regionSJ, 1, 4, 100)
 	insertRegionVertices(t, db, regionLC, lcPin, 1, 2)
 	insertChain(t, db, regionLC, 1, 2, 250)
@@ -317,7 +327,7 @@ func TestRouteInRegionNative(t *testing.T) {
 		// Lone vertex 30 has no usable edge and is not a snap target; the pin
 		// resolves to nearest routable vertex 4 and routes the chain.
 		fLat, fLng := sjPin(1)
-		tLat, tLng := sjPin(30)
+		tLat, tLng := sjLonePin()
 		got, err := repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -396,7 +406,7 @@ func TestRouteInRegionPGRouting(t *testing.T) {
 		// Lone vertex 30 has no usable edge and is not a snap target; the pin
 		// resolves to nearest routable vertex 4 and routes the chain.
 		fLat, fLng := sjPin(1)
-		tLat, tLng := sjPin(30)
+		tLat, tLng := sjLonePin()
 		got, err := repo.RouteInRegion(regionSJ, "", fLat, fLng, tLat, tLng)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)

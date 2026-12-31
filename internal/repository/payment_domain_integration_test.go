@@ -57,8 +57,8 @@ func TestPaymentDomainSchemaLinkageAndLedgerImmutability(t *testing.T) {
 func seedDomainRide(t *testing.T, db *sqlx.DB, rideID, status, payStatus string, totalFare float64) {
 	t.Helper()
 	mustExec(t, db, `INSERT INTO rides (id, rider_id, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
-			payment_method_id, payment_status, total_fare, fare_currency)
-		VALUES ($1, $2, $3, 9.93, -84.08, 9.94, -84.07, $4, $5, $6, 'USD')`,
+			payment_method_id, payment_method_type, payment_status, total_fare, fare_currency)
+		VALUES ($1, $2, $3, 9.93, -84.08, 9.94, -84.07, $4, 'card', $5, $6, 'USD')`,
 		rideID, paymentITRider, status, paymentITMethod, payStatus, totalFare)
 }
 

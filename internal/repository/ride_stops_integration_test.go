@@ -532,3 +532,150 @@ func TestRideStopProgressSQLIntegration(t *testing.T) {
 		}
 	})
 }
+
+// TestRideSnapPersistenceIntegration exercises migration 052's persisted
+// snapped columns through CreateRide, FindStops*, PassRideStop and the
+// atomic whole-itinerary destination snap write/clear.
+func TestRideSnapPersistenceIntegration(t *testing.T) {
+	db := connectPG(t)
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS ride_stops") })
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS rides") })
+
+	createRidesTable(t, db, ridesFull)
+	createRideStopsTable(t, db)
+
+	const riderID = "11111111-1111-1111-1111-111111111111"
+	repo := NewRideRepo(db)
+	fp := func(v float64) *float64 { return &v }
+
+	ride := &model.Ride{
+		RiderID: riderID, Status: "pending",
+		PickupLat: 9.93, PickupLng: -84.08,
+		PickupSnappedLat: fp(9.931), PickupSnappedLng: fp(-84.081),
+		DropoffLat: 9.94, DropoffLng: -84.07,
+		DropoffSnappedLat: fp(9.941), DropoffSnappedLng: fp(-84.071),
+		Stops: []model.RideStop{
+			{Sequence: 1, Kind: model.StopKind, Lat: 9.935, Lng: -84.075,
+				SnappedLat: fp(9.936), SnappedLng: fp(-84.076), Address: "Stop"},
+			{Sequence: 2, Kind: model.DestinationKind, Lat: 9.94, Lng: -84.07,
+				SnappedLat: fp(9.941), SnappedLng: fp(-84.071), Address: "Dest"},
+		},
+	}
+	if err := repo.CreateRide(ride); err != nil {
+		t.Fatalf("CreateRide: %v", err)
+	}
+	got, err := repo.FindByID(ride.ID)
+	if err != nil {
+		t.Fatalf("FindByID: %v", err)
+	}
+	if !model.ValidSnappedPair(got.PickupSnappedLat, got.PickupSnappedLng) ||
+		!model.ValidSnappedPair(got.DropoffSnappedLat, got.DropoffSnappedLng) {
+		t.Fatalf("ride snaps not persisted: %+v", got)
+	}
+	stops, err := repo.FindStopsByRideID(ride.ID)
+	if err != nil || len(stops) != 2 {
+		t.Fatalf("FindStopsByRideID = %+v, %v", stops, err)
+	}
+	if stops[0].SnappedLat == nil || *stops[0].SnappedLat != 9.936 ||
+		stops[1].SnappedLat == nil || *stops[1].SnappedLat != 9.941 {
+		t.Fatalf("stop snaps not persisted: %+v", stops)
+	}
+
+	// Destination change re-snaps the whole itinerary atomically with a version
+	// bump; the destination sentinel mirrors the ride dropoff snapped pair.
+	updated, err := repo.ReplaceDestinationWithSnaps(t.Context(), ride.ID, nil, DestinationChange{
+		Destination:      model.RideStop{Kind: model.DestinationKind, Lat: 9.95, Lng: -84.06, Address: "New"},
+		PickupSnappedLat: fp(9.9311), PickupSnappedLng: fp(-84.0811),
+		DropoffSnappedLat: fp(9.951), DropoffSnappedLng: fp(-84.061),
+		StopSnaps: []RideStopSnap{
+			{Sequence: 1, SnappedLat: fp(9.9361), SnappedLng: fp(-84.0761)},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ReplaceDestinationWithSnaps: %v", err)
+	}
+	if updated.Version <= got.Version {
+		t.Fatalf("version did not bump: %d -> %d", got.Version, updated.Version)
+	}
+	if updated.PickupSnappedLat == nil || *updated.PickupSnappedLat != 9.9311 ||
+		updated.DropoffSnappedLat == nil || *updated.DropoffSnappedLat != 9.951 {
+		t.Fatalf("updated ride snaps = %+v", updated)
+	}
+	stops, _ = repo.FindStopsByRideID(ride.ID)
+	if stops[0].SnappedLat == nil || *stops[0].SnappedLat != 9.9361 ||
+		stops[1].SnappedLat == nil || *stops[1].SnappedLat != 9.951 ||
+		stops[1].SnappedLng == nil || *stops[1].SnappedLng != -84.061 {
+		t.Fatalf("updated stop snaps = %+v, want intermediate + mirrored sentinel", stops)
+	}
+
+	// Missing/unknown/duplicate stop-snap mappings clear ALL persisted snaps
+	// (all-or-nothing over the actual kind='stop' rows, inside the tx).
+	badMappings := []struct {
+		name      string
+		stopSnaps []RideStopSnap
+	}{
+		{name: "missing", stopSnaps: nil},
+		{name: "unknown", stopSnaps: []RideStopSnap{
+			{Sequence: 99, SnappedLat: fp(9.9361), SnappedLng: fp(-84.0761)},
+		}},
+		{name: "duplicate", stopSnaps: []RideStopSnap{
+			{Sequence: 1, SnappedLat: fp(9.9361), SnappedLng: fp(-84.0761)},
+			{Sequence: 1, SnappedLat: fp(9.9362), SnappedLng: fp(-84.0762)},
+		}},
+	}
+	for _, tc := range badMappings {
+		// Seed valid snapped columns first so clearing is observable.
+		if _, err := repo.ReplaceDestinationWithSnaps(t.Context(), ride.ID, nil, DestinationChange{
+			Destination:      model.RideStop{Kind: model.DestinationKind, Lat: 9.95, Lng: -84.06, Address: "Seed " + tc.name},
+			PickupSnappedLat: fp(9.9311), PickupSnappedLng: fp(-84.0811),
+			DropoffSnappedLat: fp(9.951), DropoffSnappedLng: fp(-84.061),
+			StopSnaps: []RideStopSnap{
+				{Sequence: 1, SnappedLat: fp(9.9361), SnappedLng: fp(-84.0761)},
+			},
+		}); err != nil {
+			t.Fatalf("%s seed snaps: %v", tc.name, err)
+		}
+		updated, err := repo.ReplaceDestinationWithSnaps(t.Context(), ride.ID, nil, DestinationChange{
+			Destination:      model.RideStop{Kind: model.DestinationKind, Lat: 9.951, Lng: -84.059, Address: "Bad " + tc.name},
+			PickupSnappedLat: fp(9.9311), PickupSnappedLng: fp(-84.0811),
+			DropoffSnappedLat: fp(9.951), DropoffSnappedLng: fp(-84.061),
+			StopSnaps: tc.stopSnaps,
+		})
+		if err != nil {
+			t.Fatalf("%s mapping: %v", tc.name, err)
+		}
+		if updated.PickupSnappedLat != nil || updated.PickupSnappedLng != nil ||
+			updated.DropoffSnappedLat != nil || updated.DropoffSnappedLng != nil {
+			t.Fatalf("%s mapping kept ride snaps: %+v", tc.name, updated)
+		}
+		stops, err := repo.FindStopsByRideID(ride.ID)
+		if err != nil {
+			t.Fatalf("%s mapping stops: %v", tc.name, err)
+		}
+		for _, s := range stops {
+			if s.SnappedLat != nil || s.SnappedLng != nil {
+				t.Fatalf("%s mapping kept stop %d snaps: %+v", tc.name, s.Sequence, s)
+			}
+		}
+	}
+
+	// A raw-only destination replacement clears every snapped column
+	// (all-or-nothing).
+	if _, err := repo.ReplaceDestinationIfVersion(t.Context(), ride.ID, nil, model.RideStop{
+		Kind: model.DestinationKind, Lat: 9.96, Lng: -84.05, Address: "Raw only",
+	}); err != nil {
+		t.Fatalf("ReplaceDestinationIfVersion clear: %v", err)
+	}
+	cleared, _ := repo.FindByID(ride.ID)
+	if cleared.PickupSnappedLat != nil || cleared.PickupSnappedLng != nil ||
+		cleared.DropoffSnappedLat != nil || cleared.DropoffSnappedLng != nil {
+		t.Fatalf("raw destination change kept ride snaps: %+v", cleared)
+	}
+	stops, _ = repo.FindStopsByRideID(ride.ID)
+	for _, s := range stops {
+		if s.SnappedLat != nil || s.SnappedLng != nil {
+			t.Fatalf("raw destination change kept stop snap: %+v", s)
+		}
+	}
+}

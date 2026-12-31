@@ -29,6 +29,7 @@ import (
 	"github.com/jmoiron/sqlx"
 
 	"ride-hailing-api/internal/config"
+	"ride-hailing-api/internal/model"
 )
 
 // Ledger fixture UUIDs: fixed, valid, and reserved for this file so a stray
@@ -66,7 +67,7 @@ func TestEarningsRepoIntegration(t *testing.T) {
 	}
 
 	// 2. A credit lands and aggregates; completed_trips counts ride_earning.
-	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, 5000); err != nil {
+	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, 5000, model.SettlementTypePlatform); err != nil {
 		t.Fatalf("credit: %v", err)
 	}
 	s, err = repo.GetEarningsSummary(earningsITDriver)
@@ -83,7 +84,7 @@ func TestEarningsRepoIntegration(t *testing.T) {
 
 	// 3. The partial unique index makes a DUPLICATE credit a no-op (the
 	// exactly-once credit for one ride).
-	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, 5000); err != nil {
+	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, 5000, model.SettlementTypePlatform); err != nil {
 		t.Fatalf("duplicate credit must be a no-op, got error: %v", err)
 	}
 	s, _ = repo.GetEarningsSummary(earningsITDriver)
@@ -92,7 +93,7 @@ func TestEarningsRepoIntegration(t *testing.T) {
 	}
 
 	// 4. A non-positive credit is a no-op (the CHECK forbids zero).
-	if err := repo.CreditRideEarning(earningsITDriver, "cccccccc-cccc-cccc-cccc-cccccccccccc", 0); err != nil {
+	if err := repo.CreditRideEarning(earningsITDriver, "cccccccc-cccc-cccc-cccc-cccccccccccc", 0, model.SettlementTypePlatform); err != nil {
 		t.Errorf("zero credit must be a no-op, got error: %v", err)
 	}
 
@@ -191,7 +192,7 @@ func TestEarningsRepoPaidWithdrawalKeepsBalanceReduced(t *testing.T) {
 
 	repo := NewEarningsRepo(db, "USD")
 
-	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, 10000); err != nil {
+	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, 10000, model.SettlementTypePlatform); err != nil {
 		t.Fatalf("credit: %v", err)
 	}
 	_, s, err := repo.CreateWithdrawal(earningsITDriver, 4000, "paid-it-key")
@@ -257,7 +258,7 @@ func TestEarningsRepoConcurrentWithdrawal(t *testing.T) {
 	repo := NewEarningsRepo(pool, "USD")
 	const balance, amount, workers = 1000, 500, 8 // funds exactly 2 of 8
 
-	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, balance); err != nil {
+	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, balance, model.SettlementTypePlatform); err != nil {
 		t.Fatalf("seed credit: %v", err)
 	}
 
@@ -303,6 +304,63 @@ func TestEarningsRepoConcurrentWithdrawal(t *testing.T) {
 	}
 }
 
+// TestEarningsRepoCashSettlementFormulas pins migration 051's cash split:
+// available/pending are platform-only, cash pending/confirmed/total are cash
+// ride_earning-only (confirmed/reversed/adjustment excluded from cash_total),
+// lifetime/month include cash, and withdrawal in-lock recheck excludes cash.
+func TestEarningsRepoCashSettlementFormulas(t *testing.T) {
+	db := connectPG(t)
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _, _ = db.Exec("DROP TABLE IF EXISTS driver_earnings") })
+	createDriverEarningsTable(t, db)
+
+	repo := NewEarningsRepo(db, "USD")
+	if err := repo.CreditRideEarning(earningsITDriver, earningsITRide, 5000, model.SettlementTypePlatform); err != nil {
+		t.Fatalf("platform credit: %v", err)
+	}
+	cashPendingRide := "dddddddd-dddd-dddd-dddd-dddddddddddd"
+	cashReversedRide := "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+	if err := repo.CreditRideEarning(earningsITDriver, cashPendingRide, 1200, model.SettlementTypeCash); err != nil {
+		t.Fatalf("cash pending credit: %v", err)
+	}
+	if err := repo.CreditRideEarning(earningsITDriver, cashReversedRide, 900, model.SettlementTypeCash); err != nil {
+		t.Fatalf("cash reversed credit: %v", err)
+	}
+	s, err := repo.GetEarningsSummary(earningsITDriver)
+	if err != nil {
+		t.Fatalf("summary pending cash: %v", err)
+	}
+	if s.AvailableCents != 5000 || s.PendingCents != 0 ||
+		s.CashPendingCents != 2100 || s.CashConfirmedCents != 0 || s.CashTotalCents != 2100 ||
+		s.LifetimeCents != 7100 {
+		t.Fatalf("cash pending summary = %+v", s)
+	}
+
+	// Confirm one cash credit and reverse the other: reversed is excluded from
+	// cash_total but still present in lifetime (documented).
+	mustExec(t, db, `UPDATE driver_earnings SET status='confirmed' WHERE ride_id=$1 AND kind='ride_earning'`, cashPendingRide)
+	mustExec(t, db, `UPDATE driver_earnings SET status='reversed' WHERE ride_id=$1 AND kind='ride_earning'`, cashReversedRide)
+	s, err = repo.GetEarningsSummary(earningsITDriver)
+	if err != nil {
+		t.Fatalf("summary confirmed cash: %v", err)
+	}
+	if s.AvailableCents != 5000 || s.PendingCents != 0 ||
+		s.CashPendingCents != 0 || s.CashConfirmedCents != 1200 || s.CashTotalCents != 1200 ||
+		s.LifetimeCents != 7100 {
+		t.Fatalf("cash confirmed summary = %+v", s)
+	}
+	// Withdrawable balance is platform-only: a withdrawal above 5000 is 409
+	// even though cash_total is 1200.
+	if _, _, err := repo.CreateWithdrawal(earningsITDriver, 6200, "cash-excluded-key"); !errors.Is(err, ErrConflict) {
+		t.Fatalf("withdrawal over platform balance error = %v, want ErrConflict", err)
+	}
+	if _, s, err := repo.CreateWithdrawal(earningsITDriver, 5000, "cash-excluded-ok"); err != nil {
+		t.Fatalf("withdrawal platform balance: %v", err)
+	} else if s.AvailableCents != 0 || s.CashTotalCents != 1200 {
+		t.Fatalf("summary after platform withdrawal = %+v", s)
+	}
+}
+
 // connectDSN is connectPG with an explicit DSN (the search_path suite needs
 // a URL config.Load().DatabaseURL does not carry).
 func connectDSN(t *testing.T, dsn string) *sqlx.DB {
@@ -328,7 +386,10 @@ func createDriverEarningsSchema(tb testing.TB, db *sqlx.DB) {
 		kind            TEXT        NOT NULL CHECK (kind IN ('ride_earning','tip','adjustment','withdrawal')),
 		amount_cents    BIGINT      NOT NULL CHECK (amount_cents <> 0),
 		status          TEXT        NOT NULL DEFAULT 'available'
-		                    CHECK (status IN ('available','pending','paid','failed','reversed')),
+		                    CHECK (status IN ('available','pending','paid','failed','reversed')
+		                        OR (status = 'confirmed' AND kind = 'ride_earning' AND settlement_type = 'cash')),
+		settlement_type TEXT        NOT NULL DEFAULT 'platform'
+		                    CHECK (settlement_type IN ('platform','cash')),
 		currency        TEXT        NOT NULL DEFAULT 'USD',
 		idempotency_key TEXT        NOT NULL DEFAULT '',
 		created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),

@@ -23,12 +23,18 @@ type waypointRouteResponse struct {
 		Lat float64 `json:"lat"`
 		Lng float64 `json:"lng"`
 	} `json:"polyline"`
-	TotalDistanceM float64 `json:"total_distance_m"`
-	TotalDurationS float64 `json:"total_duration_s"`
-	TotalAscentM   float64 `json:"total_ascent_m"`
-	TotalDescentM  float64 `json:"total_descent_m"`
-	ElevationAware bool    `json:"elevation_aware"`
-	IsEstimate     bool    `json:"is_estimate"`
+	TotalDistanceM   float64 `json:"total_distance_m"`
+	TotalDurationS   float64 `json:"total_duration_s"`
+	TotalAscentM     float64 `json:"total_ascent_m"`
+	TotalDescentM    float64 `json:"total_descent_m"`
+	ElevationAware   bool    `json:"elevation_aware"`
+	IsEstimate       bool    `json:"is_estimate"`
+	SnappedWaypoints []struct {
+		RawLat     float64  `json:"raw_lat"`
+		RawLng     float64  `json:"raw_lng"`
+		SnappedLat *float64 `json:"snapped_lat"`
+		SnappedLng *float64 `json:"snapped_lng"`
+	} `json:"snapped_waypoints"`
 }
 
 func decodeWaypointRoute(t *testing.T, body []byte) waypointRouteResponse {
@@ -69,7 +75,8 @@ func assertPolylineVisitsWaypoints(t *testing.T, got waypointRouteResponse, want
 
 // TestNavigationWaypointRouteMultiStop is the feature contract: one POST with
 // an ordered stop list returns the existing route shape (no legs[]) over the
-// whole itinerary, pinned to every waypoint in visit order, with no-store.
+// whole itinerary in visit order (polyline through each waypoint, additive
+// snapped_waypoints), with no-store.
 func TestNavigationWaypointRouteMultiStop(t *testing.T) {
 	token := registerAndLogin(t, "rider.wp.route@test.com", "+18005550101")
 	pLat, pLng, dLat, dLng := waypointStart()
@@ -104,6 +111,21 @@ func TestNavigationWaypointRouteMultiStop(t *testing.T) {
 		{9.938, -84.070},
 		{dLat, dLng},
 	})
+	if len(route.SnappedWaypoints) != 4 {
+		t.Fatalf("snapped_waypoints = %+v, want pickup, two stops, dropoff in order", route.SnappedWaypoints)
+	}
+	wantWaypoints := [][2]float64{
+		{pLat, pLng}, {9.935, -84.077}, {9.938, -84.070}, {dLat, dLng},
+	}
+	for i, want := range wantWaypoints {
+		wp := route.SnappedWaypoints[i]
+		if wp.RawLat != want[0] || wp.RawLng != want[1] {
+			t.Errorf("snapped_waypoints[%d] raw = (%v,%v), want (%v,%v)", i, wp.RawLat, wp.RawLng, want[0], want[1])
+		}
+		if wp.SnappedLat == nil || wp.SnappedLng == nil || *wp.SnappedLat != wp.RawLat || *wp.SnappedLng != wp.RawLng {
+			t.Errorf("snapped_waypoints[%d] = %+v, want mock identity snap equal to raw", i, wp)
+		}
+	}
 
 	// Response carries the existing route fields only: never legs[].
 	var raw map[string]json.RawMessage
@@ -113,13 +135,13 @@ func TestNavigationWaypointRouteMultiStop(t *testing.T) {
 	if _, ok := raw["legs"]; ok {
 		t.Fatalf("route response must not expose legs[]: %s", resp.Body)
 	}
-	for _, key := range []string{"polyline", "total_distance_m", "total_duration_s", "total_ascent_m", "total_descent_m", "elevation_aware", "is_estimate"} {
+	for _, key := range []string{"polyline", "total_distance_m", "total_duration_s", "total_ascent_m", "total_descent_m", "elevation_aware", "is_estimate", "snapped_waypoints"} {
 		if _, ok := raw[key]; !ok {
 			t.Errorf("route response missing %q: %s", key, resp.Body)
 		}
 	}
-	if len(raw) != 7 {
-		t.Errorf("route response has %d keys, want exactly the 7 existing route fields: %s", len(raw), resp.Body)
+	if len(raw) != 8 {
+		t.Errorf("route response has %d keys, want the 7 existing route fields plus additive snapped_waypoints: %s", len(raw), resp.Body)
 	}
 }
 
@@ -405,6 +427,11 @@ type countingNavRepo struct {
 func (r *countingNavRepo) RouteInRegion(regionID, datasource string, fromLat, fromLng, toLat, toLng float64) ([]repository.RouteResult, error) {
 	r.routeCalls++
 	return r.MockNavigationRepo.RouteInRegion(regionID, datasource, fromLat, fromLng, toLat, toLng)
+}
+
+func (r *countingNavRepo) RouteInRegionEdges(regionID, datasource string, from, to routing.EdgeSnapResult) ([]repository.RouteResult, error) {
+	r.routeCalls++
+	return r.MockNavigationRepo.RouteInRegionEdges(regionID, datasource, from, to)
 }
 
 func newCountingNavServer(t *testing.T, nav repository.NavigationRepository) *testutil.TestServer {

@@ -6,12 +6,15 @@ import (
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/features"
 	"ride-hailing-api/internal/model"
+	"ride-hailing-api/internal/routing"
 )
 
 type fakeRegionBackend struct {
 	name           string
 	routeCalls     []string
+	edgeRouteCalls []string
 	snapCalls      int
+	edgeSnapCalls  int
 	registeredCall int
 }
 
@@ -38,6 +41,17 @@ func (f *fakeRegionBackend) RouteInRegion(regionID, datasource string, _, _, _, 
 func (f *fakeRegionBackend) RouteInRegionVertices(regionID, datasource string, _, _ int64) ([]RouteResult, error) {
 	f.routeCalls = append(f.routeCalls, regionID+"|"+datasource)
 	return []RouteResult{{NodeID: int(f.name[0]), NodeSeq: 0, Lat: 1, Lng: 2, AggCost: 42}}, nil
+}
+
+func (f *fakeRegionBackend) SnapEdgeWithError(_, _ float64, _, _ string) (model.SnapResult, bool, error) {
+	f.edgeSnapCalls++
+	return model.SnapResult{VertexID: 7, DistanceM: 1, Edge: routing.EdgeSnapResult{Valid: true, EdgeID: 7}}, true, nil
+}
+
+func (f *fakeRegionBackend) RouteInRegionEdges(regionID, datasource string, _, _ routing.EdgeSnapResult) ([]RouteResult, error) {
+	f.edgeRouteCalls = append(f.edgeRouteCalls, regionID+"|"+datasource)
+	f.routeCalls = append(f.routeCalls, regionID+"|"+datasource)
+	return []RouteResult{{NodeSeq: 0, Lat: 1, Lng: 2, AggCost: 42}}, nil
 }
 
 func newCompositeTestRepo(flags features.Resolver, probe func(string) bool) (*CompositeNavigationRepo, *fakeRegionBackend, *fakeRegionBackend) {
@@ -117,6 +131,66 @@ func TestCompositeRoutingRegistryAndSnapStayNative(t *testing.T) {
 	}
 	if native.snapCalls != 1 || pgrouting.snapCalls != 0 {
 		t.Fatalf("Snap calls native=%d pgrouting=%d, want 1/0", native.snapCalls, pgrouting.snapCalls)
+	}
+}
+
+func TestCompositeEdgeSnapRoutesAlwaysUseNativeFallback(t *testing.T) {
+	flags := features.NewFlags(config.FeatureFlags{PGRoutingEnabled: true})
+	probeCalls := 0
+	repo, native, pgrouting := newCompositeTestRepo(flags, func(string) bool {
+		probeCalls++
+		return true
+	})
+	from := routing.EdgeSnapResult{Valid: true, EdgeID: 1}
+	to := routing.EdgeSnapResult{Valid: true, EdgeID: 2}
+	for i := 0; i < 2; i++ {
+		if _, err := repo.RouteInRegionEdges("cr-sj", "remote", from, to); err != nil {
+			t.Fatalf("RouteInRegionEdges: %v", err)
+		}
+	}
+	if len(native.edgeRouteCalls) != 2 {
+		t.Fatalf("native edge route calls = %d, want 2 (pgRouting selected still falls back to native A*)", len(native.edgeRouteCalls))
+	}
+	if len(pgrouting.edgeRouteCalls) != 0 {
+		t.Fatalf("pgRouting edge route calls = %v, want none (partial-edge geometry is native-only)", pgrouting.edgeRouteCalls)
+	}
+	if probeCalls != 1 {
+		t.Fatalf("extension probe calls = %d, want 1 cached per datasource", probeCalls)
+	}
+	if len(repo.edgeSnapWarned) != 1 {
+		t.Fatalf("edge-snap fallback warnings = %d, want one warning key for region|datasource", len(repo.edgeSnapWarned))
+	}
+	// Edge snapping stays on the native authority too.
+	if _, _, err := repo.SnapEdgeWithError(1, 2, "remote", "cr-sj"); err != nil {
+		t.Fatalf("SnapEdgeWithError: %v", err)
+	}
+	if native.edgeSnapCalls != 1 || pgrouting.edgeSnapCalls != 0 {
+		t.Fatalf("edge snap calls native=%d pgrouting=%d, want 1/0", native.edgeSnapCalls, pgrouting.edgeSnapCalls)
+	}
+}
+
+func TestCompositeEdgeSnapFlagOffNeverUsesPGRoutingOrProbes(t *testing.T) {
+	flags := features.NewFlags(config.FeatureFlags{PGRoutingEnabled: false})
+	probeCalls := 0
+	repo, native, pgrouting := newCompositeTestRepo(flags, func(string) bool {
+		probeCalls++
+		return true
+	})
+	if _, err := repo.RouteInRegionEdges("cr-sj", "", routing.EdgeSnapResult{}, routing.EdgeSnapResult{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(native.edgeRouteCalls) != 1 || len(pgrouting.edgeRouteCalls) != 0 {
+		t.Fatalf("calls native=%d pgrouting=%d, want native only", len(native.edgeRouteCalls), len(pgrouting.edgeRouteCalls))
+	}
+	if probeCalls != 0 || len(repo.edgeSnapWarned) != 0 {
+		t.Fatalf("flag off must not probe or warn: probes=%d warnings=%d", probeCalls, len(repo.edgeSnapWarned))
+	}
+}
+
+func TestCompositeEdgeSnapWithoutNativeFailsClosed(t *testing.T) {
+	repo := &CompositeNavigationRepo{}
+	if _, err := repo.RouteInRegionEdges("cr-sj", "", routing.EdgeSnapResult{}, routing.EdgeSnapResult{}); err == nil {
+		t.Fatal("edge-snap routing without a native authority must fail closed, not fall back")
 	}
 }
 

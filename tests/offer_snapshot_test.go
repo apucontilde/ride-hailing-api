@@ -46,12 +46,13 @@ func TestOfferSnapshotPrivacyAndRESTAuthorizationBoundary(t *testing.T) {
 	stopLat, stopLng := pickupLat+0.001, pickupLng+0.001
 
 	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]interface{}{
-		"pickup_lat":      pickupLat,
-		"pickup_lng":      pickupLng,
-		"dropoff_lat":     dropoffLat,
-		"dropoff_lng":     dropoffLng,
-		"pickup_address":  pickupAddress,
-		"dropoff_address": dropoffAddress,
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat,
+		"pickup_lng":          pickupLng,
+		"dropoff_lat":         dropoffLat,
+		"dropoff_lng":         dropoffLng,
+		"pickup_address":      pickupAddress,
+		"dropoff_address":     dropoffAddress,
 		"stops": []map[string]interface{}{{
 			"lat": stopLat, "lng": stopLng, "address": stopAddress,
 		}},

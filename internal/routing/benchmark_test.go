@@ -2,6 +2,7 @@ package routing
 
 import (
 	"math"
+	"runtime"
 	"testing"
 )
 
@@ -133,6 +134,55 @@ func BenchmarkRoute(b *testing.B) {
 	})
 }
 
+func BenchmarkNearestEdgeLinear(b *testing.B) {
+	g := benchmarkGridGraph(benchGridN)
+	lat, lng := benchQuery()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok := g.scanNearestEdge(lat, lng); !ok {
+			b.Fatal("no nearest edge")
+		}
+	}
+}
+
+func BenchmarkNearestEdgeGrid(b *testing.B) {
+	g := benchmarkGridGraph(benchGridN)
+	lat, lng := benchQuery()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok := g.gridNearestEdge(lat, lng); !ok {
+			b.Fatal("no nearest edge")
+		}
+	}
+}
+
+func BenchmarkRouteEdgeSnapped(b *testing.B) {
+	nodes, edges := benchmarkGrid(benchGridN)
+	for i := range edges {
+		edges[i].ID = int64(i + 1)
+	}
+	g := NewGraph(nodes, edges)
+	fromLat, fromLng := benchQuery()
+	toLat, toLng := fromLat+benchStep, fromLng
+	from, ok := g.NearestEdge(fromLat, fromLng)
+	if !ok {
+		b.Fatal("no from edge")
+	}
+	to, ok := g.NearestEdge(toLat, toLng)
+	if !ok {
+		b.Fatal("no to edge")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := g.RouteEdgeSnapped(from, to, CostWeights{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 func BenchmarkNewGraph(b *testing.B) {
 	nodes, edges := benchmarkGrid(benchGridN)
 	b.ReportAllocs()
@@ -140,6 +190,55 @@ func BenchmarkNewGraph(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		_ = NewGraph(nodes, edges)
 	}
+}
+
+// BenchmarkGraphMemory reports a one-shot live-heap measurement of the full
+// benchmark lattice graph and, separately, of its edge-ID lookup index. Both
+// numbers are runtime.MemStats HeapAlloc deltas across an explicit GC with the
+// measured objects kept alive (and the input node/edge slices held alive as
+// the stable baseline, so they are excluded from graph-bytes). This is an
+// approximate heap measurement (not a pprof accounting), so treat it as
+// order-of-magnitude with small runtime noise. The benchmark loop itself is a
+// no-op KeepAlive; run it with -benchtime=1x for the fastest reading.
+func BenchmarkGraphMemory(b *testing.B) {
+	nodes, edges := benchmarkGrid(benchGridN)
+	for i := range edges {
+		edges[i].ID = int64(i + 1)
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	g := NewGraph(nodes, edges)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(g)
+	graphBytes := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+
+	// Measure the edge index map alone with the same key/value shape and
+	// initial capacity NewGraph uses (no extra production API).
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	index := make(map[edgeLookupKey]int, len(g.edges))
+	for i, e := range g.edges {
+		key := edgeLookupKey{id: e.id, source: e.source, target: e.target}
+		if _, exists := index[key]; !exists {
+			index[key] = i
+		}
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(index)
+	indexBytes := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		runtime.KeepAlive(g)
+		runtime.KeepAlive(index)
+	}
+	b.ReportMetric(float64(len(g.edges)), "edges")
+	b.ReportMetric(float64(graphBytes), "graph-bytes")
+	b.ReportMetric(float64(indexBytes), "edge-index-bytes")
 }
 
 // benchmarkGridElevated is the same lattice as benchmarkGrid but with a

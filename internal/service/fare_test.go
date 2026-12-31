@@ -6,6 +6,7 @@ import (
 
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
+	"ride-hailing-api/internal/routing"
 )
 
 type mockGeoRepo struct {
@@ -56,15 +57,24 @@ func (m *mockNavRepo) RegisteredRegions() ([]model.RegionRef, error) {
 	}}, nil
 }
 
-func (m *mockNavRepo) Snap(lat, lng float64, _, _ string) (model.SnapResult, bool) {
+func (m *mockNavRepo) Snap(lat, lng float64, datasource, regionID string) (model.SnapResult, bool) {
+	snap, ok, _ := m.SnapEdgeWithError(lat, lng, datasource, regionID)
+	return snap, ok
+}
+
+func (m *mockNavRepo) SnapEdgeWithError(lat, lng float64, _, _ string) (model.SnapResult, bool, error) {
 	if m.uncovered {
-		return model.SnapResult{}, false
+		return model.SnapResult{}, false, nil
 	}
-	return model.SnapResult{VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng}, true
+	return fakeSnap(lat, lng, 1), true, nil
 }
 
 func (m *mockNavRepo) RouteInRegion(_, _ string, fLat, fLng, tLat, tLng float64) ([]repository.RouteResult, error) {
 	return m.pathFunc(fLat, fLng, tLat, tLng)
+}
+
+func (m *mockNavRepo) RouteInRegionEdges(_, _ string, from, to routing.EdgeSnapResult) ([]repository.RouteResult, error) {
+	return m.pathFunc(from.Lat, from.Lng, to.Lat, to.Lng)
 }
 
 func TestFareService_CalculateEstimate(t *testing.T) {

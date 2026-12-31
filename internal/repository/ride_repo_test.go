@@ -3,7 +3,68 @@ package repository
 import (
 	"strings"
 	"testing"
+
+	"ride-hailing-api/internal/model"
 )
+
+// TestStopSnapMappingMatches covers the all-or-nothing stop-snap mapping rule:
+// it must cover every intermediate stop sequence exactly once, rejecting
+// missing, unknown, and duplicate sequences.
+func TestStopSnapMappingMatches(t *testing.T) {
+	ptr := func(v float64) *float64 { return &v }
+	mk := func(seqs ...int) []RideStopSnap {
+		out := make([]RideStopSnap, 0, len(seqs))
+		for _, seq := range seqs {
+			out = append(out, RideStopSnap{Sequence: seq, SnappedLat: ptr(9.93), SnappedLng: ptr(-84.08)})
+		}
+		return out
+	}
+	cases := []struct {
+		name  string
+		stops []int
+		snaps []RideStopSnap
+		want  bool
+	}{
+		{"no intermediate stops and no snaps", nil, nil, true},
+		{"exact one-to-one", []int{1, 2}, mk(1, 2), true},
+		{"exact one-to-one out of order", []int{1, 2}, mk(2, 1), true},
+		{"missing sequence", []int{1, 2}, mk(1), false},
+		{"empty mapping with stops", []int{1}, nil, false},
+		{"unknown sequence", []int{1}, mk(2), false},
+		{"extra unknown alongside known", []int{1, 2}, mk(1, 99), false},
+		{"duplicate sequence", []int{1, 2}, mk(1, 1), false},
+		{"duplicate only", []int{1}, mk(1, 1), false},
+		{"snaps with no stop rows", nil, mk(1), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stopSnapMappingMatches(tc.stops, tc.snaps); got != tc.want {
+				t.Errorf("stopSnapMappingMatches(%v, %+v) = %v, want %v", tc.stops, tc.snaps, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestNormalizeDestinationChangeRejectsPlaceholderSnapPair ensures a (0,0)
+// placeholder snap clears the whole itinerary snap set (all-or-nothing).
+func TestNormalizeDestinationChangeRejectsPlaceholderSnapPair(t *testing.T) {
+	ptr := func(v float64) *float64 { return &v }
+	change := normalizeDestinationChange(DestinationChange{
+		Destination:       model.RideStop{Lat: 9.95, Lng: -84.06},
+		PickupSnappedLat:  ptr(9.931),
+		PickupSnappedLng:  ptr(-84.081),
+		DropoffSnappedLat: ptr(0),
+		DropoffSnappedLng: ptr(0),
+		StopSnaps: []RideStopSnap{
+			{Sequence: 1, SnappedLat: ptr(9.94), SnappedLng: ptr(-84.07)},
+		},
+	})
+	if change.PickupSnappedLat != nil || change.PickupSnappedLng != nil ||
+		change.DropoffSnappedLat != nil || change.DropoffSnappedLng != nil ||
+		change.StopSnaps != nil {
+		t.Fatalf("placeholder snap did not clear all snaps: %+v", change)
+	}
+}
 
 // TestUpdateRideStatusQuery pins the DB-free shape of the status UPDATE built by
 // updateRideStatusQuery: a status WITH a timestamp column keeps the exact

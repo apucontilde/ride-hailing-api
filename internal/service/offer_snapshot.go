@@ -133,8 +133,9 @@ func (b *OfferSnapshotBuilder) BuildBase(ride *model.Ride, stops []model.RideSto
 		return base
 	}
 	base.RideID = ride.ID
-	base.PickupLat = ride.PickupLat
-	base.PickupLng = ride.PickupLng
+	// Candidate pickup ETA/route target uses the persisted snapped pickup when
+	// valid (raw fallback); the coarse area labels stay on the raw request pins.
+	base.PickupLat, base.PickupLng = ride.EffectivePickup()
 
 	base.PickupAreaLabel = b.labelArea("pickup", ride.ID, ride.PickupLat, ride.PickupLng)
 	base.DropoffAreaLabel = b.labelArea("dropoff", ride.ID, ride.DropoffLat, ride.DropoffLng)
@@ -154,12 +155,15 @@ func (b *OfferSnapshotBuilder) BuildBase(ride *model.Ride, stops []model.RideSto
 	if b == nil || b.navSvc == nil {
 		return base
 	}
+	pickupLat, pickupLng := ride.EffectivePickup()
+	dropoffLat, dropoffLng := ride.EffectiveDropoff()
 	waypoints := make([]model.LatLng, 0, stopCount+2)
-	waypoints = append(waypoints, model.LatLng{Lat: ride.PickupLat, Lng: ride.PickupLng})
+	waypoints = append(waypoints, model.LatLng{Lat: pickupLat, Lng: pickupLng})
 	for _, stop := range intermediate {
-		waypoints = append(waypoints, model.LatLng{Lat: stop.Lat, Lng: stop.Lng})
+		lat, lng := stop.EffectivePoint()
+		waypoints = append(waypoints, model.LatLng{Lat: lat, Lng: lng})
 	}
-	waypoints = append(waypoints, model.LatLng{Lat: ride.DropoffLat, Lng: ride.DropoffLng})
+	waypoints = append(waypoints, model.LatLng{Lat: dropoffLat, Lng: dropoffLng})
 
 	route, err := b.navSvc.GetItineraryRoute(waypoints)
 	if err != nil {
@@ -249,21 +253,18 @@ func offerTimeoutSeconds(timeout time.Duration) int {
 }
 
 // offerPayout computes the server-owned estimated driver payout in integer
-// minor units using the exact completion-credit formula
-// round(total_fare × (1 − commission) × 100). It returns nils when currency or
-// minor-unit precision is unavailable (or the inputs are unusable), so the
-// offer payload omits all payout fields instead of guessing.
+// minor units using the exact completion-credit helpers: the ride's
+// authoritative integer-minor fare total (currency exponent aware) times
+// (1 − commission) with the shared half-up rounding. It returns nils when
+// currency/minor-unit precision is unavailable or the inputs are unusable, so
+// the offer payload omits all payout fields instead of guessing.
 func offerPayout(ride *model.Ride, commissionRate float64) (*int64, string, *int) {
-	if ride == nil || ride.FareCurrency == nil {
+	if ride == nil {
 		return nil, "", nil
 	}
-	rawCurrency := strings.TrimSpace(*ride.FareCurrency)
-	if rawCurrency == "" {
-		return nil, "", nil
-	}
-	currency, err := model.CanonicalCurrency(rawCurrency)
+	amountMinor, currency, err := repository.CashRideAmountMinor(ride)
 	if err != nil {
-		log.Printf("ride %s: offer snapshot omitting payout: unusable fare currency %q: %v", ride.ID, rawCurrency, err)
+		log.Printf("ride %s: offer snapshot omitting payout: unusable fare total/currency: %v", ride.ID, err)
 		return nil, "", nil
 	}
 	exponent, err := model.CurrencyMinorUnitExponent(currency)
@@ -271,19 +272,10 @@ func offerPayout(ride *model.Ride, commissionRate float64) (*int64, string, *int
 		log.Printf("ride %s: offer snapshot omitting payout: minor-unit exponent unavailable for %q: %v", ride.ID, currency, err)
 		return nil, "", nil
 	}
-	if math.IsNaN(commissionRate) || math.IsInf(commissionRate, 0) || commissionRate < 0 || commissionRate > 1 {
-		log.Printf("ride %s: offer snapshot omitting payout: invalid commission rate %v", ride.ID, commissionRate)
+	amount, err := repository.CashNetEarningCents(amountMinor, commissionRate)
+	if err != nil {
+		log.Printf("ride %s: offer snapshot omitting payout: unusable computed payout: %v", ride.ID, err)
 		return nil, "", nil
 	}
-	if math.IsNaN(ride.TotalFare) || math.IsInf(ride.TotalFare, 0) || ride.TotalFare < 0 {
-		log.Printf("ride %s: offer snapshot omitting payout: unusable fare total %v", ride.ID, ride.TotalFare)
-		return nil, "", nil
-	}
-	raw := ride.TotalFare * (1 - commissionRate) * 100
-	if math.IsNaN(raw) || math.IsInf(raw, 0) || raw < 0 || raw > float64(math.MaxInt64) {
-		log.Printf("ride %s: offer snapshot omitting payout: unusable computed payout %v", ride.ID, raw)
-		return nil, "", nil
-	}
-	amount := int64(math.Round(raw))
 	return &amount, currency, &exponent
 }

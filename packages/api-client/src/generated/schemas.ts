@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/openapi.json (sha256 b4497064a2cbb9d9…).
+// Source: docs/openapi.json (sha256 6407b1cea410bb62…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -131,7 +131,7 @@ export const HandlerAdminPartySummarySchema = z.object({
 export const HandlerPaymentMethodSnapshotViewSchema = z.object({
   "brand": z.string().optional(),
   "last4": z.string().optional(),
-  "method_type": z.string().optional(),
+  "method_type": z.enum(["cash", "card", "wallet"]),
 }).catchall(z.unknown());
 
 
@@ -261,6 +261,7 @@ export const HandlerAdminRideListItemSchema = z.object({
   "driver_id": z.string().optional(),
   "dropoff_address": z.string().optional(),
   "id": z.string().optional(),
+  "payment_method_type": z.enum(["cash", "card", "wallet"]).optional(),
   "payment_status": z.string().optional(),
   "pickup_address": z.string().optional(),
   "region_id": z.string().optional(),
@@ -275,26 +276,24 @@ export const HandlerAdminRideListItemSchema = z.object({
 }).catchall(z.unknown());
 
 
-export const ModelRideStopSchema = z.object({
-  "address": z.string().optional(),
-  "created_at": z.string().optional(),
-  "id": z.string().optional(),
-  "kind": z.string().optional(),
-  "lat": z.number().optional(),
-  "lng": z.number().optional(),
-  "passed_at": z.string().nullable().optional(),
-  "ride_id": z.string().optional(),
-  "sequence": z.number().int().optional(),
-  "status": z.enum(["pending", "passed"]).optional(),
-  "updated_at": z.string().optional(),
+export const HandlerAdminRideStopSchema = z.object({
+  "address": z.string(),
+  "created_at": z.string(),
+  "id": z.string(),
+  "kind": z.string(),
+  "passed_at": z.string().nullable(),
+  "ride_id": z.string(),
+  "sequence": z.number().int(),
+  "status": z.enum(["pending", "passed"]),
+  "updated_at": z.string(),
 }).catchall(z.unknown());
 
 
 export const HandlerAdminRideDetailResponseSchema = z.object({
   "driver": HandlerAdminPartySummarySchema.optional(),
-  "ride": HandlerAdminRideListItemSchema.optional(),
+  "ride": HandlerAdminRideListItemSchema,
   "rider": HandlerAdminPartySummarySchema.optional(),
-  "stops": z.array(ModelRideStopSchema).optional(),
+  "stops": z.array(HandlerAdminRideStopSchema),
 }).catchall(z.unknown());
 
 
@@ -468,6 +467,7 @@ export const HandlerRideReceiptPaymentSchema = z.object({
   "currency": z.string().optional(),
   "net_cents": z.number().int().optional(),
   "payment_id": z.string().optional(),
+  "payment_method_type": z.enum(["cash", "card", "wallet"]).optional(),
   "refunded_cents": z.number().int().optional(),
   "status": z.string().optional(),
 }).catchall(z.unknown());
@@ -525,6 +525,11 @@ export const HandlerChangeDestinationRequestSchema = z.object({
   "expected_version": z.number().int().nullable().optional(),
   "lat": z.number(),
   "lng": z.number(),
+}).catchall(z.unknown());
+
+
+export const HandlerConfirmCashReceivedRequestSchema = z.object({
+  "expected_version": z.number().int().nullable().optional(),
 }).catchall(z.unknown());
 
 
@@ -801,10 +806,19 @@ export const HandlerPolylinePointSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const HandlerSnappedWaypointSchema = z.object({
+  "raw_lat": z.number(),
+  "raw_lng": z.number(),
+  "snapped_lat": z.number().nullable().optional(),
+  "snapped_lng": z.number().nullable().optional(),
+}).catchall(z.unknown());
+
+
 export const HandlerNavigationRouteResponseSchema = z.object({
   "elevation_aware": z.boolean().optional(),
   "is_estimate": z.boolean().optional(),
   "polyline": z.array(HandlerPolylinePointSchema).optional(),
+  "snapped_waypoints": z.array(HandlerSnappedWaypointSchema),
   "total_ascent_m": z.number().optional(),
   "total_descent_m": z.number().optional(),
   "total_distance_m": z.number().optional(),
@@ -853,6 +867,8 @@ export const ModelRideSchema = z.object({
   "dropoff_address": z.string().optional(),
   "dropoff_lat": z.number().optional(),
   "dropoff_lng": z.number().optional(),
+  "dropoff_snapped_lat": z.number().nullable().optional(),
+  "dropoff_snapped_lng": z.number().nullable().optional(),
   "fare_currency": z.string().nullable().optional(),
   "fare_rate_id": z.string().nullable().optional(),
   "fare_region_id": z.string().nullable().optional(),
@@ -862,11 +878,14 @@ export const ModelRideSchema = z.object({
   "payment_failed_at": z.string().nullable().optional(),
   "payment_failure_reason": z.string().optional(),
   "payment_method_id": z.string().nullable().optional(),
+  "payment_method_type": z.enum(["cash", "card", "wallet"]).optional(),
   "payment_paid_at": z.string().nullable().optional(),
   "payment_status": z.enum(["pending", "paid", "failed"]).optional(),
   "pickup_address": z.string().optional(),
   "pickup_lat": z.number().optional(),
   "pickup_lng": z.number().optional(),
+  "pickup_snapped_lat": z.number().nullable().optional(),
+  "pickup_snapped_lng": z.number().nullable().optional(),
   "requested_at": z.string().nullable().optional(),
   "rider_id": z.string().optional(),
   "started_at": z.string().nullable().optional(),
@@ -1182,6 +1201,23 @@ export const HandlerResolvePaymentDisputeRequestSchema = z.object({
 }).catchall(z.unknown());
 
 
+export const ModelRideStopSchema = z.object({
+  "address": z.string().optional(),
+  "created_at": z.string().optional(),
+  "id": z.string().optional(),
+  "kind": z.string().optional(),
+  "lat": z.number().optional(),
+  "lng": z.number().optional(),
+  "passed_at": z.string().nullable().optional(),
+  "ride_id": z.string().optional(),
+  "sequence": z.number().int().optional(),
+  "snapped_lat": z.number().nullable().optional(),
+  "snapped_lng": z.number().nullable().optional(),
+  "status": z.enum(["pending", "passed"]).optional(),
+  "updated_at": z.string().optional(),
+}).catchall(z.unknown());
+
+
 export const HandlerRideListResponseSchema = z.object({
   "has_more": z.boolean(),
   "next_cursor": z.string().optional(),
@@ -1239,17 +1275,27 @@ export const HandlerRideReceiptResponseSchema = z.object({
 }).catchall(z.unknown());
 
 
-export const HandlerRideRequestSchema = z.object({
+export const HandlerRideRequestSchema = z.union([z.object({
   "dropoff_address": z.string().optional(),
   "dropoff_lat": z.number(),
   "dropoff_lng": z.number(),
-  "payment_method_id": z.string().nullable().optional(),
   "pickup_address": z.string().optional(),
   "pickup_lat": z.number(),
   "pickup_lng": z.number(),
   "stops": z.array(HandlerStopRequestSchema).optional(),
   "vehicle_type": z.string().optional(),
-}).catchall(z.unknown());
+  "payment_method_id": z.string(),
+}).catchall(z.unknown()), z.object({
+  "dropoff_address": z.string().optional(),
+  "dropoff_lat": z.number(),
+  "dropoff_lng": z.number(),
+  "pickup_address": z.string().optional(),
+  "pickup_lat": z.number(),
+  "pickup_lng": z.number(),
+  "stops": z.array(HandlerStopRequestSchema).optional(),
+  "vehicle_type": z.string().optional(),
+  "payment_method_type": z.enum(["cash"]),
+}).catchall(z.unknown())]);
 
 
 export const HandlerRideResponseSchema = z.object({
@@ -1356,10 +1402,13 @@ export const HandlerUpdateDriverRequestSchema = z.object({
 }).catchall(z.unknown());
 
 
-export const HandlerUpdateRidePaymentMethodRequestSchema = z.object({
+export const HandlerUpdateRidePaymentMethodRequestSchema = z.union([z.object({
   "expected_version": z.number().int().nullable().optional(),
-  "payment_method_id": z.string().nullable(),
-}).catchall(z.unknown());
+  "payment_method_id": z.string(),
+}).catchall(z.unknown()), z.object({
+  "expected_version": z.number().int().nullable().optional(),
+  "payment_method_type": z.enum(["cash"]),
+}).catchall(z.unknown())]);
 
 
 export const HandlerUpdateRideStatusRequestSchema = z.object({
@@ -1409,6 +1458,9 @@ export const HandlerWaypointRouteRequestSchema = z.object({
 export const ClientEarningsSchema = z.object({
   "available_cents": z.number().int(),
   "pending_cents": z.number().int(),
+  "cash_pending_cents": z.number().int(),
+  "cash_confirmed_cents": z.number().int(),
+  "cash_total_cents": z.number().int(),
   "withdrawn_cents": z.number().int(),
   "lifetime_cents": z.number().int(),
   "currency": z.string(),

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"sync"
 	"time"
 
@@ -39,7 +38,11 @@ type RideService struct {
 	userRepo    repository.UserRepository
 	hub         *websocket.Hub
 	fareService *FareService
-	push        PushNotifier
+	// navSvc is the shared road-edge routing service used to re-snap the whole
+	// itinerary on destination change (migration 052). Wired from fareService's
+	// NavigationService; nil in legacy harnesses (snaps clear).
+	navSvc *NavigationService
+	push   PushNotifier
 	// offerWithdrawer is wired after DispatchService construction; nil is a
 	// no-op (see OfferWithdrawer).
 	offerWithdrawer OfferWithdrawer
@@ -106,11 +109,16 @@ func (s *RideService) GetRideFareBreakdown(rideID string) (*model.RideFareBreakd
 }
 
 func NewRideService(rideRepo repository.RideRepository, userRepo repository.UserRepository, hub *websocket.Hub, fareSvc *FareService) *RideService {
+	var navSvc *NavigationService
+	if fareSvc != nil {
+		navSvc = fareSvc.navSvc
+	}
 	return &RideService{
 		rideRepo:               rideRepo,
 		userRepo:               userRepo,
 		hub:                    hub,
 		fareService:            fareSvc,
+		navSvc:                 navSvc,
 		payments:               NewPaymentService(rideRepo),
 		stopProgressFixMaxAgeS: config.DefaultGeofenceAcceptFixMaxAgeS,
 	}
@@ -178,6 +186,17 @@ func (s *RideService) flowOutboxEventBestEffort(ctx context.Context, event *mode
 func (s *RideService) SetEarnings(repo repository.EarningsRepository, commissionRate float64) {
 	s.earnings = repo
 	s.payoutCommissionRate = commissionRate
+	// Confirmation derives the same expected net credit from the locked ride
+	// fare so zero-net-credit Cash rides agree with completion.
+	if s.payments != nil {
+		s.payments.SetPayoutCommissionRate(commissionRate)
+	}
+}
+
+// SetAuditService installs the append-only audit service used inside the
+// transactional Cash receipt-confirmation write (migration 051).
+func (s *RideService) SetAuditService(audit *AuditService) {
+	s.payments.SetAuditService(audit)
 }
 
 // SetPaymentMethodRepository installs the rider-scoped store used to validate
@@ -461,12 +480,33 @@ type StopInput struct {
 
 func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffLat, dropoffLng float64,
 	pickupAddr, dropoffAddr, vehicleType, idempotencyKey string, stops []model.RideStop,
-	paymentMethodID *string) (*model.Ride, error) {
+	paymentMethodID *string, paymentMethodType string) (*model.Ride, error) {
 
-	if paymentMethodID != nil {
-		if err := s.validatePaymentMethodOwnership(riderID, *paymentMethodID); err != nil {
+	// Explicit selection only (migration 051): exactly one of a saved
+	// rider-owned payment_method_id or payment_method_type "cash". No server
+	// implicit default lookup/unlink; omitted/both/invalid are validation
+	// errors naming the public fields.
+	hasMethodID := paymentMethodID != nil && *paymentMethodID != ""
+	hasType := paymentMethodType != ""
+	if hasMethodID && hasType {
+		return nil, invalidf("Provide either payment_method_id or payment_method_type, not both")
+	}
+	if !hasMethodID && !hasType {
+		return nil, invalidf("payment_method_id or payment_method_type is required")
+	}
+	if hasType && paymentMethodType != model.PaymentMethodTypeCash {
+		return nil, invalidf("Invalid payment_method_type")
+	}
+	selectedMethodType := model.PaymentMethodTypeCash
+	if hasMethodID {
+		methodType, err := s.validatePaymentMethodOwnership(riderID, *paymentMethodID)
+		if err != nil {
 			return nil, err
 		}
+		selectedMethodType = methodType
+	}
+	if !hasMethodID {
+		paymentMethodID = nil
 	}
 
 	// Price the ordered itinerary pickup → intermediate stops… → dropoff, so a
@@ -502,29 +542,34 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 	}
 
 	ride := &model.Ride{
-		RiderID:         riderID,
-		PickupLat:       pickupLat,
-		PickupLng:       pickupLng,
-		DropoffLat:      dropoffLat,
-		DropoffLng:      dropoffLng,
-		PickupAddress:   pickupAddr,
-		DropoffAddress:  dropoffAddr,
-		VehicleType:     vehicleType,
-		IdempotencyKey:  idempotencyKey,
-		BaseFare:        estimate.BaseFare,
-		DistanceFare:    estimate.DistanceFare,
-		TimeFare:        estimate.TimeFare,
-		SurgeMultiplier: estimate.SurgeMultiplier,
-		TotalFare:       estimate.Total,
-		FareRegionID:    &fareRegionID,
-		FareRateID:      &fareRateID,
-		FareCurrency:    &fareCurrency,
-		GradeUpliftPct:  &gradeUpliftPct,
-		GradeAscentM:    gradeAscentM,
-		PaymentMethodID: paymentMethodID,
-		PaymentStatus:   model.PaymentStatusPending,
-		Stops:           stops,
+		RiderID:           riderID,
+		PickupLat:         pickupLat,
+		PickupLng:         pickupLng,
+		DropoffLat:        dropoffLat,
+		DropoffLng:        dropoffLng,
+		PickupAddress:     pickupAddr,
+		DropoffAddress:    dropoffAddr,
+		VehicleType:       vehicleType,
+		IdempotencyKey:    idempotencyKey,
+		BaseFare:          estimate.BaseFare,
+		DistanceFare:      estimate.DistanceFare,
+		TimeFare:          estimate.TimeFare,
+		SurgeMultiplier:   estimate.SurgeMultiplier,
+		TotalFare:         estimate.Total,
+		FareRegionID:      &fareRegionID,
+		FareRateID:        &fareRateID,
+		FareCurrency:      &fareCurrency,
+		GradeUpliftPct:    &gradeUpliftPct,
+		GradeAscentM:      gradeAscentM,
+		PaymentMethodID:   paymentMethodID,
+		PaymentMethodType: selectedMethodType,
+		PaymentStatus:     model.PaymentStatusPending,
+		Stops:             stops,
 	}
+	// Persist the SAME snapped itinerary outcome the quote/create route used
+	// (migration 052): all-or-nothing across pickup, intermediate stops and the
+	// destination sentinel; estimates/uncovered itineraries clear every snap.
+	applyCreateSnaps(ride, estimate.SnappedWaypoints, !estimate.IsEstimate)
 
 	if err := s.rideRepo.CreateRide(ride); err != nil {
 		return nil, fmt.Errorf("failed to create ride: %w", err)
@@ -559,18 +604,11 @@ func (s *RideService) RequestRide(riderID string, pickupLat, pickupLng, dropoffL
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
 			RideID:    ride.ID,
+			Version:   ride.Version,
 			Status:    "pending",
 			Timestamp: time.Now(),
-			Pickup: &websocket.PlaceInfo{
-				Lat:     pickupLat,
-				Lng:     pickupLng,
-				Address: pickupAddr,
-			},
-			Dropoff: &websocket.PlaceInfo{
-				Lat:     dropoffLat,
-				Lng:     dropoffLng,
-				Address: dropoffAddr,
-			},
+			Pickup:    ridePickupPlaceInfo(ride),
+			Dropoff:   rideDropoffPlaceInfo(ride),
 		},
 	})
 
@@ -595,7 +633,7 @@ func (s *RideService) notifyCancelledFromIdempotentRepeat(fresh *model.Ride, act
 	if fresh.DriverID != nil && *fresh.DriverID == offeredDriverID {
 		return
 	}
-	msg := cancelledMessage(fresh.ID, actor)
+	msg := cancelledMessage(fresh, actor)
 	s.hub.SendToUser(offeredDriverID, msg)
 	s.notifyOffline(offeredDriverID, pushMessageForStatus("cancelled", fresh.ID))
 }
@@ -605,7 +643,7 @@ func (s *RideService) notifyCancelledFromIdempotentRepeat(fresh *model.Ride, act
 // and the currently-offered driver when distinct, deduplicated; pushes follow
 // the same recipient set (plan §4.4).
 func (s *RideService) broadcastCancelled(fresh *model.Ride, actor, offeredDriverID string) {
-	msg := cancelledMessage(fresh.ID, actor)
+	msg := cancelledMessage(fresh, actor)
 	recipients := make([]string, 0, 3)
 	seen := make(map[string]bool, 3)
 	add := func(id string) {
@@ -628,11 +666,12 @@ func (s *RideService) broadcastCancelled(fresh *model.Ride, actor, offeredDriver
 	}
 }
 
-func cancelledMessage(rideID, actor string) websocket.OutgoingMessage {
+func cancelledMessage(ride *model.Ride, actor string) websocket.OutgoingMessage {
 	return websocket.OutgoingMessage{
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
-			RideID:      rideID,
+			RideID:      ride.ID,
+			Version:     ride.Version,
 			Status:      "cancelled",
 			Timestamp:   time.Now(),
 			CancelledBy: actor,
@@ -715,6 +754,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
 			RideID:    rideID,
+			Version:   ride.Version,
 			Status:    newStatus,
 			Timestamp: time.Now(),
 		},
@@ -819,6 +859,13 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 			if finalFareEstimate != nil && s.fareService != nil {
 				if berr := s.fareService.SaveRideFareBreakdown(rideID, finalFareEstimate); berr != nil {
 					log.Printf("ride %s: completed but final fare breakdown could not be persisted: %v", rideID, berr)
+				} else {
+					// Keep the in-memory ride's integer-minor total in lockstep
+					// with the persisted final breakdown so payment obligation
+					// and receipt/confirmation amounts agree with the locked DB
+					// row (never the stale booked minor total).
+					totalMinor := finalFareEstimate.Breakdown.TotalMinor
+					ride.FareTotalMinor = &totalMinor
 				}
 			}
 		}
@@ -852,9 +899,31 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 		// completed→completed, so an ops retry is a ledger `adjustment`,
 		// never a second credit.
 		if s.earnings != nil && ride.DriverID != nil {
-			creditCents := int64(math.Round(ride.TotalFare * (1 - s.payoutCommissionRate) * 100))
-			if creditCents > 0 {
-				if cerr := s.earnings.CreditRideEarning(*ride.DriverID, rideID, creditCents); cerr != nil {
+			// Shared with confirmation: derive the net credit from the locked
+			// authoritative integer-minor fare total (currency exponent aware)
+			// and the same half-up commission helper. A net credit <= 0 (zero
+			// fare, full commission, or rounding to zero) inserts no earning
+			// row; confirmation knows the expected net from the same helpers
+			// and records a positive-fare Cash capture/paid without waiting for
+			// an earning row. A missing/invalid currency or total is a failed
+			// money computation and never answers completion success.
+			amountMinor, _, aerr := repository.CashRideAmountMinor(ride)
+			if aerr != nil {
+				creditErr = fmt.Errorf("failed to compute driver earning: %w", aerr)
+				log.Printf("ride %s: completed but earnings amount could not be resolved (clients are still notified): %v", rideID, aerr)
+			} else if creditCents, nerr := repository.CashNetEarningCents(amountMinor, s.payoutCommissionRate); nerr != nil {
+				creditErr = fmt.Errorf("failed to compute driver earning: %w", nerr)
+				log.Printf("ride %s: completed but earnings credit could not be computed (clients are still notified): %v", rideID, nerr)
+			} else if creditCents > 0 {
+				// Platform rides credit withdrawable 'available' earnings; Cash
+				// rides credit a separate cash 'pending' earning (migration 051)
+				// that the driver's receipt confirmation moves to 'confirmed'
+				// and which is excluded from the withdrawable balance.
+				settlementType := model.SettlementTypePlatform
+				if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+					settlementType = model.SettlementTypeCash
+				}
+				if cerr := s.earnings.CreditRideEarning(*ride.DriverID, rideID, creditCents, settlementType); cerr != nil {
 					creditErr = fmt.Errorf("failed to credit driver earning: %w", cerr)
 					log.Printf("ride %s: completed but earnings credit failed (clients are still notified; settle via a ledger adjustment): %v", rideID, cerr)
 				}
@@ -885,6 +954,7 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 
 		msg.Data = websocket.RideUpdateData{
 			RideID:          rideID,
+			Version:         ride.Version,
 			Status:          newStatus,
 			Timestamp:       now,
 			Fare:            fare,
@@ -1008,8 +1078,9 @@ func (s *RideService) broadcastStopProgress(ride *model.Ride, stop *model.RideSt
 // prices the ACTUAL driven trace against the booked card, so a mid-trip
 // detour is charged by the distance actually driven, not by re-estimating the
 // itinerary here. It also does not re-route: route cost stays meters and the
-// routing contract is frozen, so the client re-requests
-// GET /navigation/route for the new leg.
+// routing contract is frozen, so the client re-requests the route for the new
+// leg (POST /navigation/route raw waypoint body, or the legacy GET two-point
+// facade).
 func (s *RideService) ChangeDestination(rideID, riderID string, dest model.RideStop) (*model.Ride, error) {
 	return s.ChangeDestinationWithVersion(rideID, riderID, dest, nil)
 }
@@ -1033,12 +1104,37 @@ func (s *RideService) ChangeDestinationWithVersion(rideID, riderID string, dest 
 		}
 	}
 
+	// Re-snap the WHOLE itinerary from the stored raw coordinates and the new
+	// destination using the shared road-edge route composition. A routing/snap
+	// failure fails closed (500); an uncovered/mixed estimate clears all snaps.
+	stops, err := s.rideRepo.FindStopsByRideID(rideID)
+	if err != nil {
+		return nil, fmt.Errorf("load ride stops for destination snap: %w", err)
+	}
+	snapChange, err := s.destinationSnapChange(ride, stops, dest)
+	if err != nil {
+		return nil, err
+	}
+
 	effectiveVersion := expectedVersion
 	if effectiveVersion == nil && ride.Version > 0 {
 		v := ride.Version
 		effectiveVersion = &v
 	}
-	if versioned, ok := s.rideRepo.(versionedDestinationRepo); ok {
+	appliedSnapChange := repository.DestinationChange{}
+	if snapRepo, ok := s.rideRepo.(destinationSnapRepo); ok {
+		updated, rerr := snapRepo.ReplaceDestinationWithSnaps(context.Background(), rideID, effectiveVersion, snapChange)
+		if rerr != nil {
+			if errors.Is(rerr, repository.ErrConflict) {
+				return nil, fmt.Errorf("%w: %w", ErrDestinationLocked, rerr)
+			}
+			return nil, rerr
+		}
+		if updated != nil {
+			ride = updated
+		}
+		appliedSnapChange = snapChange
+	} else if versioned, ok := s.rideRepo.(versionedDestinationRepo); ok {
 		updated, rerr := versioned.ReplaceDestinationIfVersion(context.Background(), rideID, effectiveVersion, dest)
 		if rerr != nil {
 			if errors.Is(rerr, repository.ErrConflict) {
@@ -1059,6 +1155,7 @@ func (s *RideService) ChangeDestinationWithVersion(rideID, riderID string, dest 
 	ride.DropoffLat = dest.Lat
 	ride.DropoffLng = dest.Lng
 	ride.DropoffAddress = dest.Address
+	applyDestinationSnapChangeToRide(ride, appliedSnapChange)
 	// The row was just written; echo the same instant so the response does not
 	// advertise a stale updated_at and invite a pointless conditional update.
 	if ride.UpdatedAt.IsZero() || ride.Version == 0 {
@@ -1089,13 +1186,10 @@ func (s *RideService) ChangeDestinationWithVersion(rideID, riderID string, dest 
 		Type: "ride.updated",
 		Data: websocket.RideUpdateData{
 			RideID:    rideID,
+			Version:   ride.Version,
 			Status:    ride.Status,
 			Timestamp: time.Now(),
-			Dropoff: &websocket.PlaceInfo{
-				Lat:     dest.Lat,
-				Lng:     dest.Lng,
-				Address: dest.Address,
-			},
+			Dropoff:   rideDropoffPlaceInfo(ride),
 		},
 	}
 	s.hub.SendToUser(ride.RiderID, msg)
@@ -1106,32 +1200,47 @@ func (s *RideService) ChangeDestinationWithVersion(rideID, riderID string, dest 
 	return ride, nil
 }
 
-// validatePaymentMethodOwnership checks that paymentMethodID belongs to riderID.
+// validatePaymentMethodOwnership checks that paymentMethodID belongs to riderID
+// and returns the saved method's actual card/wallet type for the ride snapshot.
 // Unknown and other-rider ids collapse into repository.ErrPaymentMethodNotFound
 // so the handler answers the same 404 without leaking existence.
-func (s *RideService) validatePaymentMethodOwnership(riderID, paymentMethodID string) error {
+func (s *RideService) validatePaymentMethodOwnership(riderID, paymentMethodID string) (string, error) {
 	if s.paymentMethods == nil {
-		return ErrPaymentMethodRepoUnavailable
+		return "", ErrPaymentMethodRepoUnavailable
 	}
-	if _, err := s.paymentMethods.FindByRiderAndID(riderID, paymentMethodID); err != nil {
+	method, err := s.paymentMethods.FindByRiderAndID(riderID, paymentMethodID)
+	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return fmt.Errorf("%w: %w", repository.ErrPaymentMethodNotFound, err)
+			return "", fmt.Errorf("%w: %w", repository.ErrPaymentMethodNotFound, err)
 		}
-		return err
+		return "", err
 	}
-	return nil
+	if method == nil {
+		return "", fmt.Errorf("%w: %w", repository.ErrPaymentMethodNotFound, repository.ErrNotFound)
+	}
+	if method.MethodType != model.PaymentMethodTypeCard && method.MethodType != model.PaymentMethodTypeWallet {
+		return "", fmt.Errorf("payment method %s has unsupported type %q", paymentMethodID, method.MethodType)
+	}
+	return method.MethodType, nil
 }
 
 // UpdatePaymentMethod delegates to the payment domain's locked transaction.
-// A nil paymentMethodID unlinks the ride's payment method.
-func (s *RideService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string) (*model.Ride, error) {
-	return s.payments.UpdatePaymentMethod(rideID, riderID, paymentMethodID)
+// The selection is explicit Cash or a saved method id; completed rides are
+// locked (no payment-method switch after completion).
+func (s *RideService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string, paymentMethodType string) (*model.Ride, error) {
+	return s.payments.UpdatePaymentMethod(rideID, riderID, paymentMethodID, paymentMethodType)
 }
 
 // UpdatePaymentMethodWithVersion is the optimistic-concurrency variant of
 // UpdatePaymentMethod (migration 044).
-func (s *RideService) UpdatePaymentMethodWithVersion(rideID, riderID string, paymentMethodID *string, expectedVersion *int64) (*model.Ride, error) {
-	return s.payments.UpdatePaymentMethodWithVersion(rideID, riderID, paymentMethodID, expectedVersion)
+func (s *RideService) UpdatePaymentMethodWithVersion(rideID, riderID string, paymentMethodID *string, paymentMethodType string, expectedVersion *int64) (*model.Ride, error) {
+	return s.payments.UpdatePaymentMethodWithVersion(rideID, riderID, paymentMethodID, paymentMethodType, expectedVersion)
+}
+
+// ConfirmCashReceived delegates the assigned driver's Cash payment-received
+// confirmation to the payment domain's atomic transaction (migration 051).
+func (s *RideService) ConfirmCashReceived(ctx context.Context, rideID, driverID string, expectedVersion *int64) (*model.Ride, error) {
+	return s.payments.ConfirmCashReceived(ctx, rideID, driverID, expectedVersion)
 }
 
 // RetryPayment delegates to the payment domain's attempt/charge path.

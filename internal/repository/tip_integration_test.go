@@ -45,7 +45,8 @@ func setupTipSchema(t *testing.T) *sqlx.DB {
 		id UUID PRIMARY KEY,
 		rider_id UUID NOT NULL REFERENCES users(id),
 		status TEXT NOT NULL,
-		fare_currency TEXT
+		fare_currency TEXT,
+		payment_method_type TEXT NOT NULL DEFAULT 'card'
 	)`)
 	mustExec(t, db, `CREATE TABLE ride_tips (
 		id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -140,5 +141,45 @@ func TestTipRepoConcurrentPaymentMethodDeleteMapsToPaymentMethodNotFound(t *test
 	})
 	if !errors.Is(err, ErrPaymentMethodNotFound) {
 		t.Fatalf("FK race error = %v, want ErrPaymentMethodNotFound", err)
+	}
+}
+
+func TestTipRepoRejectsCashRideWithoutObligation(t *testing.T) {
+	db := setupTipSchema(t)
+	repo := NewTipRepo(db)
+	mustExec(t, db, `UPDATE rides SET payment_method_type = 'cash', fare_currency = 'USD' WHERE id = $1`, tipITRide)
+	mustExec(t, db, `UPDATE rides SET payment_method_type = 'wallet', fare_currency = 'USD' WHERE id = $1`, tipITRide2)
+
+	methodID := tipITMethod
+	_, _, err := repo.CreateTip(&model.RideTip{
+		RideID: tipITRide, RiderID: tipITRider, PaymentMethodID: &methodID, AmountCents: 500,
+	})
+	if !errors.Is(err, ErrConflict) || !errors.Is(err, ErrCashPaymentOperationDenied) {
+		t.Fatalf("cash ride tip error = %v, want ErrConflict + ErrCashPaymentOperationDenied", err)
+	}
+	var tipCount, paymentCount, ledgerCount int
+	if err := db.Get(&tipCount, `SELECT COUNT(*) FROM ride_tips WHERE ride_id = $1`, tipITRide); err != nil {
+		t.Fatalf("count cash tips: %v", err)
+	}
+	if err := db.Get(&paymentCount, `SELECT COUNT(*) FROM payments WHERE ride_id = $1 AND kind = 'tip'`, tipITRide); err != nil {
+		t.Fatalf("count cash tip obligations: %v", err)
+	}
+	if err := db.Get(&ledgerCount, `SELECT COUNT(*) FROM payment_ledger_entries WHERE ride_id = $1 AND entry_type = 'tip'`, tipITRide); err != nil {
+		t.Fatalf("count cash tip ledger entries: %v", err)
+	}
+	if tipCount != 0 || paymentCount != 0 || ledgerCount != 0 {
+		t.Fatalf("cash ride tip wrote rows: tips=%d obligations=%d ledger=%d, want 0", tipCount, paymentCount, ledgerCount)
+	}
+
+	// Wallet rides remain eligible and create the canonical obligation + ledger.
+	walletMethodID := tipITMethod2
+	walletTip, created, err := repo.CreateTip(&model.RideTip{
+		RideID: tipITRide2, RiderID: tipITRider, PaymentMethodID: &walletMethodID, AmountCents: 500,
+	})
+	if err != nil {
+		t.Fatalf("wallet ride tip: %v", err)
+	}
+	if !created || walletTip.PaymentID == nil || walletTip.AmountCents != 500 {
+		t.Fatalf("wallet tip = %+v created=%v, want canonical obligation tip", walletTip, created)
 	}
 }

@@ -74,13 +74,10 @@ func TestAdminOpsRepositoriesIntegration(t *testing.T) {
 	}
 
 	// Rides list filters + cursor.
-	mustExec(t, db, `CREATE TABLE rides (
-		id UUID PRIMARY KEY, rider_id UUID NOT NULL, driver_id UUID,
-		status TEXT NOT NULL, fare_region_id TEXT,
-		created_at TIMESTAMPTZ NOT NULL, updated_at TIMESTAMPTZ NOT NULL)`)
-	mustExec(t, db, `INSERT INTO rides (id, rider_id, status, fare_region_id, created_at, updated_at) VALUES
-		('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'pending', 'cr-sj', NOW() - INTERVAL '2 minutes', NOW()),
-		('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'accepted', 'cr-lc', NOW() - INTERVAL '1 minute', NOW())`)
+	createRidesTableInSchema(t, db)
+	mustExec(t, db, `INSERT INTO rides (id, rider_id, status, fare_region_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, created_at, updated_at) VALUES
+		('20000000-0000-0000-0000-000000000001', '10000000-0000-0000-0000-000000000001', 'pending', 'cr-sj', 9.93, -84.08, 9.94, -84.09, NOW() - INTERVAL '2 minutes', NOW()),
+		('20000000-0000-0000-0000-000000000002', '10000000-0000-0000-0000-000000000002', 'accepted', 'cr-lc', 9.95, -84.10, 9.96, -84.11, NOW() - INTERVAL '1 minute', NOW())`)
 	rideRepo := NewRideRepo(db)
 	ridePage1, err := rideRepo.ListRidesForAdmin(ctx, AdminRideFilter{RegionID: "cr-sj", Limit: 1})
 	if err != nil || len(ridePage1.Rides) != 1 || ridePage1.Rides[0].ID != "20000000-0000-0000-0000-000000000001" {

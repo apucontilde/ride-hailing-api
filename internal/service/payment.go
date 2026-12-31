@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmoiron/sqlx"
+
 	"ride-hailing-api/internal/authz"
 	"ride-hailing-api/internal/config"
 	"ride-hailing-api/internal/model"
@@ -32,13 +34,15 @@ func (e *PaymentFailureError) Error() string { return e.Reason }
 // payment-domain repository and PaymentProviderAdapter are the sole charge
 // path; a nil adapter leaves obligations honestly pending.
 type PaymentService struct {
-	rideRepo      repository.RideRepository
-	attempts      repository.PaymentAttemptRepository
-	methods       repository.PaymentMethodRepository
-	domain        repository.PaymentDomainRepository
-	provider      PaymentProviderAdapter
-	chargeTimeout time.Duration
-	outbox        *OutboxService
+	rideRepo             repository.RideRepository
+	attempts             repository.PaymentAttemptRepository
+	methods              repository.PaymentMethodRepository
+	domain               repository.PaymentDomainRepository
+	provider             PaymentProviderAdapter
+	chargeTimeout        time.Duration
+	outbox               *OutboxService
+	audit                *AuditService
+	payoutCommissionRate float64
 }
 
 func NewPaymentService(rideRepo repository.RideRepository) *PaymentService {
@@ -74,12 +78,119 @@ func (s *PaymentService) SetChargeTimeout(timeout time.Duration) {
 	s.chargeTimeout = timeout
 }
 
+// SetPayoutCommissionRate installs the completion-credit commission rate so
+// cash receipt confirmation derives the same expected net earning (including
+// zero-net full-commission/rounding-to-zero rides) from the locked ride fare.
+func (s *PaymentService) SetPayoutCommissionRate(rate float64) {
+	if s != nil {
+		s.payoutCommissionRate = rate
+	}
+}
+
 // SetOutbox installs the optional outbox producer used for post-commit
 // payment.updated/audit events. Nil is the documented no-outbox harness mode.
 func (s *PaymentService) SetOutbox(outbox *OutboxService) {
 	if s != nil {
 		s.outbox = outbox
 	}
+}
+
+// SetAuditService installs the append-only audit service used for the
+// transactional payment.cash_received confirmation audit row (migration 051).
+// Nil stays a no-op for db-less harnesses.
+func (s *PaymentService) SetAuditService(audit *AuditService) {
+	if s != nil {
+		s.audit = audit
+	}
+}
+
+// ConfirmCashReceived records the assigned driver's confirmation that a
+// completed Cash ride was paid directly. The repository owns the single
+// transaction (ride -> payment -> earning); this method supplies the
+// transactional outbox/audit hooks so the event and audit row commit or roll
+// back atomically with the payment transition.
+func (s *PaymentService) ConfirmCashReceived(ctx context.Context, rideID, driverID string, expectedVersion *int64) (*model.Ride, error) {
+	if s == nil || s.domain == nil {
+		return nil, errors.New("payment domain repository is not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	hooks := repository.CashConfirmationHooks{
+		EnqueueOutbox: func(ctx context.Context, tx *sqlx.Tx, info repository.CashConfirmationInfo) error {
+			if s.outbox == nil {
+				return nil
+			}
+			payload, err := json.Marshal(map[string]any{
+				"ride_id":      info.RideID,
+				"payment_id":   info.PaymentID,
+				"driver_id":    info.DriverID,
+				"amount_cents": info.AmountCents,
+				"currency":     info.Currency,
+				"method_type":  model.PaymentMethodTypeCash,
+			})
+			if err != nil {
+				return err
+			}
+			aggregateType, aggregateID := "payment", info.PaymentID
+			if aggregateID == "" {
+				aggregateType, aggregateID = "ride", info.RideID
+			}
+			dedup := "payment.cash_received:" + info.RideID
+			event := &model.OutboxEvent{
+				AggregateType: aggregateType,
+				AggregateID:   aggregateID,
+				EventType:     "payment.cash_received",
+				Payload:       payload,
+				DedupKey:      &dedup,
+			}
+			if tx == nil {
+				return s.outbox.Enqueue(ctx, event)
+			}
+			return s.outbox.EnqueueTx(ctx, tx, event)
+		},
+		RecordAudit: func(ctx context.Context, tx *sqlx.Tx, info repository.CashConfirmationInfo) error {
+			if s.audit == nil {
+				return nil
+			}
+			resourceType, resourceID := "payment", info.PaymentID
+			if resourceID == "" {
+				resourceType, resourceID = "ride", info.RideID
+			}
+			entry := AuditEntry{
+				ActorID:      info.DriverID,
+				ActorRole:    "driver",
+				Action:       CashReceiptAuditAction,
+				ResourceType: resourceType,
+				ResourceID:   resourceID,
+				Outcome:      "success",
+				Metadata: map[string]any{
+					"ride_id":      info.RideID,
+					"payment_id":   info.PaymentID,
+					"driver_id":    info.DriverID,
+					"amount_cents": info.AmountCents,
+					"currency":     info.Currency,
+					"method_type":  model.PaymentMethodTypeCash,
+				},
+			}
+			if tx == nil {
+				return s.audit.Record(ctx, entry)
+			}
+			return s.audit.RecordTx(ctx, tx, entry)
+		},
+	}
+	result, err := s.domain.ConfirmCashReceived(ctx, repository.ConfirmCashReceivedRequest{
+		RideID:          rideID,
+		DriverID:        driverID,
+		ExpectedVersion: expectedVersion,
+		Now:             time.Now().UTC(),
+		Hooks:           hooks,
+		CommissionRate:  s.payoutCommissionRate,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result.Ride, nil
 }
 
 func (s *PaymentService) enqueuePaymentOutbox(eventType, aggregateID string, payload map[string]any, dedupKey string) {
@@ -113,19 +224,32 @@ func (s *PaymentService) effectiveTimeout() time.Duration {
 	return s.chargeTimeout
 }
 
-// UpdatePaymentMethod links a new rider-owned payment method inside the
-// repository's ride-row-locked transaction and returns the updated ride. A nil
-// paymentMethodID unlinks the ride's method; unlinking never falls back to the
-// rider's default payment method (the default is only a request-UI preference).
-func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string) (*model.Ride, error) {
-	return s.UpdatePaymentMethodWithVersion(rideID, riderID, paymentMethodID, nil)
+// ErrCashPaymentAttemptNotAllowed is the fixed 409 conflict for card payment
+// attempts on a Cash ride (payments are paid directly to the driver).
+var ErrCashPaymentAttemptNotAllowed = errors.New("cash payment attempts are not allowed for cash rides")
+
+// MsgCashPaymentAttemptNotAllowed is the exact public 409 CONFLICT message for
+// payment attempts on Cash rides.
+const MsgCashPaymentAttemptNotAllowed = "Cash rides are paid directly to the driver; card payment attempts are not allowed."
+
+// CashReceiptAuditAction is the audit action recorded inside the confirmation
+// transaction (migration 051).
+const CashReceiptAuditAction = "payment.cash_received"
+
+// UpdatePaymentMethod replaces the ride's payment selection inside the
+// repository's ride-row-locked transaction and returns the updated ride. The
+// selection is explicit Cash (paymentMethodType == "cash", paymentMethodID
+// nil) or a saved rider-owned method id (snapshotting its card/wallet type);
+// there is no unlink/default-fallback. Completed rides are locked.
+func (s *PaymentService) UpdatePaymentMethod(rideID, riderID string, paymentMethodID *string, paymentMethodType string) (*model.Ride, error) {
+	return s.UpdatePaymentMethodWithVersion(rideID, riderID, paymentMethodID, paymentMethodType, nil)
 }
 
 // UpdatePaymentMethodWithVersion is UpdatePaymentMethod with an optional
 // client-supplied expected ride version (migration 044). When omitted, the
 // version the service loaded before the locked transaction is used so a
 // concurrent transition/edit is still caught as a 409 conflict.
-func (s *PaymentService) UpdatePaymentMethodWithVersion(rideID, riderID string, paymentMethodID *string, expectedVersion *int64) (*model.Ride, error) {
+func (s *PaymentService) UpdatePaymentMethodWithVersion(rideID, riderID string, paymentMethodID *string, paymentMethodType string, expectedVersion *int64) (*model.Ride, error) {
 	actor := authz.NewRiderActor(riderID)
 	ride, findErr := s.rideRepo.FindByID(rideID)
 	if findErr != nil {
@@ -141,9 +265,10 @@ func (s *PaymentService) UpdatePaymentMethodWithVersion(rideID, riderID string, 
 		return nil, ErrNotRideRider
 	}
 	req := repository.UpdateRidePaymentMethodRequest{
-		RideID:          rideID,
-		RiderID:         riderID,
-		PaymentMethodID: paymentMethodID,
+		RideID:            rideID,
+		RiderID:           riderID,
+		PaymentMethodID:   paymentMethodID,
+		PaymentMethodType: paymentMethodType,
 	}
 	if expectedVersion != nil {
 		v := *expectedVersion
@@ -169,11 +294,14 @@ func (s *PaymentService) UpdatePaymentMethodWithVersion(rideID, riderID string, 
 		}
 	}
 	if s.outbox != nil {
-		s.enqueuePaymentOutbox("payment.method_updated", rideID, map[string]any{
-			"ride_id":           rideID,
-			"payment_method_id": paymentMethodID,
-			"status":            updated.PaymentStatus,
-		}, "payment-method:"+rideID+":"+strconv.FormatInt(updated.Version, 10))
+		payload := map[string]any{
+			"ride_id":             rideID,
+			"payment_method_id":   updated.PaymentMethodID,
+			"payment_method_type": updated.PaymentMethodType,
+			"status":              updated.PaymentStatus,
+		}
+		s.enqueuePaymentOutbox("payment.method_updated", rideID, payload,
+			"payment-method:"+rideID+":"+strconv.FormatInt(updated.Version, 10))
 	}
 	return updated, nil
 }
@@ -193,6 +321,8 @@ func (s *PaymentService) RetryPayment(rideID, riderID string) (*model.Ride, erro
 			return nil, ErrNotRideRider
 		}
 		switch {
+		case ride.PaymentMethodType == model.PaymentMethodTypeCash:
+			return nil, ErrCashPaymentAttemptNotAllowed
 		case ride.Status != "completed":
 			return nil, fmt.Errorf("%w: ride is not completed", ErrPaymentRetryNotAllowed)
 		case ride.PaymentStatus == model.PaymentStatusPaid:
@@ -200,6 +330,11 @@ func (s *PaymentService) RetryPayment(rideID, riderID string) (*model.Ride, erro
 		default:
 			return nil, fmt.Errorf("%w: payment method is required", ErrPaymentRetryNotAllowed)
 		}
+	}
+	// Cash rides are paid directly to the driver: card payment attempts are
+	// rejected even when a saved method id is attached.
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+		return nil, ErrCashPaymentAttemptNotAllowed
 	}
 	if s.provider == nil {
 		return nil, ErrPaymentProviderUnavailable
@@ -234,6 +369,13 @@ func (s *PaymentService) ProcessCompletionPayment(ctx context.Context, ride *mod
 	if err != nil {
 		return err
 	}
+	// Cash: record the pending obligation from the final fare and never call
+	// chargeAttempt/provider, even when an adapter is configured. The assigned
+	// driver's receipt confirmation moves it to paid.
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash ||
+		(payment != nil && payment.MethodType == model.PaymentMethodTypeCash) {
+		return nil
+	}
 	if err := s.chargeAttempt(ctx, ride, payment, now); err != nil {
 		if errors.Is(err, repository.ErrPaymentAttemptInProgress) {
 			log.Printf("ride %s: completion payment skipped: another payment attempt is in progress", ride.ID)
@@ -252,6 +394,9 @@ func (s *PaymentService) ProcessCompletionPayment(ctx context.Context, ride *mod
 // surfaces it honestly. A concurrent active attempt is left alone.
 func (s *PaymentService) ProcessCancellationFeePayment(ctx context.Context, ride *model.Ride, now time.Time) error {
 	if ride == nil || ride.CancellationFeeCents <= 0 {
+		return nil
+	}
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
 		return nil
 	}
 	if s.provider == nil {
@@ -302,6 +447,9 @@ func (s *PaymentService) RetryCancellationFee(rideID, riderID string) (*model.Ri
 			return nil, ErrNotRideRider
 		}
 		return nil, fmt.Errorf("%w: cancellation fee is not retryable", ErrCancellationFeeRetryNotAllowed)
+	}
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+		return nil, fmt.Errorf("%w: cash rides do not have cancellation fee obligations", ErrCancellationFeeRetryNotAllowed)
 	}
 	if s.domain == nil {
 		return nil, errors.New("payment domain repository is not configured")
@@ -392,6 +540,7 @@ func (s *PaymentService) ensureRideObligation(ctx context.Context, ride *model.R
 		RiderID:         ride.RiderID,
 		DriverID:        ride.DriverID,
 		PaymentMethodID: ride.PaymentMethodID,
+		MethodType:      ride.PaymentMethodType,
 		Kind:            model.PaymentKindRideFare,
 		AmountCents:     amountCents,
 		Currency:        currency,
@@ -410,21 +559,33 @@ func (s *PaymentService) ensureRideObligation(ctx context.Context, ride *model.R
 // adapter or missing method is honest pending: nothing is charged and no fake
 // paid is written.
 func (s *PaymentService) chargeAttempt(ctx context.Context, ride *model.Ride, payment *model.Payment, now time.Time) error {
-	if s.provider == nil {
-		return nil
-	}
 	if ride == nil {
 		return errors.New("ride is required")
+	}
+	kind := model.PaymentKindRideFare
+	if payment != nil && strings.TrimSpace(payment.Kind) != "" {
+		kind = strings.TrimSpace(payment.Kind)
+	}
+	// Cash obligations are never charged through a provider/attempt, even if a
+	// saved method id is somehow attached. Enforced here as the last seam for
+	// completion, retry and direct callers alike, and before the nil-provider
+	// honest-pending return so direct callers cannot bypass it. Cancellation-fee/
+	// tip obligations remain card/platform-only.
+	if (kind == model.PaymentKindRideFare && ride.PaymentMethodType == model.PaymentMethodTypeCash) ||
+		(payment != nil && payment.MethodType == model.PaymentMethodTypeCash) {
+		if kind == model.PaymentKindRideFare {
+			return ErrCashPaymentAttemptNotAllowed
+		}
+		return fmt.Errorf("charge payment attempt: cash obligations are not chargeable")
+	}
+	if s.provider == nil {
+		return nil
 	}
 	if s.domain == nil {
 		return errors.New("payment domain repository is not configured")
 	}
 	if s.attempts == nil {
 		return errors.New("payment attempt repository is not configured")
-	}
-	kind := model.PaymentKindRideFare
-	if payment != nil && strings.TrimSpace(payment.Kind) != "" {
-		kind = strings.TrimSpace(payment.Kind)
 	}
 	var (
 		methodID    *string

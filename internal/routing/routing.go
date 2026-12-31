@@ -27,7 +27,13 @@ type Node struct {
 // Edge is a directed traverse of a road segment. Cost is the segment length
 // in meters. The graph is built undirected, so each stored edge is added in
 // both directions.
+//
+// ID is the per-region road-network edge key (road_network_edges_pgr.id). It
+// travels with the edge through adjacency and partial-edge routing and is the
+// deterministic secondary key of nearest-edge snapping: ties on distance break
+// on (distance, ID). Test graphs that predate edge IDs may leave it 0.
 type Edge struct {
+	ID     int64
 	Source int64
 	Target int64
 	Cost   float64
@@ -36,6 +42,30 @@ type Edge struct {
 type adjEdge struct {
 	to   int64
 	cost float64
+	// edgeIndex points into Graph.edges; forward records whether traversing
+	// this adjacency entry follows the stored Source->Target orientation.
+	edgeIndex int
+	forward   bool
+}
+
+// edgeGeom is one routable input edge with its straight Source->Target chord
+// and cached endpoint coordinates. Edge geometry is intentionally the chord
+// (not road_edges.geom full curves): resolved owner decision 2026-12-30.
+type edgeGeom struct {
+	id             int64
+	source, target int64
+	srcLat, srcLng float64
+	tgtLat, tgtLng float64
+	cost           float64
+}
+
+// edgeLookupKey is the identity of a snap target: a snap carries (edge_id,
+// source, target), and partial-edge routing must resolve exactly that stored
+// edge. Edge IDs alone are not sufficient for ID-less test graphs (ID 0) and
+// duplicate/parallel inputs, so the triple is the lookup key.
+type edgeLookupKey struct {
+	id             int64
+	source, target int64
 }
 
 // Graph is an immutable road network ready for point-to-point routing.
@@ -43,6 +73,13 @@ type Graph struct {
 	nodes map[int64]Node
 	list  []Node
 	adj   map[int64][]adjEdge
+	edges []edgeGeom
+	// edgeByKey maps each stored edge's (id, source, target) to its first
+	// index in edges, built once by NewGraph. RouteEdgeSnapped resolves its two
+	// snap targets in O(1) instead of scanning all edges twice. Keeping the
+	// first occurrence preserves the linear scan's stored-order tie behavior
+	// for duplicate triples.
+	edgeByKey map[edgeLookupKey]int
 
 	// Uniform spatial grid over the node bbox: cells holds node IDs,
 	// bucketed by row-major index row*gridCols+col. Used to answer
@@ -51,6 +88,14 @@ type Graph struct {
 	gridMinLat, gridMinLng   float64
 	gridCellLat, gridCellLng float64
 	cells                    [][]int64
+
+	// Uniform spatial grid over edge bounding boxes: edgeCells holds indices
+	// into edges, bucketed by row-major index row*edgeGridCols+col. Built
+	// eagerly next to the node grid and used by NearestEdge.
+	edgeGridRows, edgeGridCols       int
+	edgeGridMinLat, edgeGridMinLng   float64
+	edgeGridCellLat, edgeGridCellLng float64
+	edgeCells                        [][]int
 }
 
 // IsRoutableEdge reports whether an edge participates in the undirected road
@@ -137,9 +182,10 @@ func RoutableNodeIDs(nodes []Node, edges []Edge) map[int64]bool {
 func NewGraph(nodes []Node, edges []Edge) *Graph {
 	routable := RoutableNodeIDs(nodes, edges)
 	g := &Graph{
-		nodes: make(map[int64]Node, len(routable)),
-		list:  make([]Node, 0, len(routable)),
-		adj:   make(map[int64][]adjEdge, len(routable)),
+		nodes:     make(map[int64]Node, len(routable)),
+		list:      make([]Node, 0, len(routable)),
+		adj:       make(map[int64][]adjEdge, len(routable)),
+		edgeByKey: make(map[edgeLookupKey]int, len(edges)),
 	}
 	for _, n := range nodes {
 		if !routable[n.ID] {
@@ -155,16 +201,34 @@ func NewGraph(nodes []Node, edges []Edge) *Graph {
 		if !IsRoutableEdge(e) {
 			continue
 		}
-		if _, ok := g.nodes[e.Source]; !ok {
+		src, ok := g.nodes[e.Source]
+		if !ok {
 			continue
 		}
-		if _, ok := g.nodes[e.Target]; !ok {
+		tgt, ok := g.nodes[e.Target]
+		if !ok {
 			continue
 		}
-		g.adj[e.Source] = append(g.adj[e.Source], adjEdge{to: e.Target, cost: e.Cost})
-		g.adj[e.Target] = append(g.adj[e.Target], adjEdge{to: e.Source, cost: e.Cost})
+		idx := len(g.edges)
+		g.edges = append(g.edges, edgeGeom{
+			id:     e.ID,
+			source: e.Source,
+			target: e.Target,
+			srcLat: src.Lat,
+			srcLng: src.Lng,
+			tgtLat: tgt.Lat,
+			tgtLng: tgt.Lng,
+			cost:   e.Cost,
+		})
+		key := edgeLookupKey{id: e.ID, source: e.Source, target: e.Target}
+		if _, exists := g.edgeByKey[key]; !exists {
+			g.edgeByKey[key] = idx
+		}
+		g.adj[e.Source] = append(g.adj[e.Source], adjEdge{to: e.Target, cost: e.Cost, edgeIndex: idx, forward: true})
+		g.adj[e.Target] = append(g.adj[e.Target], adjEdge{to: e.Source, cost: e.Cost, edgeIndex: idx, forward: false})
 	}
 	g.buildGrid()
+	g.buildEdgeGrid()
 	return g
 }
 

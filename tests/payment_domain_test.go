@@ -11,7 +11,6 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"ride-hailing-api/internal/model"
-	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/router"
 	"ride-hailing-api/internal/service"
 )
@@ -151,23 +150,32 @@ func TestCompletionRecordsPendingObligationWithoutProcessorOrMethod(t *testing.T
 	srv := newPaymentDomainFixture(t)
 	riderToken, riderID := srv.register(t, "pd.pending.owner@test.com", "+12000003007")
 	driverToken, driverID := registerDriverOn(t, srv.TestServer, "pd.pending.driver@test.com", "+12000003008")
-	ride := seedRideWithPayment(t, srv, riderID, driverID, "00000000-0000-0000-0000-000000000000", "in_progress", model.PaymentStatusPending)
-	// Remove the seeded method link so the ride is honestly method-less.
-	if _, err := srv.RideRepo.UpdateRidePaymentMethodForRider(context.Background(), repository.UpdateRidePaymentMethodRequest{
-		RideID: ride.ID, RiderID: riderID, PaymentMethodID: nil,
-	}); err != nil {
-		t.Fatalf("unlink method: %v", err)
-	}
+	// Cash ride (no saved method id): completion records a pending cash
+	// obligation from the final fare without a provider/charge attempt.
+	ride := seedRideWithPayment(t, srv, riderID, driverID, "", "in_progress", model.PaymentStatusPending)
 	completed := srv.DoRequest("PUT", "/api/v1/driver/rides/"+ride.ID+"/status", driverToken, map[string]string{"status": "completed"})
 	completed.AssertStatus(t, http.StatusOK)
 	completed.AssertJSONHas(t, "ride.payment_status", "pending")
+	completed.AssertJSONHas(t, "ride.payment_method_type", "cash")
 
 	summary := srv.DoRequest("GET", "/api/v1/rides/"+ride.ID+"/payment", riderToken, nil)
 	summary.AssertStatus(t, http.StatusOK)
 	summary.AssertJSONHas(t, "payment.status", "pending")
 	summary.AssertJSONHas(t, "payment.amount_cents", float64(1250))
+	summary.AssertJSONHas(t, "payment.method.method_type", "cash")
 	summary.AssertJSONHas(t, "totals.captured_cents", float64(0))
 	summary.AssertJSONHas(t, "totals.net_cents", float64(0))
+
+	// Production pre-confirmation receipt wire shape: the pending ride_fare
+	// obligation is present as receipt.payment with status pending and zero
+	// captured/net until the assigned driver confirms receipt.
+	receipt := srv.DoRequest("GET", "/api/v1/rides/"+ride.ID+"/receipt", riderToken, nil)
+	receipt.AssertStatus(t, http.StatusOK)
+	receipt.AssertJSONHas(t, "receipt.payment.status", "pending")
+	receipt.AssertJSONHas(t, "receipt.payment.payment_method_type", "cash")
+	receipt.AssertJSONHas(t, "receipt.payment.amount_cents", float64(1250))
+	receipt.AssertJSONHas(t, "receipt.payment.captured_cents", float64(0))
+	receipt.AssertJSONHas(t, "receipt.payment.net_cents", float64(0))
 }
 
 func TestPaymentWebhookSignatureReplayAndNoDoubleApply(t *testing.T) {

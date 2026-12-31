@@ -47,13 +47,13 @@ func (r *TipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	var riderID, status string
+	var riderID, status, paymentMethodType string
 	var fareCurrency sql.NullString
 	if qerr := tx.QueryRowx(`
-		SELECT rider_id, status, fare_currency
+		SELECT rider_id, status, fare_currency, payment_method_type
 		FROM rides
 		WHERE id = $1
-		FOR UPDATE`, tip.RideID).Scan(&riderID, &status, &fareCurrency); qerr != nil {
+		FOR UPDATE`, tip.RideID).Scan(&riderID, &status, &fareCurrency, &paymentMethodType); qerr != nil {
 		return nil, false, wrapDB("load ride for tip", qerr)
 	}
 	if riderID != tip.RiderID {
@@ -61,6 +61,12 @@ func (r *TipRepo) CreateTip(tip *model.RideTip) (*model.RideTip, bool, error) {
 	}
 	if status != "completed" {
 		return nil, false, fmt.Errorf("tip ride status %q: %w", status, ErrConflict)
+	}
+	// Tips remain accounting-only and card/platform-only (migration 051): a
+	// Cash ride has no app tip obligation/ledger row and no Cash retry path.
+	if paymentMethodType == model.PaymentMethodTypeCash {
+		return nil, false, fmt.Errorf("create ride tip: cash rides cannot accept tips: %w: %w",
+			ErrConflict, ErrCashPaymentOperationDenied)
 	}
 
 	// Replay/duplicate FIRST: return the stored tip for this ride before

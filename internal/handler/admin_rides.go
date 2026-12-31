@@ -22,6 +22,7 @@ type AdminRideListItem struct {
 	ID                      string     `json:"id"`
 	Status                  string     `json:"status"`
 	PaymentStatus           string     `json:"payment_status"`
+	PaymentMethodType       string     `json:"payment_method_type" enums:"cash,card,wallet"`
 	RiderID                 string     `json:"rider_id"`
 	DriverID                *string    `json:"driver_id"`
 	RegionID                *string    `json:"region_id"`
@@ -61,9 +62,23 @@ type AdminRideListResponse struct {
 	NextCursor string              `json:"next_cursor,omitempty"`
 }
 
+// AdminRideStop is the coordinate-free admin stop projection: itinerary
+// ordering/kind/address/progress only — never raw or snapped coordinates.
+type AdminRideStop struct {
+	ID        string     `json:"id"`
+	RideID    string     `json:"ride_id"`
+	Sequence  int        `json:"sequence"`
+	Kind      string     `json:"kind"`
+	Address   string     `json:"address"`
+	Status    string     `json:"status" enums:"pending,passed"`
+	PassedAt  *time.Time `json:"passed_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
 type AdminRideDetailResponse struct {
 	Ride   AdminRideListItem  `json:"ride"`
-	Stops  []model.RideStop   `json:"stops"`
+	Stops  []AdminRideStop    `json:"stops"`
 	Rider  *AdminPartySummary `json:"rider,omitempty"`
 	Driver *AdminPartySummary `json:"driver,omitempty"`
 }
@@ -78,6 +93,7 @@ func adminRideListItem(ride model.Ride) AdminRideListItem {
 		ID:                      ride.ID,
 		Status:                  ride.Status,
 		PaymentStatus:           ride.PaymentStatus,
+		PaymentMethodType:       ride.PaymentMethodType,
 		RiderID:                 ride.RiderID,
 		DriverID:                ride.DriverID,
 		RegionID:                ride.FareRegionID,
@@ -276,10 +292,17 @@ func (h *AdminHandler) AdminGetRide(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride", err)
 		return
 	}
-	detail := AdminRideDetailResponse{Ride: adminRideListItem(*ride), Stops: stops}
-	if detail.Stops == nil {
-		detail.Stops = []model.RideStop{}
+	// Admin rides stay coordinate-free: no raw or snapped coordinates on the
+	// itinerary projection.
+	adminStops := make([]AdminRideStop, 0, len(stops))
+	for _, stop := range stops {
+		adminStops = append(adminStops, AdminRideStop{
+			ID: stop.ID, RideID: stop.RideID, Sequence: stop.Sequence, Kind: stop.Kind,
+			Address: stop.Address, Status: stop.Status, PassedAt: stop.PassedAt,
+			CreatedAt: stop.CreatedAt, UpdatedAt: stop.UpdatedAt,
+		})
 	}
+	detail := AdminRideDetailResponse{Ride: adminRideListItem(*ride), Stops: adminStops}
 	if h.userRepo != nil {
 		if rider, rerr := h.userRepo.FindRiderByID(ride.RiderID); rerr == nil && rider != nil {
 			detail.Rider = &AdminPartySummary{

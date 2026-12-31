@@ -341,15 +341,16 @@ func (h *RideHandler) buildRideReceiptCancellation(ctx context.Context, ride *mo
 				return nil, terr
 			}
 			out.Payment = &RideReceiptPayment{
-				PaymentID:       payment.ID,
-				Status:          payment.Status,
-				AmountCents:     totals.AmountCents,
-				CapturedCents:   totals.CapturedCents,
-				RefundedCents:   totals.RefundedCents,
-				ChargebackCents: totals.ChargebackCents,
-				AdjustmentCents: totals.AdjustmentCents,
-				NetCents:        totals.NetCents,
-				Currency:        totals.Currency,
+				PaymentID:         payment.ID,
+				Status:            payment.Status,
+				PaymentMethodType: payment.MethodType,
+				AmountCents:       totals.AmountCents,
+				CapturedCents:     totals.CapturedCents,
+				RefundedCents:     totals.RefundedCents,
+				ChargebackCents:   totals.ChargebackCents,
+				AdjustmentCents:   totals.AdjustmentCents,
+				NetCents:          totals.NetCents,
+				Currency:          totals.Currency,
 			}
 		}
 	}

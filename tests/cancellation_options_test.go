@@ -64,14 +64,15 @@ func seedCancellationOptionsRide(t *testing.T, srv *riderServicesFixture, riderI
 	region := "cr-sj"
 	currency := "USD"
 	ride := &model.Ride{
-		RiderID:      riderID,
-		PickupLat:    40.71,
-		PickupLng:    -74.01,
-		DropoffLat:   40.72,
-		DropoffLng:   -74.02,
-		FareRegionID: &region,
-		FareCurrency: &currency,
-		TotalFare:    12.5,
+		RiderID:           riderID,
+		PickupLat:         40.71,
+		PickupLng:         -74.01,
+		DropoffLat:        40.72,
+		DropoffLng:        -74.02,
+		PaymentMethodType: model.PaymentMethodTypeCard,
+		FareRegionID:      &region,
+		FareCurrency:      &currency,
+		TotalFare:         12.5,
 	}
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)

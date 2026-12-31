@@ -118,4 +118,142 @@ func TestFreshSchemaMigrationsAreCanonical(t *testing.T) {
 	if indexes != 3 {
 		t.Fatalf("promotions canonical indexes = %d, want 3", indexes)
 	}
+
+	// Migration 051: Cash payment method snapshot + earnings settlement split.
+	var cashColumns int
+	if err := db.Get(&cashColumns, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = $1 AND (
+			(table_name = 'rides' AND column_name = 'payment_method_type') OR
+			(table_name = 'driver_earnings' AND column_name = 'settlement_type')
+		)`, schema); err != nil {
+		t.Fatalf("check migration 051 columns: %v", err)
+	}
+	if cashColumns != 2 {
+		t.Fatalf("migration 051 columns = %d, want 2", cashColumns)
+	}
+	var cashChecks int
+	if err := db.Get(&cashChecks, `SELECT COUNT(*) FROM pg_constraint
+		WHERE conrelid = $1::regclass
+		  AND conname IN ('rides_payment_method_type_check', 'rides_cash_no_payment_method_check')`,
+		schema+".rides"); err != nil {
+		t.Fatalf("check rides cash constraints: %v", err)
+	}
+	if cashChecks != 2 {
+		t.Fatalf("rides cash check constraints = %d, want 2", cashChecks)
+	}
+	var earningsChecks int
+	if err := db.Get(&earningsChecks, `SELECT COUNT(*) FROM pg_constraint
+		WHERE conrelid = $1::regclass
+		  AND conname IN ('driver_earnings_settlement_type_check', 'driver_earnings_status_check')`,
+		schema+".driver_earnings"); err != nil {
+		t.Fatalf("check driver_earnings cash constraints: %v", err)
+	}
+	if earningsChecks != 2 {
+		t.Fatalf("driver_earnings cash check constraints = %d, want 2", earningsChecks)
+	}
+	// The named status constraint allows confirmed only for cash ride_earning.
+	mustExecDB(t, db, `INSERT INTO users (id, email, phone, password_hash) VALUES
+		('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'earnings-driver@test.com', '+5200000001', 'h'),
+		('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'earnings-rider@test.com', '+5200000002', 'h')`)
+	mustExecDB(t, db, `INSERT INTO drivers (user_id) VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')`)
+	mustExecDB(t, db, `INSERT INTO riders (user_id) VALUES ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb')`)
+	mustExecDB(t, db, `INSERT INTO rides (id, rider_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng) VALUES
+		('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 1, 1, 2, 2),
+		('cccccccc-cccc-cccc-cccc-cccccccccccc', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 1, 1, 2, 2)`)
+	if _, err := db.Exec(`INSERT INTO driver_earnings
+		(driver_id, ride_id, kind, amount_cents, status, settlement_type, currency)
+		VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb',
+		        'ride_earning', 100, 'confirmed', 'platform', 'USD')`); err == nil {
+		t.Fatal("driver_earnings accepted confirmed for a platform credit")
+	}
+	if _, err := db.Exec(`INSERT INTO driver_earnings
+		(driver_id, ride_id, kind, amount_cents, status, settlement_type, currency)
+		VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'cccccccc-cccc-cccc-cccc-cccccccccccc',
+		        'ride_earning', 100, 'confirmed', 'cash', 'USD')`); err != nil {
+		t.Fatalf("driver_earnings rejected confirmed cash ride_earning: %v", err)
+	}
+
+	// Migration 052: nullable snapped coordinate pairs + destination sentinel
+	// mirror trigger constraints.
+	var snapColumns int
+	if err := db.Get(&snapColumns, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = $1 AND (
+			(table_name = 'rides' AND column_name IN
+				('pickup_snapped_lat', 'pickup_snapped_lng', 'dropoff_snapped_lat', 'dropoff_snapped_lng')) OR
+			(table_name = 'ride_stops' AND column_name IN ('snapped_lat', 'snapped_lng'))
+		)`, schema); err != nil {
+		t.Fatalf("check migration 052 columns: %v", err)
+	}
+	if snapColumns != 6 {
+		t.Fatalf("migration 052 columns = %d, want 6", snapColumns)
+	}
+	var rideSnapChecks, stopSnapChecks int
+	if err := db.Get(&rideSnapChecks, `SELECT COUNT(*) FROM pg_constraint
+		WHERE conrelid = $1::regclass AND conname IN (
+			'rides_pickup_snapped_pair_check', 'rides_pickup_snapped_lat_check', 'rides_pickup_snapped_lng_check',
+			'rides_dropoff_snapped_pair_check', 'rides_dropoff_snapped_lat_check', 'rides_dropoff_snapped_lng_check')`,
+		schema+".rides"); err != nil {
+		t.Fatalf("check rides snap constraints: %v", err)
+	}
+	if rideSnapChecks != 6 {
+		t.Fatalf("rides snap check constraints = %d, want 6", rideSnapChecks)
+	}
+	if err := db.Get(&stopSnapChecks, `SELECT COUNT(*) FROM pg_constraint
+		WHERE conrelid = $1::regclass AND conname IN (
+			'ride_stops_snapped_pair_check', 'ride_stops_snapped_lat_check', 'ride_stops_snapped_lng_check')`,
+		schema+".ride_stops"); err != nil {
+		t.Fatalf("check ride_stops snap constraints: %v", err)
+	}
+	if stopSnapChecks != 3 {
+		t.Fatalf("ride_stops snap check constraints = %d, want 3", stopSnapChecks)
+	}
+	var mirrorTriggers int
+	if err := db.Get(&mirrorTriggers, `SELECT COUNT(*) FROM pg_trigger t
+		JOIN pg_class c ON c.oid = t.tgrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = $1 AND t.tgname IN (
+			'trg_rides_destination_snap_mirror', 'trg_ride_stops_destination_snap_mirror')`, schema); err != nil {
+		t.Fatalf("check destination snap mirror triggers: %v", err)
+	}
+	if mirrorTriggers != 2 {
+		t.Fatalf("destination snap mirror triggers = %d, want 2", mirrorTriggers)
+	}
+
+	// Exercise the pair/range constraints and the deferred destination sentinel
+	// mirror rule against the real migrated schema.
+	mustExecDB(t, db, `INSERT INTO users (id, email, phone, password_hash)
+		VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd', 'snap@test.com', '+5200000000', 'h')`)
+	mustExecDB(t, db, `INSERT INTO riders (user_id) VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd')`)
+	const snapRide = "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee"
+	mustExecDB(t, db, `INSERT INTO rides
+		(id, rider_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
+		 pickup_snapped_lat, pickup_snapped_lng, dropoff_snapped_lat, dropoff_snapped_lng)
+		VALUES ($1, 'dddddddd-dddd-dddd-dddd-dddddddddddd', 9.93, -84.08, 9.94, -84.07, 9.931, -84.081, 9.941, -84.071)`, snapRide)
+
+	if _, err := db.Exec(`INSERT INTO rides
+		(rider_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, pickup_snapped_lat)
+		VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd', 1, 1, 2, 2, 1)`); err == nil {
+		t.Fatal("rides accepted a half snapped pickup pair")
+	}
+	if _, err := db.Exec(`INSERT INTO rides
+		(rider_id, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, pickup_snapped_lat, pickup_snapped_lng)
+		VALUES ('dddddddd-dddd-dddd-dddd-dddddddddddd', 1, 1, 2, 2, 91, 1)`); err == nil {
+		t.Fatal("rides accepted an out-of-range snapped pickup latitude")
+	}
+	if _, err := db.Exec(`INSERT INTO ride_stops
+		(ride_id, sequence, kind, lat, lng, snapped_lat)
+		VALUES ($1, 1, 'stop', 1, 1, 1)`, snapRide); err == nil {
+		t.Fatal("ride_stops accepted a half snapped pair")
+	}
+	if _, err := db.Exec(`INSERT INTO ride_stops
+		(ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng)
+		VALUES ($1, 1, 'destination', 9.94, -84.07, 9.999, -84.071)`, snapRide); err == nil {
+		t.Fatal("destination sentinel stored snapped coords that do not mirror rides.dropoff_snapped")
+	}
+	mustExecDB(t, db, `INSERT INTO ride_stops
+		(ride_id, sequence, kind, lat, lng, snapped_lat, snapped_lng)
+		VALUES ($1, 1, 'destination', 9.94, -84.07, 9.941, -84.071)`, snapRide)
+	if _, err := db.Exec(`UPDATE rides SET dropoff_snapped_lat = 9.95 WHERE id = $1`, snapRide); err == nil {
+		t.Fatal("rides accepted a dropoff snapped update that broke the destination sentinel mirror")
+	}
 }

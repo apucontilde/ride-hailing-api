@@ -1,20 +1,33 @@
 package model
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 type Ride struct {
-	ID             string  `db:"id" json:"id"`
-	RiderID        string  `db:"rider_id" json:"rider_id"`
-	DriverID       *string `db:"driver_id" json:"driver_id"`
-	Status         string  `db:"status" json:"status"`
-	PickupLat      float64 `db:"pickup_lat" json:"pickup_lat"`
-	PickupLng      float64 `db:"pickup_lng" json:"pickup_lng"`
-	DropoffLat     float64 `db:"dropoff_lat" json:"dropoff_lat"`
-	DropoffLng     float64 `db:"dropoff_lng" json:"dropoff_lng"`
-	PickupAddress  string  `db:"pickup_address" json:"pickup_address"`
-	DropoffAddress string  `db:"dropoff_address" json:"dropoff_address"`
-	VehicleType    string  `db:"vehicle_type" json:"vehicle_type"`
-	IdempotencyKey string  `db:"idempotency_key" json:"-"`
+	ID         string  `db:"id" json:"id"`
+	RiderID    string  `db:"rider_id" json:"rider_id"`
+	DriverID   *string `db:"driver_id" json:"driver_id"`
+	Status     string  `db:"status" json:"status"`
+	PickupLat  float64 `db:"pickup_lat" json:"pickup_lat"`
+	PickupLng  float64 `db:"pickup_lng" json:"pickup_lng"`
+	DropoffLat float64 `db:"dropoff_lat" json:"dropoff_lat"`
+	DropoffLng float64 `db:"dropoff_lng" json:"dropoff_lng"`
+	// Additive road-edge snapped pickup/dropoff coordinates (migration 052,
+	// api_plans/STATUS.md [routing]). Raw pickup/dropoff stay
+	// authoritative for labels, receipts and request payloads; these are the
+	// booking-time snapped road projections, persisted all-or-nothing across the
+	// whole itinerary (covered non-estimate single-region route) and NULL
+	// otherwise. Optional nullable wire fields: omitted when absent.
+	PickupSnappedLat  *float64 `db:"pickup_snapped_lat" json:"pickup_snapped_lat,omitempty" extensions:"x-nullable"`
+	PickupSnappedLng  *float64 `db:"pickup_snapped_lng" json:"pickup_snapped_lng,omitempty" extensions:"x-nullable"`
+	DropoffSnappedLat *float64 `db:"dropoff_snapped_lat" json:"dropoff_snapped_lat,omitempty" extensions:"x-nullable"`
+	DropoffSnappedLng *float64 `db:"dropoff_snapped_lng" json:"dropoff_snapped_lng,omitempty" extensions:"x-nullable"`
+	PickupAddress     string   `db:"pickup_address" json:"pickup_address"`
+	DropoffAddress    string   `db:"dropoff_address" json:"dropoff_address"`
+	VehicleType       string   `db:"vehicle_type" json:"vehicle_type"`
+	IdempotencyKey    string   `db:"idempotency_key" json:"-"`
 
 	BaseFare        float64 `db:"base_fare" json:"base_fare"`
 	DistanceFare    float64 `db:"distance_fare" json:"distance_fare"`
@@ -55,13 +68,22 @@ type Ride struct {
 
 	// Payment lifecycle (migration 027,
 	// api_plans/STATUS.md [payments]). PaymentMethodID points
-	// at the rider's own rider_payment_methods row; nil keeps legacy/no-method
-	// rides honest. PaymentStatus is an accounting state of the ride and is
-	// never evidence that an external provider captured a charge: paid is
-	// written only after a processor success, failed records a declined/errored
-	// attempt plus a public-safe failure reason.
-	PaymentMethodID      *string    `db:"payment_method_id" json:"payment_method_id"`
-	PaymentStatus        string     `db:"payment_status" json:"payment_status" enums:"pending,paid,failed"`
+	// at the rider's own rider_payment_methods row; nil is the Cash shape and
+	// keeps legacy/no-method rides honest. PaymentMethodType is the explicit
+	// method snapshot (cash/card/wallet; migration 051): Cash is "pay the
+	// driver directly" and never carries a saved payment_method_id. It is
+	// snapshotted from the selected saved method or explicit "cash" selection
+	// so deleting a saved method later cannot rewrite history. PaymentStatus is
+	// an accounting state of the ride and is never evidence that an external
+	// provider captured a charge: paid is written only after a processor
+	// success (or the assigned driver confirms Cash receipt), failed records a
+	// declined/errored attempt plus a public-safe failure reason.
+	PaymentMethodID *string `db:"payment_method_id" json:"payment_method_id"`
+	// PaymentMethodType and PaymentStatus are enum-typed wire fields; omitempty
+	// keeps a driver projection with an unknown/legacy value schema-valid by
+	// omitting the key instead of emitting the invalid empty string.
+	PaymentMethodType    string     `db:"payment_method_type" json:"payment_method_type,omitempty" enums:"cash,card,wallet"`
+	PaymentStatus        string     `db:"payment_status" json:"payment_status,omitempty" enums:"pending,paid,failed"`
 	PaymentPaidAt        *time.Time `db:"payment_paid_at" json:"payment_paid_at"`
 	PaymentFailedAt      *time.Time `db:"payment_failed_at" json:"payment_failed_at"`
 	PaymentFailureReason string     `db:"payment_failure_reason" json:"payment_failure_reason"`
@@ -204,15 +226,101 @@ const (
 // final DestinationKind last. Status is pending|passed and PassedAt is nil
 // until passed.
 type RideStop struct {
-	ID        string     `db:"id" json:"id"`
-	RideID    string     `db:"ride_id" json:"ride_id"`
-	Sequence  int        `db:"sequence" json:"sequence"`
-	Kind      string     `db:"kind" json:"kind"`
-	Lat       float64    `db:"lat" json:"lat"`
-	Lng       float64    `db:"lng" json:"lng"`
-	Address   string     `db:"address" json:"address"`
-	Status    string     `db:"status" json:"status" enums:"pending,passed"`
-	PassedAt  *time.Time `db:"passed_at" json:"passed_at"`
-	CreatedAt time.Time  `db:"created_at" json:"created_at"`
-	UpdatedAt time.Time  `db:"updated_at" json:"updated_at"`
+	ID       string  `db:"id" json:"id"`
+	RideID   string  `db:"ride_id" json:"ride_id"`
+	Sequence int     `db:"sequence" json:"sequence"`
+	Kind     string  `db:"kind" json:"kind"`
+	Lat      float64 `db:"lat" json:"lat"`
+	Lng      float64 `db:"lng" json:"lng"`
+	// Additive road-edge snapped coordinates (migration 052,
+	// api_plans/STATUS.md [routing]). Optional nullable pair; the
+	// destination sentinel mirrors rides.dropoff_snapped_lat/lng. Omitted when
+	// absent (estimates / uncovered itinerary / legacy rows).
+	SnappedLat *float64   `db:"snapped_lat" json:"snapped_lat,omitempty" extensions:"x-nullable"`
+	SnappedLng *float64   `db:"snapped_lng" json:"snapped_lng,omitempty" extensions:"x-nullable"`
+	Address    string     `db:"address" json:"address"`
+	Status     string     `db:"status" json:"status" enums:"pending,passed"`
+	PassedAt   *time.Time `db:"passed_at" json:"passed_at"`
+	CreatedAt  time.Time  `db:"created_at" json:"created_at"`
+	UpdatedAt  time.Time  `db:"updated_at" json:"updated_at"`
+}
+
+// ValidSnappedPair reports whether lat/lng are both present, finite, inside
+// the WGS84 range and not the (0, 0) placeholder. Persisted snap columns are
+// pair/range checked by migration 052; this guard keeps malformed/placeholder
+// in-memory/test values from being treated as a usable snap, matching the
+// shared client contract (mapkit isValidSnapPair rejects the same placeholder).
+func ValidSnappedPair(lat, lng *float64) bool {
+	if lat == nil || lng == nil {
+		return false
+	}
+	if *lat == 0 && *lng == 0 {
+		return false
+	}
+	return validCoordinate(*lat, *lng)
+}
+
+func validCoordinate(lat, lng float64) bool {
+	if math.IsNaN(lat) || math.IsInf(lat, 0) || math.IsNaN(lng) || math.IsInf(lng, 0) {
+		return false
+	}
+	return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180
+}
+
+// SnappedPickup returns the persisted snapped pickup pair when valid.
+func (r *Ride) SnappedPickup() (lat, lng float64, ok bool) {
+	if r == nil || !ValidSnappedPair(r.PickupSnappedLat, r.PickupSnappedLng) {
+		return 0, 0, false
+	}
+	return *r.PickupSnappedLat, *r.PickupSnappedLng, true
+}
+
+// SnappedDropoff returns the persisted snapped dropoff pair when valid.
+func (r *Ride) SnappedDropoff() (lat, lng float64, ok bool) {
+	if r == nil || !ValidSnappedPair(r.DropoffSnappedLat, r.DropoffSnappedLng) {
+		return 0, 0, false
+	}
+	return *r.DropoffSnappedLat, *r.DropoffSnappedLng, true
+}
+
+// EffectivePickup returns the snapped pickup when valid, else the raw pickup.
+// Arrival geofence/nearby and dispatch/offer routes use this anchor.
+func (r *Ride) EffectivePickup() (lat, lng float64) {
+	if lat, lng, ok := r.SnappedPickup(); ok {
+		return lat, lng
+	}
+	if r == nil {
+		return 0, 0
+	}
+	return r.PickupLat, r.PickupLng
+}
+
+// EffectiveDropoff returns the snapped dropoff when valid, else the raw dropoff.
+func (r *Ride) EffectiveDropoff() (lat, lng float64) {
+	if lat, lng, ok := r.SnappedDropoff(); ok {
+		return lat, lng
+	}
+	if r == nil {
+		return 0, 0
+	}
+	return r.DropoffLat, r.DropoffLng
+}
+
+// SnappedPoint returns the persisted snapped stop pair when valid.
+func (s *RideStop) SnappedPoint() (lat, lng float64, ok bool) {
+	if s == nil || !ValidSnappedPair(s.SnappedLat, s.SnappedLng) {
+		return 0, 0, false
+	}
+	return *s.SnappedLat, *s.SnappedLng, true
+}
+
+// EffectivePoint returns the snapped stop point when valid, else the raw stop.
+func (s *RideStop) EffectivePoint() (lat, lng float64) {
+	if lat, lng, ok := s.SnappedPoint(); ok {
+		return lat, lng
+	}
+	if s == nil {
+		return 0, 0
+	}
+	return s.Lat, s.Lng
 }

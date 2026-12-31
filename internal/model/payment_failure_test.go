@@ -32,27 +32,25 @@ func TestNormalizePaymentFailureCode(t *testing.T) {
 }
 
 func TestRidePaymentMethodChangeAllowed(t *testing.T) {
+	// No payment-method switch after completion (resolved 2026-12-30): only
+	// still-open rides can change method; every non-open status is locked
+	// regardless of payment status.
 	tests := []struct {
-		status, payStatus string
-		want              bool
+		status string
+		want   bool
 	}{
-		{"pending", PaymentStatusPending, true},
-		{"accepted", PaymentStatusPaid, true},
-		{"driver_arrived", PaymentStatusFailed, true},
-		{"in_progress", "", true},
-		{"completed", PaymentStatusPending, true},
-		{"completed", PaymentStatusFailed, true},
-		{"completed", "", true},
-		{"completed", PaymentStatusPaid, false},
-		{"cancelled", PaymentStatusPending, false},
-		{"cancelled", PaymentStatusFailed, false},
-		{"no_driver_available", PaymentStatusPending, false},
-		{"no_driver_available", PaymentStatusFailed, false},
+		{"pending", true},
+		{"accepted", true},
+		{"driver_arrived", true},
+		{"in_progress", true},
+		{"completed", false},
+		{"cancelled", false},
+		{"no_driver_available", false},
+		{"", false},
 	}
 	for _, tc := range tests {
-		if got := RidePaymentMethodChangeAllowed(tc.status, tc.payStatus); got != tc.want {
-			t.Errorf("RidePaymentMethodChangeAllowed(%q, %q) = %v, want %v",
-				tc.status, tc.payStatus, got, tc.want)
+		if got := RidePaymentMethodChangeAllowed(tc.status); got != tc.want {
+			t.Errorf("RidePaymentMethodChangeAllowed(%q) = %v, want %v", tc.status, got, tc.want)
 		}
 	}
 	for _, open := range []string{"pending", "accepted", "driver_arrived", "in_progress"} {

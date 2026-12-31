@@ -14,6 +14,7 @@ import (
 	"ride-hailing-api/internal/model"
 	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/internal/router"
+	"ride-hailing-api/internal/routing"
 	"ride-hailing-api/tests/testutil"
 )
 
@@ -34,10 +35,25 @@ func (m largeNavigationRepo) RegisteredRegions() ([]model.RegionRef, error) {
 }
 
 func (m largeNavigationRepo) Snap(lat, lng float64, _, _ string) (model.SnapResult, bool) {
-	return model.SnapResult{VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng}, true
+	return model.SnapResult{
+		VertexID: 1, DistanceM: 0, Lat: lat, Lng: lng,
+		Edge: routing.EdgeSnapResult{
+			Valid: true, Lat: lat, Lng: lng, EdgeID: 1, Source: 1, Target: 2,
+			SourceLat: lat, SourceLng: lng, TargetLat: lat, TargetLng: lng,
+		},
+	}, true
+}
+
+func (m largeNavigationRepo) SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
+	snap, ok := m.Snap(lat, lng, datasource, regionID)
+	return snap, ok, nil
 }
 
 func (m largeNavigationRepo) RouteInRegion(_, _ string, _, _, _, _ float64) ([]repository.RouteResult, error) {
+	return m.points, nil
+}
+
+func (m largeNavigationRepo) RouteInRegionEdges(_, _ string, _, _ routing.EdgeSnapResult) ([]repository.RouteResult, error) {
 	return m.points, nil
 }
 

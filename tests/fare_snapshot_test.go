@@ -26,11 +26,12 @@ func TestRideSnapshotsFareCard(t *testing.T) {
 	}
 	testutil.ParseJSON(t, loginResp.Body, &loginResult)
 
-	createResp := ts.DoRequest("POST", "/api/v1/rides", loginResult.AccessToken, map[string]float64{
-		"pickup_lat":  40.7128,
-		"pickup_lng":  -74.006,
-		"dropoff_lat": 40.758,
-		"dropoff_lng": -73.9855,
+	createResp := ts.DoRequest("POST", "/api/v1/rides", loginResult.AccessToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128,
+		"pickup_lng":          -74.006,
+		"dropoff_lat":         40.758,
+		"dropoff_lng":         -73.9855,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
 	createResp.AssertJSONHas(t, "ride.fare_region_id", "cr-sj")

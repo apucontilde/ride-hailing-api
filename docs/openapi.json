@@ -465,7 +465,7 @@
           },
           "stops": {
             "items": {
-              "$ref": "#/components/schemas/ModelRideStop"
+              "$ref": "#/components/schemas/HandlerAdminRideStop"
             },
             "type": "array"
           }
@@ -508,6 +508,14 @@
             "type": "string"
           },
           "id": {
+            "type": "string"
+          },
+          "payment_method_type": {
+            "enum": [
+              "cash",
+              "card",
+              "wallet"
+            ],
             "type": "string"
           },
           "payment_status": {
@@ -577,6 +585,42 @@
             "type": "string"
           },
           "status": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "HandlerAdminRideStop": {
+        "properties": {
+          "address": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "passed_at": {
+            "type": "string"
+          },
+          "ride_id": {
+            "type": "string"
+          },
+          "sequence": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "passed"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
             "type": "string"
           }
         },
@@ -951,6 +995,14 @@
           "lat",
           "lng"
         ],
+        "type": "object"
+      },
+      "HandlerConfirmCashReceivedRequest": {
+        "properties": {
+          "expected_version": {
+            "type": "integer"
+          }
+        },
         "type": "object"
       },
       "HandlerDeviceRegisterRequest": {
@@ -1416,6 +1468,12 @@
             },
             "type": "array"
           },
+          "snapped_waypoints": {
+            "items": {
+              "$ref": "#/components/schemas/HandlerSnappedWaypoint"
+            },
+            "type": "array"
+          },
           "total_ascent_m": {
             "type": "number"
           },
@@ -1646,6 +1704,11 @@
             "type": "string"
           },
           "method_type": {
+            "enum": [
+              "cash",
+              "card",
+              "wallet"
+            ],
             "type": "string"
           }
         },
@@ -2312,6 +2375,14 @@
           "payment_id": {
             "type": "string"
           },
+          "payment_method_type": {
+            "enum": [
+              "cash",
+              "card",
+              "wallet"
+            ],
+            "type": "string"
+          },
           "refunded_cents": {
             "type": "integer"
           },
@@ -2381,6 +2452,13 @@
             "type": "number"
           },
           "payment_method_id": {
+            "description": "Explicit selection: exactly one of saved payment_method_id (UUID) or\npayment_method_type \"cash\" (migration 051).",
+            "type": "string"
+          },
+          "payment_method_type": {
+            "enum": [
+              "cash"
+            ],
             "type": "string"
           },
           "pickup_address": {
@@ -2485,6 +2563,29 @@
           },
           "message": {
             "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "HandlerSnappedWaypoint": {
+        "properties": {
+          "raw_lat": {
+            "type": "number"
+          },
+          "raw_lng": {
+            "type": "number"
+          },
+          "snapped_lat": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "snapped_lng": {
+            "type": [
+              "number",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -2608,6 +2709,13 @@
             "type": "integer"
           },
           "payment_method_id": {
+            "description": "Exactly one of saved payment_method_id (UUID) or payment_method_type\n\"cash\" is required; explicit null is invalid (never unlink/Cash).",
+            "type": "string"
+          },
+          "payment_method_type": {
+            "enum": [
+              "cash"
+            ],
             "type": "string"
           }
         },
@@ -3276,6 +3384,18 @@
           "dropoff_lng": {
             "type": "number"
           },
+          "dropoff_snapped_lat": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "dropoff_snapped_lng": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "fare_currency": {
             "type": "string"
           },
@@ -3304,7 +3424,16 @@
             "type": "string"
           },
           "payment_method_id": {
-            "description": "Payment lifecycle (migration 027,\napi_plans/STATUS.md [payments]). PaymentMethodID points\nat the rider's own rider_payment_methods row; nil keeps legacy/no-method\nrides honest. PaymentStatus is an accounting state of the ride and is\nnever evidence that an external provider captured a charge: paid is\nwritten only after a processor success, failed records a declined/errored\nattempt plus a public-safe failure reason.",
+            "description": "Payment lifecycle (migration 027,\napi_plans/STATUS.md [payments]). PaymentMethodID points\nat the rider's own rider_payment_methods row; nil is the Cash shape and\nkeeps legacy/no-method rides honest. PaymentMethodType is the explicit\nmethod snapshot (cash/card/wallet; migration 051): Cash is \"pay the\ndriver directly\" and never carries a saved payment_method_id. It is\nsnapshotted from the selected saved method or explicit \"cash\" selection\nso deleting a saved method later cannot rewrite history. PaymentStatus is\nan accounting state of the ride and is never evidence that an external\nprovider captured a charge: paid is written only after a processor\nsuccess (or the assigned driver confirms Cash receipt), failed records a\ndeclined/errored attempt plus a public-safe failure reason.",
+            "type": "string"
+          },
+          "payment_method_type": {
+            "description": "PaymentMethodType and PaymentStatus are enum-typed wire fields; omitempty\nkeeps a driver projection with an unknown/legacy value schema-valid by\nomitting the key instead of emitting the invalid empty string.",
+            "enum": [
+              "cash",
+              "card",
+              "wallet"
+            ],
             "type": "string"
           },
           "payment_paid_at": {
@@ -3326,6 +3455,19 @@
           },
           "pickup_lng": {
             "type": "number"
+          },
+          "pickup_snapped_lat": {
+            "description": "Additive road-edge snapped pickup/dropoff coordinates (migration 052,\napi_plans/STATUS.md [routing]). Raw pickup/dropoff stay\nauthoritative for labels, receipts and request payloads; these are the\nbooking-time snapped road projections, persisted all-or-nothing across the\nwhole itinerary (covered non-estimate single-region route) and NULL\notherwise. Optional nullable wire fields: omitted when absent.",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "pickup_snapped_lng": {
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "requested_at": {
             "type": "string"
@@ -3389,6 +3531,19 @@
           },
           "sequence": {
             "type": "integer"
+          },
+          "snapped_lat": {
+            "description": "Additive road-edge snapped coordinates (migration 052,\napi_plans/STATUS.md [routing]). Optional nullable pair; the\ndestination sentinel mirrors rides.dropoff_snapped_lat/lng. Omitted when\nabsent (estimates / uncovered itinerary / legacy rows).",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "snapped_lng": {
+            "type": [
+              "number",
+              "null"
+            ]
           },
           "status": {
             "enum": [
@@ -7779,7 +7934,7 @@
     },
     "/api/v1/driver/earnings/withdraw": {
       "post": {
-        "description": "Records a PENDING ledger debit in integer cents — not a bank transfer; no external payout provider is wired. Idempotent per Idempotency-Key. Amount must be \u003e 0 and \u003e= PAYOUT_MIN_WITHDRAW_CENTS (422) and \u003c= the available balance (409).",
+        "description": "Records a PENDING ledger debit in integer cents — not a bank transfer; no external payout provider is wired. Idempotent per Idempotency-Key. Amount must be \u003e 0 and \u003e= PAYOUT_MIN_WITHDRAW_CENTS (422) and \u003c= the available PLATFORM balance (409; Cash earnings are excluded because the driver already holds the cash).",
         "operationId": "postDriver-earnings-withdraw",
         "parameters": [
           {
@@ -8116,7 +8271,7 @@
     },
     "/api/v1/driver/me/earnings": {
       "get": {
-        "description": "Returns the ledger-derived earnings summary in INTEGER CENTS. A driver with no earnings gets a zeroed summary, never a 404.",
+        "description": "Returns the ledger-derived earnings summary in INTEGER CENTS. A driver with no earnings gets a zeroed summary, never a 404. available_cents and pending_cents are PLATFORM-only (Cash is excluded from withdrawable balance); cash_pending_cents/cash_confirmed_cents/cash_total_cents report Cash ride_earning credits (cash_total = pending + confirmed, excluding reversed/adjustments); lifetime_cents and month buckets include platform + Cash credits.",
         "operationId": "getDriver-me-earnings",
         "responses": {
           "200": {
@@ -8128,7 +8283,7 @@
                 }
               }
             },
-            "description": "{\"earnings\":{available_cents,pending_cents,withdrawn_cents,lifetime_cents,currency,month_total_cents,month_trips,completed_trips,months:[...]}}"
+            "description": "{\"earnings\":{available_cents,pending_cents,cash_pending_cents,cash_confirmed_cents,cash_total_cents,withdrawn_cents,lifetime_cents,currency,month_total_cents,month_trips,completed_trips,months:[...]}}"
           },
           "401": {
             "content": {
@@ -9207,6 +9362,167 @@
           "rides"
         ],
         "x-idempotency-category": "dispatch",
+        "x-idempotency-required": true
+      }
+    },
+    "/api/v1/driver/rides/{id}/payment/received": {
+      "post": {
+        "description": "Assigned driver records that the rider paid the Cash fare directly. Only a completed Cash ride with a pending payment can transition to paid; repeating on an already-paid Cash ride returns the current driver-safe ride/version idempotently without a version bump or duplicate ledger/earning/outbox/audit side effects. Non-cash or non-completed rides answer 409 CONFLICT (non-cash rejected first). The response carries the bumped ride.version and X-Entity-Version header; no WebSocket payment frame is broadcast. Requires Idempotency-Key.",
+        "operationId": "postDriver-rides-ByID-payment-received",
+        "parameters": [
+          {
+            "description": "Ride ID",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Required idempotency key (1-255 visible ASCII characters). Missing/malformed -\u003e 422 VALIDATION_ERROR.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version",
+            "in": "header",
+            "name": "X-Expected-Version",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version",
+            "in": "header",
+            "name": "If-Match",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Optimistic-concurrency version; alternative to expected_version in the body/header",
+            "in": "query",
+            "name": "expected_version",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandlerConfirmCashReceivedRequest"
+              }
+            }
+          },
+          "description": "Optional expected_version (body field; header/query alternatives also accepted)"
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerRideWithStopsResponse"
+                }
+              }
+            },
+            "description": "OK",
+            "headers": {
+              "X-Entity-Version": {
+                "description": "Current optimistic-concurrency version of the ride",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Malformed request body"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Driver access required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Ride not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Ride is not a completed Cash ride, payment is not pending, or the expected version is stale"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Validation error or missing/invalid Idempotency-Key"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandlerErrorResponse"
+                }
+              }
+            },
+            "description": "Failed to confirm cash payment received"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Confirm receipt of a Cash ride payment",
+        "tags": [
+          "rides"
+        ],
+        "x-idempotency-category": "payments",
         "x-idempotency-required": true
       }
     },
@@ -12338,7 +12654,7 @@
     },
     "/api/v1/rides": {
       "post": {
-        "description": "Creates a ride request and dispatches it to nearby drivers.",
+        "description": "Creates a ride request and dispatches it to nearby drivers. The body must explicitly select exactly one of a saved rider-owned payment_method_id (UUID) or payment_method_type \"cash\"; omitted/null/both/invalid selection is 422 VALIDATION_ERROR. There is no implicit default lookup or unlink.",
         "operationId": "postRides",
         "parameters": [
           {
@@ -12926,7 +13242,7 @@
     },
     "/api/v1/rides/{id}/destination": {
       "put": {
-        "description": "Changes the final destination of a ride that is still open\n(pending, accepted, driver_arrived or in_progress).\nOnly the ride's own rider may do this, and only the ride's own\nrider. The booking-time fare is unchanged and no status transition\noccurs: this is a data mutation. Re-request\n`GET /api/v1/navigation/route` for the new leg.",
+        "description": "Changes the final destination of a ride that is still open\n(pending, accepted, driver_arrived or in_progress).\nOnly the ride's own rider may do this, and only the ride's own\nrider. The booking-time fare is unchanged and no status transition\noccurs: this is a data mutation. Re-request the route for the new leg via\n`POST /api/v1/navigation/route` (raw waypoint body) or the legacy\ntwo-point `GET /api/v1/navigation/route`.",
         "operationId": "putRides-ByID-destination",
         "parameters": [
           {
@@ -13164,7 +13480,7 @@
         ]
       },
       "put": {
-        "description": "Links a rider-owned payment method to a ride that is still open\n(pending, accepted, driver_arrived or in_progress), or to a ride\nwhose payment previously failed so the rider can recover. Send\npayment_method_id: null to unlink the method; unlinking does not\nfall back to the rider's default method (the default is only a\nrequest-UI preference). The payment lifecycle resets to pending\nand any prior failure is cleared. Completed/paid or cancelled\nrides are locked.",
+        "description": "Explicitly selects exactly one of a saved rider-owned payment_method_id (UUID) or payment_method_type \"cash\" on a ride that is still open (pending, accepted, driver_arrived or in_progress). Omitted/null/both/empty/invalid selection is 422 VALIDATION_ERROR; payment_method_id:null is invalid (never Cash/unlink) and there is no default fallback. The payment lifecycle resets to pending and any prior failure is cleared. There is no payment-method switch after completion: completed/paid/cancelled rides answer 409 CONFLICT.",
         "operationId": "putRides-ByID-payment",
         "parameters": [
           {
@@ -13218,7 +13534,7 @@
               }
             }
           },
-          "description": "Payment method id, or null to unlink (optional expected_version body field)",
+          "description": "Exactly one of payment_method_id (saved UUID) or payment_method_type (cash), plus optional expected_version",
           "required": true
         },
         "responses": {
@@ -13316,7 +13632,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Change or unlink a ride's payment method",
+        "summary": "Change a ride's payment method",
         "tags": [
           "rides"
         ],
@@ -13326,7 +13642,7 @@
     },
     "/api/v1/rides/{id}/payment/attempts": {
       "post": {
-        "description": "Creates and claims a new payment attempt for a completed ride that is\nnot already paid, usually after the rider changed the payment method\n(or to recover a completed non-paid ride). No request body is\nrequired; Idempotency-Key is honored when supplied. A provider-adapter\ndecline is recorded as payment_status=failed plus the public\nfailure code and returned on the ride; no fake success is ever written.",
+        "description": "Creates and claims a new payment attempt to recover/retry payment for a\ncompleted non-paid card or wallet ride using its existing saved method\n(there is no payment-method switch after completion). No request body is\nrequired; Idempotency-Key is honored when supplied. A provider-adapter\ndecline is recorded as payment_status=failed plus the public\nfailure code and returned on the ride; no fake success is ever written.",
         "operationId": "postRides-ByID-payment-attempts",
         "parameters": [
           {
@@ -13613,7 +13929,7 @@
     },
     "/api/v1/rides/{id}/tip": {
       "post": {
-        "description": "Records an accounting-only, idempotent tip on the caller's completed ride. amount_cents is a positive integer in the ride fare currency's minor units (no float amount field). Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled.",
+        "description": "Records an accounting-only, idempotent tip on the caller's completed ride. amount_cents is a positive integer in the ride fare currency's minor units (no float amount field). Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled. A completed Cash ride cannot accept a tip: the request answers 409 CONFLICT with the fixed message \"Cash rides are paid directly to the driver; tips are only available for card or wallet rides.\" and creates no tip obligation or ledger row.",
         "operationId": "postRides-ByID-tip",
         "parameters": [
           {
@@ -13715,7 +14031,7 @@
                 }
               }
             },
-            "description": "Ride is not completed"
+            "description": "CONFLICT: ride is not completed, or the ride is Cash (tips are card/wallet-only; message: \\\"Cash rides are paid directly to the driver; tips are only available for card or wallet rides.\\\")"
           },
           "422": {
             "content": {
@@ -14161,6 +14477,13 @@
       },
       {
         "method": "POST",
+        "path": "/api/v1/driver/rides/{id}/payment/received",
+        "required": true,
+        "category": "payments",
+        "note": "Cash payment received confirmation"
+      },
+      {
+        "method": "POST",
         "path": "/api/v1/rider/payment-methods",
         "required": true,
         "category": "payments",
@@ -14307,6 +14630,6 @@
         "note": "admin fee policy archive requires reason + header/body idempotency_key"
       }
     ],
-    "version": "1.2"
+    "version": "1.3"
   }
 }

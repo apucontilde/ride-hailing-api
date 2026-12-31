@@ -18,7 +18,13 @@ import (
 // handle, so the session's unqualified table references (region-scoped snap and
 // pgr_dijkstra edges_sql) resolve to the tiny fixture instead of the real
 // import. A real SJ graph is never touched.
-const pgrRegion = "cr-sj"
+const (
+	pgrRegion = "cr-sj"
+	// pgrLoneLat places the edge-less vertex 30 beside routable vertex 4 in
+	// component A, so a pin on vertex 30 must skip it and snap to vertex 4
+	// (within the pgRouting test's snap radius), never to remote component B.
+	pgrLoneLat = 0.0045
+)
 
 func connectPG(t *testing.T) *sqlx.DB {
 	t.Helper()
@@ -50,10 +56,11 @@ func pgHasExtension(t *testing.T, db *sqlx.DB) bool {
 //
 //	component A (chain):   1-2-3-4, 100 m per hop
 //	component B (remote):  20-21, 50 m
-//	lone vertex:           30 (no edges)
+//	lone vertex:           30 (no edges), beside vertex 4 at pgrLoneLat
 //
-// Vertex id N sits at (lat = N*0.001, lng = 0), so pinning a query exactly on
-// a vertex coordinate snaps with zero distance and no index-tie ambiguity.
+// Routable vertex id N sits at (lat = N*0.001, lng = 0), so pinning a query
+// exactly on a vertex coordinate snaps with zero distance and no index-tie
+// ambiguity.
 func seedPGRTestGraph(t *testing.T) *sqlx.DB {
 	t.Helper()
 	db := connectPG(t)
@@ -65,11 +72,13 @@ func seedPGRTestGraph(t *testing.T) *sqlx.DB {
 
 	createRegionTables(t, db)
 
-	for _, id := range []int64{1, 2, 3, 4, 20, 21, 30} {
+	for _, id := range []int64{1, 2, 3, 4, 20, 21} {
 		lat := float64(id) * 0.001
 		mustExec(t, db, "INSERT INTO road_network_vertices_pgr (region_id, id, the_geom, lat, lng) "+
 			"VALUES ($1, $2, ST_SetSRID(ST_MakePoint(0, $3), 4326), $3, 0)", pgrRegion, id, lat)
 	}
+	mustExec(t, db, "INSERT INTO road_network_vertices_pgr (region_id, id, the_geom, lat, lng) "+
+		"VALUES ($1, $2, ST_SetSRID(ST_MakePoint(0, $3), 4326), $3, 0)", pgrRegion, 30, pgrLoneLat)
 	edges := []struct {
 		id, s, t int64
 		cost     float64
@@ -132,8 +141,11 @@ func TestPGRoutingRepoRouteInRegion(t *testing.T) {
 	})
 
 	t.Run("lone_vertex_snaps_to_nearest_routable_vertex", func(t *testing.T) {
+		// The target pin sits on lone vertex 30 beside vertex 4; 30 has no
+		// usable edge, so it must be skipped and the pin resolves to nearest
+		// routable vertex 4 (component A), not remote component B.
 		fLat, fLng := pin(1)
-		tLat, tLng := pin(30)
+		tLat, tLng := pgrLoneLat, 0.0
 		got, err := repo.RouteInRegion(pgrRegion, "", fLat, fLng, tLat, tLng)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)

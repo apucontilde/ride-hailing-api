@@ -157,6 +157,142 @@ func TestGetItineraryRouteCrossRegionIsStraightLineEstimate(t *testing.T) {
 	}
 }
 
+// An itinerary with ANY uncovered or cross-region waypoint must immediately
+// answer the raw-pin whole-itinerary estimate BEFORE routing covered legs. A
+// later covered-but-disconnected same-region leg must never turn it into
+// ErrNoRoute (HTTP 500).
+func TestGetItineraryRouteCoveragePrecheckSkipsCoveredLegs(t *testing.T) {
+	cases := []struct {
+		name      string
+		waypoints []model.LatLng
+	}{
+		{
+			name: "uncovered then covered same-region disconnected",
+			waypoints: []model.LatLng{
+				{Lat: pacificPin[0], Lng: pacificPin[1]},
+				{Lat: sjPin[0], Lng: sjPin[1]},
+				{Lat: sjDropPin[0], Lng: sjDropPin[1]},
+			},
+		},
+		{
+			name: "uncovered then covered region A then covered region C",
+			waypoints: []model.LatLng{
+				{Lat: pacificPin[0], Lng: pacificPin[1]},
+				{Lat: sjPin[0], Lng: sjPin[1]},
+				{Lat: lcPin[0], Lng: lcPin[1]},
+			},
+		},
+		{
+			name: "covered same-region then uncovered middle then covered disconnected",
+			waypoints: []model.LatLng{
+				{Lat: sjPin[0], Lng: sjPin[1]},
+				{Lat: pacificPin[0], Lng: pacificPin[1]},
+				{Lat: sjDropPin[0], Lng: sjDropPin[1]},
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newRouterRepo(registry(), cover(sjPin, "cr-sj"))
+			repo.covered[pinKey(sjDropPin)] = map[string]bool{"cr-sj": true}
+			repo.covered[pinKey(lcPin)] = map[string]bool{"cr-lc": true}
+			// Any covered leg that gets routed returns ErrNoRoute; the pre-check
+			// must return the raw-pin estimate without ever calling the router.
+			repo.routesErr = routing.ErrNoRoute
+			svc := NewNavigationService(repo)
+			var itineraryOutcomes []string
+			var routeOutcomes []string
+			svc.SetItineraryObserver(func(outcome string) { itineraryOutcomes = append(itineraryOutcomes, outcome) })
+			svc.SetRouteObserver(func(outcome string) { routeOutcomes = append(routeOutcomes, outcome) })
+
+			got, err := svc.GetItineraryRoute(tc.waypoints)
+			if err != nil {
+				t.Fatalf("mixed/uncovered itinerary returned error %v, want raw-pin estimate", err)
+			}
+			if got == nil || !got.IsEstimate {
+				t.Fatalf("got %+v, want raw-pin estimate", got)
+			}
+			if got.RegionID != "" {
+				t.Errorf("region = %q, want empty on estimate", got.RegionID)
+			}
+			if len(repo.edgeRouteIDs) != 0 || len(repo.routeIDs) != 0 {
+				t.Fatalf("covered legs were routed despite uncovered/mixed waypoint: %+v", repo.edgeRouteIDs)
+			}
+			if len(itineraryOutcomes) != 1 || itineraryOutcomes[0] != "estimate" {
+				t.Errorf("itinerary outcomes = %v, want [estimate]", itineraryOutcomes)
+			}
+			wantLegOutcomes := len(tc.waypoints) - 1
+			if len(routeOutcomes) != wantLegOutcomes {
+				t.Fatalf("leg outcomes = %v, want %d estimate observations", routeOutcomes, wantLegOutcomes)
+			}
+			for i, outcome := range routeOutcomes {
+				if outcome != "estimate" {
+					t.Errorf("leg outcome[%d] = %q, want estimate", i, outcome)
+				}
+			}
+			for i, wp := range tc.waypoints {
+				if got.SnappedWaypoints[i].SnappedLat != nil || got.SnappedWaypoints[i].SnappedLng != nil {
+					t.Errorf("estimate waypoint %d leaked snapped coords: %+v", i, got.SnappedWaypoints[i])
+				}
+				if got.SnappedWaypoints[i].RawLat != wp.Lat || got.SnappedWaypoints[i].RawLng != wp.Lng {
+					t.Errorf("estimate waypoint %d raw = %+v, want (%v,%v)", i, got.SnappedWaypoints[i], wp.Lat, wp.Lng)
+				}
+			}
+		})
+	}
+}
+
+// Zero-length routes keep a degenerate two-point polyline so strict mapkit
+// validation accepts them as ready/estimate geometry (never a one-point error).
+func TestZeroLengthRouteEmitsDegenerateTwoPointPolyline(t *testing.T) {
+	point := model.LatLng{Lat: sjPin[0], Lng: sjPin[1]}
+
+	t.Run("covered GetRoute same pins", func(t *testing.T) {
+		repo := newRouterRepo(registry(), cover(sjPin, "cr-sj"))
+		repo.routes = map[string][]repository.RouteResult{
+			"cr-sj": {{NodeSeq: 0, Lat: point.Lat, Lng: point.Lng, AggCost: 0}},
+		}
+		got, err := NewNavigationService(repo).GetRoute(point.Lat, point.Lng, point.Lat, point.Lng)
+		if err != nil {
+			t.Fatalf("GetRoute zero-length: %v", err)
+		}
+		if got.DistanceMeters != 0 || got.DurationSecs != 0 {
+			t.Errorf("zero-length metrics = %d m / %d s, want 0/0", got.DistanceMeters, got.DurationSecs)
+		}
+		if len(got.Polyline) != 2 || got.Polyline[0] != point || got.Polyline[1] != point {
+			t.Fatalf("zero-length polyline = %+v, want degenerate two-point [p,p]", got.Polyline)
+		}
+	})
+
+	t.Run("estimate Route same pins", func(t *testing.T) {
+		got := estimateRoute(point.Lat, point.Lng, point.Lat, point.Lng)
+		if got.DistanceMeters != 0 || got.DurationSecs != 0 {
+			t.Errorf("zero-length estimate metrics = %d m / %d s, want 0/0", got.DistanceMeters, got.DurationSecs)
+		}
+		if !got.IsEstimate || len(got.Polyline) != 2 || got.Polyline[0] != point || got.Polyline[1] != point {
+			t.Fatalf("zero-length estimate polyline = %+v, want is_estimate with degenerate two-point [p,p]", got)
+		}
+	})
+
+	t.Run("itinerary repeated waypoint", func(t *testing.T) {
+		repo := newRouterRepo(registry(), cover(sjPin, "cr-sj"))
+		repo.covered[pinKey(sjDropPin)] = map[string]bool{"cr-sj": true}
+		repo.routes = map[string][]repository.RouteResult{
+			"cr-sj": {{NodeSeq: 0, Lat: point.Lat, Lng: point.Lng, AggCost: 0}},
+		}
+		got, err := NewNavigationService(repo).GetItineraryRoute([]model.LatLng{point, point, point})
+		if err != nil {
+			t.Fatalf("GetItineraryRoute repeated waypoint: %v", err)
+		}
+		if got.DistanceMeters != 0 || len(got.Legs) != 2 {
+			t.Fatalf("repeated-waypoint itinerary = %+v, want distance 0 with 2 legs", got)
+		}
+		if len(got.Polyline) != 2 || got.Polyline[0] != point || got.Polyline[1] != point {
+			t.Fatalf("repeated-waypoint polyline = %+v, want degenerate two-point [p,p]", got.Polyline)
+		}
+	})
+}
+
 // A genuine routing failure on a leg propagates as an error (HTTP 500), never
 // as a flattened estimate.
 func TestGetItineraryRouteHardLegErrorPropagates(t *testing.T) {

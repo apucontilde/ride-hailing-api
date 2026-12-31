@@ -63,6 +63,10 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		pickup_lng DOUBLE PRECISION NOT NULL DEFAULT 0,
 		dropoff_lat DOUBLE PRECISION NOT NULL DEFAULT 0,
 		dropoff_lng DOUBLE PRECISION NOT NULL DEFAULT 0,
+		pickup_snapped_lat DOUBLE PRECISION,
+		pickup_snapped_lng DOUBLE PRECISION,
+		dropoff_snapped_lat DOUBLE PRECISION,
+		dropoff_snapped_lng DOUBLE PRECISION,
 		pickup_address TEXT NOT NULL DEFAULT '',
 		dropoff_address TEXT NOT NULL DEFAULT '',
 		vehicle_type TEXT NOT NULL DEFAULT 'sedan',
@@ -94,6 +98,7 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		actual_duration_s INTEGER,
 		actual_distance_m DOUBLE PRECISION,
 		payment_method_id UUID REFERENCES rider_payment_methods(id) ON DELETE SET NULL,
+		payment_method_type TEXT NOT NULL DEFAULT 'cash',
 		payment_status TEXT NOT NULL DEFAULT 'pending'
 			CHECK (payment_status IN ('pending','paid','failed')),
 		payment_paid_at TIMESTAMPTZ,
@@ -165,13 +170,15 @@ func seedPaymentActors(t *testing.T, db *sqlx.DB) {
 func seedPaymentRide(t *testing.T, db *sqlx.DB, rideID, riderID, methodID, status, paymentStatus string, totalFare float64) {
 	t.Helper()
 	var method any
+	methodType := model.PaymentMethodTypeCash
 	if methodID != "" {
 		method = methodID
+		methodType = model.PaymentMethodTypeCard
 	}
 	mustExec(t, db, `INSERT INTO rides (id, rider_id, status, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng,
-			payment_method_id, payment_status, total_fare, fare_currency)
-		VALUES ($1, $2, $3, 9.93, -84.08, 9.94, -84.07, $4, $5, $6, 'USD')`,
-		rideID, riderID, status, method, paymentStatus, totalFare)
+			payment_method_id, payment_method_type, payment_status, total_fare, fare_currency)
+		VALUES ($1, $2, $3, 9.93, -84.08, 9.94, -84.07, $4, $5, $6, $7, 'USD')`,
+		rideID, riderID, status, method, methodType, paymentStatus, totalFare)
 }
 
 func TestPaymentAttemptsMigrationSchemaConstraints(t *testing.T) {

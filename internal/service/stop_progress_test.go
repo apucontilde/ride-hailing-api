@@ -194,6 +194,54 @@ func TestStopGeofenceAssistRules(t *testing.T) {
 			t.Fatal("manual pass did not persist")
 		}
 	})
+	t.Run("stop geofence measures against persisted snapped stop when valid", func(t *testing.T) {
+		svc, repo := newStopProgressTestService("in_progress")
+		// Raw stop 1 is at 40.701 (~111 m north of pickup); snapped stop 1 is
+		// shifted another ~222 m north to 40.703. A fix at the raw stop must NOT
+		// pass the stop (it is ~222 m from the snapped anchor), while a fix at
+		// the snapped stop does.
+		repo.stops[0].SnappedLat = floatPtr(40.703)
+		repo.stops[0].SnappedLng = floatPtr(-74.0)
+		if svc.evaluateStopProgress(repo.ride, "driver-1", 40.701, -74.0, 0) {
+			t.Fatal("fix at raw stop passed despite valid snapped stop ~222 m away")
+		}
+		if repo.stops[0].Status != model.RideStopStatusPending {
+			t.Fatalf("stop status = %q, want pending", repo.stops[0].Status)
+		}
+		if !svc.evaluateStopProgress(repo.ride, "driver-1", 40.703, -74.0, 0) {
+			t.Fatal("fix at snapped stop did not pass stop 1")
+		}
+		if repo.stops[0].Status != model.RideStopStatusPassed {
+			t.Fatalf("stop status = %q, want passed", repo.stops[0].Status)
+		}
+		// Stopping the geofence must not rewrite the raw stop row/label coords.
+		if repo.stops[0].Lat != 40.701 || repo.stops[0].Lng != -74.0 {
+			t.Fatalf("raw stop row mutated: %+v", repo.stops[0])
+		}
+	})
+
+	t.Run("invalid or placeholder snapped stop falls back to raw stop", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			snapLat float64
+			snapLng float64
+		}{
+			{"out of range", 91, -74.0},
+			{"placeholder 0,0", 0, 0},
+		}
+		for _, tc := range cases {
+			svc, repo := newStopProgressTestService("in_progress")
+			repo.stops[0].SnappedLat = floatPtr(tc.snapLat)
+			repo.stops[0].SnappedLng = floatPtr(tc.snapLng)
+			if !svc.evaluateStopProgress(repo.ride, "driver-1", 40.701, -74.0, 0) {
+				t.Errorf("%s: fix at raw stop did not pass via raw fallback", tc.name)
+			}
+			if repo.stops[0].Status != model.RideStopStatusPassed {
+				t.Errorf("%s: stop status = %q, want passed", tc.name, repo.stops[0].Status)
+			}
+		}
+	})
+
 	t.Run("EvaluateArrival on in_progress invokes stop assist", func(t *testing.T) {
 		svc, repo := newStopProgressTestService("in_progress")
 		near, d := svc.EvaluateArrival(repo.ride, "driver-1", 40.701, -74.0)

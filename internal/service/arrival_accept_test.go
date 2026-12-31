@@ -75,8 +75,35 @@ func TestEvaluateArrivalAtAcceptOutsideRadiusDoesNotMutateNearbyOrStatus(t *test
 	if !stillPresent {
 		t.Fatal("accept-time arrival forgot nearby nearState; D4=A requires arrive-only with no nearby mutation")
 	}
-	if got := notifier.snapshot(); len(got) != 1 {
-		t.Fatalf("accept-time arrival emitted a nearby push; pushes = %d, want 1 (only the live crossing)", len(got))
+	// The accept-time arrival legitimately advances accepted->driver_arrived,
+	// whose AdvanceStatus fires two backgrounded ride.updated transition pushes
+	// (rider + driver). Wait for all three expected pushes (the earlier
+	// ride.nearby crossing plus the two transitions) so the assertion does not
+	// race the fire-and-forget notifyOffline goroutines.
+	all := waitForMessages(t, notifier, 3)
+	if len(all) != 3 {
+		t.Fatalf("accept-time arrival pushes = %d, want exactly 3 (1 live nearby + 2 driver_arrived transitions)", len(all))
+	}
+	nearbyCount := 0
+	arrivedCount := 0
+	for _, msg := range all {
+		switch msg.Data["type"] {
+		case "ride.nearby":
+			nearbyCount++
+		case "ride.updated":
+			if msg.Data["status"] != "driver_arrived" || msg.Data["ride_id"] != repo.ride.ID {
+				t.Fatalf("unexpected ride.updated push data = %+v, want driver_arrived for %s", msg.Data, repo.ride.ID)
+			}
+			arrivedCount++
+		default:
+			t.Fatalf("unexpected push type %q: %+v", msg.Data["type"], msg.Data)
+		}
+	}
+	if nearbyCount != 1 {
+		t.Fatalf("nearby pushes = %d, want exactly 1 (only the live crossing; accept-time arrival must not emit ride.nearby)", nearbyCount)
+	}
+	if arrivedCount != 2 {
+		t.Fatalf("driver_arrived transition pushes = %d, want exactly 2 (rider + driver)", arrivedCount)
 	}
 }
 

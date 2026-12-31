@@ -19,10 +19,14 @@ type tipRequest struct {
 	PaymentMethodID *string `json:"payment_method_id"`
 }
 
+// msgCashTipNotAllowed is the fixed public 409 reason for tip attempts on Cash
+// rides (tips are card/platform-only; no Cash tip obligation is created).
+const msgCashTipNotAllowed = "Cash rides are paid directly to the driver; tips are only available for card or wallet rides."
+
 // TipDriver godoc
 //
 //	@Summary		Record a tip for a completed ride
-//	@Description	Records an accounting-only, idempotent tip on the caller's completed ride. amount_cents is a positive integer in the ride fare currency's minor units (no float amount field). Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled.
+//	@Description	Records an accounting-only, idempotent tip on the caller's completed ride. amount_cents is a positive integer in the ride fare currency's minor units (no float amount field). Returns 201 on first creation and 200 on an idempotent replay. Tips are gated by the opt-in feature flag and return 404 when disabled. A completed Cash ride cannot accept a tip: the request answers 409 CONFLICT with the fixed message "Cash rides are paid directly to the driver; tips are only available for card or wallet rides." and creates no tip obligation or ledger row.
 //	@Tags			rides
 //	@Accept			json
 //	@Produce		json
@@ -35,7 +39,7 @@ type tipRequest struct {
 //	@Failure		401		{object}	ErrorResponse	"Authentication required"
 //	@Failure		403		{object}	ErrorResponse	"Rider access required"
 //	@Failure		404		{object}	ErrorResponse	"Ride or payment method not found, or tips are disabled"
-//	@Failure		409		{object}	ErrorResponse	"Ride is not completed"
+//	@Failure		409		{object}	ErrorResponse	"CONFLICT: ride is not completed, or the ride is Cash (tips are card/wallet-only; message: \"Cash rides are paid directly to the driver; tips are only available for card or wallet rides.\")"
 //	@Failure		422		{object}	ErrorResponse	"Validation error"
 //	@Failure		500		{object}	ErrorResponse	"Failed to record tip"
 //	@Router			/api/v1/rides/{id}/tip [post]
@@ -109,6 +113,14 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 		return
 	}
 
+	// Tips are card/platform-only: a Cash ride never creates a tip obligation
+	// (or any Cash retry path), even if a saved method id is supplied.
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+		fail(c, http.StatusConflict, "CONFLICT", msgCashTipNotAllowed,
+			fmt.Errorf("[tips] cash ride %s cannot accept tips", rideID))
+		return
+	}
+
 	// The tip is accounted in the ride's fare currency; a ride without a
 	// declared supported currency fails closed rather than defaulting to USD.
 	currency := ""
@@ -145,6 +157,10 @@ func (h *RideHandler) TipDriver(c *gin.Context) {
 	if err != nil {
 		if errors.Is(err, repository.ErrPaymentMethodNotFound) {
 			fail(c, http.StatusNotFound, "NOT_FOUND", "payment method not found", err)
+			return
+		}
+		if errors.Is(err, repository.ErrCashPaymentOperationDenied) {
+			fail(c, http.StatusConflict, "CONFLICT", msgCashTipNotAllowed, err)
 			return
 		}
 		respondRepo(c, err, "ride not found", "ride is not completed", "failed to record tip")

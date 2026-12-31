@@ -97,8 +97,10 @@ func (r *PaymentMethodRepo) DeletePaymentMethod(riderID, id string) error {
 
 	// In use = any active ride, any ride whose payment is unresolved
 	// (pending/failed, including completed rides), or an active attempt. A
-	// terminal ride with a settled paid payment keeps its history via the FK's
-	// ON DELETE SET NULL.
+	// terminal ride with a settled paid payment keeps its method TYPE snapshot
+	// on rides.payment_method_type (migration 051) while the method id itself
+	// keeps its history via the FK's ON DELETE SET NULL; Cash rides never carry
+	// a payment_method_id.
 	var inUse bool
 	if qerr := tx.Get(&inUse, `
 		SELECT

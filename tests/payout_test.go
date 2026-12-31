@@ -313,8 +313,15 @@ func TestEarningsWithdrawConcurrentNoOverdraw(t *testing.T) {
 // completed_trips = 1, and a retried completion is rejected by the state
 // machine (so no double credit is reachable).
 func TestRideCompletionCreditsEarningsLedger(t *testing.T) {
-	_, _, driverToken, rideID, _ := setupAcceptedRide(t, 970)
+	_, riderToken, driverToken, rideID, _ := setupAcceptedRide(t, 970)
 	driverID := driverUserID(t, driverToken)
+
+	// This test pins PLATFORM earnings (withdrawable available credits). The
+	// create helper books Cash by default now, so switch the still-open accepted
+	// ride to a saved card method before completion.
+	ts.DoRequest("PUT", "/api/v1/rides/"+rideID+"/payment", riderToken, map[string]any{
+		"payment_method_id": createPaymentMethod(t, &riderServicesFixture{TestServer: ts}, riderToken),
+	}).AssertStatus(t, http.StatusOK)
 
 	// Empty before the completion.
 	get := ts.DoRequest("GET", "/api/v1/driver/me/earnings", driverToken, nil)
@@ -517,12 +524,15 @@ func newPayoutTestServer(t *testing.T, commission float64) (*testutil.TestServer
 	deviceRepo := testutil.NewMockDeviceTokenRepo()
 	feedbackRepo := testutil.NewMockFeedbackRepo()
 	earningsRepo := testutil.NewMockEarningsRepo()
+	paymentMethods := testutil.NewMockPaymentMethodRepo()
+	rideRepo.SetPaymentMethodRepository(paymentMethods)
 
 	r := router.SetupWithRepos(cfg, userRepo, rideRepo, geoRepo, navRepo, placesRepo, nil,
 		router.WithDeviceTokenRepository(deviceRepo),
 		router.WithFeedbackRepository(feedbackRepo),
 		router.WithFareRepository(testutil.NewMockFareRepo()),
 		router.WithEarningsRepository(earningsRepo),
+		router.WithPaymentMethodRepository(paymentMethods),
 	)
 
 	srv := &testutil.TestServer{
@@ -555,17 +565,20 @@ func TestRideCompletionCreditIsNetOfCommission(t *testing.T) {
 	driverToken, driverID := registerDriverOn(t, srv, "payout.comm.driver@test.com", "+7991000121")
 	_, riderID := registerOn(t, srv, "payout.comm.rider@test.com", "+7991000122")
 
+	currency := "USD"
 	ride := &model.Ride{
-		RiderID:      riderID,
-		DriverID:     &driverID,
-		PickupLat:    40.71,
-		PickupLng:    -74.01,
-		DropoffLat:   40.72,
-		DropoffLng:   -74.02,
-		BaseFare:     4,
-		DistanceFare: 6.34,
-		TimeFare:     2,
-		TotalFare:    totalFare,
+		RiderID:           riderID,
+		DriverID:          &driverID,
+		PickupLat:         40.71,
+		PickupLng:         -74.01,
+		DropoffLat:        40.72,
+		DropoffLng:        -74.02,
+		PaymentMethodType: model.PaymentMethodTypeCard,
+		BaseFare:          4,
+		DistanceFare:      6.34,
+		TimeFare:          2,
+		TotalFare:         totalFare,
+		FareCurrency:      &currency,
 	}
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)

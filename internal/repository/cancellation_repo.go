@@ -537,6 +537,12 @@ func createCancellationFeeObligationTx(ctx context.Context, tx *sqlx.Tx, ride *m
 	if amountCents <= 0 || ride == nil {
 		return nil
 	}
+	// Cancellation-fee obligations remain card/platform-only (migration 051):
+	// Cash rides settle directly with the driver and no Cash fee obligation is
+	// created or retried.
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+		return nil
+	}
 	currency = model.NormalizeCurrency(currency)
 	methodID := ride.PaymentMethodID
 	methodType, methodBrand, methodLast4 := "", "", ""

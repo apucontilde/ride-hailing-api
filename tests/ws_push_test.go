@@ -27,11 +27,12 @@ func TestWSRiderReceivesRideCreated(t *testing.T) {
 	conn := ts.DialWS(t, token)
 	defer func() { _ = conn.Close() }()
 
-	createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]float64{
-		"pickup_lat":  40.7128,
-		"pickup_lng":  -74.0060,
-		"dropoff_lat": 40.7580,
-		"dropoff_lng": -73.9855,
+	createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128,
+		"pickup_lng":          -74.0060,
+		"dropoff_lat":         40.7580,
+		"dropoff_lng":         -73.9855,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
 
@@ -45,6 +46,9 @@ func TestWSRiderReceivesRideCreated(t *testing.T) {
 	}
 	if data["ride_id"] == "" {
 		t.Error("expected ride_id to be non-empty")
+	}
+	if data["version"] != float64(1) {
+		t.Errorf("expected create frame version 1, got %v", data["version"])
 	}
 }
 
@@ -71,8 +75,9 @@ func TestWSRiderReceivesDriverAccept(t *testing.T) {
 	conn := srv.DialWS(t, riderToken)
 	defer func() { _ = conn.Close() }()
 
-	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]float64{
-		"pickup_lat": pickupLat, "pickup_lng": pickupLng,
+	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          pickupLat, "pickup_lng": pickupLng,
 		"dropoff_lat": dropoffLat, "dropoff_lng": dropoffLng,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
@@ -110,6 +115,41 @@ func TestWSRiderReceivesDriverAccept(t *testing.T) {
 	if data["ride_id"] != createResult.Ride.ID {
 		t.Errorf("expected ride_id %s, got %v", createResult.Ride.ID, data["ride_id"])
 	}
+	if data["version"] != float64(2) {
+		t.Errorf("expected accept frame version 2, got %v", data["version"])
+	}
+
+	destResp := srv.DoRequest("PUT", "/api/v1/rides/"+createResult.Ride.ID+"/destination", riderToken,
+		map[string]any{"lat": dropoffLat + 0.001, "lng": dropoffLng + 0.001, "address": "Updated Destination"})
+	destResp.AssertStatus(t, http.StatusOK)
+
+	msg = testutil.ReadWSMessage(t, conn)
+	if msg["type"] != "ride.updated" {
+		t.Errorf("expected type 'ride.updated', got %v", msg["type"])
+	}
+	data = msg["data"].(map[string]interface{})
+	if data["status"] != "accepted" {
+		t.Errorf("expected destination frame status 'accepted', got %v", data["status"])
+	}
+	if data["version"] != float64(3) {
+		t.Errorf("expected destination frame version 3, got %v", data["version"])
+	}
+
+	statusResp := srv.DoRequest("PUT", "/api/v1/driver/rides/"+createResult.Ride.ID+"/status", driverToken,
+		map[string]string{"status": "driver_arrived"})
+	statusResp.AssertStatus(t, http.StatusOK)
+
+	msg = testutil.ReadWSMessage(t, conn)
+	if msg["type"] != "ride.updated" {
+		t.Errorf("expected type 'ride.updated', got %v", msg["type"])
+	}
+	data = msg["data"].(map[string]interface{})
+	if data["status"] != "driver_arrived" {
+		t.Errorf("expected status 'driver_arrived', got %v", data["status"])
+	}
+	if data["version"] != float64(4) {
+		t.Errorf("expected status frame version 4, got %v", data["version"])
+	}
 }
 
 func TestWSRiderReceivesCancel(t *testing.T) {
@@ -131,11 +171,12 @@ func TestWSRiderReceivesCancel(t *testing.T) {
 	conn := ts.DialWS(t, token)
 	defer func() { _ = conn.Close() }()
 
-	createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]float64{
-		"pickup_lat":  40.7128,
-		"pickup_lng":  -74.0060,
-		"dropoff_lat": 40.7580,
-		"dropoff_lng": -73.9855,
+	createResp := ts.DoRequest("POST", "/api/v1/rides", token, map[string]any{
+		"payment_method_type": "cash",
+		"pickup_lat":          40.7128,
+		"pickup_lng":          -74.0060,
+		"dropoff_lat":         40.7580,
+		"dropoff_lng":         -73.9855,
 	})
 	createResp.AssertStatus(t, http.StatusCreated)
 
@@ -166,5 +207,8 @@ func TestWSRiderReceivesCancel(t *testing.T) {
 	}
 	if data["cancelled_by"] != "rider" {
 		t.Errorf("expected cancelled_by 'rider', got %v", data["cancelled_by"])
+	}
+	if data["version"] == nil {
+		t.Error("expected cancel frame to carry the authoritative ride version")
 	}
 }

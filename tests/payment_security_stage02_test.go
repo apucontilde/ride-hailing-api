@@ -18,18 +18,19 @@ func strPtrString(v string) *string { return &v }
 func seedPaymentRecoveryRide(t *testing.T, srv *riderServicesFixture, riderID, driverID, methodID, status, payStatus string) *model.Ride {
 	t.Helper()
 	ride := &model.Ride{
-		RiderID:         riderID,
-		PickupLat:       40.71,
-		PickupLng:       -74.01,
-		DropoffLat:      40.72,
-		DropoffLng:      -74.02,
-		PaymentStatus:   payStatus,
-		TotalFare:       12.5,
-		FareCurrency:    strPtrString("USD"),
-		BaseFare:        2,
-		DistanceFare:    8,
-		TimeFare:        2.5,
-		SurgeMultiplier: 1,
+		RiderID:           riderID,
+		PickupLat:         40.71,
+		PickupLng:         -74.01,
+		DropoffLat:        40.72,
+		DropoffLng:        -74.02,
+		PaymentMethodType: model.PaymentMethodTypeCash,
+		PaymentStatus:     payStatus,
+		TotalFare:         12.5,
+		FareCurrency:      strPtrString("USD"),
+		BaseFare:          2,
+		DistanceFare:      8,
+		TimeFare:          2.5,
+		SurgeMultiplier:   1,
 	}
 	if driverID != "" {
 		id := driverID
@@ -38,6 +39,7 @@ func seedPaymentRecoveryRide(t *testing.T, srv *riderServicesFixture, riderID, d
 	if methodID != "" {
 		id := methodID
 		ride.PaymentMethodID = &id
+		ride.PaymentMethodType = model.PaymentMethodTypeCard
 	}
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)
@@ -56,44 +58,42 @@ func TestCompletedNonPaidPaymentRecoveryMatrix(t *testing.T) {
 	srv := newRiderServicesFixtureWithOptions(t, router.WithPaymentProviderAdapter(proc))
 	token, riderID := srv.register(t, "pay.recover@test.com", "+12000001201")
 
-	// Completed with no method: attach a method, then retry succeeds.
-	noMethodRide := seedPaymentRecoveryRide(t, srv, riderID, "", "", "completed", model.PaymentStatusPending)
-	beforeAttach := srv.DoRequest("POST", "/api/v1/rides/"+noMethodRide.ID+"/payment/attempts", token, nil)
-	assertErrorCode(t, beforeAttach, http.StatusConflict, "CONFLICT")
-
+	// Completed classification as Cash (no saved method): card attempts answer
+	// the fixed Cash conflict and no method change is allowed after completion.
 	pm1 := createPaymentMethod(t, srv, token)
-	attach := srv.DoRequest("PUT", "/api/v1/rides/"+noMethodRide.ID+"/payment", token, map[string]any{
+	cashRide := seedPaymentRecoveryRide(t, srv, riderID, "", "", "completed", model.PaymentStatusPending)
+	attachCash := srv.DoRequest("PUT", "/api/v1/rides/"+cashRide.ID+"/payment", token, map[string]any{
 		"payment_method_id": pm1,
 	})
-	attach.AssertStatus(t, http.StatusOK)
-	attach.AssertJSONHas(t, "ride.payment_method_id", pm1)
-	attach.AssertJSONHas(t, "ride.payment_status", "pending")
+	assertErrorCode(t, attachCash, http.StatusConflict, "CONFLICT")
+	beforeAttach := srv.DoRequest("POST", "/api/v1/rides/"+cashRide.ID+"/payment/attempts", token, nil)
+	assertErrorCode(t, beforeAttach, http.StatusConflict, "CONFLICT")
+	beforeAttach.AssertJSONHas(t, "error.message", service.MsgCashPaymentAttemptNotAllowed)
+	if proc.callCount() != 0 {
+		t.Fatalf("cash ride attempt invoked provider %d times, want 0", proc.callCount())
+	}
 
-	retry := srv.DoRequest("POST", "/api/v1/rides/"+noMethodRide.ID+"/payment/attempts", token, nil)
-	retry.AssertStatus(t, http.StatusOK)
-	retry.AssertJSONHas(t, "ride.payment_status", "paid")
-
-	// Completed pending with a method: change + retry.
+	// Completed pending with a saved method: no switch after completion, but
+	// retrying the existing method recovers.
 	pm2 := createPaymentMethod(t, srv, token)
 	pm3 := createPaymentMethod(t, srv, token)
 	pendingRide := seedPaymentRecoveryRide(t, srv, riderID, "", pm2, "completed", model.PaymentStatusPending)
 	changed := srv.DoRequest("PUT", "/api/v1/rides/"+pendingRide.ID+"/payment", token, map[string]any{
 		"payment_method_id": pm3,
 	})
-	changed.AssertStatus(t, http.StatusOK)
-	changed.AssertJSONHas(t, "ride.payment_method_id", pm3)
+	assertErrorCode(t, changed, http.StatusConflict, "CONFLICT")
 	retryPending := srv.DoRequest("POST", "/api/v1/rides/"+pendingRide.ID+"/payment/attempts", token, nil)
 	retryPending.AssertStatus(t, http.StatusOK)
 	retryPending.AssertJSONHas(t, "ride.payment_status", "paid")
 
-	// Completed failed: change + retry.
+	// Completed failed saved method: no switch after completion; retry works.
 	pm4 := createPaymentMethod(t, srv, token)
 	pm5 := createPaymentMethod(t, srv, token)
 	failedRide := seedPaymentRecoveryRide(t, srv, riderID, "", pm4, "completed", model.PaymentStatusFailed)
 	recoverFailed := srv.DoRequest("PUT", "/api/v1/rides/"+failedRide.ID+"/payment", token, map[string]any{
 		"payment_method_id": pm5,
 	})
-	recoverFailed.AssertStatus(t, http.StatusOK)
+	assertErrorCode(t, recoverFailed, http.StatusConflict, "CONFLICT")
 	retryFailed := srv.DoRequest("POST", "/api/v1/rides/"+failedRide.ID+"/payment/attempts", token, nil)
 	retryFailed.AssertStatus(t, http.StatusOK)
 	retryFailed.AssertJSONHas(t, "ride.payment_status", "paid")
@@ -200,7 +200,7 @@ func TestTipReplayAfterPaymentMethodDeleted(t *testing.T) {
 	srv := newRiderServicesFixture(t)
 	riderToken, riderID := srv.register(t, "tips.replay@test.com", "+12000001205")
 	pmID := createPaymentMethod(t, srv, riderToken)
-	ride := seedPaymentRecoveryRide(t, srv, riderID, "", "", "completed", model.PaymentStatusPending)
+	ride := seedCompletedTypedRide(t, srv, riderID, model.PaymentMethodTypeCard)
 
 	first := srv.DoRequest("POST", "/api/v1/rides/"+ride.ID+"/tip", riderToken, map[string]any{
 		"amount_cents":      500,

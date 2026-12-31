@@ -10,10 +10,18 @@ import { OPERATIONS } from '../src/generated/operations.js';
 import { formatCents } from '../src/money.js';
 import { hasKnownEta, isServerMessage } from '../src/ws.js';
 import {
+  ClientEarningsSchema,
+  ClientEarningsSummarySchema,
+  ClientWithdrawalResponseSchema,
+  HandlerAdminRideDetailResponseSchema,
+  HandlerAdminRideListItemSchema,
+  HandlerAdminRideStopSchema,
+  HandlerConfirmCashReceivedRequestSchema,
   HandlerErrorResponseSchema,
   HandlerAuditLogEntrySchema,
   HandlerCancelRideRequestSchema,
   HandlerRideReceiptCancellationSchema,
+  HandlerRideReceiptPaymentSchema,
   HandlerAuditLogListResponseSchema,
   HandlerDriverVehicleResponseSchema,
   HandlerEstimateSchema,
@@ -25,6 +33,8 @@ import {
   HandlerPaymentAttemptResponseSchema,
   HandlerPaymentMethodListResponseSchema,
   HandlerPaymentMethodResponseSchema,
+  HandlerPaymentMethodSnapshotViewSchema,
+  HandlerPaymentPublicViewSchema,
   HandlerPreferencesResponseSchema,
   HandlerPutDriverVehicleRequestSchema,
   HandlerRatingListResponseSchema,
@@ -32,6 +42,7 @@ import {
   HandlerRideReceiptResponseSchema,
   HandlerRideRequestSchema,
   HandlerRideStopProgressResponseSchema,
+  HandlerSnappedWaypointSchema,
   HandlerTipRequestSchema,
   HandlerTipResponseSchema,
   HandlerUpdateRidePaymentMethodRequestSchema,
@@ -116,7 +127,7 @@ describe('generated contract', () => {
     expect(parsed.currency).toBe('USD');
   });
 
-  it('preserves is_estimate and elevation fields on routes', () => {
+  it('preserves is_estimate, elevation fields and additive snapped_waypoints on routes', () => {
     const parsed = HandlerNavigationRouteResponseSchema.parse({
       polyline: [{ lat: -23.55, lng: -46.63 }],
       total_distance_m: 1234,
@@ -125,9 +136,27 @@ describe('generated contract', () => {
       total_descent_m: 0,
       elevation_aware: false,
       is_estimate: true,
+      snapped_waypoints: [
+        { raw_lat: 9.93, raw_lng: -84.08, snapped_lat: 9.934, snapped_lng: -84.077 },
+        { raw_lat: 9.95, raw_lng: -84.1, snapped_lat: null, snapped_lng: null },
+        { raw_lat: 9.96, raw_lng: -84.11 },
+      ],
     });
     expect(parsed.is_estimate).toBe(true);
     expect(parsed.elevation_aware).toBe(false);
+    expect(parsed.snapped_waypoints).toHaveLength(3);
+    expect(parsed.snapped_waypoints?.[0]?.snapped_lat).toBe(9.934);
+    expect(parsed.snapped_waypoints?.[1]?.snapped_lat).toBeNull();
+    expect(parsed.snapped_waypoints?.[2]?.snapped_lat).toBeUndefined();
+    expect(Object.keys(HandlerSnappedWaypointSchema.shape).sort())
+      .toEqual(['raw_lat', 'raw_lng', 'snapped_lat', 'snapped_lng']);
+    expect(HandlerNavigationRouteResponseSchema.safeParse({ is_estimate: true }).success).toBe(false);
+    expect(HandlerNavigationRouteResponseSchema.safeParse({
+      is_estimate: true,
+      snapped_waypoints: [{ raw_lat: '9.93', raw_lng: -84.08 }],
+    }).success).toBe(false);
+    expect(HandlerSnappedWaypointSchema.safeParse({ raw_lat: 9.93, raw_lng: -84.08, snapped_lat: '9.9' }).success)
+      .toBe(false);
   });
 
   it('models the ordered-waypoint POST /navigation/route request and existing response shape', () => {
@@ -194,17 +223,82 @@ describe('generated contract', () => {
     expect(HandlerPutDriverVehicleRequestSchema.safeParse({ ...body, vehicle_type: 'truck' }).success).toBe(false);
   });
 
-  it('models payment request nullability and enum/typed payment DTOs', () => {
+  it('models explicit Cash/saved payment selection and enum/typed payment DTOs', () => {
     const create = { pickup_lat: 1, pickup_lng: 2, dropoff_lat: 3, dropoff_lng: 4 };
-    expect(HandlerRideRequestSchema.parse({ ...create, payment_method_id: null }).payment_method_id).toBeNull();
-    expect(HandlerRideRequestSchema.parse(create).payment_method_id).toBeUndefined();
+    expect(HandlerRideRequestSchema.safeParse(create).success).toBe(false);
+    expect(HandlerRideRequestSchema.safeParse({ ...create, payment_method_id: null }).success).toBe(false);
+    expect(HandlerRideRequestSchema.safeParse({ ...create, payment_method_type: null }).success).toBe(false);
+    const cashCreate = HandlerRideRequestSchema.parse({ ...create, payment_method_type: 'cash' });
+    expect(cashCreate.payment_method_type).toBe('cash');
+    expect('payment_method_id' in cashCreate).toBe(false);
+    const savedCreate = HandlerRideRequestSchema.parse({ ...create, payment_method_id: 'pm-1' });
+    expect(savedCreate.payment_method_id).toBe('pm-1');
+    expect('payment_method_type' in savedCreate).toBe(false);
+    expect(HandlerRideRequestSchema.safeParse({ ...create, payment_method_type: 'card' }).success).toBe(false);
+    expect(HandlerRideRequestSchema.safeParse({ ...create, payment_method_type: 'CASH' }).success).toBe(false);
 
     expect(HandlerUpdateRidePaymentMethodRequestSchema.safeParse({}).success).toBe(false);
-    expect(HandlerUpdateRidePaymentMethodRequestSchema.parse({ payment_method_id: null }).payment_method_id).toBeNull();
+    expect(HandlerUpdateRidePaymentMethodRequestSchema.safeParse({ payment_method_id: null }).success).toBe(false);
+    expect(HandlerUpdateRidePaymentMethodRequestSchema.safeParse({ payment_method_type: null }).success).toBe(false);
     expect(HandlerUpdateRidePaymentMethodRequestSchema.parse({ payment_method_id: 'pm-1' }).payment_method_id).toBe('pm-1');
+    const cashUpdate = HandlerUpdateRidePaymentMethodRequestSchema.parse({ payment_method_type: 'cash' });
+    expect(cashUpdate.payment_method_type).toBe('cash');
+    expect('payment_method_id' in cashUpdate).toBe(false);
+    expect(HandlerUpdateRidePaymentMethodRequestSchema.safeParse({ payment_method_type: 'card' }).success).toBe(false);
+    expect(HandlerUpdateRidePaymentMethodRequestSchema.safeParse({ payment_method_type: 'CASH' }).success).toBe(false);
 
     expect(ModelRideSchema.parse({ payment_status: 'paid' }).payment_status).toBe('paid');
     expect(ModelRideSchema.safeParse({ payment_status: 'captured' }).success).toBe(false);
+    const cashRide = ModelRideSchema.parse({
+      payment_status: 'pending',
+      payment_method_type: 'cash',
+      payment_method_id: null,
+      payment_paid_at: null,
+      payment_failure_reason: 'card_declined',
+    });
+    expect(cashRide.payment_method_type).toBe('cash');
+    expect(cashRide.payment_method_id).toBeNull();
+    expect(cashRide.payment_paid_at).toBeNull();
+    expect(cashRide.payment_failure_reason).toBe('card_declined');
+    expect(ModelRideSchema.parse({ payment_method_type: 'card', payment_method_id: 'pm-1' }).payment_method_id).toBe('pm-1');
+    expect(ModelRideSchema.parse({ payment_method_type: 'wallet', payment_method_id: 'pm-2' }).payment_method_type).toBe('wallet');
+    expect(ModelRideSchema.safeParse({ payment_method_type: 'CASH' }).success).toBe(false);
+    expect(ModelRideSchema.safeParse({ payment_method_type: 'bogus' }).success).toBe(false);
+
+    expect(HandlerPaymentMethodSnapshotViewSchema.parse({ method_type: 'cash' })).toEqual({ method_type: 'cash' });
+    expect(HandlerPaymentMethodSnapshotViewSchema.parse({
+      method_type: 'card', brand: 'visa', last4: '4242',
+    }).last4).toBe('4242');
+    expect(HandlerPaymentMethodSnapshotViewSchema.safeParse({ brand: 'visa' }).success).toBe(false);
+    expect(HandlerPaymentMethodSnapshotViewSchema.safeParse({ method_type: 'bogus' }).success).toBe(false);
+    const publicPayment = HandlerPaymentPublicViewSchema.parse({
+      id: 'pay-1',
+      method: { method_type: 'cash' },
+      paid_at: null,
+      failed_at: null,
+    });
+    expect(publicPayment.method?.method_type).toBe('cash');
+    expect(publicPayment.method?.brand).toBeUndefined();
+    expect(publicPayment.method?.last4).toBeUndefined();
+
+    const receiptPayment = HandlerRideReceiptPaymentSchema.parse({
+      payment_id: 'pay-1',
+      status: 'paid',
+      payment_method_type: 'cash',
+      amount_cents: 500,
+      captured_cents: 0,
+      refunded_cents: 0,
+      chargeback_cents: 0,
+      adjustment_cents: 0,
+      net_cents: 0,
+      currency: 'USD',
+    });
+    expect(receiptPayment.payment_method_type).toBe('cash');
+    expect(HandlerRideReceiptPaymentSchema.safeParse({ payment_method_type: 'CASH' }).success).toBe(false);
+
+    const adminRide = HandlerAdminRideListItemSchema.parse({ payment_method_type: 'cash' });
+    expect(adminRide.payment_method_type).toBe('cash');
+    expect(HandlerAdminRideListItemSchema.safeParse({ payment_method_type: 'bogus' }).success).toBe(false);
 
     expect(HandlerPaymentMethodListResponseSchema.parse({ payment_methods: [] }).payment_methods).toEqual([]);
     const method = {
@@ -317,9 +411,111 @@ describe('generated contract', () => {
     expect(HandlerUpdateRiderRequestSchema.parse({ first_name: 'Ada', expected_version: 2 }).expected_version).toBe(2);
     expect(HandlerUpdateRiderRequestSchema.parse({ first_name: 'Ada', expected_version: null }).expected_version).toBeNull();
     expect(HandlerUpdateRidePaymentMethodRequestSchema.parse({
-      payment_method_id: null,
+      payment_method_type: 'cash',
       expected_version: 7,
     }).expected_version).toBe(7);
+    expect(HandlerUpdateRidePaymentMethodRequestSchema.parse({
+      payment_method_type: 'cash',
+      expected_version: null,
+    }).expected_version).toBeNull();
+  });
+
+  it('models Cash received confirmation, snapshot/Cash shapes and earnings cash fields', () => {
+    expect(OPERATIONS.postDriverRidesByIdPaymentReceived.method).toBe('POST');
+    expect(OPERATIONS.postDriverRidesByIdPaymentReceived.path)
+      .toBe('/api/v1/driver/rides/:id/payment/received');
+    expect(OPERATIONS.postDriverRidesByIdPaymentReceived.idempotencyKeyRequired).toBe(true);
+    expect(OPERATIONS.postDriverRidesByIdPaymentReceived.successStatuses).toEqual([200]);
+    expect(OPERATIONS.postDriverRidesByIdPaymentReceived.errorStatuses)
+      .toEqual([400, 401, 403, 404, 409, 422, 500]);
+
+    const emptyConfirm = HandlerConfirmCashReceivedRequestSchema.parse({});
+    expect(emptyConfirm.expected_version).toBeUndefined();
+    expect(HandlerConfirmCashReceivedRequestSchema.parse({ expected_version: 7 }).expected_version).toBe(7);
+    expect(HandlerConfirmCashReceivedRequestSchema.parse({ expected_version: null }).expected_version).toBeNull();
+    expect(HandlerConfirmCashReceivedRequestSchema.safeParse({ expected_version: '7' }).success).toBe(false);
+
+    const earnings = {
+      available_cents: 4500,
+      pending_cents: 0,
+      cash_pending_cents: 1250,
+      cash_confirmed_cents: 500,
+      cash_total_cents: 1750,
+      withdrawn_cents: 3000,
+      lifetime_cents: 10000,
+      currency: 'USD',
+      month_total_cents: 4500,
+      month_trips: 3,
+      completed_trips: 4,
+      months: [{ month: '2026-11', total_cents: 4500, trips: 3 }],
+    };
+    expect(ClientEarningsSchema.parse(earnings).cash_total_cents).toBe(1750);
+    expect(ClientEarningsSchema.safeParse({ ...earnings, cash_pending_cents: undefined }).success).toBe(false);
+    expect(ClientEarningsSummarySchema.parse({ earnings }).earnings.cash_pending_cents).toBe(1250);
+    const withdrawal = ClientWithdrawalResponseSchema.parse({
+      withdrawal: {
+        id: 'withdrawal-fixture-1',
+        kind: 'withdrawal',
+        amount_cents: -2000,
+        status: 'pending',
+        currency: 'USD',
+        created_at: '2026-12-30T00:00:00Z',
+      },
+      earnings,
+    });
+    expect(withdrawal.earnings.cash_pending_cents).toBe(1250);
+    expect(withdrawal.earnings.cash_confirmed_cents).toBe(500);
+    expect(withdrawal.earnings.cash_total_cents).toBe(1750);
+  });
+
+  it('models optional nullable snapped ride/stop coordinates and coordinate-free admin stops', () => {
+    const rideWithoutSnaps = ModelRideSchema.parse({});
+    expect(rideWithoutSnaps.pickup_snapped_lat).toBeUndefined();
+    const snappedRide = ModelRideSchema.parse({
+      pickup_snapped_lat: 9.934,
+      pickup_snapped_lng: -84.077,
+      dropoff_snapped_lat: null,
+      dropoff_snapped_lng: null,
+    });
+    expect(snappedRide.pickup_snapped_lat).toBe(9.934);
+    expect(snappedRide.dropoff_snapped_lat).toBeNull();
+    expect(ModelRideSchema.safeParse({ pickup_snapped_lat: '9.934' }).success).toBe(false);
+
+    const stopWithoutSnaps = ModelRideStopSchema.parse({ id: 's1' });
+    expect(stopWithoutSnaps.snapped_lat).toBeUndefined();
+    const snappedStop = ModelRideStopSchema.parse({ id: 's1', snapped_lat: 9.934, snapped_lng: null });
+    expect(snappedStop.snapped_lat).toBe(9.934);
+    expect(snappedStop.snapped_lng).toBeNull();
+    expect(ModelRideStopSchema.safeParse({ snapped_lng: 'x' }).success).toBe(false);
+
+    const stopKeys = Object.keys(HandlerAdminRideStopSchema.shape);
+    expect(stopKeys).toContain('passed_at');
+    expect(stopKeys).not.toContain('lat');
+    expect(stopKeys).not.toContain('lng');
+    expect(stopKeys).not.toContain('snapped_lat');
+    expect(stopKeys).not.toContain('snapped_lng');
+    expect(Object.keys(HandlerAdminRideListItemSchema.shape)).not.toContain('pickup_snapped_lat');
+
+    const adminStop = {
+      id: 's1',
+      ride_id: 'r1',
+      sequence: 1,
+      kind: 'stop',
+      address: 'Bakery',
+      status: 'pending',
+      passed_at: null,
+      created_at: '2026-12-28T00:00:00Z',
+      updated_at: '2026-12-28T00:00:00Z',
+    };
+    expect(HandlerAdminRideStopSchema.parse(adminStop).passed_at).toBeNull();
+    expect(HandlerAdminRideStopSchema.safeParse({ ...adminStop, status: 'skipped' }).success).toBe(false);
+    const detail = HandlerAdminRideDetailResponseSchema.parse({
+      ride: { id: 'r1', payment_method_type: 'cash' },
+      stops: [adminStop],
+    });
+    expect(detail.ride.payment_method_type).toBe('cash');
+    expect(detail.stops).toHaveLength(1);
+    expect(HandlerAdminRideDetailResponseSchema.safeParse({ ride: { id: 'r1' } }).success).toBe(false);
   });
 
   it('models typed rider favorites requests and responses', () => {

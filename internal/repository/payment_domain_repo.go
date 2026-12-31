@@ -21,9 +21,13 @@ type EnsurePaymentRequest struct {
 	RiderID         string
 	DriverID        *string
 	PaymentMethodID *string
-	Kind            string
-	AmountCents     int64
-	Currency        string
+	// MethodType is the requested method snapshot for non-ride obligations
+	// (tips/cancellation fees stay card/platform-only); ride_fare obligations
+	// snapshot the locked ride's rides.payment_method_type instead.
+	MethodType  string
+	Kind        string
+	AmountCents int64
+	Currency    string
 }
 
 type CreateRefundRequest struct {
@@ -115,6 +119,11 @@ type PaymentOpsReportRequest struct {
 // reporting. Every write is idempotent and ledger-backed.
 type PaymentDomainRepository interface {
 	EnsureRideObligation(ctx context.Context, req EnsurePaymentRequest) (*model.Payment, error)
+	// ConfirmCashReceived atomically records the assigned driver's receipt of
+	// a completed Cash ride's payment (migration 051): one transaction across
+	// rides, ride_fare payment, capture ledger, cash earning confirmation,
+	// outbox and audit, with lock order ride -> payment -> driver earning.
+	ConfirmCashReceived(ctx context.Context, req ConfirmCashReceivedRequest) (*ConfirmCashReceivedResult, error)
 	FindPaymentByID(ctx context.Context, id string) (*model.Payment, error)
 	FindPaymentByRide(ctx context.Context, rideID, kind string) (*model.Payment, error)
 	ListLedgerEntries(ctx context.Context, paymentID string) ([]model.PaymentLedgerEntry, error)
@@ -195,10 +204,11 @@ func ensurePaymentTx(ctx context.Context, tx *sqlx.Tx, req EnsurePaymentRequest)
 		RiderID           string  `db:"rider_id"`
 		DriverID          *string `db:"driver_id"`
 		PaymentMethodID   *string `db:"payment_method_id"`
+		PaymentMethodType string  `db:"payment_method_type"`
 		RidePaymentStatus string  `db:"payment_status"`
 	}
 	if err := tx.GetContext(ctx, &rideInfo, `
-		SELECT rider_id, driver_id, payment_method_id, payment_status
+		SELECT rider_id, driver_id, payment_method_id, payment_method_type, payment_status
 		FROM rides WHERE id = $1 FOR UPDATE`, req.RideID); err != nil {
 		return nil, wrapDB("lock ride for payment obligation", err)
 	}
@@ -211,11 +221,25 @@ func ensurePaymentTx(ctx context.Context, tx *sqlx.Tx, req EnsurePaymentRequest)
 	if req.DriverID == nil {
 		req.DriverID = rideInfo.DriverID
 	}
+	isRideFare := req.Kind == model.PaymentKindRideFare
 	methodID := req.PaymentMethodID
-	if rideInfo.PaymentMethodID != nil {
+	if isRideFare {
+		// The locked ride's explicit snapshot is authoritative for the ride
+		// fare obligation: Cash never carries a saved method id; card/wallet
+		// keep their type snapshot even if the saved method row was deleted
+		// (ON DELETE SET NULL clears rides.payment_method_id later).
 		methodID = rideInfo.PaymentMethodID
 	}
 	methodType, methodBrand, methodLast4 := "", "", ""
+	if isRideFare && rideInfo.PaymentMethodType == model.PaymentMethodTypeCash {
+		methodID = nil
+		methodType = model.PaymentMethodTypeCash
+	} else if isRideFare && (rideInfo.PaymentMethodType == model.PaymentMethodTypeCard ||
+		rideInfo.PaymentMethodType == model.PaymentMethodTypeWallet) {
+		// Preserve the ride's type snapshot even when the saved method row has
+		// been deleted; brand/last4 are refreshed from the row when present.
+		methodType = rideInfo.PaymentMethodType
+	}
 	if methodID != nil && *methodID != "" {
 		var method struct {
 			MethodType string `db:"method_type"`
@@ -228,12 +252,22 @@ func ensurePaymentTx(ctx context.Context, tx *sqlx.Tx, req EnsurePaymentRequest)
 			return nil, wrapDB("snapshot payment obligation method", merr)
 		}
 		if merr == nil {
-			methodType, methodBrand, methodLast4 = method.MethodType, method.Brand, method.Last4
+			if methodType == "" {
+				methodType = method.MethodType
+			}
+			methodBrand, methodLast4 = method.Brand, method.Last4
 		} else {
 			// The method was unlinked/deleted concurrently; keep the obligation
-			// honest with no method and let the caller decide about charging.
+			// honest with no method id and preserve the ride's type snapshot.
 			methodID = nil
 		}
+	}
+	if methodType == "" && !isRideFare {
+		methodType = strings.TrimSpace(req.MethodType)
+	}
+	if methodType == model.PaymentMethodTypeCash {
+		methodID = nil
+		methodBrand, methodLast4 = "", ""
 	}
 	status := model.PaymentDomainStatusPending
 	switch rideInfo.RidePaymentStatus {
@@ -472,6 +506,10 @@ func (r *PaymentDomainRepo) CreateRefund(ctx context.Context, req CreateRefundRe
 		SELECT `+paymentColumns+` FROM payments WHERE id = $1 FOR UPDATE`, req.PaymentID); qerr != nil {
 		return nil, false, wrapDB("lock payment for refund", qerr)
 	}
+	if payment.MethodType == model.PaymentMethodTypeCash {
+		return nil, false, fmt.Errorf("create refund: cash payments are settled directly with the driver: %w: %w",
+			ErrConflict, ErrCashPaymentOperationDenied)
+	}
 	currency := model.NormalizeCurrency(req.Currency)
 	if strings.TrimSpace(req.Currency) != "" && currency != payment.Currency {
 		return nil, false, fmt.Errorf("create refund: currency %s does not match payment currency %s: %w",
@@ -566,6 +604,10 @@ func (r *PaymentDomainRepo) CreateDispute(ctx context.Context, req CreateDispute
 		SELECT `+paymentColumns+` FROM payments WHERE id = $1 FOR UPDATE`, req.PaymentID); qerr != nil {
 		return nil, false, wrapDB("lock payment for dispute", qerr)
 	}
+	if payment.MethodType == model.PaymentMethodTypeCash {
+		return nil, false, fmt.Errorf("create dispute: cash payments are settled directly with the driver: %w: %w",
+			ErrConflict, ErrCashPaymentOperationDenied)
+	}
 	currency := model.NormalizeCurrency(req.Currency)
 	if strings.TrimSpace(req.Currency) != "" && currency != payment.Currency {
 		return nil, false, fmt.Errorf("create dispute: currency %s does not match payment currency %s: %w",
@@ -653,8 +695,14 @@ func (r *PaymentDomainRepo) ResolveDispute(ctx context.Context, req ResolveDispu
 		return nil, fmt.Errorf("resolve dispute: dispute is already %s: %w", dispute.Status, ErrConflict)
 	}
 	// Lock the payment after the dispute to keep lock ordering consistent.
-	if _, lerr := tx.ExecContext(ctx, `SELECT id FROM payments WHERE id = $1 FOR UPDATE`, dispute.PaymentID); lerr != nil {
+	var paymentMethodType string
+	if lerr := tx.GetContext(ctx, &paymentMethodType,
+		`SELECT method_type FROM payments WHERE id = $1 FOR UPDATE`, dispute.PaymentID); lerr != nil {
 		return nil, wrapDB("lock payment for dispute resolve", lerr)
+	}
+	if paymentMethodType == model.PaymentMethodTypeCash {
+		return nil, fmt.Errorf("resolve dispute: cash payments are settled directly with the driver: %w: %w",
+			ErrConflict, ErrCashPaymentOperationDenied)
 	}
 	resolved := &model.PaymentDispute{}
 	if qerr := tx.GetContext(ctx, resolved, `

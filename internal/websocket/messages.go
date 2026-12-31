@@ -92,7 +92,12 @@ var (
 )
 
 type RideUpdateData struct {
-	RideID      string      `json:"ride_id"`
+	RideID string `json:"ride_id"`
+	// Version is the additive authoritative rides.version at broadcast time
+	// (migration 044). Clients compare it to their snapshot's version so a
+	// delayed/out-of-order frame can never overwrite newer place or snap state.
+	// Omitted when unknown (zero) for legacy/fake producers.
+	Version     int64       `json:"version,omitempty"`
 	Status      string      `json:"status"`
 	Timestamp   time.Time   `json:"timestamp"`
 	Driver      *DriverInfo `json:"driver,omitempty"`
@@ -136,6 +141,15 @@ type PlaceInfo struct {
 	Lat     float64 `json:"lat"`
 	Lng     float64 `json:"lng"`
 	Address string  `json:"address"`
+
+	// Additive optional road-snapped coordinates
+	// (api_plans/STATUS.md [routing]). Producers populate the pair from
+	// the persisted ride pickup/dropoff snaps; nil (SQL NULL / estimate /
+	// uncovered) omits both fields so legacy clients see the raw-only shape.
+	// Finite/in-range validation is owned by producers/clients, not this leaf
+	// wire type.
+	SnappedLat *float64 `json:"snapped_lat,omitempty"`
+	SnappedLng *float64 `json:"snapped_lng,omitempty"`
 }
 
 type LatLng struct {

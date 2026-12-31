@@ -27,6 +27,10 @@ type versionedDestinationRepo interface {
 	ReplaceDestinationIfVersion(ctx context.Context, rideID string, expectedVersion *int64, dest model.RideStop) (*model.Ride, error)
 }
 
+type destinationSnapRepo interface {
+	ReplaceDestinationWithSnaps(ctx context.Context, rideID string, expectedVersion *int64, change repository.DestinationChange) (*model.Ride, error)
+}
+
 // rideUpdatedOutboxEvent builds the durable ride.updated event written in the
 // same transaction as a committed ride transition. The dedup key makes a
 // producer retry idempotent while the transition CAS already ensures only one

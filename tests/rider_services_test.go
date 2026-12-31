@@ -32,6 +32,18 @@ func newRiderServicesFixture(t *testing.T) *riderServicesFixture {
 
 func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *riderServicesFixture {
 	t.Helper()
+	return newRiderServicesFixtureWithConfig(t, nil, extra...)
+}
+
+func newRiderServicesFixtureWithCommission(t *testing.T, commission float64, extra ...router.Option) *riderServicesFixture {
+	t.Helper()
+	return newRiderServicesFixtureWithConfig(t, func(cfg *config.Config) {
+		cfg.Payout.CommissionRate = commission
+	}, extra...)
+}
+
+func newRiderServicesFixtureWithConfig(t *testing.T, mutate func(*config.Config), extra ...router.Option) *riderServicesFixture {
+	t.Helper()
 	cfg := config.Load()
 	cfg.RateLimitRegister = 9999
 	cfg.RateLimitLogin = 9999
@@ -41,6 +53,9 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	// the enabled path (feature-flag tests inject an explicit resolver).
 	cfg.Features.TipsEnabled = true
 	cfg.Features.PromotionsEnabled = true
+	if mutate != nil {
+		mutate(cfg)
+	}
 
 	userRepo := testutil.NewMockUserRepo()
 	rideRepo := testutil.NewMockRideRepo()
@@ -53,6 +68,8 @@ func newRiderServicesFixtureWithOptions(t *testing.T, extra ...router.Option) *r
 	payments := testutil.NewMockPaymentMethodRepo()
 	attempts := testutil.NewMockPaymentAttemptRepo(rideRepo)
 	domain := testutil.NewMockPaymentDomainRepo()
+	domain.SetConfirmCashLinks(rideRepo, earningsRepo)
+	attempts.SetPaymentDomainRepository(domain)
 	rideRepo.SetPaymentMethodRepository(payments)
 	rideRepo.SetActiveAttemptChecker(attempts.HasActiveAttempt)
 	payments.SetInUseChecker(func(id string) bool {
@@ -570,13 +587,14 @@ func seedRide(t *testing.T, srv *riderServicesFixture, riderID, status string) *
 	t.Helper()
 	currency := "USD"
 	ride := &model.Ride{
-		RiderID:      riderID,
-		PickupLat:    40.71,
-		PickupLng:    -74.01,
-		DropoffLat:   40.72,
-		DropoffLng:   -74.02,
-		FareCurrency: &currency,
-		TotalFare:    12.5,
+		RiderID:           riderID,
+		PickupLat:         40.71,
+		PickupLng:         -74.01,
+		DropoffLat:        40.72,
+		DropoffLng:        -74.02,
+		PaymentMethodType: model.PaymentMethodTypeCard,
+		FareCurrency:      &currency,
+		TotalFare:         12.5,
 	}
 	if err := srv.RideRepo.CreateRide(ride); err != nil {
 		t.Fatalf("seed ride: %v", err)

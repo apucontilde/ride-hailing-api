@@ -609,6 +609,9 @@ type MockRideRepo struct {
 	// guard (nil means no active attempt).
 	paymentMethods     repository.PaymentMethodRepository
 	activeAttemptCheck func(rideID string) bool
+	// paymentDomain, when linked, mirrors the production repo's same-tx sync
+	// of the ride_fare obligation's method snapshot on a ride method change.
+	paymentDomain *MockPaymentDomainRepo
 
 	// FailNext, when non-nil, is returned by the next operation that checks it
 	// (CreateEvent/CreateRating write branches, and the FindRatingsByRater read
@@ -650,6 +653,12 @@ func (m *MockRideRepo) SetActiveAttemptChecker(fn func(rideID string) bool) {
 	m.activeAttemptCheck = fn
 }
 
+func (m *MockRideRepo) SetPaymentDomainRepository(domain *MockPaymentDomainRepo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.paymentDomain = domain
+}
+
 // CreateRide mirrors the real repository's single-transaction write: the ride
 // and its itinerary land together or not at all.
 func (m *MockRideRepo) CreateRide(ride *model.Ride) error {
@@ -669,6 +678,19 @@ func (m *MockRideRepo) CreateRide(ride *model.Ride) error {
 	ride.Status = "pending"
 	if ride.PaymentStatus == "" {
 		ride.PaymentStatus = model.PaymentStatusPending
+	}
+	// Mirror migration 051's NOT NULL method snapshot. Production create
+	// always sets the explicit cash/card/wallet type; test seeds that omit it
+	// get the DB default (cash) or card for a saved method id.
+	if ride.PaymentMethodType == "" {
+		if ride.PaymentMethodID != nil {
+			ride.PaymentMethodType = model.PaymentMethodTypeCard
+		} else {
+			ride.PaymentMethodType = model.PaymentMethodTypeCash
+		}
+	}
+	if ride.PaymentMethodType == model.PaymentMethodTypeCash {
+		ride.PaymentMethodID = nil
 	}
 	ride.RequestedAt = &now
 	ride.CreatedAt = now
@@ -749,13 +771,21 @@ func (m *MockRideRepo) FindStopsByRideIDs(rideIDs []string) (map[string][]model.
 
 // ReplaceDestination mirrors the real transaction: dropoff_* scalars and the
 // kind='destination' row move together, and a ride with no destination row yet
-// gets one appended after the current last stop.
+// gets one appended after the current last stop. It carries no snap outcome,
+// so all snapped columns are cleared.
 func (m *MockRideRepo) ReplaceDestination(rideID string, dest model.RideStop) error {
-	_, err := m.ReplaceDestinationIfVersion(context.Background(), rideID, nil, dest)
+	_, err := m.ReplaceDestinationWithSnaps(context.Background(), rideID, nil,
+		repository.DestinationChange{Destination: dest})
 	return err
 }
 
-func (m *MockRideRepo) ReplaceDestinationIfVersion(_ context.Context, rideID string, expectedVersion *int64, dest model.RideStop) (*model.Ride, error) {
+func (m *MockRideRepo) ReplaceDestinationIfVersion(ctx context.Context, rideID string, expectedVersion *int64, dest model.RideStop) (*model.Ride, error) {
+	return m.ReplaceDestinationWithSnaps(ctx, rideID, expectedVersion, repository.DestinationChange{Destination: dest})
+}
+
+// ReplaceDestinationWithSnaps mirrors the production transaction including the
+// all-or-nothing whole-itinerary snapped coordinate write (migration 052).
+func (m *MockRideRepo) ReplaceDestinationWithSnaps(_ context.Context, rideID string, expectedVersion *int64, change repository.DestinationChange) (*model.Ride, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// A real destination write can fail (dead database, lock timeout), so this
@@ -774,24 +804,72 @@ func (m *MockRideRepo) ReplaceDestinationIfVersion(_ context.Context, rideID str
 	if expectedVersion != nil && r.Version != *expectedVersion {
 		return nil, fmt.Errorf("update ride destination: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
 	}
+	stops := m.stops[rideID]
+	allValid := model.ValidSnappedPair(change.PickupSnappedLat, change.PickupSnappedLng) &&
+		model.ValidSnappedPair(change.DropoffSnappedLat, change.DropoffSnappedLng)
+	if allValid {
+		for _, snap := range change.StopSnaps {
+			if !model.ValidSnappedPair(snap.SnappedLat, snap.SnappedLng) {
+				allValid = false
+				break
+			}
+		}
+	}
+	if allValid {
+		stopSeqs := make([]int, 0)
+		for _, stop := range stops {
+			if stop.Kind == model.StopKind {
+				stopSeqs = append(stopSeqs, stop.Sequence)
+			}
+		}
+		if !stopSnapMappingMatchesForMock(stopSeqs, change.StopSnaps) {
+			allValid = false
+		}
+	}
+	if !allValid {
+		change.PickupSnappedLat, change.PickupSnappedLng = nil, nil
+		change.DropoffSnappedLat, change.DropoffSnappedLng = nil, nil
+		change.StopSnaps = nil
+	}
+
+	dest := change.Destination
 	r.DropoffLat = dest.Lat
 	r.DropoffLng = dest.Lng
 	r.DropoffAddress = dest.Address
+	r.PickupSnappedLat = cloneFloatPtrForMock(change.PickupSnappedLat)
+	r.PickupSnappedLng = cloneFloatPtrForMock(change.PickupSnappedLng)
+	r.DropoffSnappedLat = cloneFloatPtrForMock(change.DropoffSnappedLat)
+	r.DropoffSnappedLng = cloneFloatPtrForMock(change.DropoffSnappedLng)
 	r.UpdatedAt = time.Now()
 	r.Version++
 
 	now := time.Now()
-	stops := m.stops[rideID]
+	stopSnaps := make(map[int]repository.RideStopSnap, len(change.StopSnaps))
+	for _, s := range change.StopSnaps {
+		stopSnaps[s.Sequence] = s
+	}
 	found := false
 	for i := range stops {
-		if stops[i].Kind == model.DestinationKind {
+		switch stops[i].Kind {
+		case model.DestinationKind:
 			stops[i].Lat = dest.Lat
 			stops[i].Lng = dest.Lng
 			stops[i].Address = dest.Address
+			stops[i].SnappedLat = cloneFloatPtrForMock(change.DropoffSnappedLat)
+			stops[i].SnappedLng = cloneFloatPtrForMock(change.DropoffSnappedLng)
 			stops[i].UpdatedAt = now
 			// Destination stays pending and intermediate stop statuses are
-			// preserved; only coordinates/address move.
+			// preserved; only coordinates/address/snaps move.
 			found = true
+		default:
+			if snap, ok := stopSnaps[stops[i].Sequence]; ok && allValid {
+				stops[i].SnappedLat = cloneFloatPtrForMock(snap.SnappedLat)
+				stops[i].SnappedLng = cloneFloatPtrForMock(snap.SnappedLng)
+			} else {
+				stops[i].SnappedLat = nil
+				stops[i].SnappedLng = nil
+			}
+			stops[i].UpdatedAt = now
 		}
 	}
 	if !found {
@@ -800,20 +878,51 @@ func (m *MockRideRepo) ReplaceDestinationIfVersion(_ context.Context, rideID str
 			next = stops[len(stops)-1].Sequence + 1
 		}
 		stops = append(stops, model.RideStop{
-			ID:        newID(),
-			RideID:    rideID,
-			Sequence:  next,
-			Kind:      model.DestinationKind,
-			Lat:       dest.Lat,
-			Lng:       dest.Lng,
-			Address:   dest.Address,
-			Status:    model.RideStopStatusPending,
-			CreatedAt: now,
-			UpdatedAt: now,
+			ID:         newID(),
+			RideID:     rideID,
+			Sequence:   next,
+			Kind:       model.DestinationKind,
+			Lat:        dest.Lat,
+			Lng:        dest.Lng,
+			SnappedLat: cloneFloatPtrForMock(change.DropoffSnappedLat),
+			SnappedLng: cloneFloatPtrForMock(change.DropoffSnappedLng),
+			Address:    dest.Address,
+			Status:     model.RideStopStatusPending,
+			CreatedAt:  now,
+			UpdatedAt:  now,
 		})
 	}
 	m.stops[rideID] = stops
 	return cloneRideForMock(r), nil
+}
+
+// stopSnapMappingMatchesForMock mirrors repository.stopSnapMappingMatches: the
+// stop-snap mapping must cover every intermediate kind='stop' row exactly once
+// (no missing, unknown, or duplicate sequence).
+func stopSnapMappingMatchesForMock(stopSeqs []int, snaps []repository.RideStopSnap) bool {
+	if len(stopSeqs) != len(snaps) {
+		return false
+	}
+	expected := make(map[int]bool, len(stopSeqs))
+	for _, seq := range stopSeqs {
+		expected[seq] = true
+	}
+	seen := make(map[int]bool, len(snaps))
+	for _, snap := range snaps {
+		if !expected[snap.Sequence] || seen[snap.Sequence] {
+			return false
+		}
+		seen[snap.Sequence] = true
+	}
+	return len(seen) == len(expected)
+}
+
+func cloneFloatPtrForMock(v *float64) *float64 {
+	if v == nil {
+		return nil
+	}
+	cp := *v
+	return &cp
 }
 
 // PassRideStop mirrors the real repository's locked/CAS stop progression: only
@@ -871,6 +980,8 @@ func cloneRideStopForMock(stop model.RideStop) model.RideStop {
 		t := *stop.PassedAt
 		cp.PassedAt = &t
 	}
+	cp.SnappedLat = cloneFloatPtrForMock(stop.SnappedLat)
+	cp.SnappedLng = cloneFloatPtrForMock(stop.SnappedLng)
 	return cp
 }
 
@@ -1150,6 +1261,10 @@ func cloneRideForMock(r *model.Ride) *model.Ride {
 	}
 	cp := *r
 	cp.PaymentMethodID = cloneStringPtrForMock(r.PaymentMethodID)
+	cp.PickupSnappedLat = cloneFloatPtrForMock(r.PickupSnappedLat)
+	cp.PickupSnappedLng = cloneFloatPtrForMock(r.PickupSnappedLng)
+	cp.DropoffSnappedLat = cloneFloatPtrForMock(r.DropoffSnappedLat)
+	cp.DropoffSnappedLng = cloneFloatPtrForMock(r.DropoffSnappedLng)
 	cp.PaymentPaidAt = nil
 	if r.PaymentPaidAt != nil {
 		t := *r.PaymentPaidAt
@@ -1163,12 +1278,22 @@ func cloneRideForMock(r *model.Ride) *model.Ride {
 	return &cp
 }
 
-func (m *MockRideRepo) applyPaymentMethodChangeLocked(r *model.Ride, paymentMethodID *string) {
-	if paymentMethodID == nil {
+func (m *MockRideRepo) applyPaymentMethodChangeLocked(r *model.Ride, paymentMethodID *string, paymentMethodType string) {
+	if paymentMethodType == model.PaymentMethodTypeCash {
 		r.PaymentMethodID = nil
+		r.PaymentMethodType = model.PaymentMethodTypeCash
 	} else {
-		id := *paymentMethodID
-		r.PaymentMethodID = &id
+		if paymentMethodID == nil {
+			r.PaymentMethodID = nil
+			r.PaymentMethodType = ""
+		} else {
+			id := *paymentMethodID
+			r.PaymentMethodID = &id
+			r.PaymentMethodType = paymentMethodType
+			if r.PaymentMethodType == "" {
+				r.PaymentMethodType = model.PaymentMethodTypeCard
+			}
+		}
 	}
 	r.PaymentStatus = model.PaymentStatusPending
 	r.PaymentPaidAt = nil
@@ -1178,44 +1303,75 @@ func (m *MockRideRepo) applyPaymentMethodChangeLocked(r *model.Ride, paymentMeth
 }
 
 func (m *MockRideRepo) UpdateRidePaymentMethodForRider(_ context.Context, req repository.UpdateRidePaymentMethodRequest) (*model.Ride, error) {
-	// Read + validate the method before taking the ride lock so the mock's
-	// lock order stays ride -> attempt and never inverts with delete.
-	if req.PaymentMethodID != nil {
+	selectedType := ""
+	var paymentMethodID *string
+	switch {
+	case req.PaymentMethodType == model.PaymentMethodTypeCash:
+		selectedType = model.PaymentMethodTypeCash
+		paymentMethodID = nil
+	case req.PaymentMethodID != nil:
+		trimmed := strings.TrimSpace(*req.PaymentMethodID)
+		if trimmed == "" {
+			return nil, fmt.Errorf("update ride payment method: invalid payment_method_id")
+		}
+		paymentMethodID = &trimmed
+		// Read + validate the method before taking the ride lock so the mock's
+		// lock order stays ride -> attempt and never inverts with delete.
 		m.mu.Lock()
 		methods := m.paymentMethods
 		m.mu.Unlock()
 		if methods != nil {
-			if _, err := methods.FindByRiderAndID(req.RiderID, *req.PaymentMethodID); err != nil {
+			method, err := methods.FindByRiderAndID(req.RiderID, trimmed)
+			if err != nil {
 				return nil, err
 			}
+			if method == nil {
+				return nil, fmt.Errorf("load payment method: %w", repository.ErrNotFound)
+			}
+			selectedType = method.MethodType
+		} else {
+			selectedType = model.PaymentMethodTypeCard
 		}
+	default:
+		return nil, fmt.Errorf("update ride payment method: payment_method_id or payment_method_type is required: %w", repository.ErrConflict)
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := failNext(&m.FailNext); err != nil {
+		m.mu.Unlock()
 		return nil, err
 	}
 	r, ok := m.rides[req.RideID]
 	if !ok {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("lock ride for payment method update: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
 	}
 	if r.RiderID != req.RiderID {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("lock ride for payment method update: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
 	}
-	if !model.RidePaymentMethodChangeAllowed(r.Status, r.PaymentStatus) {
+	if !model.RidePaymentMethodChangeAllowed(r.Status) {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("update ride payment method: %w", repository.ErrPaymentMethodLocked)
 	}
 	if m.activeAttemptCheck != nil && m.activeAttemptCheck(req.RideID) {
+		m.mu.Unlock()
 		return nil, repository.ErrPaymentAttemptInProgress
 	}
 	if req.ExpectedVersion != nil && r.Version != *req.ExpectedVersion {
+		m.mu.Unlock()
 		return nil, fmt.Errorf("update ride payment method: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
 	}
-	m.applyPaymentMethodChangeLocked(r, req.PaymentMethodID)
+	m.applyPaymentMethodChangeLocked(r, paymentMethodID, selectedType)
 	if req.ExpectedVersion != nil {
 		r.Version++
 	}
-	return cloneRideForMock(r), nil
+	out := cloneRideForMock(r)
+	domain := m.paymentDomain
+	m.mu.Unlock()
+	if domain != nil {
+		domain.syncRideFareMethodSnapshot(req.RideID, paymentMethodID, selectedType)
+	}
+	return out, nil
 }
 
 func (m *MockRideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at time.Time) error {
@@ -1225,6 +1381,32 @@ func (m *MockRideRepo) UpdateRidePaymentStatus(rideID, status, reason string, at
 		return err
 	}
 	return m.applyRidePaymentStatusLocked(rideID, status, reason, at, nil)
+}
+
+// MarkRideCashPaid mirrors the confirmation transaction's ride update: set
+// payment_status='paid' + payment_paid_at, clear failure fields, bump
+// rides.version (guarded by expectedVersion when supplied) and return the
+// committed row.
+func (m *MockRideRepo) MarkRideCashPaid(rideID string, expectedVersion *int64, at time.Time) (*model.Ride, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if err := failNext(&m.FailNext); err != nil {
+		return nil, err
+	}
+	r, ok := m.rides[rideID]
+	if !ok {
+		return nil, fmt.Errorf("mark ride cash paid: %w: %w", repository.ErrNotFound, sql.ErrNoRows)
+	}
+	if expectedVersion != nil && r.Version != *expectedVersion {
+		return nil, fmt.Errorf("mark ride cash paid: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+	}
+	r.PaymentStatus = model.PaymentStatusPaid
+	r.PaymentPaidAt = &at
+	r.PaymentFailedAt = nil
+	r.PaymentFailureReason = ""
+	r.UpdatedAt = at
+	r.Version++
+	return cloneRideForMock(r), nil
 }
 
 // applyAttemptFinalization mirrors FinalizeAttempt's conditional ride update:

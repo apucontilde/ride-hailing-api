@@ -49,8 +49,16 @@ type snapRow struct {
 // long path while also supporting the elevation cost model (pgr_dijkstra reads
 // road_network_edges_pgr.cost, which stays pure meters). What this repo is
 // still FOR: operator opt-in with FEATURE_PGROUTING_ENABLED=true, engine-parity
-// and validation work, and being the opt-in target the composite repo only
-// selects when the extension exists on that region's datasource pool.
+// and validation work, and being the opt-in target the composite repo selects
+// for the legacy vertex-based parity seam when the extension exists.
+//
+// Edge-snapped route contract (resolved owner decision 2026-12-30): pgRouting
+// is NOT an edge-snap authority. When pgRouting is selected, Composite
+// NavigationRepo.RouteInRegionEdges logs a one-time native-fallback warning and
+// serves the route from the native A* partial-edge engine; pgr_with_points
+// parity is deferred to a future plan. This repo's vertex Snap/RouteInRegion
+// methods remain only as the legacy parity seam and are never called by the
+// route service for served routes.
 type PGRoutingRepo struct {
 	db          *sqlx.DB
 	pools       *DatasourcePools
@@ -106,7 +114,10 @@ func (r *PGRoutingRepo) Snap(lat, lng float64, datasource, regionID string) (mod
 	return snap, ok
 }
 
-// SnapWithError satisfies SnapWithErrorRepository for the pgRouting repo.
+// SnapWithError is the legacy vertex-snap compatibility seam for direct
+// pgRouting-repo callers. CompositeNavigationRepo.Snap/SnapEdgeWithError
+// delegate to the native edge-snap authority instead; the route service never
+// uses this vertex snap for served routes.
 func (r *PGRoutingRepo) SnapWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error) {
 	return snapInRegion(poolFor(r.db, r.pools, datasource), lat, lng, regionID, r.snapRadiusM)
 }

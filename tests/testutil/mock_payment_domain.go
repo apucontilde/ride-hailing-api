@@ -25,6 +25,15 @@ type MockPaymentDomainRepo struct {
 	webhooks   map[string]*model.PaymentWebhookEvent
 	recon      map[string]*model.PaymentReconciliationRecord
 	unresolved int64
+
+	// Linked in-memory stores so ConfirmCashReceived mirrors the production
+	// single transaction's cross-table writes (ride payment_status/version and
+	// cash earning pending -> confirmed).
+	rideRepo     *MockRideRepo
+	earningsRepo *MockEarningsRepo
+	// failNextConfirm simulates a write failure inside the confirmation
+	// transaction (before any mock mutation, like rollback).
+	failNextConfirm error
 }
 
 func NewMockPaymentDomainRepo() *MockPaymentDomainRepo {
@@ -35,6 +44,25 @@ func NewMockPaymentDomainRepo() *MockPaymentDomainRepo {
 		webhooks: make(map[string]*model.PaymentWebhookEvent),
 		recon:    make(map[string]*model.PaymentReconciliationRecord),
 	}
+}
+
+// SetConfirmCashLinks wires the in-memory ride and earnings stores used by
+// ConfirmCashReceived (db-less harnesses mirror production's one transaction).
+func (m *MockPaymentDomainRepo) SetConfirmCashLinks(rideRepo *MockRideRepo, earningsRepo *MockEarningsRepo) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rideRepo = rideRepo
+	m.earningsRepo = earningsRepo
+	if rideRepo != nil {
+		rideRepo.SetPaymentDomainRepository(m)
+	}
+}
+
+// SetFailNextConfirm injects a one-shot confirmation failure (rollback model).
+func (m *MockPaymentDomainRepo) SetFailNextConfirm(err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.failNextConfirm = err
 }
 
 func clonePayment(p *model.Payment) *model.Payment {
@@ -139,6 +167,15 @@ func (m *MockPaymentDomainRepo) EnsureRideObligation(_ context.Context, req repo
 		req.Kind = model.PaymentKindRideFare
 	}
 	m.mu.Lock()
+	rideRepo := m.rideRepo
+	m.mu.Unlock()
+	var ride *model.Ride
+	if rideRepo != nil {
+		if r, err := rideRepo.FindByID(req.RideID); err == nil {
+			ride = r
+		}
+	}
+	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, p := range m.payments {
 		if p.RideID == req.RideID && p.Kind == req.Kind {
@@ -146,6 +183,27 @@ func (m *MockPaymentDomainRepo) EnsureRideObligation(_ context.Context, req repo
 		}
 	}
 	now := time.Now().UTC()
+	methodID := cloneStringPtr(req.PaymentMethodID)
+	methodType := strings.TrimSpace(req.MethodType)
+	methodBrand, methodLast4 := "", ""
+	status := model.PaymentDomainStatusPending
+	if req.Kind == model.PaymentKindRideFare && ride != nil {
+		methodType = ride.PaymentMethodType
+		methodID = cloneStringPtr(ride.PaymentMethodID)
+		if methodType == model.PaymentMethodTypeCash {
+			methodID = nil
+		}
+		switch ride.PaymentStatus {
+		case model.PaymentStatusPaid:
+			status = model.PaymentDomainStatusPaid
+		case model.PaymentStatusFailed:
+			status = model.PaymentDomainStatusFailed
+		}
+	}
+	if methodType == model.PaymentMethodTypeCash {
+		methodID = nil
+		methodBrand, methodLast4 = "", ""
+	}
 	p := &model.Payment{
 		ID:              newID(),
 		RideID:          req.RideID,
@@ -154,13 +212,452 @@ func (m *MockPaymentDomainRepo) EnsureRideObligation(_ context.Context, req repo
 		Kind:            req.Kind,
 		AmountCents:     req.AmountCents,
 		Currency:        model.NormalizeCurrency(req.Currency),
-		Status:          model.PaymentDomainStatusPending,
-		PaymentMethodID: cloneStringPtr(req.PaymentMethodID),
+		Status:          status,
+		PaymentMethodID: methodID,
+		MethodType:      methodType,
+		MethodBrand:     methodBrand,
+		MethodLast4:     methodLast4,
 		CreatedAt:       now,
 		UpdatedAt:       now,
 	}
 	m.payments[p.ID] = p
 	return clonePayment(p), nil
+}
+
+// syncRideFareMethodSnapshot mirrors UpdateRidePaymentMethodForRider's same-tx
+// sync of the ride_fare obligation's method snapshot for the db-less harness.
+func (m *MockPaymentDomainRepo) syncRideFareMethodSnapshot(rideID string, methodID *string, methodType string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, p := range m.payments {
+		if p.RideID == rideID && p.Kind == model.PaymentKindRideFare && p.Status != model.PaymentDomainStatusPaid {
+			p.PaymentMethodID = cloneStringPtr(methodID)
+			p.MethodType = methodType
+			p.MethodBrand = ""
+			p.MethodLast4 = ""
+			p.Status = model.PaymentDomainStatusPending
+			p.PaidAt = nil
+			p.FailedAt = nil
+			p.FailureReason = ""
+			p.UpdatedAt = time.Now().UTC()
+		}
+	}
+}
+
+// ConfirmCashReceived mirrors the production atomic transaction semantics in
+// memory: same idempotent replay, CAS/version bump, one capture ledger entry,
+// cash earning pending -> confirmed, and transactional hooks. Every mutation
+// is snapshotted so any failure path (stale version, injected write failure,
+// hook error) rolls back payment/ledger/earning/ride to the pre-call state,
+// and hooks run only after the transition writes, just before commit.
+func (m *MockPaymentDomainRepo) ConfirmCashReceived(ctx context.Context, req repository.ConfirmCashReceivedRequest) (*repository.ConfirmCashReceivedResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	m.mu.Lock()
+	failErr := m.failNextConfirm
+	m.failNextConfirm = nil
+	rideRepo := m.rideRepo
+	earningsRepo := m.earningsRepo
+	m.mu.Unlock()
+	if failErr != nil {
+		return nil, failErr
+	}
+	if rideRepo == nil {
+		return nil, errors.New("mock cash confirmation: ride repository not linked")
+	}
+	ride, err := rideRepo.FindByID(req.RideID)
+	if err != nil {
+		return nil, err
+	}
+	if ride.DriverID == nil || *ride.DriverID == "" || *ride.DriverID != req.DriverID {
+		return nil, fmt.Errorf("lock ride for cash confirmation: %w: %w", repository.ErrNotFound, errors.New("not assigned"))
+	}
+	if ride.PaymentMethodType != model.PaymentMethodTypeCash {
+		return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrConflict, repository.ErrCashPaymentNotSupported)
+	}
+	if ride.Status != "completed" {
+		return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrConflict, repository.ErrCashPaymentNotCompleted)
+	}
+	if rerr := repository.ValidateCashCommissionRate(req.CommissionRate); rerr != nil {
+		return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrCashPaymentInconsistent, rerr)
+	}
+	amountCents, currency, ferr := repository.CashRideAmountMinor(ride)
+	if ferr != nil {
+		return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrCashPaymentInconsistent, ferr)
+	}
+	expectedNetCents, nerr := repository.CashNetEarningCents(amountCents, req.CommissionRate)
+	if nerr != nil {
+		return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrCashPaymentInconsistent, nerr)
+	}
+
+	// Snapshot the ride, obligation and ledger length before any write so a
+	// failure after partial mutation can restore the full transaction state.
+	rideSnapshot := cloneRideForMock(ride)
+	restoreRide := func() {
+		rideRepo.mu.Lock()
+		rideRepo.rides[ride.ID] = cloneRideForMock(rideSnapshot)
+		rideRepo.mu.Unlock()
+	}
+	m.mu.Lock()
+	var payment *model.Payment
+	for _, p := range m.payments {
+		if p.RideID == ride.ID && p.Kind == model.PaymentKindRideFare {
+			payment = p
+			break
+		}
+	}
+	var paymentSnapshot *model.Payment
+	if payment != nil {
+		paymentSnapshot = clonePayment(payment)
+	}
+	ledgerLen := len(m.ledger)
+	m.mu.Unlock()
+
+	// Replay path: current ride/version, no bump, no side effects, no hooks;
+	// the paid obligation/status/timestamp, ledger and earning (for a positive
+	// fare) must be consistent; a zero-fare replay validates the paid ride
+	// timestamp and the absence of any obligation/ledger/earning row instead of
+	// skipping verification. expected_version is ignored on replay.
+	if ride.PaymentStatus == model.PaymentStatusPaid {
+		paymentID := ""
+		if amountCents > 0 {
+			if paymentSnapshot == nil {
+				return nil, fmt.Errorf("confirm cash payment replay: obligation missing: %w", repository.ErrCashPaymentInconsistent)
+			}
+			paymentID = paymentSnapshot.ID
+			if err := m.verifyMockCashReplay(ride, paymentSnapshot, amountCents, currency, expectedNetCents, earningsRepo); err != nil {
+				return nil, err
+			}
+		} else if err := m.verifyMockCashZeroFareReplay(ride, earningsRepo); err != nil {
+			return nil, err
+		}
+		return &repository.ConfirmCashReceivedResult{Ride: ride, PaymentID: paymentID, AlreadyPaid: true}, nil
+	}
+	if ride.PaymentStatus != model.PaymentStatusPending {
+		return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrConflict, repository.ErrCashPaymentNotConfirmable)
+	}
+	if amountCents == 0 {
+		if err := m.verifyMockCashZeroFareAbsent(ride, earningsRepo); err != nil {
+			return nil, err
+		}
+		updated, uerr := rideRepo.MarkRideCashPaid(ride.ID, req.ExpectedVersion, now)
+		if uerr != nil {
+			restoreRide()
+			return nil, uerr
+		}
+		info := repository.CashConfirmationInfo{RideID: ride.ID, DriverID: req.DriverID, AmountCents: 0, Currency: currency}
+		if err := invokeMockCashHooks(ctx, req.Hooks, info); err != nil {
+			restoreRide()
+			return nil, err
+		}
+		return &repository.ConfirmCashReceivedResult{Ride: updated}, nil
+	}
+
+	// Verify the cash earning row agrees with the completion-credit agreement
+	// before any simulated write. For expectedNet > 0 it must exist as pending
+	// with the exact expected amount; for expectedNet <= 0 completion inserted
+	// no row and confirmation must find none (positive-fare capture/paid still
+	// records the payment obligation and ledger).
+	rideEarnings := mockRideEarningRows(earningsRepo, ride.ID)
+	if expectedNetCents > 0 {
+		earningPending := false
+		for _, row := range rideEarnings {
+			if row.DriverID == req.DriverID && row.SettlementType == model.SettlementTypeCash &&
+				row.Status == "pending" && row.AmountCents == expectedNetCents {
+				earningPending = true
+			}
+		}
+		if !earningPending {
+			return nil, fmt.Errorf("confirm cash payment: cash ride earning credit is missing or inconsistent (expected %d cents): %w",
+				expectedNetCents, repository.ErrCashPaymentInconsistent)
+		}
+	} else if len(rideEarnings) > 0 {
+		return nil, fmt.Errorf("confirm cash payment: zero-net cash ride unexpectedly has an earning row: %w",
+			repository.ErrCashPaymentInconsistent)
+	}
+
+	ensuredPaymentID := ""
+	if paymentSnapshot == nil {
+		// Ensure the missing obligation inside the confirmation transaction.
+		created, eerr := m.EnsureRideObligation(ctx, repository.EnsurePaymentRequest{
+			RideID: ride.ID, RiderID: ride.RiderID, DriverID: ride.DriverID,
+			MethodType: model.PaymentMethodTypeCash, Kind: model.PaymentKindRideFare,
+			AmountCents: amountCents, Currency: currency,
+		})
+		if eerr != nil {
+			return nil, eerr
+		}
+		if created == nil {
+			return nil, fmt.Errorf("confirm cash payment: obligation could not be ensured: %w", repository.ErrCashPaymentInconsistent)
+		}
+		ensuredPaymentID = created.ID
+		m.mu.Lock()
+		payment = m.payments[created.ID]
+		paymentSnapshot = clonePayment(payment)
+		m.mu.Unlock()
+	}
+	if paymentSnapshot == nil {
+		return nil, fmt.Errorf("confirm cash payment: obligation snapshot missing: %w", repository.ErrCashPaymentInconsistent)
+	}
+
+	// Snapshot earning rows before any mutation so failure rollback restores
+	// pending status/updated_at exactly.
+	earningRowsSnapshot := snapshotMockEarningRows(earningsRepo)
+	rollback := func() {
+		m.mu.Lock()
+		if ensuredPaymentID != "" {
+			delete(m.payments, ensuredPaymentID)
+		} else if existing, ok := m.payments[paymentSnapshot.ID]; ok {
+			*existing = *clonePayment(paymentSnapshot)
+		} else {
+			m.payments[paymentSnapshot.ID] = clonePayment(paymentSnapshot)
+		}
+		if len(m.ledger) > ledgerLen {
+			m.ledger = m.ledger[:ledgerLen]
+		}
+		m.mu.Unlock()
+		restoreMockEarningRows(earningsRepo, earningRowsSnapshot)
+		restoreRide()
+	}
+	if paymentSnapshot.AmountCents != amountCents || model.NormalizeCurrency(paymentSnapshot.Currency) != currency ||
+		paymentSnapshot.MethodType != model.PaymentMethodTypeCash || paymentSnapshot.PaymentMethodID != nil {
+		rollback()
+		return nil, fmt.Errorf("confirm cash payment: obligation snapshot mismatch: %w", repository.ErrCashPaymentInconsistent)
+	}
+	if paymentSnapshot.Status != model.PaymentDomainStatusPending {
+		rollback()
+		if paymentSnapshot.Status == model.PaymentDomainStatusPaid {
+			return nil, fmt.Errorf("confirm cash payment: ride pending but obligation paid: %w", repository.ErrCashPaymentInconsistent)
+		}
+		return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrConflict, repository.ErrCashPaymentNotConfirmable)
+	}
+	captureKey := "cash-capture:" + paymentSnapshot.ID
+	m.mu.Lock()
+	for _, e := range m.ledger {
+		if e.IdempotencyKey == captureKey {
+			m.mu.Unlock()
+			rollback()
+			return nil, fmt.Errorf("confirm cash payment: capture ledger entry already exists: %w", repository.ErrCashPaymentInconsistent)
+		}
+	}
+	// Write the capture ledger within the simulated transaction.
+	rideID := ride.ID
+	m.ledger = append(m.ledger, &model.PaymentLedgerEntry{
+		ID: newID(), PaymentID: paymentSnapshot.ID, RideID: &rideID,
+		EntryType: model.LedgerEntryCapture, AmountCents: amountCents,
+		Currency: currency, IdempotencyKey: captureKey, Actor: req.DriverID, CreatedAt: now,
+	})
+	m.mu.Unlock()
+	// Confirm the earning CAS only when a net earning row is expected.
+	if expectedNetCents > 0 {
+		if err := earningsRepo.ConfirmCashEarning(req.DriverID, ride.ID, now); err != nil {
+			rollback()
+			return nil, fmt.Errorf("confirm cash payment: %w: %w", repository.ErrCashPaymentInconsistent, err)
+		}
+	}
+	// CAS the obligation pending -> paid.
+	m.mu.Lock()
+	livePayment, ok := m.payments[paymentSnapshot.ID]
+	if !ok || livePayment.Status != model.PaymentDomainStatusPending {
+		m.mu.Unlock()
+		rollback()
+		return nil, fmt.Errorf("confirm cash payment: payment obligation changed concurrently: %w", repository.ErrConflict)
+	}
+	livePayment.Status = model.PaymentDomainStatusPaid
+	livePayment.PaidAt = &now
+	livePayment.FailedAt = nil
+	livePayment.FailureReason = ""
+	livePayment.Provider = ""
+	livePayment.ProviderPaymentID = ""
+	livePayment.UpdatedAt = now
+	m.mu.Unlock()
+	// CAS the ride payment status/version.
+	updated, uerr := rideRepo.MarkRideCashPaid(ride.ID, req.ExpectedVersion, now)
+	if uerr != nil {
+		rollback()
+		return nil, uerr
+	}
+	info := repository.CashConfirmationInfo{
+		RideID: ride.ID, PaymentID: paymentSnapshot.ID, DriverID: req.DriverID,
+		AmountCents: amountCents, Currency: currency,
+	}
+	if err := invokeMockCashHooks(ctx, req.Hooks, info); err != nil {
+		rollback()
+		return nil, err
+	}
+	return &repository.ConfirmCashReceivedResult{Ride: updated, PaymentID: paymentSnapshot.ID}, nil
+}
+
+func (m *MockPaymentDomainRepo) verifyMockCashReplay(
+	ride *model.Ride,
+	payment *model.Payment,
+	amountCents int64,
+	currency string,
+	expectedNetCents int64,
+	earningsRepo *MockEarningsRepo,
+) error {
+	if payment.AmountCents != amountCents || model.NormalizeCurrency(payment.Currency) != currency ||
+		payment.MethodType != model.PaymentMethodTypeCash || payment.PaymentMethodID != nil {
+		return fmt.Errorf("confirm cash payment replay: obligation snapshot mismatch: %w", repository.ErrCashPaymentInconsistent)
+	}
+	if payment.Status != model.PaymentDomainStatusPaid {
+		return fmt.Errorf("confirm cash payment replay: obligation status=%s is not paid: %w",
+			payment.Status, repository.ErrCashPaymentInconsistent)
+	}
+	if payment.PaidAt == nil {
+		return fmt.Errorf("confirm cash payment replay: obligation paid_at is missing: %w", repository.ErrCashPaymentInconsistent)
+	}
+	if ride.PaymentPaidAt == nil {
+		return fmt.Errorf("confirm cash payment replay: ride payment_paid_at is missing: %w", repository.ErrCashPaymentInconsistent)
+	}
+	if !payment.PaidAt.Equal(*ride.PaymentPaidAt) {
+		return fmt.Errorf("confirm cash payment replay: paid_at mismatch: %w", repository.ErrCashPaymentInconsistent)
+	}
+	m.mu.Lock()
+	captureCount := int64(0)
+	var captureAmount int64
+	for _, e := range m.ledger {
+		if e.PaymentID == payment.ID && e.EntryType == model.LedgerEntryCapture {
+			captureCount++
+			captureAmount += e.AmountCents
+		}
+	}
+	m.mu.Unlock()
+	if captureCount != 1 || captureAmount != amountCents {
+		return fmt.Errorf("confirm cash payment replay: capture ledger inconsistent: %w", repository.ErrCashPaymentInconsistent)
+	}
+	rows := mockRideEarningRows(earningsRepo, ride.ID)
+	if expectedNetCents <= 0 {
+		if len(rows) > 0 {
+			return fmt.Errorf("confirm cash payment replay: zero-net cash ride unexpectedly has an earning row: %w", repository.ErrCashPaymentInconsistent)
+		}
+		return nil
+	}
+	driverID := ""
+	if ride.DriverID != nil {
+		driverID = *ride.DriverID
+	}
+	earningOK := len(rows) == 1 && rows[0].DriverID == driverID &&
+		rows[0].SettlementType == model.SettlementTypeCash &&
+		rows[0].Status == "confirmed" && rows[0].AmountCents == expectedNetCents
+	if !earningOK {
+		return fmt.Errorf("confirm cash payment replay: cash earning inconsistent (expected driver %q %d cents): %w",
+			driverID, expectedNetCents, repository.ErrCashPaymentInconsistent)
+	}
+	return nil
+}
+
+func (m *MockPaymentDomainRepo) verifyMockCashZeroFareAbsent(ride *model.Ride, earningsRepo *MockEarningsRepo) error {
+	m.mu.Lock()
+	hasPayment := false
+	for _, p := range m.payments {
+		if p.RideID == ride.ID {
+			hasPayment = true
+			break
+		}
+	}
+	hasLedger := false
+	for _, e := range m.ledger {
+		if e.RideID != nil && *e.RideID == ride.ID {
+			hasLedger = true
+			break
+		}
+	}
+	m.mu.Unlock()
+	if hasPayment {
+		return fmt.Errorf("confirm cash payment: zero fare has an existing obligation: %w", repository.ErrCashPaymentInconsistent)
+	}
+	if hasLedger {
+		return fmt.Errorf("confirm cash payment: zero fare unexpectedly has a ledger entry: %w", repository.ErrCashPaymentInconsistent)
+	}
+	if len(mockRideEarningsForRide(earningsRepo, ride.ID)) > 0 {
+		return fmt.Errorf("confirm cash payment: zero fare unexpectedly has an earning row: %w", repository.ErrCashPaymentInconsistent)
+	}
+	return nil
+}
+
+func (m *MockPaymentDomainRepo) verifyMockCashZeroFareReplay(ride *model.Ride, earningsRepo *MockEarningsRepo) error {
+	if ride.PaymentStatus != model.PaymentStatusPaid {
+		return fmt.Errorf("confirm cash payment replay: ride payment_status=%s is not paid: %w",
+			ride.PaymentStatus, repository.ErrCashPaymentInconsistent)
+	}
+	if ride.PaymentPaidAt == nil {
+		return fmt.Errorf("confirm cash payment replay: ride payment_paid_at is missing: %w", repository.ErrCashPaymentInconsistent)
+	}
+	if err := m.verifyMockCashZeroFareAbsent(ride, earningsRepo); err != nil {
+		return fmt.Errorf("confirm cash payment replay: %w", err)
+	}
+	return nil
+}
+
+func mockRideEarningRows(repo *MockEarningsRepo, rideID string) []model.DriverEarning {
+	if repo == nil {
+		return nil
+	}
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	var out []model.DriverEarning
+	for _, row := range repo.rows {
+		if row.RideID != nil && *row.RideID == rideID && row.Kind == "ride_earning" {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func mockRideEarningsForRide(repo *MockEarningsRepo, rideID string) []model.DriverEarning {
+	if repo == nil {
+		return nil
+	}
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	var out []model.DriverEarning
+	for _, row := range repo.rows {
+		if row.RideID != nil && *row.RideID == rideID {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+func snapshotMockEarningRows(repo *MockEarningsRepo) []model.DriverEarning {
+	if repo == nil {
+		return nil
+	}
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	out := make([]model.DriverEarning, len(repo.rows))
+	copy(out, repo.rows)
+	return out
+}
+
+func restoreMockEarningRows(repo *MockEarningsRepo, rows []model.DriverEarning) {
+	if repo == nil {
+		return
+	}
+	repo.mu.Lock()
+	defer repo.mu.Unlock()
+	repo.rows = make([]model.DriverEarning, len(rows))
+	copy(repo.rows, rows)
+}
+
+func invokeMockCashHooks(ctx context.Context, hooks repository.CashConfirmationHooks, info repository.CashConfirmationInfo) error {
+	if hooks.EnqueueOutbox != nil {
+		if err := hooks.EnqueueOutbox(ctx, nil, info); err != nil {
+			return err
+		}
+	}
+	if hooks.RecordAudit != nil {
+		if err := hooks.RecordAudit(ctx, nil, info); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (m *MockPaymentDomainRepo) FindPaymentByID(_ context.Context, id string) (*model.Payment, error) {
@@ -345,6 +842,10 @@ func (m *MockPaymentDomainRepo) CreateRefund(_ context.Context, req repository.C
 	if !ok {
 		return nil, false, fmt.Errorf("lock payment for refund: %w", repository.ErrNotFound)
 	}
+	if p.MethodType == model.PaymentMethodTypeCash {
+		return nil, false, fmt.Errorf("create refund: cash payments are settled directly with the driver: %w: %w",
+			repository.ErrConflict, repository.ErrCashPaymentOperationDenied)
+	}
 	if req.Currency != "" && model.NormalizeCurrency(req.Currency) != p.Currency {
 		return nil, false, fmt.Errorf("create refund: currency mismatch: %w", repository.ErrConflict)
 	}
@@ -402,6 +903,10 @@ func (m *MockPaymentDomainRepo) CreateDispute(_ context.Context, req repository.
 	if !ok {
 		return nil, false, fmt.Errorf("lock payment for dispute: %w", repository.ErrNotFound)
 	}
+	if p.MethodType == model.PaymentMethodTypeCash {
+		return nil, false, fmt.Errorf("create dispute: cash payments are settled directly with the driver: %w: %w",
+			repository.ErrConflict, repository.ErrCashPaymentOperationDenied)
+	}
 	if req.Currency != "" && model.NormalizeCurrency(req.Currency) != p.Currency {
 		return nil, false, fmt.Errorf("create dispute: currency mismatch: %w", repository.ErrConflict)
 	}
@@ -443,6 +948,10 @@ func (m *MockPaymentDomainRepo) ResolveDispute(_ context.Context, req repository
 		return nil, fmt.Errorf("resolve dispute: already %s: %w", d.Status, repository.ErrConflict)
 	}
 	p := m.payments[d.PaymentID]
+	if p != nil && p.MethodType == model.PaymentMethodTypeCash {
+		return nil, fmt.Errorf("resolve dispute: cash payments are settled directly with the driver: %w: %w",
+			repository.ErrConflict, repository.ErrCashPaymentOperationDenied)
+	}
 	now := req.Now
 	if now.IsZero() {
 		now = time.Now().UTC()

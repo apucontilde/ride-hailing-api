@@ -272,7 +272,7 @@ func TestRequestRideSnapshotsBookedBreakdownAndRules(t *testing.T) {
 	rideRepo := &bookingCaptureRideRepo{}
 	rideSvc := NewRideService(rideRepo, nil, websocket.NewHub(), fareSvc)
 
-	ride, err := rideSvc.RequestRide("rider-1", 9.93, -84.08, 9.94, -84.07, "Pickup", "Dropoff", "sedan", "idem-tax", nil, nil)
+	ride, err := rideSvc.RequestRide("rider-1", 9.93, -84.08, 9.94, -84.07, "Pickup", "Dropoff", "sedan", "idem-tax", nil, nil, "cash")
 	if err != nil {
 		t.Fatalf("RequestRide: %v", err)
 	}

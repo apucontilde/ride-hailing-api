@@ -67,7 +67,8 @@ Mutable aggregates carry an additive integer `version` field and stale writes fa
 
 - Ride JSON carries `version` (starts at `1`; bumped by guarded ride mutations, including status
   transitions, destination changes and payment-method changes; stop-progress passes write only
-  `ride_stops` and do **not** bump it).
+  `ride_stops` and do **not** bump it). `ride.updated` WebSocket frames echo the same additive
+  `version` so clients can discard delayed/out-of-order frames (see `## WebSocket`).
 - Rider and driver profile JSON carry `version`; the profile rows and the backing user row increment
   on each successful write.
 - Driver vehicle JSON (`GET/PUT /api/v1/driver/me/vehicle`) carries `version` (starts at `1`, bumped
@@ -100,7 +101,8 @@ then `X-Expected-Version`, then `If-Match`, then query):
 - A successful versioned write echoes the new `version` in the JSON body and, on
   `GET/PUT /api/v1/rider/me`, `PUT /api/v1/rider/me/status`, `PUT /api/v1/driver/me`,
   `GET/PUT /api/v1/driver/me/vehicle`, `GET/PUT /api/v1/rider/me/preferences`,
-  `PUT /api/v1/rides/:id/destination` and `PUT /api/v1/rides/:id/payment`, also in the
+  `PUT /api/v1/rides/:id/destination`, `PUT /api/v1/rides/:id/payment` and
+  `POST /api/v1/driver/rides/:id/payment/received`, also in the
   `X-Entity-Version` response header (omitted when the version is `0`). Other entity responses carry
   `version` in the body only.
 
@@ -114,7 +116,7 @@ from `x-idempotency-registry` / `internal/apicontract`; headers are also declare
 in the OpenAPI 3.1 document and the generated `OPERATIONS` descriptor sets
 `idempotencyKeyRequired: true`.
 
-Required routes (18):
+Required routes (19):
 
 | Method | Path |
 |---|---|
@@ -131,6 +133,7 @@ Required routes (18):
 | POST | `/api/v1/driver/rides/:id/cancel` |
 | PUT | `/api/v1/driver/rides/:id/status` |
 | POST | `/api/v1/driver/rides/:id/stops/:sequence/pass` |
+| POST | `/api/v1/driver/rides/:id/payment/received` |
 | POST | `/api/v1/driver/rides/:id/rate` |
 | POST | `/api/v1/rider/payment-methods` |
 | DELETE | `/api/v1/rider/payment-methods/:id` |
@@ -332,11 +335,14 @@ explicit action:
 - Unknown and another rider's method ids are indistinguishable (`404 NOT_FOUND`); a malformed UUID
   is `422 VALIDATION_ERROR` naming `payment method id`; a non-rider gets `403`; write failures are
   `500 INTERNAL`.
-- The default is a **preference, not a booking fallback**: `POST /api/v1/rides` keeps its explicit
-  optional `payment_method_id` contract and does **not** substitute the default when the field is
-  omitted; `PUT /api/v1/rides/:id/payment` with `null` unlinks and does not fall back to the default.
-  Clients read the default (e.g. to preselect it in the request UI) but the rider can still choose
-  no payment method.
+- The default is a **client-side preference, not a server booking fallback**. There is no "no
+  payment method" option: every ride explicitly selects **Cash** (`payment_method_type: "cash"`,
+  "pay the driver directly") or a saved method (`payment_method_id` UUID). On create/update the
+  server never substitutes the saved default when fields are omitted, and `payment_method_id: null`
+  is invalid (`422 VALIDATION_ERROR`), never Cash or an unlink. Clients read the default from
+  `GET /api/v1/rider/payment-methods`: a saved default card still wins, otherwise the client
+  preselects and sends explicit Cash. Cash is always selectable even when a saved default exists,
+  is not stored in `rider_payment_methods`, and does not participate in `is_default`.
 
 `POST /api/v1/rider/payment-methods` accepts only safe display metadata — full PAN/CVV/provider
 secrets are not accepted (unknown fields such as `card_number`/`cvv` are rejected `422`):
@@ -533,6 +539,13 @@ below). Two rules shape every field here:
   at render time (`cents / 100.0`).
 - **The ledger IS the wallet**: there is no balance column. `available` is
   computed from the rows themselves, so credit and debit cannot drift apart.
+- **Platform vs Cash settlement:** each earning row carries `settlement_type`
+  (`platform` or `cash`). Platform ride credits are withdrawable (`available`);
+  Cash ride credits ("pay the driver directly") are recorded for reporting but
+  are **excluded from the withdrawable balance** for every status, because the
+  driver already holds the cash. Cash ride credits start `pending` at
+  completion and move to `confirmed` when the assigned driver confirms receipt
+  (the only way a `confirmed` row exists).
 
 ### `GET /api/v1/driver/me/earnings`
 
@@ -544,25 +557,35 @@ Returns the summary; a driver with no earnings gets a zeroed `200`, never a
   "earnings": {
     "available_cents": 4500,
     "pending_cents": 0,
+    "cash_pending_cents": 800,
+    "cash_confirmed_cents": 1200,
+    "cash_total_cents": 2000,
     "withdrawn_cents": 3000,
-    "lifetime_cents": 10000,
+    "lifetime_cents": 12000,
     "currency": "USD",
-    "month_total_cents": 4500,
-    "month_trips": 3,
-    "completed_trips": 4,
-    "months": [{ "month": "2026-09", "total_cents": 4500, "trips": 3 }]
+    "month_total_cents": 6500,
+    "month_trips": 4,
+    "completed_trips": 5,
+    "months": [{ "month": "2026-09", "total_cents": 6500, "trips": 4 }]
   }
 }
 ```
 
-- `available_cents` — withdrawable now: available credits plus every counted
-  withdrawal debit (pending **and** paid, which are negative). Only a `failed`
-  or `reversed` withdrawal restores the balance.
-- `pending_cents` — credits not yet finalized (empty until tip/adjustment
-  flows exist).
+- `available_cents` — withdrawable now: **platform** credits in status
+  `available` plus every counted withdrawal debit (pending **and** paid, which
+  are negative). Cash credits are excluded in all statuses. Only a `failed` or
+  `reversed` withdrawal restores the balance.
+- `pending_cents` — **platform** credits not yet finalized (empty until
+  tip/adjustment flows exist); Cash pending is reported separately.
+- `cash_pending_cents` — Cash ride credits awaiting driver receipt
+  confirmation.
+- `cash_confirmed_cents` — Cash ride credits the assigned driver confirmed
+  received.
+- `cash_total_cents` — server-computed `cash_pending_cents +
+  cash_confirmed_cents`; reversed/adjustment rows are excluded.
 - `withdrawn_cents` — total already withdrawn (pending + paid).
-- `lifetime_cents` / `month_total_cents` — gross credits (a withdrawal never
-  reduces lifetime earnings).
+- `lifetime_cents` / `month_total_cents` — gross credits including platform
+  **and** Cash credits (a withdrawal never reduces lifetime earnings).
 
 ### `POST /api/v1/driver/earnings/withdraw`
 
@@ -587,11 +610,16 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
 - A withdrawal is a **recorded ledger debit, not a bank transfer** — no
   external payout provider is wired; a later ops/provider step moves
   `pending` → `paid`. The amount is a NEGATIVE debit on the ledger.
+- Withdrawals draw only against the **platform** available balance; Cash
+  earnings are never withdrawable (the in-lock balance check excludes Cash in
+  every status). The `earnings` object in the response is the full updated
+  summary including the additive `cash_pending_cents`/`cash_confirmed_cents`/
+  `cash_total_cents` fields.
 - Success `200`; malformed body `400`; `amount_cents` missing, `<= 0`, or
   below the configured minimum (`PAYOUT_MIN_WITHDRAW_CENTS`, default 500)
-  → `422 VALIDATION_ERROR`; more than the available balance → `409 CONFLICT`
-  with message `insufficient balance`; a failed write → `500 INTERNAL` (a
-  failed money write never answers success).
+  → `422 VALIDATION_ERROR`; more than the available platform balance →
+  `409 CONFLICT` with message `insufficient balance`; a failed write →
+  `500 INTERNAL` (a failed money write never answers success).
 
 
 ## Driver Ride Endpoints
@@ -608,6 +636,7 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
 | PUT | `/api/v1/driver/rides/:id/status` | Yes, role driver | Advances ride status |
 | POST | `/api/v1/driver/rides/:id/stops/:sequence/pass` | Yes, assigned driver | Passes the next pending intermediate stop (`200 {ride_id, stop}`; requires `Idempotency-Key`; idempotent repeat on an already-passed stop). Does not bump `ride.version` |
 | POST | `/api/v1/driver/rides/:id/cancel` | Yes, role driver | Cancels ride when allowed; requires `Idempotency-Key` and a `{reason_code, note}` body with explicit `reason_code` |
+| POST | `/api/v1/driver/rides/:id/payment/received` | Yes, assigned driver | Confirms receipt of a completed **Cash** ride payment (`200 {ride, stops}`; requires `Idempotency-Key`; bumps `ride.version` and echoes `X-Entity-Version`; idempotent replay; see `### Ride payment lifecycle`) |
 | POST | `/api/v1/driver/rides/:id/rate` | Yes, role driver | Rates the rider |
 
 ## Ride Endpoints
@@ -626,8 +655,10 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
 | POST | `/api/v1/rides/:id/rate` | Yes | Rates the other party |
 | POST | `/api/v1/rides/:id/tip` | Yes, role rider | Records an idempotent tip on a completed ride (`201` first create / `200` replay; opt-in feature flag) |
 | PUT | `/api/v1/rides/:id/destination` | Yes, role rider | Changes the destination of a ride that is still open |
-| PUT | `/api/v1/rides/:id/payment` | Yes, role rider | Links/changes a rider-owned payment method, or unlinks it with `payment_method_id: null`; `409 CONFLICT` when locked |
-| POST | `/api/v1/rides/:id/payment/attempts` | Yes, role rider | Creates/claims a payment attempt for a completed non-paid ride; `200` ride outcome; `409 CONFLICT` or `503 PAYMENT_UNAVAILABLE` |
+| PUT | `/api/v1/rides/:id/payment` | Yes, role rider | Explicitly selects one saved method (`payment_method_id` UUID) or Cash (`payment_method_type: "cash"`) while the ride is open; omitted/null/both/empty/unknown → `422 VALIDATION_ERROR`; no unlink, no switch after completion, `409 CONFLICT` when locked |
+| POST | `/api/v1/rides/:id/payment/attempts` | Yes, role rider | Creates/claims a card/wallet payment attempt for a completed non-paid non-Cash ride; `200` ride outcome; `409 CONFLICT` (Cash is rejected with the fixed 409 message) or `503 PAYMENT_UNAVAILABLE` |
+
+Payment-domain read routes: `GET /api/v1/rides/:id/payment` (rider owner additive payment summary with public attempts, ledger totals, refunds and disputes; assigned drivers get `403`, foreign/unknown hidden `404`) and `GET /api/v1/payments/:id`. An open (not-yet-completed) ride has no payment obligation, so `GET /api/v1/rides/:id/payment` is `404 NOT_FOUND` until completion; the ride JSON itself always exposes `payment_method_type` and `payment_status`.
 
 ### Create ride body
 
@@ -640,57 +671,167 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
   "pickup_address": "Av. Paulista, 1000",
   "dropoff_address": "Rua Augusta, 500",
   "vehicle_type": "sedan",
-  "payment_method_id": "<optional rider-owned payment method uuid>",
+  "payment_method_type": "cash",
   "stops": [
     { "lat": -23.5555, "lng": -46.6444, "address": "Shopping Paulista" }
   ]
 }
 ```
 
-`vehicle_type` defaults to `sedan`. `payment_method_id` is optional/nullable; when present it must
-belong to the authenticated rider (`404 NOT_FOUND` otherwise), and `null`/omitted means no linked
-method. The rider's saved default payment method is **not** substituted when `payment_method_id` is
-omitted; clients read the default via `GET /api/v1/rider/payment-methods` and send it explicitly.
-Rides carry additive `payment_method_id`, `payment_status` (`pending`/`paid`/`failed`),
+`POST /api/v1/rides` uses **strict JSON decoding**: unknown or server-owned fields (for example
+`rider_id`, `id`, `status`, `version`, `driver_id` or an unknown stop field such as `sequence`)
+are rejected with `422 VALIDATION_ERROR` naming the field (`"Invalid <field>"`), never silently
+ignored. Malformed JSON, wrong field types, non-object bodies and trailing data remain
+`400 BAD_REQUEST`.
+
+`vehicle_type` defaults to `sedan`. **Payment selection is explicit and required on create:** the
+body must supply **exactly one** of a saved rider-owned `payment_method_id` (UUID) **or**
+`payment_method_type: "cash"` — for example `{ "payment_method_id": "<saved uuid>" }` instead of
+the Cash field above. Omitted/neither, both supplied, `null`, empty/whitespace/unknown/wrong-case
+`payment_method_type`, or a malformed UUID answer `422 VALIDATION_ERROR` naming the public fields
+(`"payment_method_id or payment_method_type is required"`, `"Provide either payment_method_id or
+payment_method_type, not both"`, `"Invalid payment_method_type"`, `"Invalid payment_method_id"`).
+A foreign/unknown saved method is `404 NOT_FOUND`. The server does **not** look up the rider's
+saved default: clients resolve saved default card else Cash from `GET /api/v1/rider/payment-methods`
+and send the explicit choice. Selecting a saved method snapshots that row's actual `card`/`wallet`
+type into the ride (`payment_method_type`), so deleting the saved method later cannot rewrite
+history; selecting Cash never carries a `payment_method_id`.
+
+Rides carry additive `payment_method_id` (nullable; always `null` for Cash),
+`payment_method_type` (`cash`/`card`/`wallet`), `payment_status` (`pending`/`paid`/`failed`),
 `payment_paid_at`, `payment_failed_at`, and `payment_failure_reason` fields.
 `payment_failure_reason` is a public-safe code (e.g. `card_declined` or `payment_failed`), never raw
-provider text. A nil payment-provider adapter leaves completed rides honestly `pending`.
+provider text. A nil payment-provider adapter leaves completed card/wallet rides honestly
+`pending`; completed Cash rides also stay `pending` until the assigned driver confirms receipt.
 
 ### Ride payment lifecycle
 
-The public payment routes are intentionally small. A rider may save a default payment method as a
-preference (`PUT /api/v1/rider/payment-methods/:id/default`), but ride creation and ride payment
-updates never silently fall back to it:
+Payment is explicit on every create/update; there is no server default lookup, no "no payment
+method" concept, and no unlink. **Cash** means "pay the driver directly" — the platform does
+nothing with the money except record the driver's receipt confirmation. A rider may save a default
+payment method as a UI preference (`PUT /api/v1/rider/payment-methods/:id/default`), but the API
+never substitutes it for an omitted field.
 
-- **`PUT /api/v1/rides/:id/payment`** — rider only.
+- **`PUT /api/v1/rides/:id/payment`** — rider only. Selects one saved method or Cash:
   ```json
   { "payment_method_id": "<rider-owned payment method uuid>", "expected_version": 2 }
   ```
-  Send `{ "payment_method_id": null }` to **unlink** the method (this never falls back to the
-  rider's default preference). `payment_method_id` is required
-  in the body (missing or malformed → `422 VALIDATION_ERROR`); `expected_version` is optional
-  (also accepted as `X-Expected-Version`/`If-Match`/query). Allowed while the ride is open
-  (`pending`, `accepted`, `driver_arrived`, `in_progress`) or completed and not already paid
-  (`pending`/`failed`); closed/paid/cancelled rides, `no_driver_available`, or a stale
-  `expected_version` answer `409 CONFLICT`. A foreign/unknown method is `404 NOT_FOUND`; an active
-  payment attempt also blocks the change with `409 CONFLICT`. The response is
-  `200 { "ride": { … } }` (with `ride.version` and `X-Entity-Version`) with the payment lifecycle
-  reset to `pending` and prior failure fields cleared. The old
-  `PUT /api/v1/rides/:id/payment-method` route is removed (404).
+  or for Cash:
+  ```json
+  { "payment_method_type": "cash", "expected_version": 2 }
+  ```
+  `payment_method_id: null`, omitted fields, both fields, empty/unknown type, or malformed UUID
+  answer `422 VALIDATION_ERROR` (presence-tracked; `null` is **not** Cash and does not unlink).
+  `expected_version` is optional (also accepted as `X-Expected-Version`/`If-Match`/query).
+  Allowed **only while the ride is open** (`pending`, `accepted`, `driver_arrived`, `in_progress`);
+  there is **no payment-method switch after completion** for any card/wallet/Cash transition —
+  completed (even with `payment_status` `pending`/`failed`), paid, cancelled,
+  `no_driver_available`, or a stale `expected_version` answer `409 CONFLICT`. A foreign/unknown
+  saved method is `404 NOT_FOUND`; an active payment attempt also blocks the change with
+  `409 CONFLICT`. The response is `200 { "ride": { … } }` (with `ride.version` and
+  `X-Entity-Version`) with the payment lifecycle reset to `pending`, prior failure fields cleared,
+  and the audit action distinguishing Cash selection (`payment_method.cash`) from linking a saved
+  method (`payment_method.link`). The old `PUT /api/v1/rides/:id/payment-method` route is removed
+  (404).
 
 - **`POST /api/v1/rides/:id/payment/attempts`** — rider only; no request body required. Creates and
-  claims a new durable attempt for a completed non-paid ride that has a payment method. The
-  required `Idempotency-Key` header is honored (missing/malformed → `422 VALIDATION_ERROR`). Success is `200 { "ride": { … } }` carrying the
-  outcome: `payment_status: "paid"` after a provider-adapter success, or `payment_status: "failed"` plus
-  the public `payment_failure_reason` on a decline — a decline is returned on the ride, never as a
-  fake success. `409 CONFLICT` means the ride is not completed, already paid, has no method, or
-  already has an active attempt; `503 PAYMENT_UNAVAILABLE` means no provider adapter is configured
-  (**non-retryable**); write failures answer `500 INTERNAL`. Invalid ride id is `422`. The old
-  `POST /api/v1/rides/:id/payment/retry` route is removed (404).
+  claims a new durable card/wallet attempt for a completed non-paid non-Cash ride that has a saved
+  payment method. The required `Idempotency-Key` header is honored (missing/malformed → `422
+  VALIDATION_ERROR`). Success is `200 { "ride": { … } }` carrying the outcome:
+  `payment_status: "paid"` after a provider-adapter success, or `payment_status: "failed"` plus the
+  public `payment_failure_reason` on a decline — a decline is returned on the ride, never as a fake
+  success. `409 CONFLICT` means the ride is not completed, already paid, has no method, or already
+  has an active attempt; `503 PAYMENT_UNAVAILABLE` means no provider adapter is configured
+  (**non-retryable**); write failures answer `500 INTERNAL`. Invalid ride id is `422`. A **Cash
+  ride is always rejected with `409 CONFLICT`** and the fixed public message `"Cash rides are paid
+  directly to the driver; card payment attempts are not allowed."` — no attempt, provider call,
+  ledger entry, or synthetic `paid` is created, even if a saved method id were somehow attached
+  (enforced on direct charge/retry/attempt paths). The old `POST /api/v1/rides/:id/payment/retry`
+  route is removed (404).
 
-No new WebSocket events are emitted for payment-method changes or payment attempts — the HTTP
-response is authoritative. Completion `ride.updated` events carry additive `payment_status` (see
-`## WebSocket`).
+**Cash completion, pending/paid semantics and receipt:**
+
+- Completion of a **non-zero-fare** Cash ride records a `ride_fare` payment obligation in
+  `pending` from the locked final fare (no provider call, no `payment_attempts` row) and keeps
+  `payment_status: "pending"` from request through completion. A **zero-fare** Cash ride (locked
+  final fare is 0) has **no** `ride_fare` obligation, ledger entry or earning row; it keeps
+  `payment_status: "pending"` through completion and is marked `paid` on confirmation with no
+  obligation (its receipt omits `payment`). A **positive-fare Cash ride whose net earning is zero**
+  (full commission or rounding to zero) still records the positive-fare `ride_fare` obligation and
+  capture ledger on confirmation, but creates no driver earning row. The assigned driver's earnings
+  ledger gets a **Cash** ride credit in `status: "pending"` (net of `PAYOUT_COMMISSION_RATE`, same
+  formula as platform) only when that net is > 0; the credit is excluded from withdrawable balance.
+- Cash stays `pending` until the assigned driver confirms receipt, then moves to
+  `payment_status: "paid"` with `payment_paid_at` set (shared timestamp). For a positive-fare Cash
+  ride confirmation records a single positive `capture` ledger entry (deterministic idempotency key
+  per payment/ride) and marks the obligation paid; when the expected net earning is > 0 the cash
+  earning moves `pending -> confirmed`, while a positive-fare zero-net-earning ride has no earning
+  row. A zero-fare Cash ride is marked paid with no payment obligation, capture ledger or earning
+  row. In all cases the transactional audit/outbox records `payment.cash_received` (dedup key per
+  ride) in the same database transaction (ride → payment → earning lock order). Any write failure
+  rolls back the whole transaction and answers `5xx`; there is never a partial `paid` or partial
+  earning. There is no rider confirmation step and no additional payment state.
+- **`POST /api/v1/driver/rides/:id/payment/received`** — assigned driver only; foreign/unassigned
+  callers (and riders/non-drivers) get hidden `404 NOT_FOUND`. Requires the
+  `Idempotency-Key` header (missing/malformed → `422 VALIDATION_ERROR`); optional
+  `expected_version` follows the guarded-write convention (body/`X-Expected-Version`/`If-Match`/
+  query; stale → `409 CONFLICT`). Optional JSON body is `{}` or `{ "expected_version": n }`
+  (malformed JSON → `400 BAD_REQUEST`; unknown fields/type errors → `422 VALIDATION_ERROR`;
+  invalid ride id → `422 VALIDATION_ERROR`). Outcomes: completed + Cash + pending → `200
+  { "ride": driverSafeRide, "stops": […] }` (the `RideWithStops` envelope), bumps `ride.version`
+  and echoes `X-Entity-Version`; already-paid Cash → idempotent `200` current driver-safe
+  ride/stops/version without a version bump or duplicate ledger/earning/audit/outbox — caveat: the
+  already-paid replay still recomputes the expected net from the **current**
+  `PAYOUT_COMMISSION_RATE` before verifying the paid obligation/capture ledger/earning snapshot, so
+  if the rate changed after confirmation the replay fails closed with retryable `500 INTERNAL` until
+  the completion-time rate is restored (with no mutation; zero-fare replay verifies the paid
+  timestamp and absence of any obligation/ledger/earning row); non-Cash
+  (checked first) → `409 CONFLICT` `"cash payment confirmation is only available for cash
+  rides"`; non-completed → `409 CONFLICT` `"cash payment can only be confirmed after the ride is
+  completed"`; other non-pending/failed/cancelled states → `409 CONFLICT` `"cash payment cannot be
+  confirmed in its current state"`; missing obligation is ensured from the locked final fare for
+  positive-fare rides; missing/failed/reversed earning or ledger inconsistency → retryable
+  `500 INTERNAL` (never partial `paid`). No WebSocket payment frame is emitted; clients converge from the response and
+  conditional GET reads (ride detail/history/receipt/earnings). The driver-safe ride projection
+  exposes `payment_status`, `payment_paid_at`, `payment_method_type` and the public
+  `payment_failure_reason` code (including pending Cash so the confirmation UI works) but never
+  `payment_method_id`, brand/last4, provider data or failure detail; every driver ride path
+  (current/detail/history/cancel/status/pass-stop/confirm) uses this projection.
+- **Rider receipt:** `receipt.payment` gains additive `payment_method_type` (`cash`/`card`/`wallet`)
+  so rider labels/status derive from the receipt payload. Before driver confirmation a completed
+  **non-zero-fare** Cash receipt's `payment` stays `status: "pending"` with `captured_cents: 0` and
+  `net_cents: 0`; after confirmation it reflects the single capture ledger entry (positive-fare
+  zero-net-earning rides included, with no earning row). A **zero-fare** Cash ride has no payment
+  obligation, so its receipt omits `receipt.payment` entirely (before and after confirmation; the
+  ride still moves to `payment_status: "paid"` on driver confirmation). Driver receipts remain
+  without a rider payment summary (drivers use the ride detail
+  `payment_method_type`/`payment_status`). Completed Cash UI shows `Payment pending` until
+  confirmed and `Payment received` after.
+
+**Cash boundary rules:**
+
+- Admin `POST /api/v1/admin/payments/:id/refunds`, `POST /api/v1/admin/payments/:id/disputes`
+  and `PATCH /api/v1/admin/payments/:id/disputes/:disputeId` reject Cash payments with
+  `409 CONFLICT` (`"cash payments cannot be refunded"` / `"cash payments cannot be disputed"`);
+  Cash is settled directly between rider and driver.
+- Cash tips and cancellation-fee obligations are card/platform-only: Cash rides create no
+  cancellation-fee obligation and cancellation-fee retry answers `409 CONFLICT`; tips/cancellation
+  obligations are never charged or retried as Cash. A completed Cash ride's
+  `POST /api/v1/rides/:id/tip` answers `409 CONFLICT` with the fixed message
+  `"Cash rides are paid directly to the driver; tips are only available for card or wallet rides."`
+  and creates no tip obligation or ledger entry.
+- **Local/dev database reset (migration 051):** migration
+  `051_cash_direct_payment_received` adds `rides.payment_method_type NOT NULL DEFAULT 'cash'`
+  (with Cash-never-has-method-id and type CHECKs), `driver_earnings.settlement_type` and the
+  Cash-only `confirmed` earning status. Under the fresh-start schema policy it **fails fast with
+  an explicit reset message** when existing `rides` rows would be silently relabeled as Cash;
+  drop/recreate or reset the local/dev database and rerun migrations. Every new create/update
+  writes an explicit `cash`/`card`/`wallet` snapshot.
+
+No new WebSocket events are emitted for payment-method changes, payment attempts or Cash
+confirmation — the HTTP response is authoritative. Completion `ride.updated` events carry
+additive `payment_status` and the authoritative `version` at broadcast time, so a delayed or
+out-of-order frame cannot overwrite newer payment state (see `## WebSocket`).
 
 ### Tips
 
@@ -722,6 +863,12 @@ Body:
   non-completed ride → `409 CONFLICT`; another rider's ride, unknown ride, or unknown/foreign
   payment method → `404 NOT_FOUND`; riders only (`403 FORBIDDEN` for drivers); write failure →
   `500 INTERNAL` with `"failed to record tip"`.
+- Tips are accounting-only and card/platform-only: nowhere is a Cash payment attempt, provider
+  capture or Cash retry created for a tip; the optional `payment_method_id` must be a saved
+  card/wallet method. A tip on a completed Cash ride is rejected with the fixed `409 CONFLICT`
+  error code and exact public message
+  `"Cash rides are paid directly to the driver; tips are only available for card or wallet rides."`
+  (no tip obligation or ledger row is created, even when a saved `payment_method_id` is supplied).
 
 ### Multi-stop rides
 
@@ -762,12 +909,15 @@ so an older client keeps working unchanged.
 `stops` is always an array, never `null`. For a ride created before multi-stop,
 or one with no intermediate stops, it holds only the destination.
 
-Every ride-stop payload (create, current, detail, destination change, history
-`stops` map and admin ride detail) carries additive `status` (`pending` or
-`passed`) and `passed_at` (RFC3339 once passed, otherwise `null`). The final
-`kind: "destination"` row is a sentinel, never part of pass progression, and
-always stays `status: "pending"` / `passed_at: null`; clients use `kind` to
-exclude it from stop markers/progress.
+Every ride-stop payload (create, current, detail, destination change, pass-stop
+`stop` response and history `stops` map) carries additive `status` (`pending` or
+`passed`), `passed_at` (RFC3339 once passed, otherwise `null`) and optional
+`snapped_lat`/`snapped_lng` (booking-time road-edge projection, omitted/`null`
+when no persisted snap pair exists; see `### Road-snapped ride and stop
+coordinates`). The final `kind: "destination"` row is a sentinel, never part of
+pass progression, and always stays `status: "pending"` / `passed_at: null`;
+clients use `kind` to exclude it from stop markers/progress. Admin ride detail
+stays coordinate-free (no raw or snapped coordinates).
 
 ### Stop progress
 
@@ -789,8 +939,11 @@ Stop progress is server-authoritative and only changes while the ride is
   `features.arrival_geofence.enabled` flag and the existing arrival
   radius/debounce tuning, a fresh valid driver fix (bounded by the existing
   `GEOFENCE_ACCEPT_FIX_MAX_AGE_S`) near the next pending stop may auto-pass that
-  one stop. Geofence-off, far, missing or stale fixes, or no device fix at all,
-  leave stops pending; the manual action is always available.
+  one stop. The stop geofence anchor is that stop's persisted `snapped_lat`/
+  `snapped_lng` when valid, falling back to the raw stop coordinates when no
+  valid snapped pair exists; the stop row/labels stay raw. Geofence-off, far,
+  missing or stale fixes, or no device fix at all, leave stops pending; the
+  manual action is always available.
 - **State edges:** `pending`, `accepted` and `driver_arrived` keep every stop
   pending. Destination changes preserve intermediate stop statuses (and the
   destination stays pending). Completion/cancel/no-driver leave remaining stops
@@ -860,15 +1013,24 @@ What it does **not** do:
 - It does not reprice the ride. The booking-time estimate is the quote the
   completion recompute starts from; a destination change alone never moves
   `total_fare` (see *Final charge on completion* below).
-- It does not re-route. Route cost stays in meters and the routing contract is
-  frozen, so **re-request `GET /api/v1/navigation/route`** for the new leg.
+- It **re-snaps the whole itinerary server-side** atomically from the stored raw
+  coordinates (ride dropoff + destination sentinel updated in the same
+  transaction/version bump): the new dropoff and all stops get fresh road-edge
+  snaps when the whole itinerary is covered/non-estimate/single-region; if the
+  new destination is uncovered/mixed-region, all persisted snap columns are
+  cleared (raw estimate). Clients still re-request
+  `GET/POST /api/v1/navigation/route` for the new leg/polyline and use the raw
+  destination as the request input. Persisted snaps are booking-time (they do
+  not follow later road-graph changes).
 
 Someone else's ride answers `404` (not `403`, so ride existence is not confirmed),
 and an unknown ride answers `404` too. A database outage answers `500`, never a
 `4xx` — see `## Errors`.
 
 Both parties then receive a `ride.updated` websocket message carrying the new
-dropoff with `status` unchanged.
+dropoff with `status` unchanged and additive `version` set to the authoritative
+`ride.version` after the destination bump (a stale frame from before the change
+is discarded by version comparison).
 
 ### Ride status flow
 
@@ -895,7 +1057,8 @@ before any write.
   (`422` `"Cancellation note must be 500 characters or fewer"`); the removed `detail` alias is
   rejected as an unknown field (`422` `"Invalid detail"`). Malformed JSON → `400 BAD_REQUEST`;
   body over 64 KiB → `422 VALIDATION_ERROR`; missing/foreign/terminal ride → `404`/`409` as before;
-  `500 INTERNAL` is the fail-closed policy/ledger failure.
+  `500 INTERNAL` is the fail-closed policy/ledger failure. Cash rides create no cancellation-fee
+  obligation (card/platform-only; see `### Ride payment lifecycle`).
 - The booked cancellation snapshot is additive on the ride JSON (and every ride read/history):
   `cancelled_by`, `cancellation_reason_code`, `cancellation_reason_label`, `cancellation_note`,
   `cancellation_fee_cents` (authoritative integer minor units; the legacy float `cancellation_fee`
@@ -933,13 +1096,16 @@ before any write.
   `409 CONFLICT` when not chargeable/already paid/no method/an active attempt, `422` on malformed
   id, and `503 PAYMENT_UNAVAILABLE` (non-retryable) when no processor is configured. Cancellation-fee
   attempts never mutate `ride.payment_status` (the ride-fare projection) or expose payment detail to
-  drivers.
+  drivers. Cancellation-fee obligations are **card/platform-only**: a Cash ride never creates a
+  cancellation-fee obligation and the fee-attempt route answers `409 CONFLICT` for a Cash ride
+  (no Cash retry).
 
 The `accepted -> driver_arrived` edge is **server-owned** (proximity arrival geofence) while the
 global-only `features.arrival_geofence.enabled` capability (`FEATURE_ARRIVAL_GEOFENCE_ENABLED`,
 default **on**) is enabled: while the ride is `accepted`, every driver location fix measures the
-straight-line distance to the pickup, and the server advances the ride automatically once the driver
-is inside the arrival radius (default 80 m). Both parties then receive the
+straight-line distance to the **snapped pickup when valid** (raw pickup fallback only when no
+snapped pickup exists), and the server advances the ride automatically once the driver is inside
+the arrival radius (default 80 m). Both parties then receive the
 `ride.updated {status: "driver_arrived"}` broadcast — the driver app no longer calls a notify
 endpoint. When the capability is off there is no automatic advance and `driver.location` keeps the
 legacy shape (no proximity fields); the driver app uses
@@ -947,7 +1113,7 @@ legacy shape (no proximity fields); the driver app uses
 available in both modes. There is **no** `POST /api/v1/driver/rides/:id/notify-arrival` route any
 more; it was removed.
 
-On ride creation, the backend also sends a `ride.updated` websocket event with `status: pending` and starts dispatching nearby drivers.
+On ride creation, the backend also sends a `ride.updated` websocket event with `status: pending` and additive `version` (the created ride's authoritative version) and starts dispatching nearby drivers.
 
 ### Fare receipt, minor-unit breakdown and the booked-card snapshot
 
@@ -1020,8 +1186,19 @@ Breakdown sources and failure rules:
   fare breakdown"` — there is no FX conversion. A breakdown load/reconciliation failure is also
   `500 INTERNAL`.
 
-`region_id`, `currency`, `grade_uplift_pct`, `payment`, `cancellation` and `breakdown` are the
-receipt fields; receipt money is integer minor units only. `grade_uplift_pct` is the climb uplift
+`surge_multiplier`, `region_id`, `currency`, `grade_uplift_pct`, `payment`, `cancellation` and
+`breakdown` are the receipt fields; receipt money is integer minor units only. The rider receipt's
+additive `receipt.payment` summary is ledger-derived (`payment_id`, `status`, `payment_method_type`,
+`amount_cents`, `captured_cents`, `refunded_cents`, `chargeback_cents`, `adjustment_cents`,
+`net_cents`, `currency`); `payment_method_type` (`cash`/`card`/`wallet`) is additive so Cash
+labels/status come from the receipt payload. A completed non-zero-fare Cash ride stays
+`status: "pending"` with zero captured/net until the assigned driver confirms receipt; after
+confirmation it carries the single capture entry (positive-fare zero-net-earning rides have the
+capture ledger but no earning row). A zero-fare Cash ride has no payment obligation, so
+`receipt.payment` is omitted before and after confirmation. Open rides have no obligation
+(`GET /api/v1/rides/:id/payment` is `404` until completion). The driver-safe receipt projection
+omits the rider's payment summary entirely.
+`grade_uplift_pct` is the climb uplift
 **applied to the charged distance leg**: the booked value until the ride completes, then the
 value recomputed on the actual distance — so it always reconciles with
 `breakdown.distance_fare_minor`. The booked value is retained only as audit metadata and is never
@@ -1067,9 +1244,10 @@ actual below charges less.
   and driver ride history — therefore returns the **final** charge after completion with
   no new field to learn. The quote is retained for audit and is **not** exposed on the
   wire.
-- On the `completed` `ride.updated` websocket message the `fare` object carries the final
-  charge alongside the additive actuals, plus `currency`, `region_id` and the applied
-  `grade_uplift_pct`.
+- On the `completed` `ride.updated` websocket message the additive `version` is the authoritative
+  completed `rides.version` (clients discard older-version frames before applying completion
+  state), and the `fare` object carries the final charge alongside the additive actuals, plus
+  `currency`, `region_id` and the applied `grade_uplift_pct`.
 - **Fallback:** if there is no usable actual (a `NULL` `actual_distance_m`, e.g. no trace),
   the booked quote is charged unchanged — the server never fabricates a recompute.
 - **Idempotency:** completion is once-only (the status machine rejects
@@ -1078,8 +1256,17 @@ actual below charges less.
 - **Driver earnings credit:** after the final fare is persisted, the driver's
   earnings ledger is credited **once** with the final total converted to integer
   cents and net of the payout commission (`PAYOUT_COMMISSION_RATE`, default 0).
-  If that credit fails the completion answers `500` — a failed money write never
-  answers success (see `## Driver Earnings`).
+  Platform rides credit a withdrawable `available` platform earning; **Cash**
+  rides credit a separate `pending` Cash earning (`settlement_type: "cash"`)
+  that the driver's receipt confirmation moves to `confirmed` and that is
+  excluded from the withdrawable balance (see `## Driver Earnings`). Non-zero-fare
+  Cash completion creates only the pending `ride_fare` obligation (no provider/attempt
+  row); no ledger capture entry exists until the driver confirms receipt. A
+  positive-fare Cash ride with zero net earning (full commission or rounding)
+  still gets that obligation and confirmation capture ledger but no earning row.
+  A zero-fare Cash ride creates no obligation, ledger or earning row and marks
+  paid on confirmation. If the credit fails the completion answers `500` — a
+  failed money write never answers success (see `## Driver Earnings`).
 
 ### Submitted ratings
 
@@ -1197,15 +1384,53 @@ Response shape:
 
 ```json
 {
-  "polyline": [{ "lat": 0, "lng": 0 }],
+  "polyline": [
+    { "lat": 9.9336, "lng": -84.0831 },
+    { "lat": 9.9367, "lng": -84.0908 },
+    { "lat": 9.9398, "lng": -84.1002 }
+  ],
   "total_distance_m": 1234,
   "total_duration_s": 112,
   "total_ascent_m": 85,
   "total_descent_m": 40,
   "elevation_aware": true,
-  "is_estimate": false
+  "is_estimate": false,
+  "snapped_waypoints": [
+    { "raw_lat": 9.9333, "raw_lng": -84.0833, "snapped_lat": 9.9336, "snapped_lng": -84.0831 },
+    { "raw_lat": 9.94, "raw_lng": -84.1, "snapped_lat": 9.9398, "snapped_lng": -84.1002 }
+  ]
 }
 ```
+
+**Road-edge snapped endpoints (resolved contract):**
+
+- Every routing endpoint — pickup, dropoff, ordered intermediate stops, and the driver's current
+  location origin on driver routes — is projected onto the **nearest routable road edge**
+  (perpendicular projection onto the straight source→target road chord, deterministic
+  `(distance, edge_id)` tie-break), not merely the nearest vertex. A ready road-route polyline
+  **starts and ends at the snapped road projections** and follows road geometry (a ready route
+  polyline always has at least two points, never a single-point geometry); there is no raw-pin
+  connector or off-road stub. Raw request pins remain inputs only. `total_distance_m`
+  uses prorated partial-edge costs, and route/price/create share one snapped `RouteInfo` outcome.
+- `snapped_waypoints` is an additive ordered array carrying each request waypoint's raw and
+  snapped coordinates (`raw_lat`, `raw_lng`, optional `snapped_lat`, `snapped_lng`) in visit order
+  (pickup, stops…, dropoff). Ready road routes carry the projected coordinates; estimate entries
+  carry raw coordinates with snapped fields omitted (never fabricated). Clients render
+  server-snapped markers/endpoints from these fields and never compute their own road snap/edge
+  geometry; missing/null snapped pairs or `is_estimate: true` fall back to raw.
+- **Coverage** is defined by the perpendicular distance from the pin to the nearest road edge
+  against the positive `ROUTING_SNAP_RADIUS_M` gate (default 50000 m; no always-snap opt-in, and
+  non-positive/invalid values fail startup config validation). Region resolution, coverage,
+  routing and later persistence all use this same edge-projection distance.
+- **Required capability, fail closed:** production native/composite repositories must implement the
+  edge-snap + edge-routed capabilities; a repository missing either fails closed with
+  `500 INTERNAL` — there is no silent vertex-only or raw-pin fallback inside a covered route.
+- **pgRouting:** the native A* edge-snap engine is the single edge-snap authority. When pgRouting
+  is selected globally (flag on + extension available on that datasource), routes are still served
+  by native A* partial-edge edge-snapping with the existing extension-probe cache and a one-time
+  fallback warning; pgRouting does not claim partial-edge geometry (`pgr_with_points` parity is
+  deferred). `/version` flag semantics are unchanged and the native engine remains the permanent
+  default.
 
 The three elevation fields are **additive and always present** (the apps ignore unknown keys):
 `total_ascent_m` and `total_descent_m` are raw metres of climb/descent along the route, and
@@ -1218,37 +1443,45 @@ not be trusted** as "the route is flat" — the route was simply computed withou
 edges slow from the fixed 11 m/s flat baseline using the externally reconciled shape-only fit;
 the shipped downhill branch is flat at the same baseline — `kDown=0` boundary, the source's
 downhill speed-up is not represented pending model reconciliation; fit validity is ±4% grade and
-steeper edges are parametric extrapolation); when elevation is off, the region has no elevation
-coverage, the route is a straight-line estimate, or the pgRouting opt-in engine answers the
-route, `total_duration_s` falls back to the flat `total_distance_m / 11`. Both apps display the
+steeper edges are parametric extrapolation). On a partial edge, the elevation deadband and
+`MaxGrade` clamp are evaluated **once on the full-edge directional profile** (never re-evaluated
+per partial segment, so splitting an edge cannot change whether the deadband suppresses a climb
+or the clamp bounds a grade); the resulting full-edge grade/cost/duration is applied to and
+prorated by the used geometric fraction, while raw `ascent`/`descent` telemetry is the used
+segment's direction-aware elevation delta (pre-deadband/pre-clamp, excluding the unused portion).
+When elevation is off, the region has no elevation coverage, or the route is a straight-line
+estimate, `total_duration_s` falls back to the flat `total_distance_m / 11`. Both apps display the
 returned duration and the fare time component prices it (the quote changes with grade-aware
 duration; a booked fare snapshot is unchanged).
 
-`is_estimate` is `true` when the pickup/dropoff fall outside every imported routing region
-(the positive `ROUTING_SNAP_RADIUS_M` coverage gate; default 50000 m — there is no always-snap
-opt-in, and non-positive/invalid values fail startup config validation); the polyline is then the
-straight line between the pins and the distance is the haversine of it.
+`is_estimate` is `true` when any required endpoint has no road edge within
+`ROUTING_SNAP_RADIUS_M` (no imported region covers the pin, or it is farther than the radius from
+any road), the itinerary mixes routing regions, or a routing datasource is unavailable. The
+response then collapses to one honest straight-line geometry/totals between the **raw** request
+pins (for multi-waypoint itineraries, straight segments through the raw request waypoints), the
+`snapped_waypoints` entries omit snapped fields, `elevation_aware` is `false`, and duration is
+`total_distance_m / 11`. A covered but disconnected road graph is a genuine routing failure and
+stays `500 INTERNAL`.
 
-**A route failure is always a `5xx`, never a `4xx`.** Two different situations are
-deliberately kept apart: a gap in the imported road data — no imported region covers the
-pins, or they are further than `ROUTING_SNAP_RADIUS_M` from any road — answers `200`
-with `is_estimate: true` and a straight polyline, while a failure of the routing layer
-itself (no road network imported, datasource/database unreachable, or an unreadable
-`routing_regions` registry) answers `500 INTERNAL` with `"failed to calculate route"`. ⚠️ Only the 5xx half of that split is
-pinned by a regression test today (`TestRouteCalculationFailureIs500Not4xx`,
-`tests/error_contract_test.go:171`); the `is_estimate` half has a known defect under
-repair, so an uncovered pin can currently surface as a `5xx` instead of an estimate. A
-client must therefore treat `is_estimate` as a per-response flag it checks, not as a
-promise the API makes for every out-of-coverage pin — and must still handle a `5xx` as
-"no road route available".
+**A route failure is always a `5xx`, never a `4xx`.** Two different situations are deliberately
+kept apart: a gap in the imported road data (uncovered pin beyond the snap radius, mixed/cross-
+region itinerary, routing datasource unavailable) answers `200` with `is_estimate: true` and a raw
+straight polyline, while a failure of the routing layer itself (no road network imported,
+disconnected covered graph, registry/snap DB error, or missing required edge-snap capability)
+answers `500 INTERNAL` with `"failed to calculate route"`. Both halves are covered by regression
+tests (`TestRouteCalculationFailureIs500Not4xx`, `internal/service/pin_uncovered_test.go`). Clients
+still treat `is_estimate` as a per-response flag and handle `5xx` as "no road route available".
 
 The reason for the 5xx-not-4xx rule is the clients: a route outage misreported as a `4xx` is
-indistinguishable from a legitimate client error. The Expo apps render the API geometry only:
-`packages/mapkit/src/route.ts` (`routeStateFromResponse`) maps any failed request to
-`{status:'error'}` with **no** polyline; an `is_estimate` answer keeps the API polyline, dashed and
-behind a visible banner. `apps/rider/src/features/map/route.ts` and `apps/driver/src/features/trip/useDriverRoute.ts`
-adapt the generated client's response to that state machine. The old Flutter clients (which drew
-synthesized straight lines) were hard-deleted 2026-11-28; git history is the archive.
+indistinguishable from a legitimate client error. The Expo apps render the API geometry only and
+perform **no client road-snap math**: `packages/mapkit/src/route.ts` (`routeStateFromResponse`)
+maps any failed request to `{status:'error'}` with **no** polyline; an `is_estimate` answer keeps
+the API raw-pin polyline, dashed and behind a visible banner, and display markers fall back to raw
+coordinates. `apps/rider/src/features/map/route.ts` and
+`apps/driver/src/features/trip/useDriverRoute.ts` adapt the generated client's response to that
+state machine. The old Flutter clients (which drew synthesized straight lines) were hard-deleted
+2026-11-28 and the temporary client `snapPickupToRoad` helper was removed; git history is the
+archive.
 
 ### Ordered-waypoint route (`POST /api/v1/navigation/route`)
 
@@ -1282,19 +1515,61 @@ Request body — the same coordinate/ordered-stops shape as
   `dropoff_lat`/`dropoff_lng`.
 - **Response shape is identical to `GET /api/v1/navigation/route`** and has **no `legs[]`**:
   `polyline`, `total_distance_m`, `total_duration_s`, `total_ascent_m`, `total_descent_m`,
-  `elevation_aware`, `is_estimate`. Polyline endpoints are pinned to every waypoint in visit order.
-  The service composes the itinerary once over `[pickup, ...stops, dropoff]`.
-- **Whole-itinerary estimate semantics:** if any leg is estimated (data gap / out-of-coverage) or
-  the itinerary mixes routing regions, the whole response collapses to one `200` `is_estimate: true`
-  straight-line geometry/totals — never partial geometry. Hard leg/routing failures answer
+  `elevation_aware`, `is_estimate` and additive `snapped_waypoints` (ordered raw+snapped records
+  for pickup, stops…, dropoff). The service snaps every waypoint once and composes the itinerary
+  once over `[pickup, ...stops, dropoff]`; each leg reuses the same snapped endpoint as the next
+  leg's start, so the ready polyline starts/ends on road and legs join on the road (no raw-pin
+  connector). Ready route `snapped_waypoints` carry snapped coordinates; estimate entries omit
+  snapped fields.
+- **Whole-itinerary estimate semantics:** if any waypoint is uncovered beyond the edge-projection
+  snap radius, a leg routing datasource is unavailable, or the itinerary mixes routing regions, the
+  whole response collapses to one `200` `is_estimate: true` straight-line geometry/totals through
+  the raw request waypoints — never partial geometry, never fabricated snaps. Hard leg/routing
+  failures (including a covered disconnected graph or missing edge-snap capability) answer
   `500 INTERNAL` with the generic public message `"failed to calculate route"`; leg index,
-  region/datasource and snapped vertex IDs/distances are attached only as the logged cause.
+  region/datasource, snapped edge/vertex IDs and perpendicular distances are attached only as the
+  logged cause.
 - Error contract: malformed JSON body is `400 BAD_REQUEST`; invalid coordinates/stops/cap is
   `422 VALIDATION_ERROR`; `500 INTERNAL` is generic as above.
 - **Pricing parity:** `POST /api/v1/estimates/price` composes `GetItineraryRoute` once per request
   over the same waypoints and prices all requested vehicle classes from that same `RouteInfo` (no
   per-class recomputation). The same waypoints therefore yield the same polyline, totals,
-  `is_estimate` and aggregate distance as `POST /api/v1/navigation/route`.
+  `is_estimate` and aggregate distance as `POST /api/v1/navigation/route` (the price endpoint
+  returns no polyline/geometry; pricing and ride creation share the same snapped `RouteInfo`
+  outcome, including waypoint snaps).
+
+### Road-snapped ride and stop coordinates
+
+Ride records persist **both** the original request/GPS coordinates and the booking-time road-edge
+snapped coordinates (migration `052`; additive/optional nullable fields; snake_case wire names):
+
+| Payload | Additive fields | Meaning |
+|---|---|---|
+| Ride JSON (create/current/detail/history/status/destination/pass-stop and driver-safe projections) | `pickup_snapped_lat`, `pickup_snapped_lng`, `dropoff_snapped_lat`, `dropoff_snapped_lng` | Projected road-edge coordinates for pickup/dropoff; omitted/`null` when the itinerary was uncovered/mixed/estimate |
+| Stop JSON (including the destination sentinel, pass-stop response `stop`, history `stops`) | `snapped_lat`, `snapped_lng` | Projected road-edge coordinates for that stop; omitted/`null` when no persisted snap pair exists |
+| Route response (`GET`/`POST /api/v1/navigation/route`) | `snapped_waypoints[]` (`raw_lat`, `raw_lng`, optional `snapped_lat`, `snapped_lng`) | Ordered pickup, stops…, dropoff raw+snapped records |
+
+- **All-or-nothing whole-itinerary persistence:** snapped columns are persisted only when the whole
+  itinerary is covered, non-estimate and single-region; otherwise every snapped column is `NULL`
+  (never a partial snap). Raw request coords remain canonical for labels, addresses, request
+  bodies, reverse geocode/history/SOS, and are never rewritten.
+- **Route/price/create share one snapped itinerary outcome:** ride creation snap-fails closed
+  (`500 INTERNAL`) on a DB/snap failure; a covered route always contains road-projected endpoints
+  with no raw-pin connector.
+- **Clients render snapped when valid else raw:** apps use the persisted snapped fields (or route
+  `snapped_waypoints` for quote/Home markers) for map markers/route endpoints, keep raw labels/
+  addresses, and fall back to raw whenever snapped fields are missing/null/malformed or the route
+  is `is_estimate`. There is **no client-side road snapping or edge math**.
+- **Geofence/arrival and dispatch:** the server arrival geofence (`driver_arrived` and `near_pickup`
+  / `distance_to_pickup_m`) evaluates against the ride's **snapped pickup when valid**, falling back
+  to raw pickup only when no snapped pickup exists; the intermediate-stop progress geofence uses
+  the next pending stop's persisted **snapped stop coordinates when valid**, falling back to raw
+  stop coordinates otherwise. Dispatch/arrival ETA and driver route origin use the snapped road
+  projection. E2E/Maestro arrival movement targets the snapped pickup (the raw fallback is still
+  covered).
+- **Admin rides stay coordinate-free:** `GET /api/v1/admin/rides` and `/admin/rides/:id` never
+  expose raw or snapped ride/stop coordinates (no PII expansion). Admin ride rows do include the
+  additive `payment_method_type`.
 
 ### Price estimates
 
@@ -1575,7 +1850,9 @@ endpoints are bounded and cursor-paginated (`limit`, opaque `cursor`, `next_curs
   `GET /admin/payments/ops-report`, `POST /admin/payments/reconciliation`,
   `POST /admin/payments/:id/refunds`, `POST /admin/payments/:id/disputes`,
   `PATCH /admin/payments/:id/disputes/:disputeId` (`payments:read`/`payments:write`; safe
-  projections omit provider refs/failure detail/signatures/internal errors).
+  projections omit provider refs/failure detail/signatures/internal errors). Cash payments reject
+  admin refund/dispute create/resolve with `409 CONFLICT` (settled directly between rider and
+  driver). Admin ride rows expose additive `payment_method_type` and stay coordinate-free.
 - **Users:** `GET /admin/users`, `GET /admin/users/:id` (masked contact fields/verification
   flags), `PATCH /admin/users/:id/status`, `PATCH /admin/users/:id/verification`
   (`users:read`/`users:write`, reason+idempotency, optional `expected_version` CAS, self-suspend
@@ -1613,8 +1890,8 @@ Auth: Bearer token required before upgrade.
 | Type | Notes |
 |---|---|
 | `ride.offer` | Sent to connected drivers during dispatch; carries the privacy-safe offer snapshot under `data` (see below) |
-| `ride.updated` | Sent on ride create, accept, cancel, status changes (including the automatic proximity `accepted -> driver_arrived` when `features.arrival_geofence.enabled` is on), completion, and a destination change. Completion carries additive `payment_status` (`pending`/`paid`/`failed`); payment-method changes, payment attempts and stop progress do **not** emit `ride.updated` |
-| `ride.stop_progress` | Broadcast to the rider and assigned driver when an intermediate stop transitions to `passed` (manual pass endpoint or fresh-fix geofence assist). Frame: `{ "type": "ride.stop_progress", "ride_id", "stop_id", "sequence", "status": "passed", "passed_at": "RFC3339" }` (same fields also under `data` for the shared `{type, data}` envelope). Never bumps `ride.version`; reconnect restores from `GET /rides/current` |
+| `ride.updated` | Sent on ride create, accept, cancel, status changes (including the automatic proximity `accepted -> driver_arrived` when `features.arrival_geofence.enabled` is on), completion, and a destination change. Carries additive optional integer `version` (authoritative `rides.version` at broadcast time; omitted when zero/legacy — see **`ride.updated` version field** below). Completion carries additive `payment_status` (`pending`/`paid`/`failed`); the pickup/dropoff `PlaceInfo` objects also carry additive optional `snapped_lat`/`snapped_lng` (including the destination-change `dropoff`), omitted when no valid snap exists. Payment-method changes, payment attempts, Cash receipt confirmation and stop progress do **not** emit `ride.updated` |
+| `ride.stop_progress` | Broadcast to the rider and assigned driver when an intermediate stop transitions to `passed` (manual pass endpoint or fresh-fix geofence assist). Frame: `{ "type": "ride.stop_progress", "ride_id", "stop_id", "sequence", "status": "passed", "passed_at": "RFC3339" }` (same fields also under `data` for the shared `{type, data}` envelope). Carries **no coordinates** — clients preserve existing stop snapped fields from REST/merge. Never bumps `ride.version`; reconnect restores from `GET /rides/current` |
 | `driver.location` | Sent to the rider during an active ride; carries the additive proximity fields below while the ride is `accepted` and `features.arrival_geofence.enabled` is on; with the flag off it keeps the legacy shape (no proximity fields) |
 | `pong` | Reply to `ping` |
 
@@ -1657,7 +1934,24 @@ caller, so the legacy shape is unchanged otherwise):
 | Field | Type | Meaning |
 |---|---|---|
 | `near_pickup` | bool | `true` once the driver has crossed into the nearby radius (default 300 m); stays `true` until the driver is past nearby + hysteresis (default 30 m), then clears. Omitted while `false` |
-| `distance_to_pickup_m` | number | Straight-line (haversine) metres from the driver fix to the ride pickup. Omitted when `0` |
+| `distance_to_pickup_m` | number | Straight-line (haversine) metres from the driver fix to the ride's snapped pickup when valid (raw pickup fallback only when no snapped pickup exists). Omitted when `0` |
+
+**`ride.updated` version field:** every `ride.updated` payload carries additive optional integer
+`version` — the authoritative `rides.version` at broadcast time (create, accept, status
+transitions including completion, cancel, `no_driver_available`, and destination change; omitted
+when unknown/zero for legacy/fake producers). Clients compare `version` to their local ride
+snapshot: a valid frame version strictly older than the snapshot is stale/out-of-order and must
+be discarded before any stage, payment, pickup/dropoff place/snap or ETA side effect; equal or
+newer versions apply (a newer valid version advances the local snapshot). Missing or malformed
+frame versions never count as stale, preserving legacy version-less behavior. Stop-progress passes
+never bump `rides.version`, and `ride.stop_progress` carries no `version` field.
+
+**WebSocket `PlaceInfo` snapped fields:** `ride.updated` pickup/dropoff objects (`PlaceInfo`) carry
+additive optional `snapped_lat`/`snapped_lng` (both omitted when no valid persisted snap pair
+exists; clients treat missing and `null` the same). Destination-change `ride.updated` carries the
+new dropoff's raw and snapped fields; `ride.stop_progress` has no coordinates, so clients preserve
+existing stop snaps from the REST/merge state. All snap values come from persisted ride/stop
+coordinates (booking-time); no client-side snapping is performed.
 
 A backgrounded rider (no live `/ws` socket) instead gets a `ride.nearby` push the first time the
 driver crosses into the nearby radius, and the usual `driver_arrived` push on arrival. Nearby is
@@ -1670,11 +1964,12 @@ are produced; use `PUT /api/v1/driver/rides/:id/status` to mark arrival.
 - `POST /api/v1/auth/social` verifies a configured provider token; with no provider configured it answers `503 INTERNAL` ("social login is not configured") and it never promotes/links a non-rider account.
 - `POST /api/v1/rides/:id/tip`, `GET/POST/DELETE /api/v1/rider/favorites*`, `GET/POST/DELETE/PUT /api/v1/rider/payment-methods*` (including `PUT /api/v1/rider/payment-methods/:id/default`), `GET/PUT /api/v1/rider/me/preferences`, `GET/PUT /api/v1/driver/me/vehicle`, `GET/POST /api/v1/rides/:id/payment*`, `GET/POST /api/v1/promotions*`, `GET /api/v1/places/*` and `GET /api/v1/rides/:id/receipt` are real persisted endpoints; they are not stubs.
 - Remaining stub endpoints: `GET /api/v1/geo/isochrone`, `GET/POST /api/v1/driver/me/documents`, `GET /api/v1/heatmap`, and the placeholder driver queue/rider-info responses (`/api/v1/driver/rides/queue`, `/api/v1/driver/rides/:id/rider`).
-- `POST /api/v1/rides` calculates fare using the current fare service, including distance, time, and surge heuristics. Payment fields are additive and `payment_status` is an accounting state (`pending`/`paid`/`failed`); with no provider adapter configured, completed rides stay honestly `pending` and `POST /api/v1/rides/:id/payment/attempts` answers `503 PAYMENT_UNAVAILABLE` (non-retryable).
+- `POST /api/v1/rides` calculates fare using the current fare service, including distance, time, and surge heuristics. Payment selection is explicit (`payment_method_id` UUID or `payment_method_type: "cash"`; no server default lookup, no unlink); `payment_status` is an accounting state (`pending`/`paid`/`failed`). With no provider adapter configured, completed card/wallet rides stay honestly `pending` and `POST /api/v1/rides/:id/payment/attempts` answers `503 PAYMENT_UNAVAILABLE` (non-retryable). Completed **Cash** rides stay `pending` until the assigned driver confirms receipt via `POST /api/v1/driver/rides/:id/payment/received`; Cash attempts are rejected `409 CONFLICT` with the fixed message.
+- Road-snapped routing: all route/ETA/dispatch/pricing/ride endpoints use road-edge-projected waypoints (`snapped_waypoints` additive on route responses; persisted optional `pickup_snapped_*`/`dropoff_snapped_*` and stop `snapped_*` fields; WS `PlaceInfo.snapped_lat/lng`); estimates remain raw-pin straight lines, snap persistence is all-or-nothing, and arrival geofence uses snapped pickup when valid. Apps never compute road snaps client-side.
 - Feature flags are **global-only** for now (on or off for every region together; per-region overrides are not supported and will be revisited later). Tips/pgRouting/promotions are opt-in and default off (`FEATURE_TIPS_ENABLED=false`, `FEATURE_PGROUTING_ENABLED=false`, `FEATURE_PROMOTIONS_ENABLED=false`); the arrival geofence is the default-on exception (`FEATURE_ARRIVAL_GEOFENCE_ENABLED=true`; unset/empty = on, explicit booleans/`on`/`off` accepted, malformed fails closed to off; the legacy `GEOFENCE_ENABLED` toggle is retired). Check `GET /api/v1/version` `features.<name>.enabled` before showing capability UI. Disabled tips and promotions (`GET/POST /api/v1/promotions*`, `/api/v1/admin/promotions*`) answer `404 NOT_FOUND`.
 - `POST /api/v1/driver/rides/:id/accept` and websocket `ride.accept` share one accept funnel: only the currently offered driver with an active parked offer may accept (no force-assign); no active offer → `404`, non-pending/already accepted → `409`, malformed ride id → `422`. Declines/expiries/cancellations close the offer with `ride.offer_closed`; failed accept emits `ride.accept_failed` with a public code.
 - If dispatch finds no driver, the ride can move to `no_driver_available`.
-- Driver arrival is automatic and server-owned when global `features.arrival_geofence.enabled` (`FEATURE_ARRIVAL_GEOFENCE_ENABLED`, default on) is enabled: the `PUT /api/v1/geo/driver/location` hot path advances an `accepted` ride to `driver_arrived` when the driver is inside the arrive radius (`GEOFENCE_ARRIVE_RADIUS_M`, default 80 m; nearby/hysteresis/min-move tuning via `GEOFENCE_NEARBY_RADIUS_M`/`GEOFENCE_HYSTERESIS_M`/`GEOFENCE_MIN_MOVE_M`), and emits the nearby fields on `driver.location`. Acceptance also evaluates proximity once from the last `driver_positions` fix when it is SQL-side fresh (`GEOFENCE_ACCEPT_FIX_MAX_AGE_S`, default `60`; unset/empty → `60`, garbage/non-finite/`<=0` disables accept-time evaluation); arrive-only, no nearby-state mutation, and lost races never fail the accept. When the feature flag is off, neither the location hot path nor accept-time evaluation auto-advances or emits proximity fields (legacy `driver.location` shape), and manual `PUT /api/v1/driver/rides/:id/status` remains the arrival path. `POST /api/v1/driver/rides/:id/notify-arrival` was removed.
+- Driver arrival is automatic and server-owned when global `features.arrival_geofence.enabled` (`FEATURE_ARRIVAL_GEOFENCE_ENABLED`, default on) is enabled: the `PUT /api/v1/geo/driver/location` hot path advances an `accepted` ride to `driver_arrived` when the driver is inside the arrive radius (`GEOFENCE_ARRIVE_RADIUS_M`, default 80 m; nearby/hysteresis/min-move tuning via `GEOFENCE_NEARBY_RADIUS_M`/`GEOFENCE_HYSTERESIS_M`/`GEOFENCE_MIN_MOVE_M`) measured to the ride's snapped pickup when valid (raw pickup fallback otherwise), and emits the nearby fields on `driver.location`. Acceptance also evaluates proximity once from the last `driver_positions` fix when it is SQL-side fresh (`GEOFENCE_ACCEPT_FIX_MAX_AGE_S`, default `60`; unset/empty → `60`, garbage/non-finite/`<=0` disables accept-time evaluation); arrive-only, no nearby-state mutation, and lost races never fail the accept. When the feature flag is off, neither the location hot path nor accept-time evaluation auto-advances or emits proximity fields (legacy `driver.location` shape), and manual `PUT /api/v1/driver/rides/:id/status` remains the arrival path. `POST /api/v1/driver/rides/:id/notify-arrival` was removed.
 - Backgrounded push is best-effort: `POST /api/v1/device-tokens` registers the token, and ride status changes (`driver_arrived`, `in_progress`, `completed`, `cancelled`) are pushed only when the rider has no live `/ws` socket. A push that cannot be delivered is logged and never fails the ride transition. With no provider credentials configured the default is a log-and-continue no-op.
 
 ## Recommended Rider Flow
@@ -1682,8 +1977,9 @@ are produced; use `PUT /api/v1/driver/rides/:id/status` to mark arrival.
 1. Register or login.
 2. Connect to `GET /ws` with the access token.
 3. Update rider location if needed.
-4. Request a ride with `POST /api/v1/rides` (optionally linking a `payment_method_id`).
+4. Request a ride with `POST /api/v1/rides`, explicitly sending exactly one of `payment_method_type: "cash"` or a saved `payment_method_id` UUID (resolve saved default card else Cash from `GET /api/v1/rider/payment-methods`).
 5. Wait for `ride.updated` and `driver.location` websocket events.
-6. Track the ride with `GET /api/v1/rides/current` or `GET /api/v1/rides/:id`; change or unlink the payment method before/while recovering payment with `PUT /api/v1/rides/:id/payment` and retry with `POST /api/v1/rides/:id/payment/attempts`.
-7. Rate the ride after completion.
-8. Optionally record a tip with `POST /api/v1/rides/:id/tip` when the `tips` feature is enabled.
+6. Track the ride with `GET /api/v1/rides/current` or `GET /api/v1/rides/:id`; while the ride is open you may switch payment with `PUT /api/v1/rides/:id/payment` (explicit saved UUID or `payment_method_type: "cash"`; no null unlink). After completion there is no payment-method switch.
+7. For a completed card/wallet ride, recover payment with `POST /api/v1/rides/:id/payment/attempts` (Cash attempts are always `409`). For a completed Cash ride, the assigned driver confirms receipt with `POST /api/v1/driver/rides/:id/payment/received`; the rider refreshes ride/receipt to see `paid` and receipt `payment_method_type: "cash"`.
+8. Rate the ride after completion.
+9. Optionally record a tip with `POST /api/v1/rides/:id/tip` when the `tips` feature is enabled (card/platform-only).
