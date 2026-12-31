@@ -308,7 +308,7 @@ on-device residual check for the scripts above:
    for the track loop.
 4. Foreground the driver app on `emulator-5556`: log in, allow location, tap
    `driver-online-toggle` (map/testIDs from the contract). Foreground the rider app on
-   `emulator-5554`: log in, search `E2E`, select `rider-place-result-e2e-destination-plaza`,
+   `emulator-5554`: log in, search `E2E`, select `rider-place-result-11111111-1111-4111-8111-111111111111`,
    pick `rider-tier-sedan`, open `rider-request`, review the confirmation sheet and submit
    `rider-request-confirm-submit`.
 5. After the driver accepts the offer (`driver-trip` visible), run the host track loop

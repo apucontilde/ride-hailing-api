@@ -27,6 +27,7 @@ import {
 } from '@playwright/test';
 import { formatCents, formatMinor, formatMoney } from '@ride-hailing/api-client';
 import {
+  buildSnappedWaypoints,
   estimatedRoutePriceResponse,
   estimateOutageError,
   priceResponse,
@@ -35,6 +36,7 @@ import {
   straightLineRoute,
   unknownEtaResponse,
   etaResponse,
+  type SnappedWaypointFixture,
 } from '@ride-hailing/test-kit';
 import { geoDistanceMeters } from './web-geo';
 
@@ -207,6 +209,19 @@ export async function selectPlace(
   await result.click();
 }
 
+/** Open the Home itinerary editor from the gated Add stop button. */
+export async function openItineraryEditor(page: Page): Promise<void> {
+  await tid(page, 'rider-stop-add').click();
+  await expect(tid(page, 'rider-itinerary-editor')).toBeVisible();
+}
+
+/** From the open itinerary editor, navigate to place search and add an intermediate stop. */
+export async function addStopFromEditor(page: Page, query: string): Promise<void> {
+  await tid(page, 'rider-itinerary-editor-add-stop').click();
+  await selectPlace(page, { alreadyOpen: true, query });
+  await expect(tid(page, 'rider-itinerary-editor')).toBeVisible();
+}
+
 /** Home → place search → quote → confirm. The stable tier selector is a family. */
 export async function requestRideThroughUi(
   page: Page,
@@ -228,38 +243,97 @@ export async function requestRideThroughUi(
   await tid(page, 'rider-request-confirm-submit').click();
 }
 
+export type ApiRidePaymentMethod = 'cash' | 'card';
+
+export interface ApiRideRequest {
+  pickup?: { lat: number; lng: number };
+  dropoff?: { lat: number; lng: number };
+  stops?: readonly { lat: number; lng: number; address?: string }[];
+  /**
+   * Explicit payment selection: the API requires exactly one of a saved
+   * payment_method_id or payment_method_type `"cash"` (no implicit default).
+   * Defaults to explicit Cash.
+   */
+  paymentMethod?: ApiRidePaymentMethod;
+  /** Pre-created saved rider card id; when omitted a card fixture creates one. */
+  paymentMethodId?: string;
+}
+
+const DEFAULT_API_RIDE_PICKUP = { lat: 40.7128, lng: -74.006 };
+const DEFAULT_API_RIDE_DROPOFF = { lat: 40.758, lng: -73.9855 };
+
+/**
+ * Create a saved rider card through the real API for explicit card-ride
+ * fixtures (driver payment read-only/no-window coverage).
+ */
+export async function createSavedCardPaymentMethod(
+  request: APIRequestContext,
+  creds: Credentials,
+): Promise<string> {
+  const { token } = await apiLogin(request, creds);
+  const res = await request.post(`${API_BASE_URL}/api/v1/rider/payment-methods`, {
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Idempotency-Key': `e2e-card-${Date.now()}-${Math.random()}`,
+    },
+    data: {
+      method_type: 'card',
+      brand: 'visa',
+      last4: '4242',
+      exp_month: 12,
+      exp_year: new Date().getFullYear() + 2,
+    },
+  });
+  if (!res.ok()) {
+    throw new Error(`card payment-method create failed: ${res.status()} ${await res.text()}`);
+  }
+  const body = (await res.json()) as { payment_method?: { id?: string } };
+  if (!body.payment_method?.id) throw new Error('card payment-method response missing id');
+  return body.payment_method.id;
+}
+
 /**
  * Create the counterpart's ride through the real API. Used when a spec is
  * driving ONE app's UI and the other role only needs to supply a real ride.
+ * Always sends an explicit payment selection (Cash by default, or a saved
+ * card for explicit card-ride fixtures).
  */
 export async function requestRideViaApi(
   request: APIRequestContext,
   creds: Credentials,
-  ride: {
-    pickup: { lat: number; lng: number };
-    dropoff: { lat: number; lng: number };
-    stops?: readonly { lat: number; lng: number; address?: string }[];
-  } = {
-    pickup: { lat: 40.7128, lng: -74.006 },
-    dropoff: { lat: 40.758, lng: -73.9855 },
-  },
+  ride: ApiRideRequest = {},
 ): Promise<string> {
+  const pickup = ride.pickup ?? DEFAULT_API_RIDE_PICKUP;
+  const dropoff = ride.dropoff ?? DEFAULT_API_RIDE_DROPOFF;
+  const paymentMethod = ride.paymentMethod ?? 'cash';
+  let paymentMethodId = ride.paymentMethodId;
+  if (paymentMethod === 'cash' && paymentMethodId !== undefined) {
+    throw new Error('cash ride cannot carry a saved paymentMethodId');
+  }
+  if (paymentMethod === 'card' && paymentMethodId === undefined) {
+    paymentMethodId = await createSavedCardPaymentMethod(request, creds);
+  }
+  const paymentSelection = paymentMethod === 'cash'
+    ? { payment_method_type: 'cash' as const }
+    : { payment_method_id: paymentMethodId as string };
+
   const { token } = await apiLogin(request, creds);
   const auth = { Authorization: `Bearer ${token}` };
   await request.put(`${API_BASE_URL}/api/v1/geo/rider/location`, {
     headers: auth,
-    data: { lat: ride.pickup.lat, lng: ride.pickup.lng },
+    data: { lat: pickup.lat, lng: pickup.lng },
   });
   const res = await request.post(`${API_BASE_URL}/api/v1/rides`, {
     headers: { ...auth, 'Idempotency-Key': `e2e-ride-${Date.now()}-${Math.random()}` },
     data: {
-      pickup_lat: ride.pickup.lat,
-      pickup_lng: ride.pickup.lng,
-      dropoff_lat: ride.dropoff.lat,
-      dropoff_lng: ride.dropoff.lng,
+      pickup_lat: pickup.lat,
+      pickup_lng: pickup.lng,
+      dropoff_lat: dropoff.lat,
+      dropoff_lng: dropoff.lng,
       pickup_address: 'E2E Pickup',
       dropoff_address: 'E2E Destination Plaza',
       vehicle_type: 'sedan',
+      ...paymentSelection,
       ...(ride.stops && ride.stops.length > 0
         ? {
           stops: ride.stops.map((stop) => ({
@@ -544,20 +618,224 @@ export async function fetchReceipt(
   };
 }
 
+export interface DriverEarningsFixture {
+  availableCents: number;
+  currency: string;
+  pendingCents: number;
+  cashPendingCents: number;
+  cashConfirmedCents: number;
+  cashTotalCents: number;
+}
+
 /** Fetch the driver's earnings ledger (integer cents, unlike ride money). */
 export async function fetchEarnings(
   request: APIRequestContext,
   creds: Credentials,
-): Promise<{ availableCents: number; currency: string }> {
+): Promise<DriverEarningsFixture> {
   const { token } = await apiLogin(request, creds);
   const res = await request.get(`${API_BASE_URL}/api/v1/driver/me/earnings`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok()) throw new Error(`earnings failed: ${res.status()}`);
   const body = (await res.json()) as {
-    earnings: { available_cents: number; currency: string };
+    earnings: {
+      available_cents: number;
+      currency: string;
+      pending_cents?: number;
+      cash_pending_cents?: number;
+      cash_confirmed_cents?: number;
+      cash_total_cents?: number;
+    };
   };
-  return { availableCents: body.earnings.available_cents, currency: body.earnings.currency };
+  const earnings = body.earnings;
+  return {
+    availableCents: earnings.available_cents,
+    currency: earnings.currency,
+    pendingCents: earnings.pending_cents ?? 0,
+    cashPendingCents: earnings.cash_pending_cents ?? 0,
+    cashConfirmedCents: earnings.cash_confirmed_cents ?? 0,
+    cashTotalCents: earnings.cash_total_cents ?? 0,
+  };
+}
+
+export interface DriverPaymentRideFixture {
+  id: string;
+  status: string;
+  paymentStatus?: string;
+  paymentMethodType?: string;
+  paymentPaidAt?: string | null;
+  version?: number;
+}
+
+/** Read the assigned driver's authoritative ride detail/payment snapshot. */
+export async function fetchDriverRide(
+  request: APIRequestContext,
+  creds: Credentials,
+  rideId: string,
+): Promise<DriverPaymentRideFixture> {
+  const { token } = await apiLogin(request, creds);
+  const res = await request.get(`${API_BASE_URL}/api/v1/driver/rides/${rideId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok()) throw new Error(`driver ride failed: ${res.status()}`);
+  const body = (await res.json()) as {
+    ride: {
+      id: string;
+      status: string;
+      payment_status?: string;
+      payment_method_type?: string;
+      payment_paid_at?: string | null;
+      version?: number;
+    };
+  };
+  return {
+    id: body.ride.id,
+    status: body.ride.status,
+    ...(body.ride.payment_status === undefined ? {} : { paymentStatus: body.ride.payment_status }),
+    ...(body.ride.payment_method_type === undefined
+      ? {}
+      : { paymentMethodType: body.ride.payment_method_type }),
+    ...(body.ride.payment_paid_at === undefined
+      ? {}
+      : { paymentPaidAt: body.ride.payment_paid_at }),
+    ...(body.ride.version === undefined ? {} : { version: body.ride.version }),
+  };
+}
+
+export interface DriverHistoryPaymentRideFixture {
+  id: string;
+  status: string;
+  payment_status?: string;
+  payment_method_type?: string;
+  version?: number;
+}
+
+/** Read the driver's history page rows for payment-state assertions. */
+export async function fetchDriverHistory(
+  request: APIRequestContext,
+  creds: Credentials,
+): Promise<DriverHistoryPaymentRideFixture[]> {
+  const { token } = await apiLogin(request, creds);
+  const res = await request.get(`${API_BASE_URL}/api/v1/driver/rides/history`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok()) throw new Error(`driver history failed: ${res.status()}`);
+  const body = (await res.json()) as {
+    rides?: Array<{
+      id: string;
+      status: string;
+      payment_status?: string;
+      payment_method_type?: string;
+      version?: number;
+    }>;
+  };
+  return (body.rides ?? []).map((ride) => ({
+    id: ride.id,
+    status: ride.status,
+    ...(ride.payment_status === undefined ? {} : { payment_status: ride.payment_status }),
+    ...(ride.payment_method_type === undefined
+      ? {}
+      : { payment_method_type: ride.payment_method_type }),
+    ...(ride.version === undefined ? {} : { version: ride.version }),
+  }));
+}
+
+export interface DriverStalePendingPaymentFixture {
+  /** Stale pending GET responses served after the successful confirm POST. */
+  readonly stats: { readonly detail: number; readonly history: number; readonly confirm: number };
+}
+
+function markDriverRideStalePending(
+  ride: Record<string, unknown>,
+  staleVersion: number,
+): Record<string, unknown> {
+  return {
+    ...ride,
+    payment_status: 'pending',
+    payment_method_type: 'cash',
+    payment_paid_at: null,
+    version: staleVersion,
+  };
+}
+
+/**
+ * Deterministic stale-pending GET fixture for the confirmed-payment
+ * non-regression path. It intercepts the driver's payment-received POST,
+ * lets it hit the real e2eserver, and only after a 200 response rewrites the
+ * follow-up driver detail/history GETs into a stale pending snapshot (older
+ * version) so the client's monotonic merge must keep `Payment received`.
+ * Every other request passes through untouched.
+ */
+export async function installDriverStalePendingPaymentFixture(
+  page: Page,
+  rideId: string,
+  staleVersion: number,
+): Promise<DriverStalePendingPaymentFixture> {
+  let armed = false;
+  const stats = { detail: 0, history: 0, confirm: 0 };
+  const confirmPath = `/api/v1/driver/rides/${rideId}/payment/received`;
+  const detailPath = `/api/v1/driver/rides/${rideId}`;
+  const historyPath = '/api/v1/driver/rides/history';
+
+  await page.route('**/api/v1/driver/**', async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (request.method() === 'POST' && pathname === confirmPath) {
+      const response = await route.fetch();
+      if (response.status() === 200) {
+        armed = true;
+        stats.confirm += 1;
+      }
+      await route.fulfill({ response });
+      return;
+    }
+    if (!armed || request.method() !== 'GET' || (pathname !== detailPath && pathname !== historyPath)) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    if (response.status() !== 200) {
+      await route.fulfill({ response });
+      return;
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      await route.fulfill({ response });
+      return;
+    }
+    const root = payload as Record<string, unknown>;
+    let stale: unknown = payload;
+    if (pathname === detailPath && root.ride && typeof root.ride === 'object') {
+      stale = {
+        ...root,
+        ride: markDriverRideStalePending(root.ride as Record<string, unknown>, staleVersion),
+      };
+      stats.detail += 1;
+    } else if (pathname === historyPath && Array.isArray(root.rides)) {
+      stale = {
+        ...root,
+        rides: (root.rides as unknown[]).map((entry) =>
+          entry && typeof entry === 'object'
+            && (entry as Record<string, unknown>).id === rideId
+            ? markDriverRideStalePending(entry as Record<string, unknown>, staleVersion)
+            : entry),
+      };
+      stats.history += 1;
+    }
+    const headers = { ...response.headers() };
+    delete headers['content-length'];
+    delete headers['content-encoding'];
+    delete headers.etag;
+    await route.fulfill({
+      status: 200,
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(stale),
+    });
+  });
+
+  return { stats };
 }
 
 // ---------------------------------------------------------------------------
@@ -709,6 +987,290 @@ export async function installFixtureScenario(page: Page, scenario: FixtureScenar
         }
       });
     });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Driver road-snap fixtures (resolved road-edge-snap plans)
+// ---------------------------------------------------------------------------
+
+export interface DriverRouteWaypoint {
+  readonly lat: number;
+  readonly lng: number;
+}
+
+export interface DriverWaypointRouteBody {
+  readonly pickup_lat: number;
+  readonly pickup_lng: number;
+  readonly dropoff_lat: number;
+  readonly dropoff_lng: number;
+  readonly stops?: ReadonlyArray<{ readonly lat: number; readonly lng: number }>;
+}
+
+export interface DriverSnappedRouteResponse {
+  readonly polyline: DriverRouteWaypoint[];
+  readonly snapped_waypoints: SnappedWaypointFixture[];
+  readonly total_distance_m: number;
+  readonly total_duration_s: number;
+  readonly total_ascent_m: number;
+  readonly total_descent_m: number;
+  readonly elevation_aware: boolean;
+  readonly is_estimate: boolean;
+}
+
+/**
+ * Deterministic road projection for driver ready fixtures. It is deliberately
+ * distinct from the raw request pin so the request/response seam proves raw
+ * inputs vs snapped display endpoints independently of the shared e2eserver
+ * mock's identity snap. The driver route request's `pickup_lat/lng` is the raw
+ * driver origin (not the rider pickup).
+ */
+export function driverSnappedPoint(point: DriverRouteWaypoint): DriverRouteWaypoint {
+  return { lat: point.lat + 0.0004, lng: point.lng + 0.0002 };
+}
+
+/** Canonical ordered raw route points: pickup, stops..., dropoff. */
+function driverRawPoints(body: DriverWaypointRouteBody): DriverRouteWaypoint[] {
+  return [
+    { lat: body.pickup_lat, lng: body.pickup_lng },
+    ...(body.stops ?? []).map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+    { lat: body.dropoff_lat, lng: body.dropoff_lng },
+  ];
+}
+
+/** Raw-only ordered waypoints for a raw-pin estimate (no snapped fields). */
+export function driverEstimateWaypoints(body: DriverWaypointRouteBody): SnappedWaypointFixture[] {
+  return buildSnappedWaypoints(driverRawPoints(body).map((raw) => ({ raw })));
+}
+
+/**
+ * Ordered pickup, stops..., dropoff raw+snapped waypoints using the shared
+ * test-kit fixture shape (`raw_lat`/`raw_lng` plus `snapped_lat`/`snapped_lng`).
+ */
+export function driverReadyWaypoints(body: DriverWaypointRouteBody): SnappedWaypointFixture[] {
+  return buildSnappedWaypoints(
+    driverRawPoints(body).map((raw) => ({
+      raw,
+      snapped: driverSnappedPoint(raw),
+    })),
+  );
+}
+
+/** Ready road route fixture: snapped endpoints/geometry + additive `snapped_waypoints`. */
+export function buildDriverReadyRoute(body: DriverWaypointRouteBody): DriverSnappedRouteResponse {
+  const waypoints = driverReadyWaypoints(body);
+  const polyline: DriverRouteWaypoint[] = [];
+  for (const waypoint of waypoints) {
+    if (
+      waypoint.snapped_lat === undefined
+      || waypoint.snapped_lat === null
+      || waypoint.snapped_lng === undefined
+      || waypoint.snapped_lng === null
+    ) continue;
+    const point = { lat: waypoint.snapped_lat, lng: waypoint.snapped_lng };
+    const previous = polyline[polyline.length - 1];
+    if (!previous || previous.lat !== point.lat || previous.lng !== point.lng) {
+      polyline.push(point);
+    }
+  }
+  return {
+    polyline,
+    snapped_waypoints: waypoints,
+    total_distance_m: 2094,
+    total_duration_s: 190,
+    total_ascent_m: 0,
+    total_descent_m: 0,
+    elevation_aware: false,
+    is_estimate: false,
+  };
+}
+
+interface ValidSnapPair {
+  readonly lat: number;
+  readonly lng: number;
+}
+
+function validSnapPair(lat: unknown, lng: unknown): ValidSnapPair | undefined {
+  if (typeof lat !== 'number' || typeof lng !== 'number') return undefined;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return undefined;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return undefined;
+  if (lat === 0 && lng === 0) return undefined;
+  return { lat, lng };
+}
+
+function enrichDriverRide(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const ride: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  for (const prefix of ['pickup', 'dropoff'] as const) {
+    const lat = ride[`${prefix}_lat`];
+    const lng = ride[`${prefix}_lng`];
+    if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
+      const snapped = driverSnappedPoint({ lat, lng });
+      ride[`${prefix}_snapped_lat`] = snapped.lat;
+      ride[`${prefix}_snapped_lng`] = snapped.lng;
+    }
+  }
+  return ride;
+}
+
+function enrichDriverStop(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const stop: Record<string, unknown> = { ...(value as Record<string, unknown>) };
+  const lat = stop.lat;
+  const lng = stop.lng;
+  if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
+    const snapped = driverSnappedPoint({ lat, lng });
+    stop.snapped_lat = snapped.lat;
+    stop.snapped_lng = snapped.lng;
+  }
+  return stop;
+}
+
+function enrichDriverRidePayload(payload: unknown): unknown {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const next: Record<string, unknown> = { ...(payload as Record<string, unknown>) };
+  if (next.ride && typeof next.ride === 'object') next.ride = enrichDriverRide(next.ride);
+  if (Array.isArray(next.stops)) next.stops = next.stops.map(enrichDriverStop);
+  if (next.stop && typeof next.stop === 'object') next.stop = enrichDriverStop(next.stop);
+  return next;
+}
+
+function enrichDriverRideUpdatedFrame(payload: Record<string, unknown>): Record<string, unknown> {
+  if (payload.type !== 'ride.updated') return payload;
+  const data = payload.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return payload;
+  const nextData: Record<string, unknown> = { ...(data as Record<string, unknown>) };
+  let changed = false;
+  for (const key of ['pickup', 'dropoff'] as const) {
+    const place = nextData[key];
+    if (!place || typeof place !== 'object' || Array.isArray(place)) continue;
+    const placeRecord: Record<string, unknown> = { ...(place as Record<string, unknown>) };
+    const lat = placeRecord.lat;
+    const lng = placeRecord.lng;
+    if (typeof lat === 'number' && typeof lng === 'number' && Number.isFinite(lat) && Number.isFinite(lng)) {
+      const snapped = driverSnappedPoint({ lat, lng });
+      placeRecord.snapped_lat = snapped.lat;
+      placeRecord.snapped_lng = snapped.lng;
+      nextData[key] = placeRecord;
+      changed = true;
+    }
+  }
+  return changed ? { ...payload, data: nextData } : payload;
+}
+
+/**
+ * Deterministic driver-ready snap fixture: intercepts route requests and
+ * fulfills a ready snapped route (raw request body stays raw), enriches driver
+ * ride/stop/pass responses with additive snapped fields, and injects additive
+ * snapped fields on WS `ride.updated` pickup/dropoff PlaceInfo (including a
+ * destination-change dropoff). Every other request/message passes through to
+ * cmd/e2eserver.
+ */
+export async function installDriverSnappedRouteFixture(page: Page): Promise<void> {
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    if (
+      request.method() === 'POST'
+      && pathname === '/api/v1/navigation/route'
+    ) {
+      const body = request.postDataJSON() as DriverWaypointRouteBody;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(buildDriverReadyRoute(body)),
+      });
+      return;
+    }
+    const isDriverRide = pathname === '/api/v1/driver/rides/current'
+      || pathname.startsWith('/api/v1/driver/rides/');
+    if (!isDriverRide) {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    if (response.status() !== 200) {
+      await route.fulfill({ response });
+      return;
+    }
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      await route.fulfill({ response });
+      return;
+    }
+    const headers = { ...response.headers() };
+    delete headers['content-length'];
+    delete headers['content-encoding'];
+    await route.fulfill({
+      status: response.status(),
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify(enrichDriverRidePayload(payload)),
+    });
+  });
+
+  await page.routeWebSocket(/\/ws(?:[?#]|$)/, (ws) => {
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      const raw = typeof message === 'string' ? message : message.toString();
+      try {
+        const payload = JSON.parse(raw) as Record<string, unknown>;
+        const next = enrichDriverRideUpdatedFrame(payload);
+        ws.send(next === payload ? raw : JSON.stringify(next));
+      } catch {
+        ws.send(raw);
+      }
+    });
+  });
+}
+
+export interface DriverCurrentRideSnapshot {
+  readonly ride?: {
+    readonly pickup_snapped_lat?: unknown;
+    readonly pickup_snapped_lng?: unknown;
+  } | null;
+}
+
+/**
+ * Arrival/near-pickup geofence movement targets the ride's snapped pickup when
+ * the API provides a valid pair, falling back to the raw pickup when absent or
+ * malformed. The server owns the geofence; this only picks where the driver
+ * fix moves.
+ */
+export function driverArrivalPointFromRide(
+  body: DriverCurrentRideSnapshot | null | undefined,
+  fallbackPickup: LatLng,
+): { readonly point: LatLng; readonly snapped: boolean } {
+  const snapped = validSnapPair(
+    body?.ride?.pickup_snapped_lat,
+    body?.ride?.pickup_snapped_lng,
+  );
+  if (snapped) {
+    return {
+      point: { latitude: snapped.lat, longitude: snapped.lng },
+      snapped: true,
+    };
+  }
+  return { point: fallbackPickup, snapped: false };
+}
+
+/** Read the authoritative active ride and resolve the arrival target (snapped else raw). */
+export async function driverPickupApproachPoint(
+  request: APIRequestContext,
+  driver: Credentials,
+  fallbackPickup: LatLng,
+): Promise<{ readonly point: LatLng; readonly snapped: boolean }> {
+  try {
+    const { token } = await apiLogin(request, driver);
+    const res = await request.get(`${API_BASE_URL}/api/v1/driver/rides/current`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok()) return { point: fallbackPickup, snapped: false };
+    const body = (await res.json()) as DriverCurrentRideSnapshot;
+    return driverArrivalPointFromRide(body, fallbackPickup);
+  } catch {
+    return { point: fallbackPickup, snapped: false };
   }
 }
 

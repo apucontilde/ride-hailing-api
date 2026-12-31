@@ -19,10 +19,37 @@ var lng = typeof LNG !== 'undefined' ? Number(LNG) : -74.006;
 var dropLat = typeof DROP_LAT !== 'undefined' ? Number(DROP_LAT) : 40.758;
 var dropLng = typeof DROP_LNG !== 'undefined' ? Number(DROP_LNG) : -73.9855;
 
-function headers(token) {
+// Fresh visible-ASCII key for routes whose centralized idempotency contract
+// requires the Idempotency-Key header (ride create, accept, driver status).
+function newIdempotencyKey() {
+  return 'maestro-' + Date.now() + '-' + Math.floor(Math.random() * 1000000000);
+}
+
+function headers(token, idempotencyKey) {
   var h = { 'Content-Type': 'application/json' };
   if (token) h.Authorization = 'Bearer ' + token;
+  if (idempotencyKey) h['Idempotency-Key'] = idempotencyKey;
   return h;
+}
+
+// Valid additive server snapped pickup pair, else null (raw fallback).
+function validSnapPair(snappedLat, snappedLng) {
+  if (typeof snappedLat !== 'number' || typeof snappedLng !== 'number') return null;
+  if (!isFinite(snappedLat) || !isFinite(snappedLng)) return null;
+  if (Math.abs(snappedLat) > 90 || Math.abs(snappedLng) > 180) return null;
+  if (snappedLat === 0 && snappedLng === 0) return null;
+  return { lat: snappedLat, lng: snappedLng };
+}
+
+// Arrival geofence movement targets snapped pickup when valid, else raw pickup.
+function arrivalTarget(ride, fallbackLat, fallbackLng) {
+  var snapped = validSnapPair(ride && ride.pickup_snapped_lat, ride && ride.pickup_snapped_lng);
+  if (snapped) return snapped;
+  if (ride && typeof ride.pickup_lat === 'number' && typeof ride.pickup_lng === 'number'
+    && isFinite(ride.pickup_lat) && isFinite(ride.pickup_lng)) {
+    return { lat: ride.pickup_lat, lng: ride.pickup_lng };
+  }
+  return { lat: fallbackLat, lng: fallbackLng };
 }
 
 function requireOk(response, label) {
@@ -37,12 +64,12 @@ function parsed(response, label) {
   return response.body ? json(response.body) : {};
 }
 
-function post(path, body, token) {
-  return http.post(BASE + path, { headers: headers(token), body: JSON.stringify(body) });
+function post(path, body, token, idempotencyKey) {
+  return http.post(BASE + path, { headers: headers(token, idempotencyKey), body: JSON.stringify(body) });
 }
 
-function put(path, body, token) {
-  return http.put(BASE + path, { headers: headers(token), body: JSON.stringify(body) });
+function put(path, body, token, idempotencyKey) {
+  return http.put(BASE + path, { headers: headers(token, idempotencyKey), body: JSON.stringify(body) });
 }
 
 function get(path, token) {
@@ -99,7 +126,10 @@ function createRide() {
     dropoff_lng: dropLng,
     pickup_address: 'E2E Pickup',
     dropoff_address: 'E2E Destination Plaza',
-    vehicle_type: 'sedan'
+    vehicle_type: 'sedan',
+    // Explicit Cash selection: the API requires payment_method_type "cash"
+    // or a saved payment_method_id on every ride create.
+    payment_method_type: 'cash'
   };
   var stops = [];
   if (typeof STOP1_LAT !== 'undefined') {
@@ -117,8 +147,11 @@ function createRide() {
     });
   }
   if (stops.length > 0) body.stops = stops;
-  var created = parsed(post('/api/v1/rides', body, session.access_token), 'create ride');
+  var created = parsed(post('/api/v1/rides', body, session.access_token, newIdempotencyKey()), 'create ride');
   output.rideId = created.ride.id;
+  var approach = arrivalTarget(created.ride, lat, lng);
+  output.pickupApproachLat = String(approach.lat);
+  output.pickupApproachLng = String(approach.lng);
 }
 
 function acceptCurrent() {
@@ -126,7 +159,7 @@ function acceptCurrent() {
   var current = parsed(get('/api/v1/rides/current', rider.access_token), 'rider current ride');
   if (!current.ride) throw new Error('rider has no current ride to accept');
   var driver = login(output.driverEmail);
-  requireOk(post('/api/v1/driver/rides/' + current.ride.id + '/accept', {}, driver.access_token), 'accept ride');
+  requireOk(post('/api/v1/driver/rides/' + current.ride.id + '/accept', {}, driver.access_token, newIdempotencyKey()), 'accept ride');
   output.rideId = current.ride.id;
 }
 
@@ -137,15 +170,17 @@ function advanceCurrent() {
   var id = current.ride.id;
 
   // Arrival is owned by the server location hot path, never by a UI button.
+  // Move to the ride's snapped pickup when valid, else raw pickup.
+  var arrival = arrivalTarget(current.ride, lat, lng);
   requireOk(put('/api/v1/geo/driver/location', {
-    lat: lat, lng: lng, heading: 0, speed: 0
+    lat: arrival.lat, lng: arrival.lng, heading: 0, speed: 0
   }, driver.access_token), 'driver arrival fix');
   var arrived = parsed(get('/api/v1/driver/rides/current', driver.access_token), 'driver arrived ride');
   if (!arrived.ride || arrived.ride.status !== 'driver_arrived') {
     throw new Error('expected driver_arrived, got ' + (arrived.ride && arrived.ride.status));
   }
-  requireOk(put('/api/v1/driver/rides/' + id + '/status', { status: 'in_progress' }, driver.access_token), 'in_progress');
-  requireOk(put('/api/v1/driver/rides/' + id + '/status', { status: 'completed' }, driver.access_token), 'completed');
+  requireOk(put('/api/v1/driver/rides/' + id + '/status', { status: 'in_progress' }, driver.access_token, newIdempotencyKey()), 'in_progress');
+  requireOk(put('/api/v1/driver/rides/' + id + '/status', { status: 'completed' }, driver.access_token, newIdempotencyKey()), 'completed');
   output.rideStatus = 'completed';
 }
 

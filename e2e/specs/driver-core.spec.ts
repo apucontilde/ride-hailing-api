@@ -4,12 +4,16 @@
  * Real path: cmd/e2eserver + /ws. The driver UI does login → online → offer →
  * trip stages → receipt/earnings/rating. The rider companion creates one real
  * ride through the API; the rider UI itself is covered in rider-core.spec.ts.
- * Arrival is NOT clicked: moving the pinned fix to the pickup makes the server
- * geofence emit `driver_arrived`, exactly as the flow spec requires.
+ * Arrival is NOT clicked: moving the pinned fix to the ride's server-snapped
+ * pickup (raw pickup fallback when absent/malformed) makes the server geofence
+ * emit `driver_arrived`, exactly as the flow spec requires.
  *
  * Fixture path: `unknown-eta` rewrites `eta_seconds` on the real /ws offer
- * (keeping the socket live) from the packages/test-kit fixture value. No other
- * message or endpoint is modified.
+ * (keeping the socket live) from the packages/test-kit fixture value. Payment
+ * flows send explicit Cash/card rides to the real e2eserver payment/earnings
+ * wiring; the Cash confirmation scenario additionally rewrites only the
+ * post-confirm driver detail/history GETs to an older pending snapshot to prove
+ * monotonic non-regression.
  *
  * These selectors are locked in design/specs/e2e-contract.md and exercised by
  * this suite: online toggle, offer sheet/accept, trip stage/start/complete and
@@ -26,12 +30,21 @@ import {
   VIEWPORT,
   apiLogin,
   createAccount,
+  driverArrivalPointFromRide,
+  driverEstimateWaypoints,
+  driverPickupApproachPoint,
+  driverReadyWaypoints,
+  driverSnappedPoint,
   expectMapAttribution,
   expectMoney,
   expectOfferEtaHidden,
   expectRouteError,
+  fetchDriverHistory,
+  fetchDriverRide,
   fetchEarnings,
   fetchReceipt,
+  installDriverSnappedRouteFixture,
+  installDriverStalePendingPaymentFixture,
   installFixtureScenario,
   login,
   nudgeLocation,
@@ -47,7 +60,6 @@ import {
 } from '../helpers';
 
 const PICKUP: LatLng = { latitude: 40.7128, longitude: -74.006 };
-const PICKUP_FIX: LatLng = { latitude: 40.71281, longitude: -74.00601 };
 const DRIVER_SPOT: LatLng = { latitude: 40.713, longitude: -74.006 };
 // Inside dispatch's 500 m search radius but outside the 80 m arrival gate, so
 // accepting an offer starts enroute and only the later pickup fix arrives.
@@ -83,6 +95,88 @@ function pointIndexIn(polyline: readonly RoutePoint[], lat: number, lng: number)
   return polyline.findIndex(
     (point) => Math.abs(point.lat - lat) < 1e-9 && Math.abs(point.lng - lng) < 1e-9,
   );
+}
+
+interface SnappedWaypoint {
+  readonly raw_lat: number;
+  readonly raw_lng: number;
+  readonly snapped_lat?: number | null;
+  readonly snapped_lng?: number | null;
+}
+
+interface CapturedRouteResponse {
+  readonly body: WaypointRouteBody;
+  readonly polyline: RoutePoint[];
+  readonly snapped_waypoints?: readonly SnappedWaypoint[];
+  readonly is_estimate?: boolean;
+}
+
+/**
+ * Ready route fixture assertion: request body stays raw (driver origin,
+ * pending stops, destination), response polyline starts/ends at snapped road
+ * projections, and additive snapped_waypoints is the ordered pickup/stops/
+ * dropoff raw+snapped array matching the emitted API shape (array order is
+ * canonical; entries carry only raw/snapped coordinates).
+ */
+function expectReadyRouteFixture(
+  entry: CapturedRouteResponse | undefined,
+  expectedRaw: {
+    readonly pickup: RoutePoint;
+    readonly stops: readonly RoutePoint[];
+    readonly dropoff: RoutePoint;
+  },
+): void {
+  expect(entry).toBeDefined();
+  if (!entry) return;
+  expect(entry.is_estimate).toBe(false);
+  expect(entry.body.pickup_lat).toBe(expectedRaw.pickup.lat);
+  expect(entry.body.pickup_lng).toBe(expectedRaw.pickup.lng);
+  expect(entry.body.dropoff_lat).toBe(expectedRaw.dropoff.lat);
+  expect(entry.body.dropoff_lng).toBe(expectedRaw.dropoff.lng);
+  expect((entry.body.stops ?? []).map((stop) => ({ lat: stop.lat, lng: stop.lng })))
+    .toEqual(expectedRaw.stops);
+
+  const waypoints = entry.snapped_waypoints ?? [];
+  expect(waypoints).toEqual(driverReadyWaypoints(entry.body));
+  const expectedRawPoints = [expectedRaw.pickup, ...expectedRaw.stops, expectedRaw.dropoff];
+  expect(waypoints).toHaveLength(expectedRawPoints.length);
+  expectedRawPoints.forEach((raw, index) => {
+    const waypoint = waypoints[index];
+    expect(Object.keys(waypoint ?? {}).sort()).toEqual([
+      'raw_lat',
+      'raw_lng',
+      'snapped_lat',
+      'snapped_lng',
+    ]);
+    const snapped = driverSnappedPoint(raw);
+    expect(waypoint?.raw_lat).toBe(raw.lat);
+    expect(waypoint?.raw_lng).toBe(raw.lng);
+    expect(waypoint?.snapped_lat).toBeCloseTo(snapped.lat, 9);
+    expect(waypoint?.snapped_lng).toBeCloseTo(snapped.lng, 9);
+    expect(waypoint?.snapped_lat).not.toBe(waypoint?.raw_lat);
+    expect(waypoint?.snapped_lng).not.toBe(waypoint?.raw_lng);
+  });
+
+  const polyline = entry.polyline;
+  expect(polyline.length).toBeGreaterThanOrEqual(2);
+  const originSnap = driverSnappedPoint(expectedRaw.pickup);
+  const dropoffSnap = driverSnappedPoint(expectedRaw.dropoff);
+  expect(polyline[0]).toEqual(originSnap);
+  expect(polyline[polyline.length - 1]).toEqual(dropoffSnap);
+  // No raw request pin is drawn on a ready road route.
+  expect(pointIndexIn(polyline, expectedRaw.pickup.lat, expectedRaw.pickup.lng)).toBe(-1);
+  expect(pointIndexIn(polyline, expectedRaw.dropoff.lat, expectedRaw.dropoff.lng)).toBe(-1);
+  let previousStopIndex = 0;
+  for (const stop of expectedRaw.stops) {
+    const snapped = driverSnappedPoint(stop);
+    const stopIndex = pointIndexIn(polyline, snapped.lat, snapped.lng);
+    expect(stopIndex).toBeGreaterThan(previousStopIndex);
+    previousStopIndex = stopIndex;
+    expect(pointIndexIn(polyline, stop.lat, stop.lng)).toBe(-1);
+  }
+  // One destination marker/polyline endpoint only (never appended as a stop).
+  expect(polyline.filter((point) => point.lat === dropoffSnap.lat && point.lng === dropoffSnap.lng))
+    .toHaveLength(1);
 }
 
 async function newDriverContext(browser: Browser): Promise<BrowserContext> {
@@ -121,13 +215,15 @@ async function setDriverOffline(
 }
 
 /** Login + go online through the UI; the server reads are sync points only. */
-async function goOnlineThroughUi(
+async function goOnlineThroughUiAt(
   page: Page,
   context: BrowserContext,
   driver: Credentials,
   request: Parameters<typeof waitForDriverOnline>[0],
+  driverSpot: LatLng,
+  dispatchSpot: LatLng,
 ): Promise<void> {
-  await openApp(page, DRIVER_URL, DRIVER_SPOT);
+  await openApp(page, DRIVER_URL, driverSpot);
   await login(page, 'driver', driver);
   await expect(tid(page, 'driver-map')).toBeVisible();
   await expectMapAttribution(page);
@@ -135,10 +231,77 @@ async function goOnlineThroughUi(
   await tid(page, 'driver-online-toggle').click();
   await waitForDriverOnline(request, driver);
   // A stationary driver still needs a fresh driver_positions row for dispatch.
-  // Wait for DISPATCH_SPOT itself (not the earlier DRIVER_SPOT row), so the
+  // Wait for the dispatch spot itself (not the earlier start row), so the
   // accepted ride starts enroute outside the arrival gate.
-  await nudgeLocation(context, DISPATCH_SPOT);
-  await waitForDriverLocation(request, driver, 30_000, DISPATCH_SPOT);
+  await nudgeLocation(context, dispatchSpot);
+  await waitForDriverLocation(request, driver, 30_000, dispatchSpot);
+}
+
+async function goOnlineThroughUi(
+  page: Page,
+  context: BrowserContext,
+  driver: Credentials,
+  request: Parameters<typeof waitForDriverOnline>[0],
+): Promise<void> {
+  return goOnlineThroughUiAt(page, context, driver, request, DRIVER_SPOT, DISPATCH_SPOT);
+}
+
+// Payment flow tests use an isolated far cluster so stale online
+// drivers from earlier specs cannot capture the dispatch offer.
+const PAYMENTS_PICKUP = { lat: 40.9, lng: -74.2 };
+const PAYMENTS_DROPOFF = { lat: 40.95, lng: -74.15 };
+const PAYMENTS_DRIVER_START: LatLng = { latitude: 40.9025, longitude: -74.2 };
+const PAYMENTS_DISPATCH_SPOT: LatLng = { latitude: 40.903, longitude: -74.2 };
+
+/** Drive one explicit Cash/Card ride through the real UI to the receipt. */
+async function completeRideToReceipt(
+  page: Page,
+  context: BrowserContext,
+  driver: Credentials,
+  request: Parameters<typeof waitForDriverOnline>[0],
+  rider: Credentials,
+  paymentMethod: 'cash' | 'card',
+): Promise<string> {
+  await goOnlineThroughUiAt(
+    page,
+    context,
+    driver,
+    request,
+    PAYMENTS_DRIVER_START,
+    PAYMENTS_DISPATCH_SPOT,
+  );
+  const rideId = await requestRideViaApi(request, rider, {
+    pickup: PAYMENTS_PICKUP,
+    dropoff: PAYMENTS_DROPOFF,
+    paymentMethod,
+  });
+  await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+  await tid(page, 'driver-offer-accept').click();
+  await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+  const arrival = await driverPickupApproachPoint(request, driver, {
+    latitude: PAYMENTS_PICKUP.lat,
+    longitude: PAYMENTS_PICKUP.lng,
+  });
+  await nudgeLocation(context, arrival.point);
+  await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
+  await expect(tid(page, 'driver-trip-start')).toBeVisible({ timeout: 45_000 });
+  await tid(page, 'driver-trip-start').click();
+  await expect(tid(page, 'driver-trip-stage-in-progress')).toBeVisible({ timeout: 45_000 });
+  await tid(page, 'driver-trip-complete').click();
+  await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
+  return rideId;
+}
+
+async function openDriverSection(
+  page: Page,
+  section: 'home' | 'history' | 'earnings',
+): Promise<void> {
+  await tid(page, 'driver-menu-open').click();
+  await expect(tid(page, 'driver-menu')).toBeVisible();
+  const item = tid(page, `driver-menu-item-${section}`);
+  await expect(item).toBeVisible();
+  await item.click();
+  await expect(tid(page, 'driver-menu')).toHaveCount(0);
 }
 
 test.describe('driver core loop — Expo web', () => {
@@ -151,7 +314,9 @@ test.describe('driver core loop — Expo web', () => {
       const page = await context.newPage();
       await goOnlineThroughUi(page, context, driver, request);
 
-      await requestRideViaApi(request, rider);
+      // Explicit card ride: this core loop stays read-only/no-window and keeps
+      // the platform earnings path isolated from the Cash confirmation flow.
+      await requestRideViaApi(request, rider, { paymentMethod: 'card' });
 
       await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
       await expect(tid(page, 'driver-offer-accept')).toBeVisible();
@@ -161,9 +326,11 @@ test.describe('driver core loop — Expo web', () => {
       await expect(tid(page, 'driver-map-locator')).toBeVisible();
       await expect(tid(page, 'driver-trip-stage')).toContainText(/accepted|en route/i);
 
-      // Force a fresh fix at the pickup; geolocator does not re-emit while
+      // Force a fresh fix at the server-snapped pickup (raw fallback when the
+      // ride has no valid snapped pair); geolocator does not re-emit while
       // stationary, and the server (not a UI button) owns driver_arrived.
-      await nudgeLocation(context, PICKUP_FIX);
+      const arrival = await driverPickupApproachPoint(request, driver, PICKUP);
+      await nudgeLocation(context, arrival.point);
 
       // Server-owned arrival: the app pushes the moved fix; no UI button.
       await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
@@ -198,6 +365,246 @@ test.describe('driver core loop — Expo web', () => {
       await expect(tid(page, 'driver-rating-submitted')).toBeVisible();
       await expect(tid(page, 'driver-earnings')).toBeVisible();
     } finally {
+      await context.close();
+    }
+  });
+
+  test('cash completion prompt → Not now → history reopen/confirm updates receipt/history/earnings without stale regression', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      const rideId = await completeRideToReceipt(page, context, driver, request, rider, 'cash');
+
+      const receiptForTotal = await fetchReceipt(request, rider);
+      const prompt = tid(page, 'driver-payment-received');
+      await expect(prompt).toBeVisible({ timeout: 45_000 });
+      await expect(prompt).toContainText('Cash');
+      await expect(prompt).toContainText(
+        'Pay the driver directly. The app only records that payment was received.',
+      );
+      await expectMoney(tid(page, 'driver-payment-received-total'), {
+        minorUnits: receiptForTotal.totalMinor,
+        minorUnitExponent: receiptForTotal.minorUnitExponent,
+        currency: receiptForTotal.currency,
+      });
+      await expect(tid(page, 'driver-payment-received-confirm')).toContainText('Payment received');
+      await expect(tid(page, 'driver-payment-received-not-now')).toContainText('Not now');
+      await expect(tid(page, 'driver-payment-received-confirmed')).toHaveCount(0);
+      await expect.poll(async () => (await fetchDriverRide(request, driver, rideId)).paymentStatus)
+        .toBe('pending');
+
+      await tid(page, 'driver-payment-received-not-now').click();
+      await expect(prompt).toHaveCount(0);
+      await expect(tid(page, 'driver-receipt-payment-method')).toContainText('Cash');
+      await expect(tid(page, 'driver-receipt-payment-status')).toContainText('Payment pending');
+      await expect(tid(page, 'driver-receipt')).toContainText(
+        'Pay the driver directly. The driver confirms receipt in their app.',
+      );
+      const receiptAction = tid(page, 'driver-receipt-payment-received');
+      await expect(receiptAction).toBeVisible();
+      await expect(receiptAction).toContainText('Payment received');
+
+      await openDriverSection(page, 'history');
+      await expect(tid(page, 'driver-history')).toBeVisible({ timeout: 45_000 });
+      const row = tid(page, `driver-history-row-${rideId}`);
+      await expect(row).toBeVisible({ timeout: 45_000 });
+      await expect(row).toHaveAttribute('aria-label', /Cash · Payment pending/);
+      const rowStatus = tid(page, `driver-history-payment-status-${rideId}`);
+      await expect(rowStatus).toContainText('Cash · Payment pending');
+      const rowAction = tid(page, `driver-history-payment-received-${rideId}`);
+      await expect(rowAction).toBeVisible();
+      await expect(rowAction).toContainText('Payment received');
+      // Not now suppresses the automatic prompt while browsing History.
+      await expect(tid(page, 'driver-payment-received')).toHaveCount(0);
+
+      await row.click();
+      await expect(tid(page, 'driver-history-detail-payment')).toBeVisible();
+      await expect(tid(page, 'driver-history-detail-payment-method')).toContainText('Cash');
+      await expect(tid(page, 'driver-history-detail-payment-status')).toContainText('Payment pending');
+      const detailAction = tid(page, 'driver-history-detail-payment-received');
+      await expect(detailAction).toBeVisible();
+
+      const beforeConfirm = await fetchDriverRide(request, driver, rideId);
+      expect(beforeConfirm.paymentStatus).toBe('pending');
+      const staleFixture = await installDriverStalePendingPaymentFixture(
+        page,
+        rideId,
+        beforeConfirm.version ?? 1,
+      );
+      expect(staleFixture.stats.confirm).toBe(0);
+
+      await detailAction.click();
+      await expect(prompt).toBeVisible();
+      await expectMoney(tid(page, 'driver-payment-received-total'), {
+        minorUnits: receiptForTotal.totalMinor,
+        minorUnitExponent: receiptForTotal.minorUnitExponent,
+        currency: receiptForTotal.currency,
+      });
+      expect(staleFixture.stats.confirm).toBe(0);
+
+      const confirmResponsePromise = page.waitForResponse((response) =>
+        response.url().endsWith(`/api/v1/driver/rides/${rideId}/payment/received`)
+        && response.request().method() === 'POST',
+      );
+      await tid(page, 'driver-payment-received-confirm').click();
+      const confirmResponse = await confirmResponsePromise;
+      expect(confirmResponse.status()).toBe(200);
+      expect(confirmResponse.request().headers()['idempotency-key']).toBeTruthy();
+      const confirmBody = await confirmResponse.json() as {
+        ride?: {
+          payment_status?: string;
+          payment_method_type?: string;
+          payment_paid_at?: string | null;
+          version?: number;
+        };
+        stops?: unknown;
+      };
+      expect(confirmBody.ride?.payment_status).toBe('paid');
+      expect(confirmBody.ride?.payment_method_type).toBe('cash');
+      expect(confirmBody.ride?.payment_paid_at).toBeTruthy();
+      expect(Array.isArray(confirmBody.stops)).toBe(true);
+      const headerVersion = confirmResponse.headers()['x-entity-version'];
+      expect(headerVersion).toBeTruthy();
+      if (beforeConfirm.version !== undefined && confirmBody.ride?.version !== undefined) {
+        expect(confirmBody.ride.version).toBeGreaterThan(beforeConfirm.version);
+        expect(headerVersion).toBe(String(confirmBody.ride.version));
+      }
+      expect(staleFixture.stats.confirm).toBe(1);
+
+      await expect(prompt).toHaveCount(0, { timeout: 30_000 });
+      // The post-confirm detail refresh was served a stale pending snapshot;
+      // the monotonic merge must keep the ride Payment received.
+      await expect.poll(() => staleFixture.stats.detail, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect(rowStatus).toContainText('Cash · Payment received');
+      await expect(rowStatus).not.toContainText('Payment pending');
+      await expect(rowAction).toHaveCount(0);
+      await expect(tid(page, 'driver-history-detail-payment-status')).toContainText('Payment received');
+      await expect(tid(page, 'driver-history-detail-payment-received')).toHaveCount(0);
+      const historyAfter = await fetchDriverHistory(request, driver);
+      const serverHistoryRow = historyAfter.find((ride) => ride.id === rideId);
+      expect(serverHistoryRow?.payment_status).toBe('paid');
+      expect(serverHistoryRow?.payment_method_type).toBe('cash');
+
+      await openDriverSection(page, 'earnings');
+      await expect(tid(page, 'driver-earnings-screen')).toBeVisible({ timeout: 45_000 });
+      const earnings = await fetchEarnings(request, driver);
+      expect(earnings.cashPendingCents).toBe(0);
+      expect(earnings.cashConfirmedCents).toBeGreaterThan(0);
+      expect(earnings.cashTotalCents).toBe(earnings.cashConfirmedCents);
+      expect(earnings.availableCents).toBe(0);
+      const cashSection = tid(page, 'driver-earnings-cash-section');
+      await expect(cashSection).toBeVisible({ timeout: 45_000 });
+      await expect(cashSection).toContainText(
+        'Pay the driver directly. The app only records that payment was received.',
+      );
+      await expect(cashSection).toContainText(
+        'Paid directly — not part of Available/withdrawable.',
+      );
+      await expectMoney(tid(page, 'driver-earnings-cash-total'), {
+        cents: earnings.cashTotalCents,
+        currency: earnings.currency,
+      });
+      await expectMoney(tid(page, 'driver-earnings-cash-pending'), {
+        cents: earnings.cashPendingCents,
+        currency: earnings.currency,
+      });
+      await expectMoney(tid(page, 'driver-earnings-cash-confirmed'), {
+        cents: earnings.cashConfirmedCents,
+        currency: earnings.currency,
+      });
+      await expectMoney(tid(page, 'driver-earnings'), {
+        cents: earnings.availableCents,
+        currency: earnings.currency,
+      });
+      await expect(page.getByRole('button', { name: 'Withdraw' })).toHaveCount(0);
+
+      await openDriverSection(page, 'home');
+      await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-receipt-payment-method')).toContainText('Cash');
+      await expect(tid(page, 'driver-receipt-payment-status')).toContainText('Payment received');
+      await expect(tid(page, 'driver-receipt-payment-received')).toHaveCount(0);
+      await expect(tid(page, 'driver-receipt')).not.toContainText(
+        'Pay the driver directly. The driver confirms receipt in their app.',
+      );
+      await expectMoney(tid(page, 'driver-receipt-total'), {
+        minorUnits: receiptForTotal.totalMinor,
+        minorUnitExponent: receiptForTotal.minorUnitExponent,
+        currency: receiptForTotal.currency,
+      });
+
+      const confirmedRide = await fetchDriverRide(request, driver, rideId);
+      expect(confirmedRide.status).toBe('completed');
+      expect(confirmedRide.paymentStatus).toBe('paid');
+      expect(confirmedRide.paymentMethodType).toBe('cash');
+      expect(confirmedRide.paymentPaidAt).toBeTruthy();
+      if (beforeConfirm.version !== undefined && confirmedRide.version !== undefined) {
+        expect(confirmedRide.version).toBeGreaterThan(beforeConfirm.version);
+      }
+    } finally {
+      await setDriverOffline(request, driver).catch(() => undefined);
+      await context.close();
+    }
+  });
+
+  test('card ride keeps payment read-only, hides the Cash window and blocks post-completion method switch', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      const rideId = await completeRideToReceipt(page, context, driver, request, rider, 'card');
+
+      const method = tid(page, 'driver-receipt-payment-method');
+      await expect(method).toBeVisible({ timeout: 45_000 });
+      await expect(method).toContainText('Saved payment method');
+      await expect(tid(page, 'driver-receipt-payment-status')).toContainText('Payment pending');
+      await expect(tid(page, 'driver-receipt-payment-received')).toHaveCount(0);
+      await expect(tid(page, 'driver-payment-received')).toHaveCount(0);
+      await expect(tid(page, 'driver-receipt')).not.toContainText(
+        'Pay the driver directly. The driver confirms receipt in their app.',
+      );
+
+      const ride = await fetchDriverRide(request, driver, rideId);
+      expect(ride.status).toBe('completed');
+      expect(ride.paymentMethodType).toBe('card');
+      expect(ride.paymentStatus).toBe('pending');
+
+      // No payment-method switch after completion: the API rejects the attempt
+      // and the driver app offers no switch affordance/window for card rides.
+      const { token } = await apiLogin(request, rider);
+      const switchAttempt = await request.put(`${API_BASE_URL}/api/v1/rides/${rideId}/payment`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': `e2e-switch-${rideId}-${Date.now()}`,
+        },
+        data: { payment_method_type: 'cash' },
+      });
+      expect(switchAttempt.status()).toBe(409);
+      const switchBody = await switchAttempt.json() as { error?: { code?: string } };
+      expect(switchBody.error?.code).toBe('CONFLICT');
+
+      await openDriverSection(page, 'history');
+      await expect(tid(page, 'driver-history')).toBeVisible({ timeout: 45_000 });
+      const row = tid(page, `driver-history-row-${rideId}`);
+      await expect(row).toBeVisible({ timeout: 45_000 });
+      await expect(row).toHaveAttribute('aria-label', /Saved payment method · Payment pending/);
+      const rowStatus = tid(page, `driver-history-payment-status-${rideId}`);
+      await expect(rowStatus).toContainText('Saved payment method · Payment pending');
+      await expect(tid(page, `driver-history-payment-received-${rideId}`)).toHaveCount(0);
+      await expect(tid(page, 'driver-payment-received')).toHaveCount(0);
+
+      await row.click();
+      await expect(tid(page, 'driver-history-detail-payment-method'))
+        .toContainText('Saved payment method');
+      await expect(tid(page, 'driver-history-detail-payment-status'))
+        .toContainText('Payment pending');
+      await expect(tid(page, 'driver-history-detail-payment-received')).toHaveCount(0);
+    } finally {
+      await setDriverOffline(request, driver).catch(() => undefined);
       await context.close();
     }
   });
@@ -290,7 +697,7 @@ test.describe('driver core loop — Expo web', () => {
         const page = await context.newPage();
         await page.setViewportSize(viewport);
         await goOnlineThroughUi(page, context, driver, request);
-        await requestRideViaApi(request, rider);
+        await requestRideViaApi(request, rider, { paymentMethod: 'cash' });
 
         await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
         const accept = tid(page, 'driver-offer-accept');
@@ -321,7 +728,7 @@ test.describe('driver core loop — Expo web', () => {
         const page = await context.newPage();
         await page.setViewportSize(viewport);
         await goOnlineThroughUi(page, context, driver, request);
-        await requestRideViaApi(request, rider);
+        await requestRideViaApi(request, rider, { paymentMethod: 'card' });
 
         await tid(page, 'driver-offer-accept').click();
         await expect(tid(page, 'driver-trip-stage-enroute')).toContainText(/en route/i, { timeout: 45_000 });
@@ -329,7 +736,8 @@ test.describe('driver core loop — Expo web', () => {
         await expect(locationAction).toBeInViewport();
         expect((await locationAction.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(56);
 
-        await nudgeLocation(context, PICKUP_FIX);
+        const arrival = await driverPickupApproachPoint(request, driver, PICKUP);
+        await nudgeLocation(context, arrival.point);
         await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
         await expect(tid(page, 'driver-trip-stage-arrived')).toContainText(/at pickup/i, { timeout: 45_000 });
         const startAction = tid(page, 'driver-trip-start');
@@ -387,7 +795,7 @@ test.describe('driver core loop — Expo web', () => {
           }
         }
       });
-      const routeResponses: Array<{ body: WaypointRouteBody; polyline: RoutePoint[] }> = [];
+      const routeResponses: CapturedRouteResponse[] = [];
       const captureRouteResponse = async (response: Response): Promise<void> => {
         if (
           response.request().method() !== 'POST'
@@ -396,15 +804,27 @@ test.describe('driver core loop — Expo web', () => {
         ) return;
         try {
           const body = response.request().postDataJSON() as WaypointRouteBody;
-          const payload = await response.json() as { polyline?: RoutePoint[] };
+          const payload = await response.json() as {
+            polyline?: RoutePoint[];
+            snapped_waypoints?: SnappedWaypoint[];
+            is_estimate?: boolean;
+          };
           if (Array.isArray(payload.polyline)) {
-            routeResponses.push({ body, polyline: payload.polyline });
+            routeResponses.push({
+              body,
+              polyline: payload.polyline,
+              ...(payload.snapped_waypoints === undefined ? {} : { snapped_waypoints: payload.snapped_waypoints }),
+              ...(payload.is_estimate === undefined ? {} : { is_estimate: payload.is_estimate }),
+            });
           }
         } catch {
           // Ignore responses whose body is unavailable during teardown.
         }
       };
       page.on('response', (response) => { void captureRouteResponse(response); });
+      // Ready fixture: raw request bodies, snapped response endpoints/geometry,
+      // additive snapped_waypoints and snapped driver ride/stop/WS fields.
+      await installDriverSnappedRouteFixture(page);
 
       await goOnlineThroughUi(page, context, driver, request);
       const stops = [
@@ -415,6 +835,7 @@ test.describe('driver core loop — Expo web', () => {
         pickup: { lat: 40.7128, lng: -74.006 },
         dropoff: { lat: 40.758, lng: -73.9855 },
         stops,
+        paymentMethod: 'card',
       });
 
       await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
@@ -423,14 +844,34 @@ test.describe('driver core loop — Expo web', () => {
       // Wait for the post-accept detail (addresses + typed stops) to load while
       // still enroute: stops must not be previewed before in_progress.
       await expect(tid(page, 'driver-trip')).toContainText('E2E Pickup', { timeout: 45_000 });
+      await expect(tid(page, 'driver-trip')).toContainText('E2E Destination Plaza', { timeout: 45_000 });
       await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
       await expect(tid(page, 'driver-trip-stop-1')).toHaveCount(0);
       await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
       await expect(tid(page, 'driver-map-marker-stop-2')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-pickup')).toBeVisible();
+      await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
       await expect.poll(() => routeBodies.length).toBeGreaterThan(0);
       expect(routeBodies.every((body) => !Array.isArray(body.stops) || body.stops.length === 0)).toBe(true);
+      await expect.poll(() => routeResponses.length).toBeGreaterThan(0);
+      const enrouteRoute = routeResponses.find((entry) =>
+        !Array.isArray(entry.body.stops) || entry.body.stops.length === 0);
+      expect(enrouteRoute).toBeDefined();
+      if (enrouteRoute) {
+        expect(enrouteRoute.is_estimate).toBe(false);
+        const enroutePolyline = enrouteRoute.polyline;
+        expect(enroutePolyline[0]).toEqual(driverSnappedPoint({
+          lat: enrouteRoute.body.pickup_lat,
+          lng: enrouteRoute.body.pickup_lng,
+        }));
+        expect(enroutePolyline[enroutePolyline.length - 1]).toEqual(driverSnappedPoint({
+          lat: enrouteRoute.body.dropoff_lat,
+          lng: enrouteRoute.body.dropoff_lng,
+        }));
+      }
 
-      await nudgeLocation(context, PICKUP_FIX);
+      const arrival = await driverPickupApproachPoint(request, driver, PICKUP);
+      await nudgeLocation(context, arrival.point);
       await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
       await expect(tid(page, 'driver-trip-start')).toBeVisible({ timeout: 45_000 });
       await tid(page, 'driver-trip-start').click();
@@ -446,16 +887,24 @@ test.describe('driver core loop — Expo web', () => {
       // Destination sentinel is never a stop row/marker; the destination marker renders once.
       await expect(tid(page, 'driver-trip-stop-3')).toHaveCount(0);
       await expect(tid(page, 'driver-map-marker-stop-3')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-pickup')).toBeVisible();
       await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
       await expect(tid(page, 'driver-map-marker-stop-1')).toBeVisible();
       await expect(tid(page, 'driver-map-marker-stop-2')).toBeVisible();
+      const rawOrigin = { lat: arrival.point.latitude, lng: arrival.point.longitude };
+      const rawStopOne = { lat: 40.725, lng: -74.0 };
+      const rawStopTwo = { lat: 40.735, lng: -73.995 };
+      const rawStops = [rawStopOne, rawStopTwo];
+      const rawDropoff = { lat: 40.758, lng: -73.9855 };
       await expect.poll(() => routeBodies.some((body) => {
         const bodyStops = body.stops as Array<{ lat?: number; lng?: number }> | undefined;
         return Array.isArray(bodyStops)
           && bodyStops.length === 2
           && bodyStops[0]?.lat === 40.725
           && bodyStops[1]?.lat === 40.735
-          && body.dropoff_lat === 40.758;
+          && body.dropoff_lat === 40.758
+          && body.pickup_lat === rawOrigin.lat
+          && body.pickup_lng === rawOrigin.lng;
       })).toBe(true);
       await expect.poll(() => routeResponses.some((entry) => {
         const entryStops = entry.body.stops;
@@ -470,18 +919,11 @@ test.describe('driver core loop — Expo web', () => {
         && entry.body.stops.length === 2
         && entry.body.stops[0]?.lat === 40.725
         && entry.body.dropoff_lat === 40.758);
-      expect(inProgressRoute).toBeDefined();
-      {
-        const polyline = inProgressRoute?.polyline ?? [];
-        const stopOneIndex = pointIndexIn(polyline, 40.725, -74.0);
-        const stopTwoIndex = pointIndexIn(polyline, 40.735, -73.995);
-        const destinationIndex = pointIndexIn(polyline, 40.758, -73.9855);
-        expect(stopOneIndex).toBeGreaterThanOrEqual(1);
-        expect(stopTwoIndex).toBeGreaterThan(stopOneIndex);
-        expect(destinationIndex).toBeGreaterThan(stopTwoIndex);
-        // The destination appears once (it is never appended as an extra stop).
-        expect(polyline.filter((point) => point.lat === 40.758 && point.lng === -73.9855)).toHaveLength(1);
-      }
+      expectReadyRouteFixture(inProgressRoute, {
+        pickup: rawOrigin,
+        stops: rawStops,
+        dropoff: rawDropoff,
+      });
 
       const passButton = tid(page, 'driver-trip-pass-stop');
       await expect(passButton).toBeVisible();
@@ -494,7 +936,31 @@ test.describe('driver core loop — Expo web', () => {
       const passResponse = await passResponsePromise;
       expect(passResponse.status()).toBe(200);
       expect(passResponse.request().headers()['idempotency-key']).toBeTruthy();
+      const passBody = await passResponse.json() as {
+        ride_id?: string;
+        stop?: {
+          sequence?: number;
+          kind?: string;
+          lat?: number;
+          lng?: number;
+          status?: string;
+          snapped_lat?: number;
+          snapped_lng?: number;
+        };
+      };
+      expect(passBody.ride_id).toBeTruthy();
+      expect(passBody.stop).toMatchObject({
+        sequence: 1,
+        kind: 'stop',
+        lat: 40.725,
+        lng: -74.0,
+        status: 'passed',
+      });
+      expect(passBody.stop?.snapped_lat).toBeCloseTo(driverSnappedPoint(rawStopOne).lat, 9);
+      expect(passBody.stop?.snapped_lng).toBeCloseTo(driverSnappedPoint(rawStopOne).lng, 9);
       await expect(tid(page, 'driver-trip-stop-1')).toHaveCount(0);
+      await expect(tid(page, 'driver-trip-stop-2')).toContainText('Stop 2');
+      await expect(tid(page, 'driver-trip-stop-2')).toContainText('E2E Stop Two');
       await expect(tid(page, 'driver-trip-stop-2')).toContainText('Next stop');
       await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
       await expect(tid(page, 'driver-map-marker-stop-2')).toBeVisible();
@@ -502,21 +968,185 @@ test.describe('driver core loop — Expo web', () => {
       await expect(passButton).toHaveCount(0);
       await expect.poll(() => routeBodies.some((body) => {
         const bodyStops = body.stops as Array<{ lat?: number }> | undefined;
-        return Array.isArray(bodyStops) && bodyStops.length === 1 && bodyStops[0]?.lat === 40.735;
+        return Array.isArray(bodyStops)
+          && bodyStops.length === 1
+          && bodyStops[0]?.lat === 40.735
+          && body.pickup_lat === rawOrigin.lat
+          && body.pickup_lng === rawOrigin.lng;
       })).toBe(true);
       await expect.poll(() => routeResponses.some((entry) => {
         const entryStops = entry.body.stops;
         return Array.isArray(entryStops)
           && entryStops.length === 1
           && entryStops[0]?.lat === 40.735
-          && pointIndexIn(entry.polyline, 40.735, -73.995) >= 0
-          && pointIndexIn(entry.polyline, 40.758, -73.9855) >= 0
-          && pointIndexIn(entry.polyline, 40.725, -74.0) < 0;
+          && entry.body.dropoff_lat === 40.758;
       })).toBe(true);
+      const afterPassRoute = routeResponses.find((entry) =>
+        Array.isArray(entry.body.stops)
+        && entry.body.stops.length === 1
+        && entry.body.stops[0]?.lat === 40.735
+        && entry.body.dropoff_lat === 40.758);
+      expectReadyRouteFixture(afterPassRoute, {
+        pickup: rawOrigin,
+        stops: [rawStopTwo],
+        dropoff: rawDropoff,
+      });
 
       await tid(page, 'driver-trip-complete').click();
       await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
     } finally {
+      await context.close();
+    }
+  });
+
+  test('destination change via WS ride.updated PlaceInfo updates raw+snapped dropoff and refreshes the route', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    let rideId: string | undefined;
+    try {
+      const page = await context.newPage();
+      const routeBodies: WaypointRouteBody[] = [];
+      page.on('request', (outgoing: Request) => {
+        if (outgoing.method() === 'POST' && outgoing.url().includes('/api/v1/navigation/route')) {
+          try {
+            routeBodies.push(outgoing.postDataJSON() as WaypointRouteBody);
+          } catch {
+            // Ignore non-JSON diagnostic requests.
+          }
+        }
+      });
+      const routeResponses: CapturedRouteResponse[] = [];
+      const captureRouteResponse = async (response: Response): Promise<void> => {
+        if (
+          response.request().method() !== 'POST'
+          || !response.url().includes('/api/v1/navigation/route')
+          || response.status() !== 200
+        ) return;
+        try {
+          const body = response.request().postDataJSON() as WaypointRouteBody;
+          const payload = await response.json() as {
+            polyline?: RoutePoint[];
+            snapped_waypoints?: SnappedWaypoint[];
+            is_estimate?: boolean;
+          };
+          if (Array.isArray(payload.polyline)) {
+            routeResponses.push({
+              body,
+              polyline: payload.polyline,
+              ...(payload.snapped_waypoints === undefined ? {} : { snapped_waypoints: payload.snapped_waypoints }),
+              ...(payload.is_estimate === undefined ? {} : { is_estimate: payload.is_estimate }),
+            });
+          }
+        } catch {
+          // Ignore responses whose body is unavailable during teardown.
+        }
+      };
+      page.on('response', (response) => { void captureRouteResponse(response); });
+      const detailGets: string[] = [];
+      page.on('request', (outgoing: Request) => {
+        if (outgoing.method() !== 'GET' || rideId === undefined) return;
+        const url = new URL(outgoing.url());
+        if (url.pathname === `/api/v1/driver/rides/${rideId}`) {
+          detailGets.push(url.pathname);
+        }
+      });
+      await installDriverSnappedRouteFixture(page);
+      await goOnlineThroughUi(page, context, driver, request);
+
+      const pickup = { lat: 40.7128, lng: -74.006 };
+      const initialDropoff = { lat: 40.758, lng: -73.9855 };
+      const stop = { lat: 40.725, lng: -74.0, address: 'E2E Stop One' };
+      rideId = await requestRideViaApi(request, rider, {
+        pickup,
+        dropoff: initialDropoff,
+        stops: [stop],
+        paymentMethod: 'card',
+      });
+
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-trip')).toContainText('E2E Pickup', { timeout: 45_000 });
+      await expect(tid(page, 'driver-trip')).toContainText('E2E Destination Plaza', { timeout: 45_000 });
+      const arrival = await driverPickupApproachPoint(request, driver, PICKUP);
+      await nudgeLocation(context, arrival.point);
+      await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
+      await expect(tid(page, 'driver-trip-start')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-trip-start').click();
+      await expect(tid(page, 'driver-trip-stage-in-progress')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-trip-stop-1')).toContainText('E2E Stop One', { timeout: 30_000 });
+      const rawOrigin = { lat: arrival.point.latitude, lng: arrival.point.longitude };
+      const rawStop = { lat: stop.lat, lng: stop.lng };
+      await expect.poll(() => routeResponses.some((entry) => {
+        const entryStops = entry.body.stops;
+        return Array.isArray(entryStops)
+          && entryStops.length === 1
+          && entryStops[0]?.lat === stop.lat
+          && entry.body.dropoff_lat === initialDropoff.lat;
+      })).toBe(true);
+
+      detailGets.length = 0;
+      const { token } = await apiLogin(request, rider);
+      const newDestination = { lat: 40.745, lng: -74.01, address: 'E2E New Destination Plaza' };
+      const changed = await request.put(`${API_BASE_URL}/api/v1/rides/${rideId}/destination`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': `e2e-destination-${rideId}-${Date.now()}`,
+        },
+        data: {
+          lat: newDestination.lat,
+          lng: newDestination.lng,
+          address: newDestination.address,
+        },
+      });
+      if (!changed.ok()) {
+        throw new Error(`destination change failed: ${changed.status()} ${await changed.text()}`);
+      }
+
+      // The driver syncs the new raw+snapped dropoff from WS ride.updated
+      // PlaceInfo (no destination detail re-read) and refreshes the route.
+      await expect(tid(page, 'driver-trip')).toContainText(newDestination.address, { timeout: 30_000 });
+      await expect.poll(() => routeBodies.some((body) => {
+        const bodyStops = body.stops as Array<{ lat?: number; lng?: number }> | undefined;
+        return Array.isArray(bodyStops)
+          && bodyStops.length === 1
+          && bodyStops[0]?.lat === stop.lat
+          && bodyStops[0]?.lng === stop.lng
+          && body.dropoff_lat === newDestination.lat
+          && body.dropoff_lng === newDestination.lng;
+      }), { timeout: 30_000 }).toBe(true);
+      await expect.poll(() => routeResponses.some((entry) => {
+        const entryStops = entry.body.stops;
+        return Array.isArray(entryStops)
+          && entryStops.length === 1
+          && entryStops[0]?.lat === stop.lat
+          && entry.body.dropoff_lat === newDestination.lat;
+      }), { timeout: 30_000 }).toBe(true);
+      const newRoute = routeResponses.find((entry) => {
+        const entryStops = entry.body.stops;
+        return Array.isArray(entryStops)
+          && entryStops.length === 1
+          && entryStops[0]?.lat === stop.lat
+          && entry.body.dropoff_lat === newDestination.lat;
+      });
+      expectReadyRouteFixture(newRoute, {
+        pickup: rawOrigin,
+        stops: [rawStop],
+        dropoff: { lat: newDestination.lat, lng: newDestination.lng },
+      });
+      expect(detailGets).toEqual([]);
+      await expect(tid(page, 'driver-trip-stop-1')).toContainText('E2E Stop One');
+      await expect(tid(page, 'driver-map-marker-stop-1')).toBeVisible();
+      await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
+      await expect(tid(page, 'driver-trip')).not.toContainText('E2E Destination Plaza');
+
+      await tid(page, 'driver-trip-complete').click();
+      await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
+    } finally {
+      if (rideId) await cancelRideAsRider(request, rider, rideId).catch(() => undefined);
+      await setDriverOffline(request, driver).catch(() => undefined);
       await context.close();
     }
   });
@@ -618,7 +1248,7 @@ test.describe('driver core loop — Expo web', () => {
     try {
       const page = await context.newPage();
       await goOnlineThroughUi(page, context, driver, request);
-      await requestRideViaApi(request, rider);
+      await requestRideViaApi(request, rider, { paymentMethod: 'cash' });
 
       await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
       await tid(page, 'driver-offer-accept').click();
@@ -692,7 +1322,7 @@ test.describe('driver core loop — Expo web', () => {
     try {
       const page = await context.newPage();
       await goOnlineThroughUi(page, context, driver, request);
-      await requestRideViaApi(request, rider);
+      await requestRideViaApi(request, rider, { paymentMethod: 'cash' });
 
       await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
       await tid(page, 'driver-offer-accept').click();
@@ -749,6 +1379,7 @@ test.describe('driver core loop — Expo web', () => {
         pickup: { lat: 40.7128, lng: -74.006 },
         dropoff: { lat: 40.758, lng: -73.9855 },
         stops: [{ lat: 40.725, lng: -74.0, address: 'E2E Secret Stop' }],
+        paymentMethod: 'cash',
       });
       const offer = tid(page, 'driver-offer');
       await expect(offer).toBeVisible({ timeout: 45_000 });
@@ -795,7 +1426,7 @@ test.describe('driver core loop — Expo web', () => {
       await installFixtureScenario(page, 'offer-missing');
       await goOnlineThroughUi(page, context, driver, request);
 
-      await requestRideViaApi(request, rider);
+      await requestRideViaApi(request, rider, { paymentMethod: 'cash' });
       const offer = tid(page, 'driver-offer');
       await expect(offer).toBeVisible({ timeout: 45_000 });
       for (const id of [
@@ -831,7 +1462,7 @@ test.describe('driver core loop — Expo web', () => {
       await installFixtureScenario(page, 'unknown-eta');
       await goOnlineThroughUi(page, context, driver, request);
 
-      await requestRideViaApi(request, rider);
+      await requestRideViaApi(request, rider, { paymentMethod: 'cash' });
       await expectOfferEtaHidden(page);
       await expect(tid(page, 'driver-offer-countdown')).toBeVisible();
       await expect(tid(page, 'driver-offer-payout')).toBeVisible();
@@ -849,14 +1480,18 @@ test.describe('driver core loop — Expo web', () => {
     // drivers from earlier specs cannot capture this test's dispatch offer.
     const pickup = { lat: 40.9, lng: -74.2 };
     const driverSpot = { latitude: 40.9025, longitude: -74.2 };
-    const pickupFix = { latitude: 40.9001, longitude: -74.2 };
     const dropoff = { lat: 40.95, lng: -74.15 };
     let rideId: string | undefined;
     try {
       const page = await context.newPage();
       const routeEntries: Array<{
         body: WaypointRouteBody;
-        response: { polyline: RoutePoint[]; is_estimate: boolean; total_duration_s: number };
+        response: {
+          polyline: RoutePoint[];
+          snapped_waypoints: readonly SnappedWaypoint[];
+          is_estimate: boolean;
+          total_duration_s: number;
+        };
       }> = [];
       const routeMethods: string[] = [];
       await page.route('**/api/v1/navigation/route*', async (route) => {
@@ -864,8 +1499,11 @@ test.describe('driver core loop — Expo web', () => {
         routeMethods.push(method);
         expect(method).toBe('POST');
         const body = route.request().postDataJSON() as WaypointRouteBody;
+        // Raw-pin estimate: straight line through raw waypoints and raw-only
+        // snapped_waypoints entries (no snapped fields).
         const response = {
           polyline: polylineThroughBody(body),
+          snapped_waypoints: driverEstimateWaypoints(body),
           total_distance_m: 1234,
           total_duration_s: 150,
           is_estimate: true,
@@ -885,7 +1523,12 @@ test.describe('driver core loop — Expo web', () => {
         { lat: 40.91, lng: -74.19, address: 'E2E Far Stop One' },
         { lat: 40.93, lng: -74.17, address: 'E2E Far Stop Two' },
       ];
-      rideId = await requestRideViaApi(request, rider, { pickup, dropoff, stops });
+      rideId = await requestRideViaApi(request, rider, {
+        pickup,
+        dropoff,
+        stops,
+        paymentMethod: 'card',
+      });
 
       await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
       await tid(page, 'driver-offer-accept').click();
@@ -898,13 +1541,45 @@ test.describe('driver core loop — Expo web', () => {
       expect(routeMethods.every((method) => method === 'POST')).toBe(true);
       expect(routeEntries.some((entry) =>
         !Array.isArray(entry.body.stops) || entry.body.stops.length === 0)).toBe(true);
+      // Estimate stays raw-pin straight-line geometry with raw-only waypoints
+      // and raw markers (banner explains the estimate).
+      for (const entry of routeEntries) {
+        expect(entry.response.is_estimate).toBe(true);
+        expect(entry.response.snapped_waypoints).toEqual(driverEstimateWaypoints(entry.body));
+        for (const waypoint of entry.response.snapped_waypoints) {
+          expect(Object.keys(waypoint).sort()).toEqual(['raw_lat', 'raw_lng']);
+          expect('snapped_lat' in waypoint).toBe(false);
+          expect('snapped_lng' in waypoint).toBe(false);
+        }
+        expect(pointIndexIn(entry.response.polyline, entry.body.pickup_lat, entry.body.pickup_lng))
+          .toBeGreaterThanOrEqual(0);
+        expect(entry.response.polyline[entry.response.polyline.length - 1]).toEqual({
+          lat: entry.body.dropoff_lat,
+          lng: entry.body.dropoff_lng,
+        });
+        expect(entry.response.polyline.some((point) =>
+          point.lat === driverSnappedPoint({ lat: entry.body.dropoff_lat, lng: entry.body.dropoff_lng }).lat
+          && point.lng === driverSnappedPoint({ lat: entry.body.dropoff_lat, lng: entry.body.dropoff_lng }).lng))
+          .toBe(false);
+      }
 
-      await nudgeLocation(context, pickupFix);
+      const arrival = await driverPickupApproachPoint(request, driver, {
+        latitude: pickup.lat,
+        longitude: pickup.lng,
+      });
+      await nudgeLocation(context, arrival.point);
       await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
       await expect(tid(page, 'driver-trip-start')).toBeVisible({ timeout: 45_000 });
       await tid(page, 'driver-trip-start').click();
       await expect(tid(page, 'driver-trip-stage-in-progress')).toBeVisible({ timeout: 45_000 });
 
+      await expect(tid(page, 'driver-trip-stops')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'driver-trip-stop-1')).toContainText('E2E Far Stop One');
+      await expect(tid(page, 'driver-trip-stop-2')).toContainText('E2E Far Stop Two');
+      await expect(tid(page, 'driver-map-marker-pickup')).toBeVisible();
+      await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
+      await expect(tid(page, 'driver-map-marker-stop-1')).toBeVisible();
+      await expect(tid(page, 'driver-map-marker-stop-2')).toBeVisible();
       await expect.poll(() => routeEntries.some((entry) => {
         const bodyStops = entry.body.stops;
         return Array.isArray(bodyStops)
@@ -927,6 +1602,22 @@ test.describe('driver core loop — Expo web', () => {
       expect(stopOneIndex).toBeGreaterThanOrEqual(1);
       expect(stopTwoIndex).toBeGreaterThan(stopOneIndex);
       expect(destinationIndex).toBeGreaterThan(stopTwoIndex);
+      const inProgressBody = inProgressEntry?.body;
+      expect(inProgressBody).toBeDefined();
+      const expectedRawWaypoints = inProgressBody
+        ? [
+          { lat: inProgressBody.pickup_lat, lng: inProgressBody.pickup_lng },
+          ...(inProgressBody.stops ?? []).map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+          { lat: inProgressBody.dropoff_lat, lng: inProgressBody.dropoff_lng },
+        ]
+        : [];
+      expect(inProgressEntry?.response.snapped_waypoints.map(({ raw_lat, raw_lng }) => ({
+        lat: raw_lat,
+        lng: raw_lng,
+      }))).toEqual(expectedRawWaypoints);
+      expect(inProgressEntry?.response.snapped_waypoints.every((waypoint) =>
+        Object.keys(waypoint).sort().join(',') === 'raw_lat,raw_lng'
+        && !('snapped_lat' in waypoint) && !('snapped_lng' in waypoint))).toBe(true);
       await expect(banner).toBeVisible();
       await expect(tid(page, 'driver-route-retry')).toHaveCount(0);
       await expect(tid(page, 'driver-trip')).toContainText('150s');
@@ -981,6 +1672,7 @@ test.describe('driver core loop — Expo web', () => {
         pickup,
         dropoff,
         stops: [{ lat: 40.91, lng: -74.19, address: 'E2E Far Stop' }],
+        paymentMethod: 'cash',
       });
 
       await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
@@ -1008,10 +1700,31 @@ test.describe('driver core loop — Expo web', () => {
       // The route retry never previews stops before in_progress.
       await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
       await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-pickup')).toBeVisible();
+      await expect(tid(page, 'driver-map-marker-destination')).toHaveCount(1);
     } finally {
       if (rideId) await cancelRideAsRider(request, rider, rideId).catch(() => undefined);
       await setDriverOffline(request, driver).catch(() => undefined);
       await context.close();
     }
+  });
+
+  test('driver arrival target falls back to raw pickup when snapped fields are absent or malformed', () => {
+    const fallback = PICKUP;
+    expect(driverArrivalPointFromRide(null, fallback))
+      .toEqual({ point: fallback, snapped: false });
+    expect(driverArrivalPointFromRide({ ride: { pickup_snapped_lat: null, pickup_snapped_lng: null } }, fallback))
+      .toEqual({ point: fallback, snapped: false });
+    expect(driverArrivalPointFromRide({ ride: { pickup_snapped_lat: 40.7131 } }, fallback))
+      .toEqual({ point: fallback, snapped: false });
+    expect(driverArrivalPointFromRide({ ride: { pickup_snapped_lat: 0, pickup_snapped_lng: 0 } }, fallback))
+      .toEqual({ point: fallback, snapped: false });
+    expect(driverArrivalPointFromRide(
+      { ride: { pickup_snapped_lat: 40.7131, pickup_snapped_lng: -74.0062 } },
+      fallback,
+    )).toEqual({
+      point: { latitude: 40.7131, longitude: -74.0062 },
+      snapped: true,
+    });
   });
 });

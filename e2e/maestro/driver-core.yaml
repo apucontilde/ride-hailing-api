@@ -29,6 +29,7 @@ env:
     clearState: true
     permissions:
       location: allow
+      notifications: allow
 - setLocation:
     latitude: 40.713
     longitude: -74.006
@@ -39,6 +40,7 @@ env:
 - tapOn:
     id: driver-login-email
 - inputText: ${output.driverEmail}
+- hideKeyboard
 - tapOn:
     id: driver-login-password
 - inputText: ${output.driverPassword}
@@ -80,13 +82,14 @@ env:
     timeout: 45000
 - assertVisible:
     id: driver-trip-stage
-# No manual arrived button: a fresh fix at the pickup drives the geofence.
+# No manual arrived button: a fresh fix at the ride's snapped pickup drives the
+# geofence (api.js outputs the server snapped pickup, or raw pickup fallback).
 - setLocation:
-    latitude: 40.7128
-    longitude: -74.006
+    latitude: ${output.pickupApproachLat}
+    longitude: ${output.pickupApproachLng}
 - extendedWaitUntil:
     visible:
-      text: ".*arrived.*"
+      id: driver-trip-stage-arrived
     timeout: 45000
 - assertVisible:
     id: driver-trip-start
@@ -96,23 +99,34 @@ env:
     visible:
       id: driver-trip-stage-in-progress
     timeout: 45000
+# The WS accept is handled off the socket read loop, so the immediate
+# post-accept detail GET can race the assignment and fail once. Retry when the
+# honest stops-error row is showing.
+- runFlow:
+    when:
+      visible:
+        id: driver-trip-stops-error
+    commands:
+      - tapOn:
+          text: "Retry"
 - extendedWaitUntil:
     visible:
       id: driver-trip-stop-1
     timeout: 30000
-- assertVisible:
-    id: driver-trip-stop-2
-- assertVisible:
-    id: driver-map-marker-stop-1
-- assertVisible:
-    id: driver-map-marker-stop-2
-# The destination sentinel is never rendered as an extra stop row/marker.
+# The stop list is a narrow scroll pane above the fixed actions; scroll Stop 2 into view.
+- swipe:
+    start: 540,1990
+    end: 540,1810
+    duration: 500
+- extendedWaitUntil:
+    visible:
+      id: driver-trip-stop-2
+    timeout: 10000
+# Native MapLibre markers are not exposed in Android's view hierarchy, so the
+# web spec covers driver-map-marker-*; the accessible stop list still proves
+# the destination sentinel is never rendered as an extra stop row.
 - assertNotVisible:
     id: driver-trip-stop-3
-- assertNotVisible:
-    id: driver-map-marker-stop-3
-- assertVisible:
-    id: driver-map-marker-destination
 - tapOn:
     id: driver-trip-pass-stop
 - extendedWaitUntil:
@@ -121,15 +135,27 @@ env:
     timeout: 30000
 - assertVisible:
     id: driver-trip-stop-2
-- assertNotVisible:
-    id: driver-map-marker-stop-1
 # Stop 2 is now the last remaining stop, so the pass action disappears.
 - assertNotVisible:
     id: driver-trip-pass-stop
-- assertVisible:
-    id: driver-map-marker-stop-2
 - tapOn:
     id: driver-trip-complete
+
+# The ride is explicit Cash; completion auto-prompts Payment received once the
+# authoritative total resolves. Not now dismisses it for this session while the
+# receipt stays Payment pending (manual reopen remains available).
+- extendedWaitUntil:
+    visible:
+      id: driver-payment-received
+    timeout: 45000
+- assertVisible:
+    id: driver-payment-received-total
+- tapOn:
+    id: driver-payment-received-not-now
+- extendedWaitUntil:
+    notVisible:
+      id: driver-payment-received
+    timeout: 30000
 
 - extendedWaitUntil:
     visible:
@@ -139,11 +165,28 @@ env:
     id: driver-receipt-total
 - assertVisible:
     text: ".*[0-9]+\\.[0-9]{2}.*"
-- assertVisible:
-    id: driver-earnings
+# The earnings and rider-payment sections sit below the full fare breakdown.
+- swipe:
+    start: 540,1700
+    end: 540,700
+    duration: 500
+- swipe:
+    start: 540,1700
+    end: 540,700
+    duration: 500
+- extendedWaitUntil:
+    visible:
+      id: driver-earnings
+    timeout: 15000
 - tapOn:
     id: driver-rate-rider
 - tapOn:
+    id: driver-rate-score-5
+- tapOn:
     id: driver-rate-submit
+- extendedWaitUntil:
+    visible:
+      id: driver-rating-submitted
+    timeout: 15000
 - assertVisible:
-    id: driver-earnings
+    id: driver-receipt
