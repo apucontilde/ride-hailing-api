@@ -2,12 +2,14 @@ import * as ReactRuntime from 'react';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import type { ModelRide } from '@ride-hailing/api-client';
 import { TokenProvider } from '@poc/ui';
 import MapViewNative from '../src/features/map/MapView.native';
 import LoginScreen from '../src/features/auth/LoginScreen';
 import HomeScreen from '../src/features/home/HomeScreen';
 import MatchingScreen from '../src/features/ride/MatchingScreen';
 import TripScreen from '../src/features/ride/TripScreen';
+import SafetyScreen, { resolveSafetySosCoordinate } from '../src/features/safety/SafetyScreen';
 
 // Vite's classic JSX transform in this suite expects a React binding in scope
 // for screens that only import React types; expose it like the app runtime does.
@@ -343,6 +345,319 @@ describe('rider person marker composition scope', () => {
   });
 });
 
+const SNAPPED_RIDE = {
+  id: 'ride-1',
+  status: 'pending',
+  pickup_lat: 40.7128,
+  pickup_lng: -74.006,
+  pickup_address: 'Raw Pickup Address',
+  pickup_snapped_lat: 40.7131,
+  pickup_snapped_lng: -74.0064,
+  dropoff_lat: 40.758,
+  dropoff_lng: -73.9855,
+  dropoff_address: 'Raw Destination Address',
+  dropoff_snapped_lat: 40.7584,
+  dropoff_snapped_lng: -73.986,
+} as unknown as ModelRide;
+
+const SNAPPED_RIDE_STOPS = [
+  {
+    id: 's1',
+    sequence: 1,
+    kind: 'stop',
+    lat: 40.73,
+    lng: -73.99,
+    address: 'Raw Stop One',
+    status: 'pending',
+    passed_at: null,
+    snapped_lat: 40.7304,
+    snapped_lng: -73.9904,
+  },
+  {
+    id: 'dest',
+    sequence: 2,
+    kind: 'destination',
+    lat: 40.758,
+    lng: -73.9855,
+    address: 'Raw Destination',
+    status: 'pending',
+    passed_at: null,
+    snapped_lat: 40.7584,
+    snapped_lng: -73.986,
+  },
+];
+
+describe('snapped display markers on rider screens', () => {
+  const HOME_PICKUP = { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' };
+  const HOME_STOP = { lat: 40.73, lng: -73.99, label: 'Stop One' };
+  const HOME_DROPOFF = { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' };
+  const HOME_WAYPOINTS = [
+    {
+      kind: 'pickup',
+      sequence: 0,
+      lat: HOME_PICKUP.lat,
+      lng: HOME_PICKUP.lng,
+      snappedLat: 40.7131,
+      snappedLng: -74.0064,
+    },
+    {
+      kind: 'stop',
+      sequence: 1,
+      lat: HOME_STOP.lat,
+      lng: HOME_STOP.lng,
+      snappedLat: 40.7304,
+      snappedLng: -73.9904,
+    },
+    {
+      kind: 'dropoff',
+      sequence: 2,
+      lat: HOME_DROPOFF.lat,
+      lng: HOME_DROPOFF.lng,
+      snappedLat: 40.7584,
+      snappedLng: -73.986,
+    },
+  ];
+
+  it('resolves Home markers from quote snappedWaypoints while keeping raw labels', () => {
+    const html = renderHome({
+      pickup: HOME_PICKUP,
+      stops: [HOME_STOP],
+      dropoff: HOME_DROPOFF,
+      routeState: READY_ROUTE,
+      snappedWaypoints: HOME_WAYPOINTS,
+    });
+    const props = mapProps(html);
+    expect(props.pickup).toEqual({ lat: 40.7131, lng: -74.0064, label: 'Pickup Plaza' });
+    expect(props.stops).toEqual([{ lat: 40.7304, lng: -73.9904, label: 'Stop One' }]);
+    expect(props.dropoff).toEqual({ lat: 40.7584, lng: -73.986, label: 'Destination Plaza' });
+    // The composer list still displays raw-stop/destination labels.
+    expect(html).toContain('Stop One');
+    expect(html).toContain('Destination Plaza');
+  });
+
+  it('forces Home markers raw on an estimate route or misaligned/missing waypoints', () => {
+    const estimateHtml = renderHome({
+      pickup: HOME_PICKUP,
+      stops: [HOME_STOP],
+      dropoff: HOME_DROPOFF,
+      routeState: { status: 'estimate', coordinates: [HOME_PICKUP, HOME_DROPOFF] },
+      snappedWaypoints: HOME_WAYPOINTS,
+    });
+    const estimateProps = mapProps(estimateHtml);
+    expect(estimateProps.pickup).toEqual(HOME_PICKUP);
+    expect(estimateProps.stops).toEqual([HOME_STOP]);
+    expect(estimateProps.dropoff).toEqual(HOME_DROPOFF);
+
+    const missingHtml = renderHome({
+      pickup: HOME_PICKUP,
+      stops: [HOME_STOP],
+      dropoff: HOME_DROPOFF,
+      routeState: READY_ROUTE,
+    });
+    const missingProps = mapProps(missingHtml);
+    expect(missingProps.pickup).toEqual(HOME_PICKUP);
+    expect(missingProps.stops).toEqual([HOME_STOP]);
+    expect(missingProps.dropoff).toEqual(HOME_DROPOFF);
+
+    const misalignedHtml = renderHome({
+      pickup: HOME_PICKUP,
+      stops: [HOME_STOP],
+      dropoff: HOME_DROPOFF,
+      routeState: READY_ROUTE,
+      snappedWaypoints: HOME_WAYPOINTS.slice(0, 2),
+    });
+    const misalignedProps = mapProps(misalignedHtml);
+    expect(misalignedProps.pickup).toEqual(HOME_PICKUP);
+    expect(misalignedProps.stops).toEqual([HOME_STOP]);
+    expect(misalignedProps.dropoff).toEqual(HOME_DROPOFF);
+  });
+
+  it('resolves Matching endpoints from ride snaps while preserving raw labels', () => {
+    const html = render(
+      createElement(MatchingScreen, {
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        ride: SNAPPED_RIDE,
+        routeState: READY_ROUTE,
+        rideId: 'ride-1',
+        status: 'pending',
+        etaSeconds: 240,
+        error: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        onConfirmCancel: async () => ({} as never),
+        onRetryRoute: NOOP,
+      }),
+    );
+    const props = mapProps(html);
+    expect(props.pickup).toEqual({ lat: 40.7131, lng: -74.0064, label: 'Pickup Plaza' });
+    expect(props.dropoff).toEqual({ lat: 40.7584, lng: -73.986, label: 'Destination Plaza' });
+  });
+
+  it('resolves Matching/Trip endpoints from flat pickupSnap/dropoffSnap props without a ride snapshot', () => {
+    const pickupSnap = { snappedLat: 40.7131, snappedLng: -74.0064 };
+    const dropoffSnap = { snappedLat: 40.7584, snappedLng: -73.986 };
+    const matchingHtml = render(
+      createElement(MatchingScreen, {
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        pickupSnap,
+        dropoffSnap,
+        routeState: READY_ROUTE,
+        rideId: 'ride-1',
+        status: 'pending',
+        etaSeconds: 240,
+        error: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        onConfirmCancel: async () => ({} as never),
+        onRetryRoute: NOOP,
+      }),
+    );
+    const matchingProps = mapProps(matchingHtml);
+    expect(matchingProps.pickup).toEqual({ lat: 40.7131, lng: -74.0064, label: 'Pickup Plaza' });
+    expect(matchingProps.dropoff).toEqual({
+      lat: 40.7584,
+      lng: -73.986,
+      label: 'Destination Plaza',
+    });
+
+    const tripHtml = render(
+      createElement(TripScreen, {
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        markerStops: [],
+        pickupSnap,
+        dropoffSnap,
+        routeState: READY_ROUTE,
+        rideId: 'ride-1',
+        status: 'in_progress',
+        etaSeconds: 180,
+        error: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        onConfirmCancel: async () => ({} as never),
+        onChangeDestination: NOOP,
+        onRetryRoute: NOOP,
+      }),
+    );
+    const tripProps = mapProps(tripHtml);
+    expect(tripProps.pickup).toEqual({ lat: 40.7131, lng: -74.0064, label: 'Pickup Plaza' });
+    expect(tripProps.dropoff).toEqual({
+      lat: 40.7584,
+      lng: -73.986,
+      label: 'Destination Plaza',
+    });
+  });
+
+  it('resolves Trip pickup, dropoff and stop markers from ride/stop snaps with raw labels', () => {
+    const html = render(
+      createElement(TripScreen, {
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        markerStops: [],
+        ride: SNAPPED_RIDE,
+        rideStops: SNAPPED_RIDE_STOPS,
+        routeState: READY_ROUTE,
+        rideId: 'ride-1',
+        status: 'in_progress',
+        etaSeconds: 180,
+        error: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        onConfirmCancel: async () => ({} as never),
+        onChangeDestination: NOOP,
+        onRetryRoute: NOOP,
+      }),
+    );
+    const props = mapProps(html);
+    expect(props.pickup).toEqual({ lat: 40.7131, lng: -74.0064, label: 'Pickup Plaza' });
+    expect(props.dropoff).toEqual({ lat: 40.7584, lng: -73.986, label: 'Destination Plaza' });
+    expect(props.stops).toEqual([
+      { lat: 40.7304, lng: -73.9904, label: 'Raw Stop One' },
+    ]);
+  });
+
+  it('forces raw markers for the whole itinerary when the route is an estimate', () => {
+    const estimateRoute = {
+      status: 'estimate' as const,
+      coordinates: [
+        { lat: 40.7128, lng: -74.006 },
+        { lat: 40.758, lng: -73.9855 },
+      ],
+    };
+    const matchingHtml = render(
+      createElement(MatchingScreen, {
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        ride: SNAPPED_RIDE,
+        routeState: estimateRoute,
+        rideId: 'ride-1',
+        status: 'pending',
+        etaSeconds: 240,
+        error: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        onConfirmCancel: async () => ({} as never),
+        onRetryRoute: NOOP,
+      }),
+    );
+    expect(mapProps(matchingHtml).pickup).toEqual({
+      lat: 40.7128,
+      lng: -74.006,
+      label: 'Pickup Plaza',
+    });
+    expect(mapProps(matchingHtml).pickup).not.toHaveProperty('snappedLat');
+
+    const tripHtml = render(
+      createElement(TripScreen, {
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        markerStops: [],
+        ride: SNAPPED_RIDE,
+        rideStops: SNAPPED_RIDE_STOPS,
+        routeState: estimateRoute,
+        rideId: 'ride-1',
+        status: 'in_progress',
+        etaSeconds: 180,
+        error: undefined,
+        cancelBusy: false,
+        cancelError: undefined,
+        onConfirmCancel: async () => ({} as never),
+        onChangeDestination: NOOP,
+        onRetryRoute: NOOP,
+      }),
+    );
+    const tripProps = mapProps(tripHtml);
+    expect(tripProps.pickup).toEqual({ lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' });
+    expect(tripProps.stops).toEqual([{ lat: 40.73, lng: -73.99, label: 'Raw Stop One' }]);
+  });
+
+  it('uses snapped display endpoints on the Safety map while SOS keeps raw ride pickup', () => {
+    const html = render(
+      createElement(SafetyScreen, {
+        rideId: 'ride-1',
+        ridePickup: { lat: 40.7128, lng: -74.006 },
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+        ride: SNAPPED_RIDE,
+        rideStops: SNAPPED_RIDE_STOPS,
+        status: 'in_progress',
+        etaSeconds: 120,
+        rideActive: true,
+      }),
+    );
+    const props = mapProps(html);
+    expect(props.pickup).toEqual({ lat: 40.7131, lng: -74.0064, label: 'Pickup Plaza' });
+    expect(props.dropoff).toEqual({ lat: 40.7584, lng: -73.986, label: 'Destination Plaza' });
+    // SOS payload coordinate is the raw ride pickup, not the snapped display point.
+    expect(resolveSafetySosCoordinate({
+      ridePickup: { lat: 40.7128, lng: -74.006 },
+      pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+    })).toEqual({ lat: 40.7128, lng: -74.006 });
+  });
+});
+
 describe('native MapView rider marker camera and rendering', () => {
   it('centers on a rider-only login marker instead of the (0, 0) placeholder', () => {
     const html = render(
@@ -421,5 +736,88 @@ describe('native MapView rider marker camera and rendering', () => {
     );
     expect(html).toContain('data-center="[-122.4194,37.7749]"');
     expect(html).toContain('data-zoom="15"');
+  });
+
+  it('resolves snapped marker coords and framing while excluding raw off-road coords', () => {
+    const html = render(
+      createElement(MapViewNative, {
+        route: READY_ROUTE,
+        pickup: {
+          lat: 42.5,
+          lng: -70.5,
+          label: 'Pickup',
+          snappedLat: 40.7131,
+          snappedLng: -74.0064,
+        },
+        stops: [{
+          lat: 41,
+          lng: -71,
+          label: 'Stop',
+          snappedLat: 40.74,
+          snappedLng: -73.98,
+        }],
+        dropoff: {
+          lat: 40.758,
+          lng: -73.9855,
+          label: 'Destination',
+          snappedLat: 40.7584,
+          snappedLng: -73.986,
+        },
+      }),
+    );
+    expect(html).toContain('data-lnglat="[-74.0064,40.7131]"');
+    expect(html).toContain('data-lnglat="[-73.98,40.74]"');
+    expect(html).toContain('data-lnglat="[-73.986,40.7584]"');
+    expect(html).not.toContain('data-lnglat="[-70.5,42.5]"');
+    expect(html).not.toContain('data-lnglat="[-71,41]"');
+    expect(html).toContain('data-bounds="[-74.0064,40.7131,-73.98,40.7584]"');
+    expect(html).toContain('aria-label="Pickup"');
+    expect(html).toContain('aria-label="Stop 1"');
+    expect(html).toContain('aria-label="Destination"');
+  });
+
+  it('uses raw marker coords and framing on an estimate route', () => {
+    const rawPickup = { lat: 42.5, lng: -70.5, label: 'Pickup' };
+    const rawDropoff = { lat: 40.758, lng: -73.9855, label: 'Destination' };
+    const html = render(
+      createElement(MapViewNative, {
+        route: { status: 'estimate', coordinates: [rawPickup, rawDropoff] },
+        pickup: { ...rawPickup, snappedLat: 40.7131, snappedLng: -74.0064 },
+        dropoff: { ...rawDropoff, snappedLat: 40.7584, snappedLng: -73.986 },
+      }),
+    );
+    expect(html).toContain('data-lnglat="[-70.5,42.5]"');
+    expect(html).toContain('data-lnglat="[-73.9855,40.758]"');
+    expect(html).not.toContain('data-lnglat="[-74.0064,40.7131]"');
+    expect(html).toContain('data-bounds="[-73.9855,40.758,-70.5,42.5]"');
+  });
+
+  it('never snaps driver or rider person markers even when they carry snap fields', () => {
+    const html = render(
+      createElement(MapViewNative, {
+        route: READY_ROUTE,
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Dropoff' },
+        driver: {
+          lat: 40.713,
+          lng: -74.006,
+          label: 'Vehicle',
+          snappedLat: 40.9,
+          snappedLng: -74.9,
+          heading: 90,
+        },
+        rider: {
+          lat: 40.72,
+          lng: -74.0,
+          label: 'You',
+          snappedLat: 40.8,
+          snappedLng: -74.8,
+        },
+      }),
+    );
+    expect(html).toContain('data-lnglat="[-74.006,40.713]"');
+    expect(html).toContain('data-lnglat="[-74,40.72]"');
+    expect(html).not.toContain('[-74.9,40.9]');
+    expect(html).not.toContain('[-74.8,40.8]');
   });
 });

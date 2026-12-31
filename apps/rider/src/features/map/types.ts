@@ -1,6 +1,6 @@
-import type { LatLng, RouteRenderState } from '@poc/mapkit';
+import type { LatLng, RouteRenderState, SnapPair } from '@poc/mapkit';
 
-export interface MapPoint extends LatLng {
+export interface MapPoint extends LatLng, SnapPair {
   readonly label?: string;
   readonly heading?: number;
 }

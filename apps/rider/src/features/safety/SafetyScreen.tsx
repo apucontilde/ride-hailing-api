@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
-import type { RouteRenderState } from '@poc/mapkit';
+import type { ModelRide } from '@ride-hailing/api-client';
+import type { RouteRenderState, SnapPair } from '@poc/mapkit';
 import {
   Button,
   ErrorRow,
@@ -16,7 +17,9 @@ import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
 import MapView from '../map/MapView';
 import type { MapPoint } from '../map/types';
+import { resolveTripDisplayMarkers } from '../ride/displayRouteMarkers';
 import { etaLabel, statusLabel } from '../ride/state';
+import type { RideStopInput } from '../ride/stops';
 import { resolveSosCoordinate, sosResultMessage, type SosCoordinate } from './safety';
 
 const NO_ROUTE: RouteRenderState = { status: 'error' };
@@ -26,10 +29,53 @@ export interface SafetyScreenProps {
   readonly ridePickup?: { readonly lat: number; readonly lng: number } | undefined;
   readonly pickup?: ApiPoint | null;
   readonly dropoff?: ApiPoint | null;
+  /** Authoritative ride snapshot carrying additive endpoint snapped fields. */
+  readonly ride?: ModelRide | null;
+  /** Authoritative ride stop rows carrying additive snapped fields. */
+  readonly rideStops?: readonly RideStopInput[] | null;
+  /** Optional flat snapped endpoint pairs when no full ride snapshot is supplied. */
+  readonly pickupSnap?: SnapPair | null;
+  readonly dropoffSnap?: SnapPair | null;
   readonly driver?: MapPoint | undefined;
   readonly status?: string | undefined;
   readonly etaSeconds?: number | undefined;
   readonly rideActive?: boolean;
+}
+
+/**
+ * SOS payload coordinate always uses the raw ride pickup (never display-snapped
+ * fields), then the last known position, then the raw quote pickup.
+ */
+export function resolveSafetySosCoordinate(
+  sources: Pick<SafetyScreenProps, 'ridePickup' | 'pickup'>,
+): SosCoordinate | undefined {
+  return resolveSosCoordinate({
+    ride: sources.ridePickup
+      ? { pickup_lat: sources.ridePickup.lat, pickup_lng: sources.ridePickup.lng }
+      : undefined,
+    lastKnown: sources.pickup ? { lat: sources.pickup.lat, lng: sources.pickup.lng } : undefined,
+    quotePickup: sources.pickup ? { lat: sources.pickup.lat, lng: sources.pickup.lng } : undefined,
+  });
+}
+
+function snapSource(
+  ride: ModelRide | null | undefined,
+  pickupSnap: SnapPair | null | undefined,
+  dropoffSnap: SnapPair | null | undefined,
+): unknown {
+  if (!pickupSnap && !dropoffSnap) return ride ?? undefined;
+  const base = typeof ride === 'object' && ride !== null
+    ? { ...(ride as unknown as Record<string, unknown>) }
+    : {};
+  if (pickupSnap) {
+    base.pickup_snapped_lat = pickupSnap.snappedLat;
+    base.pickup_snapped_lng = pickupSnap.snappedLng;
+  }
+  if (dropoffSnap) {
+    base.dropoff_snapped_lat = dropoffSnap.snappedLat;
+    base.dropoff_snapped_lng = dropoffSnap.snappedLng;
+  }
+  return base;
 }
 
 /**
@@ -41,6 +87,10 @@ export default function SafetyScreen({
   ridePickup,
   pickup,
   dropoff,
+  ride,
+  rideStops,
+  pickupSnap,
+  dropoffSnap,
   driver,
   status,
   etaSeconds,
@@ -54,14 +104,17 @@ export default function SafetyScreen({
   const [error, setError] = useState<string | undefined>(undefined);
   const inFlightRef = useRef(false);
 
-  const coordinate: SosCoordinate | undefined = resolveSosCoordinate({
-    ride: ridePickup ? { pickup_lat: ridePickup.lat, pickup_lng: ridePickup.lng } : undefined,
-    lastKnown: pickup ? { lat: pickup.lat, lng: pickup.lng } : undefined,
-    quotePickup: pickup ? { lat: pickup.lat, lng: pickup.lng } : undefined,
-  });
+  const coordinate: SosCoordinate | undefined = resolveSafetySosCoordinate({ ridePickup, pickup });
   const pickupLabel = pickup?.label?.trim() || 'Pickup unavailable';
   const dropoffLabel = dropoff?.label?.trim() || 'Destination unavailable';
   const hasRideContext = rideActive || rideId !== undefined;
+  const display = resolveTripDisplayMarkers({
+    pickup: pickup ? { ...pickup, label: pickup.label ?? 'Pickup' } : undefined,
+    dropoff: dropoff ? { ...dropoff, label: dropoff.label ?? 'Destination' } : undefined,
+    ride: snapSource(ride, pickupSnap, dropoffSnap),
+    stops: rideStops,
+    route: NO_ROUTE,
+  });
 
   const sendSos = async (): Promise<void> => {
     if (inFlightRef.current || !coordinate) return;
@@ -107,8 +160,8 @@ export default function SafetyScreen({
             <MapView
               testID="rider-safety-map"
               route={NO_ROUTE}
-              pickup={{ ...pickup, label: pickup.label ?? 'Pickup' }}
-              dropoff={{ ...dropoff, label: dropoff.label ?? 'Dropoff' }}
+              pickup={display.pickup}
+              dropoff={display.dropoff}
               driver={driver}
               driverMarkerTestID={driver ? 'rider-driver-marker' : undefined}
             />

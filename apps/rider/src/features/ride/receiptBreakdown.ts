@@ -5,6 +5,12 @@ import {
   type HandlerRideReceiptResponse,
 } from '@ride-hailing/api-client';
 import {
+  paymentMethodTypeFromReceiptPayment,
+  receiptPaymentMethodSummary,
+  receiptPaymentStatusCopyWithMethod,
+  type PaymentMethodType,
+} from '../payments/payments';
+import {
   cancellationSnapshotView,
   type CancellationSnapshotView,
 } from './cancelFlow';
@@ -56,6 +62,8 @@ export interface ReceiptPaymentRow {
 }
 
 export interface ReceiptPaymentSummary {
+  readonly methodType: PaymentMethodType;
+  readonly methodLabel: string;
   readonly statusKey: string;
   readonly statusLabel: string;
   readonly rows: readonly ReceiptPaymentRow[];
@@ -200,21 +208,6 @@ function chargeLineRows(
   return rows;
 }
 
-const PAYMENT_STATUS_LABELS: Readonly<Record<string, string>> = {
-  pending: 'Payment pending',
-  processing: 'Payment processing',
-  authorized: 'Payment authorized',
-  paid: 'Paid',
-  failed: 'Payment failed',
-  partially_refunded: 'Partially refunded',
-  refunded: 'Refunded',
-  disputed: 'Payment disputed',
-  chargeback: 'Chargeback',
-  cancelled: 'Payment cancelled',
-};
-
-const UNKNOWN_PAYMENT_STATUS_LABEL = 'Not reported';
-
 export interface ReceiptPaymentStatusCopy {
   readonly key: string;
   readonly label: string;
@@ -222,15 +215,7 @@ export interface ReceiptPaymentStatusCopy {
 
 /** Maps known ledger statuses to honest copy; anything else stays explicitly unreported. */
 export function receiptPaymentStatusCopy(status: string | undefined): ReceiptPaymentStatusCopy {
-  if (typeof status !== 'string') {
-    return { key: 'unknown', label: UNKNOWN_PAYMENT_STATUS_LABEL };
-  }
-  const normalized = status.trim().toLowerCase();
-  const label = PAYMENT_STATUS_LABELS[normalized];
-  if (label === undefined) {
-    return { key: 'unknown', label: UNKNOWN_PAYMENT_STATUS_LABEL };
-  }
-  return { key: normalized, label };
+  return receiptPaymentStatusCopyWithMethod(status, 'unknown');
 }
 
 function paymentMoneyRow(
@@ -260,7 +245,8 @@ export function receiptPaymentSummary(
   if (typeof payment !== 'object' || payment === null || Array.isArray(payment)) return undefined;
   const currency = usableCurrency(breakdown?.currency) ?? usableCurrency(payment.currency);
   const exponent = breakdown?.minor_unit_exponent;
-  const status = receiptPaymentStatusCopy(payment.status);
+  const methodSummary = receiptPaymentMethodSummary(payment);
+  if (methodSummary === undefined) return undefined;
   const rows: ReceiptPaymentRow[] = [];
   const add = (candidate: ReceiptPaymentRow | undefined): void => {
     if (candidate !== undefined) rows.push(candidate);
@@ -272,8 +258,10 @@ export function receiptPaymentSummary(
   add(paymentMoneyRow('rider-receipt-payment-adjustment', 'Adjustment', payment.adjustment_cents, currency, exponent));
   add(paymentMoneyRow('rider-receipt-payment-net', 'Net', payment.net_cents, currency, exponent));
   return {
-    statusKey: status.key,
-    statusLabel: status.label,
+    methodType: methodSummary.methodType,
+    methodLabel: methodSummary.methodLabel,
+    statusKey: methodSummary.statusKey,
+    statusLabel: methodSummary.statusLabel,
     rows,
   };
 }
@@ -341,9 +329,11 @@ export function receiptCancellationSummary(
     const paymentStatus = typeof rawPayment.status === 'string'
       ? rawPayment.status.trim().toLowerCase()
       : '';
+    const paymentMethodType = paymentMethodTypeFromReceiptPayment(rawPayment);
     canRetryPayment = snapshot.feeCents !== undefined
       && snapshot.feeCents > 0
       && (paymentStatus === 'failed' || paymentStatus === 'pending')
+      && paymentMethodType !== 'cash'
       && amountCents !== undefined
       && amountCents > 0;
   }

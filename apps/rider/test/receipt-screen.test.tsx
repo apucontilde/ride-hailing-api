@@ -202,6 +202,7 @@ describe('rider ReceiptScreen', () => {
       'rider-receipt-fare-total',
       'rider-receipt-grand-total',
       'rider-receipt-payment-summary',
+      'rider-receipt-payment-method',
       'rider-receipt-payment-status',
       'rider-receipt-payment-amount',
       'rider-receipt-payment-captured',
@@ -220,6 +221,78 @@ describe('rider ReceiptScreen', () => {
     expect(html).toContain('$5.00');
     expect(html).toContain('$14.91');
     expect(html).toContain('Added to total');
+  });
+
+  it('renders Cash payment received/pending copy from receipt.payment method type and refresh', () => {
+    const cashPaid = renderReceipt(
+      <ReceiptScreen
+        {...baseProps}
+        receipt={receipt({
+          payment: {
+            payment_id: 'payment-cash',
+            status: 'paid',
+            payment_method_type: 'cash',
+            amount_cents: 1991,
+            captured_cents: 1991,
+            refunded_cents: 0,
+            chargeback_cents: 0,
+            adjustment_cents: 0,
+            net_cents: 1991,
+            currency: 'USD',
+          } as never,
+        })}
+        onRefreshPayment={() => undefined}
+      />,
+    );
+    expect(cashPaid).toContain('Cash');
+    expect(cashPaid).toContain('Payment received');
+    expect(cashPaid).toContain('data-testid="rider-receipt-payment-method"');
+    expect(cashPaid).toContain('data-testid="rider-receipt-payment-refresh"');
+    expect(cashPaid).not.toContain('>Paid<');
+
+    const cashPending = renderReceipt(
+      <ReceiptScreen
+        {...baseProps}
+        receipt={receipt({
+          payment: {
+            payment_id: 'payment-cash',
+            status: 'pending',
+            payment_method_type: 'cash',
+            amount_cents: 1991,
+            captured_cents: 0,
+            refunded_cents: 0,
+            chargeback_cents: 0,
+            adjustment_cents: 0,
+            net_cents: 0,
+            currency: 'USD',
+          } as never,
+        })}
+      />,
+    );
+    expect(cashPending).toContain('Cash');
+    expect(cashPending).toContain('Payment pending');
+
+    const invalidType = renderReceipt(
+      <ReceiptScreen
+        {...baseProps}
+        receipt={receipt({
+          payment: {
+            payment_id: 'payment-legacy',
+            status: 'paid',
+            payment_method_type: 'CASH',
+            amount_cents: 1991,
+            captured_cents: 1991,
+            refunded_cents: 0,
+            chargeback_cents: 0,
+            adjustment_cents: 0,
+            net_cents: 1991,
+            currency: 'USD',
+          } as never,
+        })}
+      />,
+    );
+    expect(invalidType).toContain('Payment method');
+    expect(invalidType).not.toContain('Payment received');
   });
 
   it('omits the payment summary when receipt.payment is absent', () => {

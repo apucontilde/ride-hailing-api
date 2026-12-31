@@ -181,7 +181,17 @@ describe('text scale helper', () => {
 
   it('keeps default scale 1 rendering unchanged and stacks favorites at 200%', () => {
     const favorites = [
-      { id: 'f1', name: 'Home', address: 'Escazú, San José' },
+      {
+        id: 'f1',
+        name: 'Home',
+        address: 'Escazú, San José',
+        lat: 9.93,
+        lng: -84.08,
+        provider: 'places',
+        placeId: 'place-f1',
+        createdAt: '2026-12-28T00:00:00Z',
+        updatedAt: '2026-12-28T00:00:00Z',
+      },
     ];
     const props = {
       favorites,
@@ -283,7 +293,7 @@ describe('ride status live region dedup', () => {
 describe('screen frame safe area and keyboard shell', () => {
   it('wraps screens in safe area plus keyboard avoidance when requested', () => {
     const html = renderToStaticMarkup(
-      createElement(ScreenFrame, { testID: 'screen-root' }, 'content'),
+      createElement(ScreenFrame, { testID: 'screen-root', children: 'content' }),
     );
     expect(html).toContain('data-safe-area="true"');
     expect(html).toContain('data-keyboard-avoiding="true"');
@@ -292,7 +302,7 @@ describe('screen frame safe area and keyboard shell', () => {
 
   it('omits keyboard avoidance for map-only screens while keeping safe area', () => {
     const html = renderToStaticMarkup(
-      createElement(ScreenFrame, { testID: 'screen-root', keyboard: false }, 'content'),
+      createElement(ScreenFrame, { testID: 'screen-root', keyboard: false, children: 'content' }),
     );
     expect(html).toContain('data-safe-area="true"');
     expect(html).not.toContain('data-keyboard-avoiding="true"');

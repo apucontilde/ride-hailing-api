@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
-import type { RouteRenderState } from '@poc/mapkit';
+import type { ModelRide } from '@ride-hailing/api-client';
+import type { RouteRenderState, SnapPair } from '@poc/mapkit';
 import {
   Button,
   MapOverlay,
@@ -16,7 +17,13 @@ import MapView from '../map/MapView';
 import { CancelRideControl, type CancelRideConfirmInput } from './CancelRideControl';
 import type { CancellationSubmitOutcome } from './cancelFlow';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
+import { resolveTripDisplayMarkers } from './displayRouteMarkers';
 import { isUnknownEta, riderStatusCopy } from './state';
+import {
+  parseRiderRideEndpointSnaps,
+  parseRiderStops,
+  type RideStopInput,
+} from './stops';
 import { useArrivalGeofenceCapability } from './useArrivalGeofenceCapability';
 
 export interface TripScreenProps {
@@ -24,6 +31,13 @@ export interface TripScreenProps {
   readonly dropoff: ApiPoint;
   /** Pending intermediate stop markers only; the destination renders once as dropoff. */
   readonly markerStops: readonly MapPoint[];
+  /** Authoritative ride snapshot carrying additive endpoint snapped fields. */
+  readonly ride?: ModelRide | null;
+  /** Authoritative ride stop rows carrying additive snapped fields. */
+  readonly rideStops?: readonly RideStopInput[] | null;
+  /** Optional flat snapped endpoint pairs when no full ride snapshot is supplied. */
+  readonly pickupSnap?: SnapPair | null;
+  readonly dropoffSnap?: SnapPair | null;
   readonly driver?: MapPoint;
   readonly routeState: RouteRenderState;
   readonly rideId?: string | undefined;
@@ -40,10 +54,34 @@ export interface TripScreenProps {
   readonly promo?: ReactNode;
 }
 
+function snapSource(
+  ride: ModelRide | null | undefined,
+  pickupSnap: SnapPair | null | undefined,
+  dropoffSnap: SnapPair | null | undefined,
+): unknown {
+  if (!pickupSnap && !dropoffSnap) return ride ?? undefined;
+  const base = typeof ride === 'object' && ride !== null
+    ? { ...(ride as unknown as Record<string, unknown>) }
+    : {};
+  if (pickupSnap) {
+    base.pickup_snapped_lat = pickupSnap.snappedLat;
+    base.pickup_snapped_lng = pickupSnap.snappedLng;
+  }
+  if (dropoffSnap) {
+    base.dropoff_snapped_lat = dropoffSnap.snappedLat;
+    base.dropoff_snapped_lng = dropoffSnap.snappedLng;
+  }
+  return base;
+}
+
 export default function TripScreen({
   pickup,
   dropoff,
   markerStops,
+  ride,
+  rideStops,
+  pickupSnap,
+  dropoffSnap,
   driver,
   routeState,
   rideId,
@@ -71,6 +109,28 @@ export default function TripScreen({
     destinationLabel,
     arrivalGeofenceEnabled,
   });
+  const rideSource = snapSource(ride, pickupSnap, dropoffSnap);
+  // Memoize on the resolved raw/snap/stop/route contents so unrelated parent
+  // re-renders keep stable MapView marker props.
+  const displayKey = JSON.stringify([
+    pickup.lat,
+    pickup.lng,
+    pickup.label ?? 'Pickup',
+    dropoff.lat,
+    dropoff.lng,
+    dropoff.label ?? 'Destination',
+    routeState.status,
+    parseRiderRideEndpointSnaps(rideSource),
+    parseRiderStops(rideStops),
+  ]);
+  const display = useMemo(() => resolveTripDisplayMarkers({
+    pickup: { ...pickup, label: pickup.label ?? 'Pickup' },
+    dropoff: { ...dropoff, label: dropoff.label ?? 'Destination' },
+    ride: rideSource,
+    stops: rideStops,
+    route: routeState,
+  }), [displayKey]);
+  const displayStops = rideStops !== undefined ? display.stops : markerStops;
 
   return (
     <ScreenFrame
@@ -83,10 +143,10 @@ export default function TripScreen({
           testID="rider-trip-map"
           locatorTestID="rider-map-locator"
           route={routeState}
-          pickup={{ ...pickup, label: pickup.label ?? 'Pickup' }}
-          dropoff={{ ...dropoff, label: dropoff.label ?? 'Dropoff' }}
+          pickup={display.pickup}
+          dropoff={display.dropoff}
           driver={driver}
-          stops={markerStops}
+          stops={displayStops}
           driverMarkerTestID={driver ? 'rider-driver-marker' : undefined}
         />
         {routeState.status === 'estimate' ? (

@@ -7,6 +7,10 @@ import {
 import type { RouteRenderState } from '@poc/mapkit';
 import type { ApiPoint } from '../../services/api';
 import { routeStateFromApi } from '../map/route';
+import {
+  parseRouteWaypoints,
+  type RouteWaypoint,
+} from '../ride/displayRouteMarkers';
 
 export const QUOTE_ROUTE_ERROR_MESSAGE = 'failed to calculate route';
 
@@ -37,6 +41,8 @@ export interface QuoteLoadResult {
   readonly totalDistanceM: number | undefined;
   readonly totalDurationS: number | undefined;
   readonly currency: string | undefined;
+  /** Parsed additive route `snapped_waypoints` in canonical request order. */
+  readonly snappedWaypoints: readonly RouteWaypoint[];
 }
 
 function finiteNumber(value: number | undefined): number | undefined {
@@ -83,5 +89,6 @@ export async function loadLiveQuote(
     totalDistanceM: finiteNumber(route.total_distance_m),
     totalDurationS: finiteNumber(route.total_duration_s),
     currency: list.find((estimate) => estimate.currency !== undefined)?.currency,
+    snappedWaypoints: parseRouteWaypoints(route),
   };
 }

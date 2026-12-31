@@ -133,8 +133,8 @@ describe('favorite save request body', () => {
       label: '   ',
       provider: '',
       placeId: '',
-    }, { name: '   ', address: ' ', fallbackName: 'Drop-off' })).toEqual({
-      name: 'Drop-off',
+    }, { name: '   ', address: ' ', fallbackName: 'Destination' })).toEqual({
+      name: 'Destination',
       lat: 1,
       lng: 2,
     });

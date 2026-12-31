@@ -46,6 +46,7 @@ function routeResponse(
     total_distance_m: 1200,
     total_duration_s: 240,
     is_estimate: false,
+    snapped_waypoints: [],
     ...overrides,
   };
 }
@@ -205,5 +206,87 @@ describe('trip waypoint route', () => {
         isCurrent: () => true,
       },
     )).rejects.toThrow('Route unavailable.');
+  });
+
+  it('retains parsed route snapped_waypoints alongside route state and clears them on error/stale', async () => {
+    const snappedWaypoints = [
+      {
+        raw_lat: from.lat,
+        raw_lng: from.lng,
+        snapped_lat: 40.7129,
+        snapped_lng: -74.0061,
+      },
+      {
+        raw_lat: 40.73,
+        raw_lng: -73.99,
+        snapped_lat: 40.7301,
+        snapped_lng: -73.9901,
+      },
+      {
+        raw_lat: destination.lat,
+        raw_lng: destination.lng,
+        snapped_lat: 40.7581,
+        snapped_lng: -73.9856,
+      },
+    ];
+    const result = await requestTripWaypointRoute(
+      { from, destination, serverStops },
+      {
+        route: async () => routeResponse({
+          snapped_waypoints: snappedWaypoints,
+        } as unknown as Partial<HandlerNavigationRouteResponse>),
+        isCurrent: () => true,
+      },
+    );
+    expect(result?.routeState.status).toBe('ready');
+    expect(result?.snappedWaypoints).toEqual([
+      {
+        lat: from.lat,
+        lng: from.lng,
+        snappedLat: 40.7129,
+        snappedLng: -74.0061,
+      },
+      {
+        lat: 40.73,
+        lng: -73.99,
+        snappedLat: 40.7301,
+        snappedLng: -73.9901,
+      },
+      {
+        lat: destination.lat,
+        lng: destination.lng,
+        snappedLat: 40.7581,
+        snappedLng: -73.9856,
+      },
+    ]);
+
+    // Malformed 200 with snaps still rejects as error (no carried waypoints).
+    await expect(requestTripWaypointRoute(
+      { from, destination, serverStops },
+      {
+        route: async () => routeResponse({
+          polyline: [{ lat: from.lat, lng: from.lng }],
+          snapped_waypoints: snappedWaypoints,
+        } as unknown as Partial<HandlerNavigationRouteResponse>),
+        isCurrent: () => true,
+      },
+    )).rejects.toThrow(TRIP_ROUTE_ERROR_MESSAGE);
+
+    // A stale response with snaps resolves undefined so callers clear/totals
+    // together and never retain stale snapped waypoints.
+    let current = true;
+    const stale = await requestTripWaypointRoute(
+      { from, destination, serverStops },
+      {
+        route: async () => {
+          current = false;
+          return routeResponse({
+            snapped_waypoints: snappedWaypoints,
+          } as unknown as Partial<HandlerNavigationRouteResponse>);
+        },
+        isCurrent: () => current,
+      },
+    );
+    expect(stale).toBeUndefined();
   });
 });

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  displayItineraryFramingPoints,
+  displayLocatorItineraryPoints,
   firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
@@ -152,5 +154,49 @@ describe('map locator copy and itinerary bounds', () => {
     ]);
     expect(locatorBounds(points)).toEqual({ west: 1, south: 1, east: 6, north: 6 });
     expect(locatorBounds([])).toBeNull();
+  });
+
+  it('resolves snapped display locator points while excluding raw off-road coords', () => {
+    const pickup = { lat: 9.93, lng: -84.08, snappedLat: 9.931, snappedLng: -84.081 };
+    const offRoadStop = { lat: 12, lng: -88, snappedLat: 9.94, snappedLng: -84.07 };
+    const dropoff = { lat: 9.95, lng: -84.05, snappedLat: 9.949, snappedLng: -84.052 };
+    const routePoint = { lat: 9.945, lng: -84.06 };
+    expect(displayLocatorItineraryPoints({
+      pickup,
+      stops: [offRoadStop],
+      dropoff,
+      route: [routePoint],
+      driver: { lat: 5, lng: 5 },
+      rider: { lat: 6, lng: 6 },
+    })).toEqual([
+      { lat: 9.931, lng: -84.081 },
+      { lat: 9.94, lng: -84.07 },
+      { lat: 9.949, lng: -84.052 },
+      routePoint,
+      { lat: 5, lng: 5 },
+      { lat: 6, lng: 6 },
+    ]);
+    expect(displayItineraryFramingPoints({
+      pickup,
+      stops: [offRoadStop],
+      dropoff,
+      route: [routePoint],
+    })).toEqual([
+      { lat: 9.931, lng: -84.081 },
+      { lat: 9.94, lng: -84.07 },
+      { lat: 9.949, lng: -84.052 },
+      routePoint,
+    ]);
+    // Raw-pin estimates force raw coords for the whole itinerary.
+    expect(displayLocatorItineraryPoints({
+      pickup,
+      stops: [offRoadStop],
+      dropoff,
+      forceRaw: true,
+    })).toEqual([
+      { lat: 9.93, lng: -84.08 },
+      { lat: 12, lng: -88 },
+      { lat: 9.95, lng: -84.05 },
+    ]);
   });
 });

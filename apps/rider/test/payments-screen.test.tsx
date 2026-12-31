@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { URL as NodeURL } from 'node:url';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +15,11 @@ import {
 import { isRiderMenuSection } from '../src/features/ride/state';
 import ProfileScreen from '../src/features/profile/ProfileScreen';
 import HomeScreen from '../src/features/home/HomeScreen';
-import type { RiderPaymentMethodView } from '../src/features/payments/payments';
+import { RequestPaymentControl } from '../src/features/home/RequestPaymentControl';
+import type {
+  RequestPaymentSelection,
+  RiderPaymentMethodView,
+} from '../src/features/payments/payments';
 
 (globalThis as { React?: typeof React }).React = React;
 
@@ -80,7 +85,11 @@ vi.mock('react-native', async () => {
     accessibilityLabel?: string;
     accessibilityRole?: string;
     accessibilityLiveRegion?: string;
-    accessibilityState?: { selected?: boolean; disabled?: boolean };
+    accessibilityState?: {
+      selected?: boolean;
+      disabled?: boolean;
+      expanded?: boolean;
+    };
     disabled?: boolean;
     editable?: boolean;
     value?: string;
@@ -100,6 +109,9 @@ vi.mock('react-native', async () => {
     }
     if (props.accessibilityState?.disabled !== undefined) {
       attrs['data-disabled'] = String(Boolean(props.accessibilityState.disabled));
+    }
+    if (props.accessibilityState?.expanded !== undefined) {
+      attrs['data-expanded'] = String(Boolean(props.accessibilityState.expanded));
     }
     if (props.disabled !== undefined) attrs['data-disabled'] = String(Boolean(props.disabled));
     return attrs;
@@ -246,16 +258,26 @@ function renderSection(overrides: Partial<PaymentMethodsSectionViewProps> = {}):
   return render(<PaymentMethodsSectionView {...SECTION_VALUE_PROPS} {...overrides} />);
 }
 
-function renderHome(selectedPaymentMethodId: string | undefined): string {
+interface RenderHomeOptions {
+  readonly selection?: RequestPaymentSelection;
+  readonly methods?: readonly RiderPaymentMethodView[];
+  readonly loading?: boolean;
+  readonly error?: string | undefined;
+  readonly ready?: boolean;
+}
+
+function renderHome(options: RenderHomeOptions = {}): string {
   return render(
     <HomeScreen
       pickup={{ lat: 40.71, lng: -74 }}
       dropoff={{ lat: 40.75, lng: -73.98 }}
       routeState={{ status: 'ready', coordinates: [] }}
-      estimates={[]}
+      estimates={options.ready
+        ? [{ vehicle_type: 'sedan', total: 7.5, currency: 'USD' }]
+        : []}
       currency="USD"
       etaSeconds={undefined}
-      selectedTier={undefined}
+      selectedTier={options.ready ? 'sedan' : undefined}
       loading={false}
       quoteError={undefined}
       requestBusy={false}
@@ -264,11 +286,11 @@ function renderHome(selectedPaymentMethodId: string | undefined): string {
       onSelectTier={() => undefined}
       onRetryQuote={() => undefined}
       onReview={() => undefined}
-      paymentMethods={[methodView('pm1', true), methodView('pm2', false)]}
-      paymentMethodsLoading={false}
-      paymentMethodsError={undefined}
-      selectedPaymentMethodId={selectedPaymentMethodId}
-      onSelectPaymentMethod={() => undefined}
+      paymentMethods={options.methods ?? [methodView('pm1', true), methodView('pm2', false)]}
+      paymentMethodsLoading={options.loading ?? false}
+      paymentMethodsError={options.error}
+      paymentSelection={options.selection ?? { kind: 'auto' }}
+      onSelectPayment={() => undefined}
       onRetryPaymentMethods={() => undefined}
     />,
   );
@@ -337,7 +359,7 @@ describe('rider Payments menu and screen composition', () => {
   });
 
   it('wires the history payment-methods callback into the payments menu section', () => {
-    const appSource = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+    const appSource = readFileSync(new NodeURL('../App.tsx', import.meta.url), 'utf8');
     expect(appSource).toContain(
       "onOpenPaymentMethods={() => dispatch({ type: 'setMenuSection', section: 'payments' })}",
     );
@@ -446,26 +468,126 @@ describe('PaymentMethodsSectionView states and default marker', () => {
   });
 });
 
-describe('request payment picker default marker and explicit none', () => {
-  it('shows the Default marker on the default option and preselects it when resolved', () => {
-    const html = renderHome('pm1');
+describe('request payment picker collapsed summary, menu and state matrix', () => {
+  it('shows only the resolved default saved method with its Default marker when collapsed', () => {
+    const html = renderHome({ selection: { kind: 'method', id: 'pm1' } });
     const tags = parseTags(html);
-    const none = findTag(tags, 'rider-request-payment-none');
-    const defaultOption = findTag(tags, 'rider-request-payment-option-pm1');
-    const otherOption = findTag(tags, 'rider-request-payment-option-pm2');
-    expect(none.attrs['data-selected']).toBe('false');
-    expect(defaultOption.attrs['data-selected']).toBe('true');
-    expect(defaultOption.attrs['aria-label']).toBe('Visa ending in 4242, Default');
-    expect(otherOption.attrs['data-selected']).toBe('false');
+    const selected = findTag(tags, 'rider-request-payment-selected');
+    expect(selected.attrs['aria-label']).toBe('Visa ending in 4242, Default');
+    expect(selected.attrs.role).toBe('button');
+    expect(selected.attrs['data-expanded']).toBe('false');
+    expect(selected.attrs['data-disabled']).toBe('false');
     expect(html).toContain('Default');
+    expect(hasTestID(html, 'rider-request-payment-menu')).toBe(false);
+    expect(hasTestID(html, 'rider-request-payment-none')).toBe(false);
+    expect(hasTestID(html, 'rider-request-payment-option-pm1')).toBe(false);
+    expect(hasTestID(html, 'rider-request-payment-backdrop')).toBe(false);
   });
 
-  it('keeps an explicit No payment method selection while still marking the default option', () => {
-    const html = renderHome(undefined);
+  it('resolves auto to Cash when no saved default exists and keeps an explicit Cash override', () => {
+    const noDefault = renderHome({
+      methods: [methodView('pm1', false), methodView('pm2', false)],
+    });
+    const cashSelected = findTag(parseTags(noDefault), 'rider-request-payment-selected');
+    expect(cashSelected.attrs['aria-label']).toBe('Cash, Default');
+    expect(noDefault).toContain('Cash');
+    expect(hasTestID(noDefault, 'rider-request-payment-option-cash')).toBe(false);
+
+    const override = renderHome({ selection: { kind: 'cash' } });
+    const overrideSelected = findTag(parseTags(override), 'rider-request-payment-selected');
+    expect(overrideSelected.attrs['aria-label']).toBe('Cash');
+
+    const explicitNonDefault = renderHome({ selection: { kind: 'method', id: 'pm2' } });
+    const nonDefaultSelected = findTag(
+      parseTags(explicitNonDefault),
+      'rider-request-payment-selected',
+    );
+    expect(nonDefaultSelected.attrs['aria-label']).toBe('Visa ending in 4242');
+  });
+
+  it('opens the controlled menu with Cash first, supporting copy and server Default marker only', () => {
+    const html = render(
+      <RequestPaymentControl
+        selection={{ kind: 'auto' }}
+        methods={[methodView('pm1', true), methodView('pm2', false)]}
+        loading={false}
+        onSelect={() => undefined}
+        onRetry={() => undefined}
+        initialOpen
+      />,
+    );
     const tags = parseTags(html);
-    expect(findTag(tags, 'rider-request-payment-none').attrs['data-selected']).toBe('true');
-    expect(findTag(tags, 'rider-request-payment-option-pm1').attrs['data-selected']).toBe('false');
-    expect(findTag(tags, 'rider-request-payment-option-pm1').attrs['aria-label'])
-      .toBe('Visa ending in 4242, Default');
+    const selected = findTag(tags, 'rider-request-payment-selected');
+    expect(selected.attrs['data-expanded']).toBe('true');
+    expect(selected.attrs['aria-label']).toBe('Visa ending in 4242, Default');
+    expect(hasTestID(html, 'rider-request-payment-menu')).toBe(true);
+    const backdrop = findTag(tags, 'rider-request-payment-backdrop');
+    expect(backdrop.attrs['aria-label']).toBe('Close payment method menu');
+    expect(backdrop.attrs.role).toBe('button');
+    expect(backdrop.attrs['data-style-position']).toBe('absolute');
+    expect(findTag(tags, 'rider-request-payment').attrs['data-style-z-index']).toBe('2');
+    const cash = findTag(tags, 'rider-request-payment-option-cash');
+    const defaultOption = findTag(tags, 'rider-request-payment-option-pm1');
+    const otherOption = findTag(tags, 'rider-request-payment-option-pm2');
+    expect(cash.attrs['aria-label']).toBe('Cash');
+    expect(cash.attrs['data-selected']).toBe('false');
+    expect(defaultOption.attrs['aria-label']).toBe('Visa ending in 4242, Default');
+    expect(defaultOption.attrs['data-selected']).toBe('true');
+    expect(otherOption.attrs['data-selected']).toBe('false');
+    expect(html).toContain(
+      'Pay the driver directly. The app only records that payment was received.',
+    );
+    expect(html).not.toContain('No payment method');
+    expect(html.indexOf('rider-request-payment-option-cash'))
+      .toBeLessThan(html.indexOf('rider-request-payment-option-pm1'));
+    expect(html.indexOf('rider-request-payment-option-pm1'))
+      .toBeLessThan(html.indexOf('rider-request-payment-option-pm2'));
+  });
+
+  it('shows loading/error inline and blocks the collapsed control and request submit', () => {
+    const loading = renderHome({ loading: true, ready: true });
+    const loadingSelected = findTag(parseTags(loading), 'rider-request-payment-selected');
+    expect(loadingSelected.attrs['data-disabled']).toBe('true');
+    expect(loadingSelected.attrs['data-expanded']).toBe('false');
+    expect(loadingSelected.attrs['aria-label']).toBe('Payment method, loading');
+    expect(loading).toContain('Loading payment methods…');
+    expect(hasTestID(loading, 'rider-request-payment-menu')).toBe(false);
+    expect(findTag(parseTags(loading), 'rider-request').attrs['data-disabled']).toBe('true');
+
+    const failed = renderHome({ error: 'Payment methods unavailable.', ready: true });
+    const failedSelected = findTag(parseTags(failed), 'rider-request-payment-selected');
+    expect(failedSelected.attrs['data-disabled']).toBe('true');
+    expect(failedSelected.attrs['aria-label']).toBe('Payment method unavailable');
+    expect(hasTestID(failed, 'rider-request-payment-error')).toBe(true);
+    expect(failed).toContain('Payment methods unavailable.');
+    expect(failed).toContain('Retry');
+    expect(hasTestID(failed, 'rider-request-payment-menu')).toBe(false);
+    expect(findTag(parseTags(failed), 'rider-request').attrs['data-disabled']).toBe('true');
+
+    const ready = renderHome({ ready: true });
+    expect(findTag(parseTags(ready), 'rider-request').attrs['data-disabled']).toBe('false');
+  });
+
+  it('scales the payment control at 200% text', () => {
+    viewport.fontScale = 2;
+    const html = render(
+      <RequestPaymentControl
+        selection={{ kind: 'auto' }}
+        methods={[methodView('pm1', true), methodView('pm2', false)]}
+        loading={false}
+        onSelect={() => undefined}
+        onRetry={() => undefined}
+        initialOpen
+      />,
+    );
+    const tags = parseTags(html);
+    const selected = findTag(tags, 'rider-request-payment-selected');
+    expect(selected.attrs['data-style-min-height']).toBe('48');
+    const cashOption = findTag(tags, 'rider-request-payment-option-cash');
+    expect(cashOption.attrs['data-style-min-height']).toBe('48');
+    expect(html).toContain('data-style-font-size="32"');
+    const menu = findTag(tags, 'rider-request-payment-menu');
+    expect(Number(menu.attrs['data-style-max-height'])).toBeGreaterThan(0);
+    expect(menu.attrs['data-scroll']).toBe('true');
   });
 });

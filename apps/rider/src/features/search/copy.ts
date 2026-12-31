@@ -15,3 +15,13 @@ export function placeSearchCopy(mode: PlaceSearchMode): PlaceSearchCopy {
   }
   return { title: 'Where to?', placeholder: 'Search a destination' };
 }
+
+/** Fallback favorite name for the active picker mode (no Drop-off wording). */
+export function placeSearchFavoriteFallbackName(mode: PlaceSearchMode): 'Pickup' | 'Destination' {
+  return mode === 'pickup' ? 'Pickup' : 'Destination';
+}
+
+/** Rider-facing save action label for the active picker mode. */
+export function placeSearchFavoriteSaveLabel(mode: PlaceSearchMode): string {
+  return mode === 'pickup' ? 'Save current pickup' : 'Save current destination';
+}

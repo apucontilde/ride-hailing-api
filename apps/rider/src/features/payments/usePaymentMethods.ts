@@ -21,7 +21,9 @@ export interface PaymentMethodsResource {
  */
 export function usePaymentMethods(active: boolean): PaymentMethodsResource {
   const [methods, setMethods] = useState<readonly RiderPaymentMethodView[]>([]);
-  const [loading, setLoading] = useState(active);
+  // Start non-settled so the first active frame (or re-entry from Payments)
+  // shows loading instead of transiently resolving Cash while methods refetch.
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
   const [version, setVersion] = useState(0);
   const requestIdRef = useRef(0);
@@ -30,7 +32,7 @@ export function usePaymentMethods(active: boolean): PaymentMethodsResource {
     if (!active) {
       requestIdRef.current += 1;
       setMethods([]);
-      setLoading(false);
+      setLoading(true);
       setError(undefined);
       return;
     }
@@ -68,5 +70,5 @@ export function usePaymentMethods(active: boolean): PaymentMethodsResource {
     [],
   );
 
-  return { methods, loading, error, reload, updateMethods };
+  return { methods, loading: active ? loading : false, error, reload, updateMethods };
 }

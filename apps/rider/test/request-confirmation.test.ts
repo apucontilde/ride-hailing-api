@@ -94,7 +94,7 @@ function makeInput(overrides: Partial<RequestConfirmationInput> = {}): RequestCo
     totalDistanceM: 2094,
     totalDurationS: 190,
     paymentMethods,
-    selectedPaymentMethodId: 'pm-1',
+    paymentSelection: { kind: 'method', id: 'pm-1' },
     loading: false,
     quoteError: undefined,
     requestBusy: false,
@@ -115,7 +115,16 @@ describe('request confirmation open gating and snapshot building', () => {
     expect(canOpenRequestConfirmation(makeInput({ selectedTier: 'missing-tier' }))).toBe(false);
     expect(canOpenRequestConfirmation(makeInput({ estimates: [] }))).toBe(false);
     expect(canOpenRequestConfirmation(makeInput({ quoteError: 'Route unavailable.' }))).toBe(false);
+    expect(canOpenRequestConfirmation(makeInput({ itineraryEditorOpen: true }))).toBe(false);
+    expect(canOpenRequestConfirmation(makeInput({ paymentMethodsLoading: true }))).toBe(false);
+    expect(canOpenRequestConfirmation(makeInput({ paymentMethodsError: 'Load failed' }))).toBe(false);
+    expect(canOpenRequestConfirmation(makeInput({ paymentSelection: { kind: 'auto' } }))).toBe(true);
     expect(buildRequestConfirmationSnapshot(makeInput({ loading: true }))).toBeUndefined();
+    expect(buildRequestConfirmationSnapshot(makeInput({ itineraryEditorOpen: true }))).toBeUndefined();
+    expect(buildRequestConfirmationSnapshot(makeInput({ paymentMethodsLoading: true })))
+      .toBeUndefined();
+    expect(buildRequestConfirmationSnapshot(makeInput({ paymentMethodsError: 'Load failed' })))
+      .toBeUndefined();
   });
 
   it('captures the API-quoted total, breakdown, route summary, tier and payment', () => {
@@ -128,9 +137,11 @@ describe('request confirmation open gating and snapshot building', () => {
     expect(snapshot.totalText).toBe(formatApiMoney(7.11, 'USD'));
     expect(snapshot.breakdown.at(-1)).toEqual({ label: 'Total', value: formatApiMoney(7.11, 'USD') });
     expect(snapshot.breakdown.some((row) => row.label === 'Conditions multiplier' && row.value === '1.25×')).toBe(true);
+    expect(snapshot.paymentKind).toBe('method');
     expect(snapshot.paymentMethodId).toBe('pm-1');
     expect(snapshot.paymentLabel).toBe('Visa ending in 4242');
     expect(snapshot.paymentDetail).toBe('Card · Expires 12/2030');
+    expect(snapshot.paymentSubmit).toEqual({ paymentMethodId: 'pm-1' });
     expect(snapshot.routeSummary).toBe('2.1 km · 4 min');
     expect(REQUEST_CONFIRMATION_TIER_CAVEAT).toContain('Price tier only');
   });
@@ -141,17 +152,21 @@ describe('request confirmation open gating and snapshot building', () => {
       dropoff: { lat: 3, lng: 4 },
       estimates: [{ vehicle_type: 'sedan', total: 4.5 } as HandlerEstimate],
       currency: 'EUR',
-      selectedPaymentMethodId: undefined,
+      paymentSelection: { kind: 'auto' },
     }));
     expect(snapshot).toBeDefined();
     if (snapshot === undefined) return;
     expect(snapshot.pickupLabel).toBe('Current location');
-    expect(snapshot.dropoffLabel).toBe('Dropoff');
+    expect(snapshot.dropoffLabel).toBe('Destination');
     expect(snapshot.totalText).toBe(formatApiMoney(4.5, 'EUR'));
     expect(snapshot.breakdown[0]).toEqual({ label: 'Base fare', value: 'Price unavailable' });
+    expect(snapshot.paymentKind).toBe('cash');
     expect(snapshot.paymentMethodId).toBeUndefined();
-    expect(snapshot.paymentLabel).toBe('No payment method');
-    expect(snapshot.paymentDetail).toBeUndefined();
+    expect(snapshot.paymentLabel).toBe('Cash');
+    expect(snapshot.paymentDetail).toBe(
+      'Pay the driver directly. The app only records that payment was received.',
+    );
+    expect(snapshot.paymentSubmit).toEqual({ paymentMethodType: 'cash' });
 
     const unknown = buildRequestConfirmationSnapshot(makeInput({
       estimates: [{ vehicle_type: 'sedan', base_fare: 1, distance_fare: 2, time_fare: 3 } as HandlerEstimate],
@@ -221,6 +236,38 @@ describe('request confirmation open gating and snapshot building', () => {
       paymentMethodId: 'pm-1',
     });
     expect(createInput.stops).toHaveLength(2);
+
+    const cashSnapshot = buildRequestConfirmationSnapshot(makeInput({
+      paymentSelection: { kind: 'cash' },
+    }));
+    expect(cashSnapshot?.paymentKind).toBe('cash');
+    expect(cashSnapshot?.paymentSubmit).toEqual({ paymentMethodType: 'cash' });
+    const cashCreate = requestConfirmationCreateInput(cashSnapshot!);
+    expect(cashCreate).toEqual({
+      pickup: snapshot.pickup,
+      dropoff: snapshot.dropoff,
+      stops: snapshot.stops,
+      vehicleType: 'sedan',
+      paymentMethodType: 'cash',
+    });
+    expect('paymentMethodId' in cashCreate).toBe(false);
+  });
+
+  it('keeps an explicit Cash override over a saved default card', () => {
+    const withDefault = [
+      paymentMethods[0]!,
+      { ...paymentMethods[0]!, id: 'pm-2', isDefault: true },
+    ];
+    const auto = buildRequestConfirmationSnapshot(makeInput({ paymentMethods: withDefault }));
+    expect(auto?.paymentKind).toBe('method');
+    expect(auto?.paymentLabel).toBe('Visa ending in 4242');
+    const cash = buildRequestConfirmationSnapshot(makeInput({
+      paymentMethods: withDefault,
+      paymentSelection: { kind: 'cash' },
+    }));
+    expect(cash?.paymentKind).toBe('cash');
+    expect(cash?.paymentLabel).toBe('Cash');
+    expect(cash?.paymentSubmit).toEqual({ paymentMethodType: 'cash' });
   });
 });
 
@@ -272,11 +319,14 @@ describe('request confirmation freshness and submit gating', () => {
       fallbackSnapshot,
       makeInput({ estimates: fallbackEstimate, currency: 'CRC' }),
     )).toBe(true);
-    expect(staleFor({ selectedPaymentMethodId: undefined })).toBe(true);
-    expect(staleFor({ selectedPaymentMethodId: 'pm-deleted' })).toBe(true);
+    expect(staleFor({ paymentSelection: { kind: 'auto' } })).toBe(true);
+    expect(staleFor({ paymentSelection: { kind: 'cash' } })).toBe(true);
+    expect(staleFor({ paymentSelection: { kind: 'method', id: 'pm-deleted' } })).toBe(true);
     expect(staleFor({
       paymentMethods: [{ ...paymentMethods[0]!, brand: 'mastercard' }],
     })).toBe(true);
+    expect(staleFor({ paymentMethodsLoading: true })).toBe(true);
+    expect(staleFor({ paymentMethodsError: 'Load failed' })).toBe(true);
     expect(staleFor({ totalDistanceM: 5000 })).toBe(true);
     expect(staleFor({ totalDurationS: 900 })).toBe(true);
     expect(staleFor({ routeState: { status: 'error' } })).toBe(true);

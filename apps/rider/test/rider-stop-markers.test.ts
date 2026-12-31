@@ -11,6 +11,7 @@ import {
   mergeRiderStops,
   parseRiderStops,
   parseStopProgressMessage,
+  pendingRoutePointsFromStops,
 } from '../src/features/ride/stops';
 
 function makeRide(id: string, status: string, extra: Partial<ModelRide> = {}): ModelRide {
@@ -129,6 +130,32 @@ describe('rider typed stops and marker selectors', () => {
     ]);
     expect(markerPointsFromStops(stops).some((point) => point.lat === 9.95 && point.lng === -84.06))
       .toBe(false);
+  });
+
+  it('keeps raw server route waypoint inputs even when stops carry snapped pairs', () => {
+    const wireStops = [
+      {
+        ...STOP_1,
+        status: 'pending',
+        snapped_lat: 9.9351,
+        snapped_lng: -84.0751,
+      },
+      {
+        ...STOP_2,
+        status: 'passed',
+        passed_at: '2026-12-29T10:00:00Z',
+        snapped_lat: 9.9401,
+        snapped_lng: -84.0701,
+      },
+      {
+        ...DESTINATION,
+        snapped_lat: 9.9501,
+        snapped_lng: -84.0601,
+      },
+    ];
+    expect(pendingRoutePointsFromStops(wireStops as unknown as ModelRideStop[])).toEqual([
+      { lat: 9.935, lng: -84.075, label: 'Stop One' },
+    ]);
   });
 
   it('merges passed progress monotonically over stale pending refetches', () => {

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import type { ModelRide } from '@ride-hailing/api-client';
+import { receiptCancellationSummary } from '../src/features/ride/receiptBreakdown';
 import {
   appendHistoryRides,
   beginHistoryLoadMore,
@@ -264,6 +266,32 @@ describe('ride history parsing', () => {
     const row = historyRowFromRide({ id: 'ride-3', status: 'cancelled', total_fare: 4 });
     expect(row.fare).toBe('Price unavailable');
     expect(row.pickup).toBe('Pickup');
-    expect(row.dropoff).toBe('Dropoff');
+    expect(row.dropoff).toBe('Destination');
+  });
+
+  it('keeps Cash ride history rows honest and maps Cash cancellation payment copy', () => {
+    const cancellation = receiptCancellationSummary({
+      fee_cents: 500,
+      currency: 'USD',
+      reason_code: 'rider_changed_plan',
+      reason_label: 'Rider changed plans',
+      payment: {
+        status: 'paid',
+        payment_method_type: 'cash',
+        amount_cents: 500,
+        currency: 'USD',
+      },
+    }, undefined);
+    const row = historyRowFromRide({
+      id: 'ride-cash',
+      status: 'cancelled',
+      payment_method_type: 'cash',
+      payment_status: 'paid',
+      total_fare: 12.5,
+      fare_currency: 'USD',
+    } as ModelRide & { payment_method_type: string }, cancellation);
+    expect(row.hasPaymentMethod).toBe(false);
+    expect(row.cancellation?.payment?.statusLabel).toBe('Payment received');
+    expect(row.cancellation?.payment).not.toHaveProperty('methodType');
   });
 });

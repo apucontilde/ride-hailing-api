@@ -111,16 +111,16 @@ vi.mock('../src/services/location', () => ({
 
 function renderLogin(): string {
   return renderToStaticMarkup(
-    createElement(
-      TokenProvider,
-      { mode: 'rider', appearance: 'light' },
-      createElement(LoginScreen, {
+    createElement(TokenProvider, {
+      mode: 'rider',
+      appearance: 'light',
+      children: createElement(LoginScreen, {
         onLogin: () => undefined,
         onErrorDismiss: () => undefined,
         appearancePreference: 'system',
         onAppearanceChange: () => undefined,
       }),
-    ),
+    }),
   );
 }
 

@@ -43,6 +43,7 @@ function routeResponse(
     total_distance_m: 1200,
     total_duration_s: 240,
     is_estimate: false,
+    snapped_waypoints: [],
     ...overrides,
   };
 }

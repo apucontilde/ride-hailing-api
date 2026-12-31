@@ -1,53 +1,73 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFailureMessage, riderApi, type ApiPoint } from '../../services/api';
-import { normalizeNearbyDriverCount } from './nearbyDrivers';
+import {
+  createNearbyDriversController,
+  normalizeNearbyDriverCount,
+  type NearbyDriversController,
+  type NearbyDriversState,
+} from './nearbyDrivers';
 
-export interface NearbyDriversState {
-  readonly status: 'idle' | 'loading' | 'ready' | 'error';
-  readonly count: number | undefined;
-  readonly error: string | undefined;
-}
+export type { NearbyDriversState } from './nearbyDrivers';
 
 export interface NearbyDriversResult extends NearbyDriversState {
   readonly retry: () => void;
 }
 
-const IDLE: NearbyDriversState = { status: 'idle', count: undefined, error: undefined };
+const IDLE: NearbyDriversState = {
+  status: 'idle',
+  count: undefined,
+  error: undefined,
+  refreshInSeconds: 0,
+};
 
-/** Nearby-driver context for a known pickup; errors stay errors, never zero. */
+/**
+ * Nearby-driver context for a known pickup. Timing/fetch runs continuously
+ * while enabled (authenticated with a pickup); label changes never restart the
+ * timer because the controller keys pickup by coordinates only.
+ */
 export function useNearbyDrivers(
   pickup: ApiPoint | null,
   enabled: boolean,
 ): NearbyDriversResult {
   const [state, setState] = useState<NearbyDriversState>(IDLE);
-  const [version, setVersion] = useState(0);
-  const retry = useCallback(() => setVersion((current) => current + 1), []);
+  const controllerRef = useRef<NearbyDriversController | null>(null);
+  if (controllerRef.current === null) {
+    controllerRef.current = createNearbyDriversController({
+      now: () => Date.now(),
+      setTimeout: (handler, delayMs) => globalThis.setTimeout(handler, delayMs),
+      clearTimeout: (handle) =>
+        globalThis.clearTimeout(handle as ReturnType<typeof setTimeout>),
+      fetch: (point) =>
+        riderApi.nearbyDrivers(point).then((body) =>
+          normalizeNearbyDriverCount(body.drivers),
+        ),
+      errorMessage: apiFailureMessage,
+      onState: setState,
+    });
+  }
+  const pickupLat = pickup?.lat;
+  const pickupLng = pickup?.lng;
+  const pickupKey = pickupLat !== undefined && pickupLng !== undefined
+    ? `${pickupLat},${pickupLng}`
+    : null;
 
   useEffect(() => {
-    if (!enabled || pickup === null) {
-      setState(IDLE);
+    const controller = controllerRef.current;
+    if (!controller) return;
+    if (!enabled || pickupKey === null || pickupLat === undefined || pickupLng === undefined) {
+      controller.setPickup(null);
       return;
     }
-    let alive = true;
-    setState({ status: 'loading', count: undefined, error: undefined });
-    riderApi.nearbyDrivers(pickup)
-      .then((body) => {
-        if (!alive) return;
-        const count = normalizeNearbyDriverCount(body.drivers);
-        if (count === undefined) {
-          setState({ status: 'error', count: undefined, error: 'Nearby drivers unavailable' });
-          return;
-        }
-        setState({ status: 'ready', count, error: undefined });
-      })
-      .catch((cause: unknown) => {
-        if (!alive) return;
-        setState({ status: 'error', count: undefined, error: apiFailureMessage(cause) });
-      });
-    return () => {
-      alive = false;
-    };
-  }, [enabled, pickup, version]);
+    controller.setPickup({ lat: pickupLat, lng: pickupLng });
+  }, [enabled, pickupKey, pickupLat, pickupLng]);
+
+  useEffect(() => () => {
+    controllerRef.current?.stop();
+  }, []);
+
+  const retry = useCallback(() => {
+    controllerRef.current?.retry();
+  }, []);
 
   return { ...state, retry };
 }

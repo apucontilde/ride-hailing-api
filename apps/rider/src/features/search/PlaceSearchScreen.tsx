@@ -19,7 +19,11 @@ import { favoriteToPlace, type FavoritePoint } from '../favorites/favorites';
 import { useFavorites } from '../favorites/useFavorites';
 import MapView from '../map/MapView';
 import type { PlaceResult } from '../ride/places';
-import { placeSearchCopy, type PlaceSearchMode } from './copy';
+import {
+  placeSearchCopy,
+  placeSearchFavoriteFallbackName,
+  type PlaceSearchMode,
+} from './copy';
 import type { PlaceDetailState } from './placeDetails';
 
 const NO_ROUTE: RouteRenderState = { status: 'error' };
@@ -284,7 +288,7 @@ export default function PlaceSearchScreen({
               : () => {
                   void favorites.save(
                     favoriteSavePoint,
-                    mode === 'pickup' ? 'Pickup' : 'Drop-off',
+                    placeSearchFavoriteFallbackName(mode),
                   );
                 }}
           />

@@ -23,7 +23,10 @@ const tokens = mapKitTokens({
 
 describe('route honesty', () => {
   it('maps a failed route to error with no polyline props', () => {
-    const state = routeStateFromApi({ polyline: [{ lat: 1, lng: 2 }] }, true);
+    const state = routeStateFromApi({
+      polyline: [{ lat: 1, lng: 2 }],
+      snapped_waypoints: [],
+    }, true);
     expect(state).toEqual({ status: 'error' });
     expect(polylineProps(state, tokens)).toBeNull();
   });
@@ -32,6 +35,7 @@ describe('route honesty', () => {
     const state = routeStateFromApi({
       polyline: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }],
       is_estimate: true,
+      snapped_waypoints: [],
     }, false);
     expect(state.status).toBe('estimate');
     const props = polylineProps(state, tokens);
@@ -40,26 +44,63 @@ describe('route honesty', () => {
   });
 
   it('treats an empty or one-point polyline as an error, never a straight line', () => {
-    expect(routeStateFromApi({ polyline: [] }, false)).toEqual({ status: 'error' });
-    expect(routeStateFromApi({ polyline: [{ lat: 1, lng: 2 }] }, false)).toEqual({ status: 'error' });
+    expect(routeStateFromApi({ polyline: [], snapped_waypoints: [] }, false))
+      .toEqual({ status: 'error' });
+    expect(routeStateFromApi({ polyline: [{ lat: 1, lng: 2 }], snapped_waypoints: [] }, false))
+      .toEqual({ status: 'error' });
   });
 
   it('rejects a malformed 200 payload as a whole instead of filtering a partial line', () => {
     expect(routeStateFromApi({
       polyline: [{ lat: 1, lng: 2 }, { lat: undefined, lng: 2 }, { lat: 3, lng: 4 }],
+      snapped_waypoints: [],
     }, false)).toEqual({ status: 'error' });
     expect(routeStateFromApi({
       polyline: [{ lat: 1, lng: 2 }, { lat: Number.NaN, lng: 4 }],
+      snapped_waypoints: [],
     }, false)).toEqual({ status: 'error' });
     expect(routeStateFromApi({
       polyline: [{ lat: 1, lng: 2 }, { lat: 91, lng: 4 }],
+      snapped_waypoints: [],
     }, false)).toEqual({ status: 'error' });
-    expect(routeStateFromApi({}, false)).toEqual({ status: 'error' });
+    expect(routeStateFromApi({ snapped_waypoints: [] }, false)).toEqual({ status: 'error' });
+  });
+
+  it('keeps route honesty independent of additive snapped_waypoints', () => {
+    const response = {
+      polyline: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }],
+      is_estimate: false,
+      snapped_waypoints: [
+        {
+          raw_lat: 1,
+          raw_lng: 2,
+          snapped_lat: 1.001,
+          snapped_lng: 2.001,
+        },
+      ],
+    };
+    const ready = routeStateFromApi(
+      response as unknown as Parameters<typeof routeStateFromApi>[0],
+      false,
+    );
+    expect(ready).toEqual({
+      status: 'ready',
+      coordinates: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }],
+    });
+    const failed = routeStateFromApi(
+      response as unknown as Parameters<typeof routeStateFromApi>[0],
+      true,
+    );
+    expect(failed).toEqual({ status: 'error' });
+    expect(polylineProps(failed, tokens)).toBeNull();
   });
 
   it('packages the same coordinates into GeoJSON with token paint', () => {
     const line = polylineProps(
-      routeStateFromApi({ polyline: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }] }, false),
+      routeStateFromApi({
+        polyline: [{ lat: 1, lng: 2 }, { lat: 3, lng: 4 }],
+        snapped_waypoints: [],
+      }, false),
       tokens,
     );
     expect(line).not.toBeNull();

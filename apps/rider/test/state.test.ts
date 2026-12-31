@@ -7,7 +7,6 @@ import {
   isRiderLocationLive,
   isUnknownEta,
   latestRiderDestination,
-  pointsFromStops,
   riderCancelReset,
   riderEtaForStage,
   riderRouteRetryReset,
@@ -139,15 +138,6 @@ describe('ride data helpers', () => {
     expect(isRiderLocationLive('trip')).toBe(true);
     expect(isRiderLocationLive('home')).toBe(false);
     expect(isRiderLocationLive('receipt')).toBe(false);
-  });
-
-  it('reads ordered server stops and drops malformed coordinates', () => {
-    expect(pointsFromStops([
-      { id: 'a', lat: 1, lng: 2, address: 'A' },
-      { id: 'b' },
-      { id: 'c', lat: Number.NaN, lng: 3 },
-    ])).toEqual([{ lat: 1, lng: 2, label: 'A' }]);
-    expect(pointsFromStops(undefined)).toEqual([]);
   });
 
   it('uses one concise copy hierarchy for rider trip states', () => {

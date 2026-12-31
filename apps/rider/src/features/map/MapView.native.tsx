@@ -3,16 +3,17 @@ import { Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import {
   MAP_ATTRIBUTION,
+  displayLocatorItineraryPoints,
+  displayPointForRoute,
   hasLocatorItinerary,
+  isRawEstimateRoute,
   isValidLocation,
   locatorBounds,
   locatorCopy,
-  locatorItineraryPoints,
   mapCenterPoint,
   markerLayout,
   markerSpec,
   resolveLocatorPress,
-  snapPickupToRoad,
   type LocatorFocus,
   type LocatorPoint,
   type LocatorPressResult,
@@ -75,14 +76,19 @@ export default function MapView({
   }, []);
   const hasLocation = isValidLocation(riderLocation.location);
   const currentPoint = hasLocation ? riderLocation.location : undefined;
-  const pickupMarker = pickup ? snapPickupToRoad(pickup, route) : undefined;
-  const hasItinerary = hasLocatorItinerary(pickup, dropoff);
+  // Markers render at resolved display coordinates: valid flat snap pairs
+  // when the route is road-snapped, raw coordinates on a raw-pin estimate.
+  // Driver/person/current-location markers are never snapped.
+  const pickupMarker = pickup ? displayPointForRoute(pickup, pickup, route) : undefined;
+  const dropoffMarker = dropoff ? displayPointForRoute(dropoff, dropoff, route) : undefined;
+  const stopMarkers = stops?.map((stop) => displayPointForRoute(stop, stop, route));
+  const hasItinerary = hasLocatorItinerary(pickupMarker, dropoffMarker);
 
   const centerPoint: MapPoint | undefined = mapCenterPoint({
     rider,
     driver,
-    pickup,
-    dropoff,
+    pickup: pickupMarker,
+    dropoff: dropoffMarker,
     current: currentPoint,
   });
   const center: [number, number] = [
@@ -93,8 +99,8 @@ export default function MapView({
   // rider marker is a deliberate camera move; route coordinate updates and
   // driver/location fixes are not (the route reveal is the only map motion on
   // a fresh fix).
-  const itineraryKey = riderItineraryKey({ pickup, stops, dropoff });
-  const framingItinerary = hasRiderFramingItinerary({ pickup, stops, dropoff });
+  const itineraryKey = riderItineraryKey({ pickup, stops, dropoff, route });
+  const framingItinerary = hasRiderFramingItinerary({ pickup, stops, dropoff, route });
   const fallbackKey = framingItinerary
     ? ''
     : `${rider?.lat ?? ''},${rider?.lng ?? ''}|${currentPoint?.lat ?? ''},${currentPoint?.lng ?? ''}`;
@@ -217,13 +223,14 @@ export default function MapView({
       return;
     }
     if (result.action === 'fit-itinerary') {
-      const points = locatorItineraryPoints({
+      const points = displayLocatorItineraryPoints({
         pickup,
         stops,
         dropoff,
         driver,
         rider,
         route: route.status === 'error' ? [] : route.coordinates,
+        forceRaw: isRawEstimateRoute(route),
       });
       const bounds = locatorBounds(points);
       if (!bounds) return;
@@ -323,8 +330,8 @@ export default function MapView({
           </GeoJSONSource>
         ) : null}
         {pickupMarker ? <Marker lngLat={[pickupMarker.lng, pickupMarker.lat]}>{markerView('pickup', {})}</Marker> : null}
-        {dropoff ? <Marker lngLat={[dropoff.lng, dropoff.lat]}>{markerView('destination', {})}</Marker> : null}
-        {stops?.map((stop, index) => (
+        {dropoffMarker ? <Marker lngLat={[dropoffMarker.lng, dropoffMarker.lat]}>{markerView('destination', {})}</Marker> : null}
+        {stopMarkers?.map((stop, index) => (
           <Marker key={`stop-${index}`} lngLat={[stop.lng, stop.lat]}>
             {markerView('stop', { stopIndex: index })}
           </Marker>

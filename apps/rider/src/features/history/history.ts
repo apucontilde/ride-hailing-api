@@ -278,7 +278,7 @@ export function historyRowFromRide(
 ): RideHistoryRowView {
   const dateTime = historyRideDate(ride);
   const pickup = clean(ride.pickup_address) || 'Pickup';
-  const dropoff = clean(ride.dropoff_address) || 'Dropoff';
+  const dropoff = clean(ride.dropoff_address) || 'Destination';
   const currency = typeof ride.fare_currency === 'string' ? ride.fare_currency : undefined;
   const cancellation = historyCancellationFromRide(ride, receiptCancellation);
   return {

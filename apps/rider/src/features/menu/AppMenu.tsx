@@ -6,12 +6,20 @@ import { isRiderMenuSection, type RiderMenuSection, type RiderStage } from '../r
 export interface RiderTopBarProps {
   readonly open: boolean;
   readonly stage: RiderStage;
+  /** Shows the place-style Back control while the Home itinerary editor is open. */
+  readonly showEditorBack?: boolean;
   readonly onOpen: () => void;
   readonly onBack: () => void;
 }
 
 /** Top-bar composition: screen Back on the left, global Menu on the right. */
-export function RiderTopBar({ open, stage, onOpen, onBack }: RiderTopBarProps) {
+export function RiderTopBar({
+  open,
+  stage,
+  showEditorBack = false,
+  onOpen,
+  onBack,
+}: RiderTopBarProps) {
   const textScale = useTextScale();
   return (
     <TopBar
@@ -22,7 +30,7 @@ export function RiderTopBar({ open, stage, onOpen, onBack }: RiderTopBarProps) {
       leading={
         <>
           <MenuButton testID="rider-menu-open" onPress={onOpen} open={open} />
-          {stage === 'search' ? (
+          {stage === 'search' || showEditorBack ? (
             <BackButton testID="rider-place-back" onPress={onBack} label="Back" />
           ) : isRiderMenuSection(stage) ? (
             <BackButton testID="rider-section-back" onPress={onBack} label="Back" />

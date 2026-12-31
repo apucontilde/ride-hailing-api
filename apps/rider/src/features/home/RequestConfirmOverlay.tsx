@@ -5,7 +5,6 @@ import {
   Platform,
   Pressable,
   View,
-  useWindowDimensions,
 } from 'react-native';
 import { RideConfirmSheet, useTheme } from '@poc/ui';
 import { useTextScale } from '../a11y/textScale';
@@ -38,8 +37,6 @@ export function RequestConfirmOverlay({
 }: RequestConfirmOverlayProps) {
   const theme = useTheme();
   const textScale = useTextScale();
-  const { height } = useWindowDimensions();
-  const maxHeight = Math.max(theme.size.touchMin * 8, height - theme.space[5] * 2);
 
   useEffect(() => {
     const subscription = BackHandler?.addEventListener?.('hardwareBackPress', () => {
@@ -92,16 +89,22 @@ export function RequestConfirmOverlay({
       />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ maxHeight: '94%', width: '100%', zIndex: 1 }}
+        style={{ maxHeight: '94%', width: '100%', zIndex: 1, flexShrink: 1, minHeight: 0 }}
       >
-        <View style={{ padding: theme.space[3], paddingBottom: theme.space[4] }}>
+        <View
+          style={{
+            padding: theme.space[3],
+            paddingBottom: theme.space[4],
+            flexShrink: 1,
+            minHeight: 0,
+          }}
+        >
             <RideConfirmSheet
-              maxHeight={maxHeight}
               title="Review your ride"
               eyebrow="CONFIRM REQUEST"
               pickupLabel="Pickup"
               pickup={snapshot.pickupLabel}
-              dropoffLabel="Dropoff"
+              dropoffLabel="Destination"
               dropoff={snapshot.dropoffLabel}
               stops={snapshot.stopRows}
               stopsLabel="Stops"

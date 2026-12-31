@@ -2,11 +2,12 @@ import type { HandlerEstimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import type { ApiPoint } from '../../services/api';
 import {
-  paymentMethodDetail,
-  paymentMethodLabel,
-  resolveSelectedPaymentMethodId,
+  resolveRequestPayment,
+  type RequestPaymentSelection,
+  type RequestPaymentSubmitPayload,
+  type ResolvedRequestPayment,
+  type RiderPaymentMethodView,
 } from '../payments/payments';
-import type { RiderPaymentMethodView } from '../payments/payments';
 import { estimateBreakdownRows } from '../ride/estimateBreakdown';
 import type { EstimateBreakdownRow } from '../ride/estimateBreakdown';
 import { formatApiMoney, tierIdFor, tierLabelFor } from '../ride/format';
@@ -30,11 +31,14 @@ export interface RequestConfirmationInput {
   readonly totalDistanceM: number | undefined;
   readonly totalDurationS: number | undefined;
   readonly paymentMethods: readonly RiderPaymentMethodView[];
-  readonly selectedPaymentMethodId: string | undefined;
+  readonly paymentSelection?: RequestPaymentSelection;
+  readonly paymentMethodsLoading?: boolean;
+  readonly paymentMethodsError?: string | undefined;
   readonly loading?: boolean;
   readonly quoteError?: string | undefined;
   readonly requestBusy?: boolean;
   readonly rideActive?: boolean;
+  readonly itineraryEditorOpen?: boolean;
 }
 
 export interface RequestConfirmationStopRow {
@@ -52,9 +56,11 @@ export interface RequestConfirmationSnapshot {
   readonly currency: string | undefined;
   readonly totalText: string;
   readonly breakdown: readonly EstimateBreakdownRow[];
+  readonly paymentKind: ResolvedRequestPayment['kind'];
   readonly paymentMethodId: string | undefined;
   readonly paymentLabel: string;
   readonly paymentDetail: string | undefined;
+  readonly paymentSubmit: RequestPaymentSubmitPayload;
   readonly routeSummary: string | undefined;
   readonly pickupLabel: string;
   readonly dropoffLabel: string;
@@ -67,7 +73,8 @@ export interface RequestConfirmationCreateInput {
   readonly dropoff: ApiPoint;
   readonly stops: readonly ApiPoint[];
   readonly vehicleType: string | undefined;
-  readonly paymentMethodId: string | undefined;
+  readonly paymentMethodType?: 'cash';
+  readonly paymentMethodId?: string;
 }
 
 interface SelectedEstimate {
@@ -124,6 +131,31 @@ function pointFingerprint(point: ApiPoint | null): readonly [number, number, str
   return [point.lat, point.lng, trimmedLabel(point.label) ?? ''];
 }
 
+function inputPaymentSelection(input: RequestConfirmationInput): RequestPaymentSelection {
+  return input.paymentSelection ?? { kind: 'auto' };
+}
+
+function resolvedInputPayment(
+  input: RequestConfirmationInput,
+): ResolvedRequestPayment | undefined {
+  return resolveRequestPayment(input.paymentSelection, input.paymentMethods, {
+    loading: input.paymentMethodsLoading === true,
+    error: input.paymentMethodsError,
+  });
+}
+
+function paymentFingerprint(resolved: ResolvedRequestPayment | undefined): unknown {
+  if (resolved === undefined) return null;
+  return {
+    kind: resolved.kind,
+    id: resolved.kind === 'method' ? resolved.id : null,
+    label: resolved.label,
+    detail: resolved.detail ?? null,
+    isDefault: resolved.isDefault,
+    submit: resolved.submit,
+  };
+}
+
 function estimateFingerprint(
   selected: SelectedEstimate,
   fallbackCurrency: string | undefined,
@@ -158,26 +190,20 @@ export function requestConfirmationContextKey(
   if (pickup === null || dropoff === null) return undefined;
   const selected = selectedEstimate(input);
   if (selected === undefined) return undefined;
-  const paymentMethodId = resolveSelectedPaymentMethodId(
-    input.paymentMethods,
-    input.selectedPaymentMethodId,
-  );
-  const method = paymentMethodId === undefined
-    ? undefined
-    : input.paymentMethods.find((candidate) => candidate.id === paymentMethodId);
+  const selection = inputPaymentSelection(input);
+  const resolvedPayment = resolvedInputPayment(input);
   return JSON.stringify({
     pickup: pointFingerprint(pickup),
     dropoff: pointFingerprint(dropoff),
     stops: input.stops.map((stop) => pointFingerprint(stop)),
     tierId: selected.tierId,
     estimate: estimateFingerprint(selected, input.currency),
-    payment: method === undefined
-      ? null
-      : {
-          id: method.id,
-          label: paymentMethodLabel(method),
-          detail: paymentMethodDetail(method) ?? null,
-        },
+    paymentSelection: selection.kind === 'method'
+      ? { kind: 'method', id: selection.id }
+      : { kind: selection.kind },
+    payment: paymentFingerprint(resolvedPayment),
+    paymentMethodsLoading: input.paymentMethodsLoading === true,
+    paymentMethodsError: input.paymentMethodsError ?? null,
     routeSummary: knownRouteSummary(input) ?? null,
     loading: input.loading === true,
     quoteError: input.quoteError ?? null,
@@ -185,9 +211,18 @@ export function requestConfirmationContextKey(
 }
 
 export function canOpenRequestConfirmation(input: RequestConfirmationInput): boolean {
+  if (input.itineraryEditorOpen === true) return false;
   if (input.loading === true) return false;
   if (input.requestBusy === true || input.rideActive === true) return false;
   if (input.quoteError !== undefined) return false;
+  if (input.paymentMethodsLoading === true) return false;
+  if (
+    typeof input.paymentMethodsError === 'string'
+    && input.paymentMethodsError.trim().length > 0
+  ) {
+    return false;
+  }
+  if (resolvedInputPayment(input) === undefined) return false;
   if (input.pickup === null || input.dropoff === null) return false;
   if (input.estimates.length === 0) return false;
   return selectedEstimate(input) !== undefined;
@@ -208,13 +243,9 @@ export function buildRequestConfirmationSnapshot(
 
   const estimate = { ...selected.estimate };
   const currency = estimate.currency ?? input.currency;
-  const paymentMethodId = resolveSelectedPaymentMethodId(
-    input.paymentMethods,
-    input.selectedPaymentMethodId,
-  );
-  const method = paymentMethodId === undefined
-    ? undefined
-    : input.paymentMethods.find((candidate) => candidate.id === paymentMethodId);
+  const resolvedPayment = resolvedInputPayment(input);
+  if (resolvedPayment === undefined) return undefined;
+  const paymentMethodId = resolvedPayment.kind === 'method' ? resolvedPayment.id : undefined;
   const stops = input.stops.map(copyPoint);
 
   return {
@@ -227,12 +258,14 @@ export function buildRequestConfirmationSnapshot(
     currency: input.currency,
     totalText: formatApiMoney(estimate.total, currency),
     breakdown: estimateBreakdownRows(estimate, input.currency),
+    paymentKind: resolvedPayment.kind,
     paymentMethodId,
-    paymentLabel: method === undefined ? 'No payment method' : paymentMethodLabel(method),
-    paymentDetail: method === undefined ? undefined : paymentMethodDetail(method),
+    paymentLabel: resolvedPayment.label,
+    paymentDetail: resolvedPayment.detail,
+    paymentSubmit: resolvedPayment.submit,
     routeSummary: knownRouteSummary(input),
     pickupLabel: trimmedLabel(pickup.label) ?? 'Current location',
-    dropoffLabel: trimmedLabel(dropoff.label) ?? 'Dropoff',
+    dropoffLabel: trimmedLabel(dropoff.label) ?? 'Destination',
     stopRows: stopRows(stops),
     fingerprint,
   };
@@ -260,11 +293,14 @@ export function canSubmitRequestConfirmation(input: {
 export function requestConfirmationCreateInput(
   snapshot: RequestConfirmationSnapshot,
 ): RequestConfirmationCreateInput {
-  return {
+  const base = {
     pickup: snapshot.pickup,
     dropoff: snapshot.dropoff,
     stops: snapshot.stops,
     vehicleType: snapshot.estimate.vehicle_type,
-    paymentMethodId: snapshot.paymentMethodId,
   };
+  if ('paymentMethodType' in snapshot.paymentSubmit) {
+    return { ...base, paymentMethodType: snapshot.paymentSubmit.paymentMethodType };
+  }
+  return { ...base, paymentMethodId: snapshot.paymentSubmit.paymentMethodId };
 }

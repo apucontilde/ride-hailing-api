@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import type { CallArgs, ModelRide, OperationDescriptor } from '@ride-hailing/api-client';
+import type {
+  CallArgs,
+  HandlerRideRequest,
+  HandlerUpdateRidePaymentMethodRequest,
+  ModelRide,
+  OperationDescriptor,
+} from '@ride-hailing/api-client';
 import {
   initialRiderLifecycleState,
   riderLifecycleReducer,
@@ -292,7 +298,16 @@ describe('payment default selection and request preselect', () => {
     const stale = await runSetDefaultPaymentMethod('pm-2', {
       setDefault: async () => ({
         message: 'ok',
-        payment_method: { id: 'pm-2', is_default: true },
+        payment_method: {
+          id: 'pm-2',
+          method_type: 'card',
+          brand: 'visa',
+          last4: '4242',
+          exp_month: 12,
+          exp_year: 2030,
+          created_at: 't',
+          is_default: true,
+        },
       }),
       failureFrom: () => ({ message: 'unexpected' }),
       isCurrent: () => false,
@@ -336,8 +351,9 @@ describe('ride payment status mapping', () => {
     for (const status of ['pending', 'accepted', 'driver_arrived', 'in_progress']) {
       expect(canChangeRidePayment(status, 'pending')).toBe(true);
     }
-    expect(canChangeRidePayment('completed', 'pending')).toBe(true);
-    expect(canChangeRidePayment('completed', 'failed')).toBe(true);
+    // Resolved API rule: completed rides cannot switch payment method at all.
+    expect(canChangeRidePayment('completed', 'pending')).toBe(false);
+    expect(canChangeRidePayment('completed', 'failed')).toBe(false);
     expect(canChangeRidePayment('completed', 'paid')).toBe(false);
     expect(canChangeRidePayment('cancelled', 'pending')).toBe(false);
     expect(canChangeRidePayment(undefined, 'pending')).toBe(false);
@@ -385,7 +401,7 @@ describe('ride payment status mapping', () => {
       type: 'ride.updated',
       ride_id: 'r1',
       payment_status: 'bogus',
-    })).toBeUndefined();
+    } as unknown as Parameters<typeof paymentPatchFromRideMessage>[0])).toBeUndefined();
 
     const current = {
       id: 'r1',
@@ -465,7 +481,7 @@ describe('ride payment status mapping', () => {
 });
 
 describe('rider payment API facade and idempotency', () => {
-  it('uses generated operations for methods, ride payment updates, attempts, and create linkage', async () => {
+  it('uses generated operations for explicit Cash/saved create and update bodies, attempts, and defaults', async () => {
     class RecordingApi extends RiderApi {
       readonly calls: Array<{ id: string; args: CallArgs }> = [];
       override async call<T>(operation: OperationDescriptor<T>, args: CallArgs = {}): Promise<T> {
@@ -476,16 +492,34 @@ describe('rider payment API facade and idempotency', () => {
     const api = new RecordingApi();
     const pickup = { lat: 1, lng: 2 };
     const dropoff = { lat: 3, lng: 4 };
+    const baseRide = {
+      pickup_lat: pickup.lat,
+      pickup_lng: pickup.lng,
+      dropoff_lat: dropoff.lat,
+      dropoff_lng: dropoff.lng,
+    };
+    const cashRideBody: HandlerRideRequest = { ...baseRide, payment_method_type: 'cash' };
+    const savedRideBody: HandlerRideRequest = { ...baseRide, payment_method_id: 'pm-1' };
+    const cashUpdateBody: HandlerUpdateRidePaymentMethodRequest = {
+      payment_method_type: 'cash',
+    };
+    const savedUpdateBody: HandlerUpdateRidePaymentMethodRequest = {
+      payment_method_id: 'pm-1',
+    };
 
     await api.paymentMethods();
     await api.addPaymentMethod({ method_type: 'card', brand: 'visa', last4: '4242', exp_month: 12, exp_year: 2030 });
     await api.deletePaymentMethod('pm-1');
-    await api.updateRidePaymentMethod('ride-1', 'pm-1');
-    await api.updateRidePaymentMethod('ride-1', null);
-    await api.updateRidePaymentMethod('ride-1', 'pm-1', 3);
+    await api.updateRidePaymentMethod('ride-1', { kind: 'method', id: 'pm-1' });
+    await api.updateRidePaymentMethod('ride-1', { kind: 'cash' });
+    await api.updateRidePaymentMethod('ride-1', { kind: 'method', id: 'pm-1' }, 3);
+    await api.updateRidePaymentMethod('ride-1', {
+      payment_method_type: 'cash',
+      expected_version: 5,
+    });
     await api.retryRidePayment('ride-1', 'retry-key');
     await api.requestRide({ pickup, dropoff, paymentMethodId: 'pm-1' }, 'request-key');
-    await api.requestRide({ pickup, dropoff }, 'request-key-2');
+    await api.requestRide({ pickup, dropoff, paymentMethodType: 'cash' }, 'request-key-2');
     await api.setDefaultPaymentMethod('pm-1');
     await api.setDefaultPaymentMethod('pm-2', 'default-key');
 
@@ -493,6 +527,7 @@ describe('rider payment API facade and idempotency', () => {
       'getRiderPaymentMethods',
       'postRiderPaymentMethods',
       'deleteRiderPaymentMethodsById',
+      'putRidesByIdPayment',
       'putRidesByIdPayment',
       'putRidesByIdPayment',
       'putRidesByIdPayment',
@@ -514,12 +549,12 @@ describe('rider payment API facade and idempotency', () => {
       headers: { 'Idempotency-Key': expect.any(String) },
     });
     expect(api.calls[3]?.args).toEqual({
-      body: { payment_method_id: 'pm-1' },
+      body: savedUpdateBody,
       path: { id: 'ride-1' },
       headers: { 'Idempotency-Key': expect.any(String) },
     });
     expect(api.calls[4]?.args).toEqual({
-      body: { payment_method_id: null },
+      body: cashUpdateBody,
       path: { id: 'ride-1' },
       headers: { 'Idempotency-Key': expect.any(String) },
     });
@@ -529,28 +564,74 @@ describe('rider payment API facade and idempotency', () => {
       headers: { 'Idempotency-Key': expect.any(String) },
     });
     expect(api.calls[6]?.args).toEqual({
+      body: { payment_method_type: 'cash', expected_version: 5 },
+      path: { id: 'ride-1' },
+      headers: { 'Idempotency-Key': expect.any(String) },
+    });
+    expect(api.calls[7]?.args).toEqual({
       path: { id: 'ride-1' },
       headers: { 'Idempotency-Key': 'retry-key' },
     });
-    const linkedBody = api.calls[7]?.args.body as Record<string, unknown>;
-    expect(linkedBody.payment_method_id).toBe('pm-1');
-    expect(api.calls[7]?.args.headers).toEqual({ 'Idempotency-Key': 'request-key' });
-    const unlinkedBody = api.calls[8]?.args.body as Record<string, unknown>;
-    expect('payment_method_id' in unlinkedBody).toBe(false);
-    expect(api.calls[8]?.args.headers).toEqual({ 'Idempotency-Key': 'request-key-2' });
-    // Attempts never invent expected_version.
-    expect(api.calls[6]?.args.body).toBeUndefined();
-    // Default action is a no-body PUT with an always-present Idempotency-Key.
+    expect(api.calls[8]?.args).toEqual({
+      body: savedRideBody,
+      headers: { 'Idempotency-Key': 'request-key' },
+    });
     expect(api.calls[9]?.args).toEqual({
+      body: cashRideBody,
+      headers: { 'Idempotency-Key': 'request-key-2' },
+    });
+    expect(Object.keys(api.calls[8]?.args.body as object)).not.toContain('payment_method_type');
+    expect(Object.keys(api.calls[9]?.args.body as object)).not.toContain('payment_method_id');
+    expect(Object.keys(api.calls[3]?.args.body as object)).not.toContain('payment_method_type');
+    expect(Object.keys(api.calls[4]?.args.body as object)).not.toContain('payment_method_id');
+    // Attempts never invent expected_version.
+    expect(api.calls[7]?.args.body).toBeUndefined();
+    // Default action is a no-body PUT with an always-present Idempotency-Key.
+    expect(api.calls[10]?.args).toEqual({
       path: { id: 'pm-1' },
       headers: { 'Idempotency-Key': expect.any(String) },
     });
-    expect(api.calls[10]?.args).toEqual({
+    expect(api.calls[11]?.args).toEqual({
       path: { id: 'pm-2' },
       headers: { 'Idempotency-Key': 'default-key' },
     });
-    expect('body' in (api.calls[9]?.args ?? {})).toBe(false);
     expect('body' in (api.calls[10]?.args ?? {})).toBe(false);
+    expect('body' in (api.calls[11]?.args ?? {})).toBe(false);
+  });
+
+  it('rejects omitted, mixed, blank, null, and non-Cash selections without issuing calls', async () => {
+    class RecordingApi extends RiderApi {
+      readonly calls: Array<{ id: string; args: CallArgs }> = [];
+      override async call<T>(operation: OperationDescriptor<T>, args: CallArgs = {}): Promise<T> {
+        this.calls.push({ id: operation.id, args });
+        return {} as T;
+      }
+    }
+    const api = new RecordingApi();
+    const pickup = { lat: 1, lng: 2 };
+    const dropoff = { lat: 3, lng: 4 };
+
+    await expect(api.updateRidePaymentMethod('ride-1', null as never)).rejects.toThrow(TypeError);
+    await expect(api.updateRidePaymentMethod('ride-1', { kind: 'method', id: '   ' }))
+      .rejects.toThrow(TypeError);
+    await expect(api.updateRidePaymentMethod('ride-1', {
+      payment_method_type: 'cash',
+      payment_method_id: 'pm-1',
+    } as never)).rejects.toThrow(TypeError);
+    await expect(api.updateRidePaymentMethod('ride-1', {
+      payment_method_type: 'card',
+    } as never)).rejects.toThrow(TypeError);
+    await expect(api.requestRide({ pickup, dropoff } as never, 'key-1'))
+      .rejects.toThrow(TypeError);
+    await expect(api.requestRide({ pickup, dropoff, paymentMethodId: '   ' }, 'key-2'))
+      .rejects.toThrow(TypeError);
+    await expect(api.requestRide({
+      pickup,
+      dropoff,
+      paymentMethodType: 'cash',
+      paymentMethodId: 'pm-1',
+    } as never, 'key-3')).rejects.toThrow(TypeError);
+    expect(api.calls).toHaveLength(0);
   });
 });
 
@@ -734,9 +815,18 @@ describe('rider lifecycle payment recovery state', () => {
     expect(completed.rideStatus).toBe('completed');
     expect(completed.ride?.payment_status).toBe('pending');
 
-    const paid = riderLifecycleReducer(completed, {
+    // A status-less legacy payment patch must not mutate a completed terminal
+    // ride; a real completion frame can still carry the additive paid status.
+    const legacyLate = riderLifecycleReducer(completed, {
       type: 'rideUpdated',
       message: { type: 'ride.updated', ride_id: 'ride-1', payment_status: 'paid' },
+    });
+    expect(legacyLate).toBe(completed);
+    expect(legacyLate.ride?.payment_status).toBe('pending');
+
+    const paid = riderLifecycleReducer(completed, {
+      type: 'rideUpdated',
+      message: { type: 'ride.updated', ride_id: 'ride-1', status: 'completed', payment_status: 'paid' },
     });
     expect(paid.ride?.payment_status).toBe('paid');
     expect(paymentStatusFromRide(paid.ride).status).toBe('paid');
@@ -770,7 +860,7 @@ describe('rider lifecycle payment recovery state', () => {
       paymentConflict: {
         message: 'payment method can no longer be changed',
         requestId: 2,
-        retryChange: { methodId: 'pm-2' },
+        retryChange: { kind: 'method', id: 'pm-2' },
       },
     });
     expect(conflict).toMatchObject({
@@ -778,7 +868,7 @@ describe('rider lifecycle payment recovery state', () => {
       paymentBusy: false,
       paymentError: 'payment method can no longer be changed',
       paymentErrorKind: 'change',
-      paymentRetryChange: { methodId: 'pm-2' },
+      paymentRetryChange: { kind: 'method', id: 'pm-2' },
     });
     const retryStarted = riderLifecycleReducer(conflict, {
       type: 'paymentStarted', rideId: 'ride-1', requestId: 3,
@@ -796,6 +886,154 @@ describe('rider lifecycle payment recovery state', () => {
     });
     expect(retryDone.ride?.version).toBe(5);
     expect(retryDone.paymentRetryChange).toBeUndefined();
+
+    let cashConflict = riderLifecycleReducer(
+      riderLifecycleReducer(state, { type: 'paymentStarted', rideId: 'ride-1', requestId: 6 }),
+      {
+        type: 'paymentFailed',
+        rideId: 'ride-1',
+        requestId: 6,
+        kind: 'change',
+        message: 'payment method was modified',
+        retryChange: { kind: 'cash' },
+      },
+    );
+    expect(cashConflict.paymentRetryChange).toEqual({ kind: 'cash' });
+    cashConflict = riderLifecycleReducer(cashConflict, {
+      type: 'paymentStarted',
+      rideId: 'ride-1',
+      requestId: 7,
+    });
+    expect(cashConflict.paymentRetryChange).toBeUndefined();
+  });
+
+  it('applies additive Cash payment updates on a completed receipt ride', () => {
+    let state = activeState('ride-1', 'in_progress', {
+      payment_status: 'pending',
+      payment_method_type: 'cash',
+    } as Partial<ModelRide>);
+    state = riderLifecycleReducer(state, {
+      type: 'rideUpdated',
+      message: {
+        type: 'ride.updated',
+        ride_id: 'ride-1',
+        status: 'completed',
+        payment_status: 'pending',
+        payment_method_type: 'cash',
+      },
+    });
+    expect(state.stage).toBe('receipt');
+    expect(paymentStatusFromRide(state.ride)).toEqual({
+      status: 'pending',
+      methodType: 'cash',
+    });
+    const confirmed = riderLifecycleReducer(state, {
+      type: 'rideUpdated',
+      message: {
+        type: 'ride.updated',
+        ride_id: 'ride-1',
+        status: 'completed',
+        payment_status: 'paid',
+        payment_method_type: 'cash',
+        version: 2,
+      },
+    });
+    expect(paymentStatusFromRide(confirmed.ride)).toEqual({
+      status: 'paid',
+      methodType: 'cash',
+    });
+  });
+
+  it('never regresses confirmed paid Cash through stale rideSynced replacements', () => {
+    const paidCashState = activeState('ride-1', 'completed', {
+      payment_status: 'paid',
+      payment_method_type: 'cash',
+      payment_paid_at: '2026-12-30T10:00:00Z',
+      version: 6,
+    } as Partial<ModelRide>);
+    expect(paidCashState.stage).toBe('receipt');
+    expect(paymentStatusFromRide(paidCashState.ride)).toEqual({
+      status: 'paid',
+      methodType: 'cash',
+    });
+
+    const stalePendingNoVersion = riderLifecycleReducer(paidCashState, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'completed', {
+        payment_status: 'pending',
+        payment_method_type: 'cash',
+        payment_paid_at: null,
+      }),
+    });
+    expect(stalePendingNoVersion.ride).toMatchObject({
+      status: 'completed',
+      payment_status: 'paid',
+      payment_method_type: 'cash',
+      payment_paid_at: '2026-12-30T10:00:00Z',
+      version: 6,
+    });
+    expect(paymentStatusFromRide(stalePendingNoVersion.ride)).toEqual({
+      status: 'paid',
+      methodType: 'cash',
+    });
+
+    const staleFailedSameVersion = riderLifecycleReducer(paidCashState, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'completed', {
+        payment_status: 'failed',
+        payment_method_type: 'cash',
+        payment_failure_reason: 'card_declined',
+        version: 6,
+      }),
+    });
+    expect(staleFailedSameVersion.ride).toMatchObject({
+      payment_status: 'paid',
+      payment_method_type: 'cash',
+      payment_paid_at: '2026-12-30T10:00:00Z',
+      version: 6,
+    });
+    expect(paymentStatusFromRide(staleFailedSameVersion.ride)).toEqual({
+      status: 'paid',
+      methodType: 'cash',
+    });
+
+    const staleCardUnknownMethod = riderLifecycleReducer(paidCashState, {
+      type: 'rideSynced',
+      ride: makeRide('ride-1', 'completed', {
+        payment_status: 'paid',
+        payment_method_type: 'card',
+        payment_method_id: 'pm-stale',
+        version: 7,
+      } as Partial<ModelRide>),
+    });
+    expect(staleCardUnknownMethod.ride).toMatchObject({
+      payment_status: 'paid',
+      payment_method_type: 'cash',
+      payment_paid_at: '2026-12-30T10:00:00Z',
+      version: 7,
+    });
+
+    // A stale paymentSucceeded response also cannot reopen the confirmed ride.
+    let busy = riderLifecycleReducer(paidCashState, {
+      type: 'paymentStarted',
+      rideId: 'ride-1',
+      requestId: 10,
+    });
+    busy = riderLifecycleReducer(busy, {
+      type: 'paymentSucceeded',
+      rideId: 'ride-1',
+      requestId: 10,
+      ride: makeRide('ride-1', 'completed', {
+        payment_status: 'pending',
+        payment_method_type: 'cash',
+      }),
+    });
+    expect(busy.ride).toMatchObject({
+      payment_status: 'paid',
+      payment_method_type: 'cash',
+      payment_paid_at: '2026-12-30T10:00:00Z',
+      version: 6,
+    });
   });
 
   it('converges a refreshed ride without resurrecting an exited ride or clobbering a newer request', () => {
@@ -836,7 +1074,7 @@ describe('rider lifecycle payment recovery state', () => {
         paymentConflict: {
           message: 'old conflict',
           requestId: 8,
-          retryChange: { methodId: 'pm-1' },
+          retryChange: { kind: 'method', id: 'pm-1' },
         },
       },
     );

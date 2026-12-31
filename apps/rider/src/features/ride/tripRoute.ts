@@ -6,6 +6,10 @@ import type { RouteRenderState } from '@poc/mapkit';
 import type { ApiPoint } from '../../services/api';
 import { routeStateFromApi } from '../map/route';
 import {
+  parseRouteWaypoints,
+  type RouteWaypoint,
+} from './displayRouteMarkers';
+import {
   pendingRoutePointsFromStops,
   type RideStopInput,
 } from './stops';
@@ -47,6 +51,8 @@ export interface TripRouteDeps {
 export interface TripRouteResult {
   readonly response: HandlerNavigationRouteResponse;
   readonly routeState: RouteRenderState;
+  /** Parsed additive route `snapped_waypoints` in canonical request order. */
+  readonly snappedWaypoints: readonly RouteWaypoint[];
   readonly etaSeconds: number | undefined;
   readonly totalDistanceM: number | undefined;
   readonly totalDurationS: number | undefined;
@@ -114,6 +120,7 @@ export async function requestTripWaypointRoute(
   return {
     response,
     routeState,
+    snappedWaypoints: parseRouteWaypoints(response),
     etaSeconds: hasKnownEta(response.total_duration_s)
       ? response.total_duration_s
       : undefined,

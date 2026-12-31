@@ -4,15 +4,16 @@ import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
   MAP_ATTRIBUTION,
+  displayLocatorItineraryPoints,
+  displayPointForRoute,
   hasLocatorItinerary,
+  isRawEstimateRoute,
   isValidLocation,
   locatorCopy,
-  locatorItineraryPoints,
   mapCenterPoint,
   mapFraming,
   markerSpec,
   resolveLocatorPress,
-  snapPickupToRoad,
   type LocatorFocus,
   type LocatorPoint,
   type LocatorPressResult,
@@ -30,6 +31,7 @@ import { LocatorControl, useTheme } from '@poc/ui';
 import { useTextScale } from '../a11y/textScale';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature } from './routeGeoJson';
+import { mapPointsCoordinateKey } from './markerKeys';
 import {
   hasRiderFramingItinerary,
   riderItineraryKey,
@@ -73,10 +75,25 @@ export default function MapView({
   }, []);
   const hasLocation = isValidLocation(riderLocation.location);
   const currentPoint = hasLocation ? riderLocation.location : undefined;
-  const pickupMarker = pickup ? snapPickupToRoad(pickup, route) : undefined;
-  const hasItinerary = hasLocatorItinerary(pickup, dropoff);
-  const itineraryKey = riderItineraryKey({ pickup, stops, dropoff });
-  const fallbackKey = hasRiderFramingItinerary({ pickup, stops, dropoff })
+  // Markers render at resolved display coordinates: valid flat snap pairs
+  // when the route is road-snapped, raw coordinates on a raw-pin estimate.
+  // Driver/person/current-location markers are never snapped.
+  const pickupMarker = useMemo(
+    () => (pickup ? displayPointForRoute(pickup, pickup, route) : undefined),
+    [pickup, route.status],
+  );
+  const dropoffMarker = useMemo(
+    () => (dropoff ? displayPointForRoute(dropoff, dropoff, route) : undefined),
+    [dropoff, route.status],
+  );
+  const stopMarkers = useMemo(
+    () => stops?.map((stop) => displayPointForRoute(stop, stop, route)),
+    [stops, route.status],
+  );
+  const stopsKey = mapPointsCoordinateKey(stopMarkers);
+  const hasItinerary = hasLocatorItinerary(pickupMarker, dropoffMarker);
+  const itineraryKey = riderItineraryKey({ pickup, stops, dropoff, route });
+  const fallbackKey = hasRiderFramingItinerary({ pickup, stops, dropoff, route })
     ? ''
     : `${rider?.lat ?? ''},${rider?.lng ?? ''}|${currentPoint?.lat ?? ''},${currentPoint?.lng ?? ''}`;
   const framingKey = `${itineraryKey}|${fallbackKey}`;
@@ -100,8 +117,8 @@ export default function MapView({
     const first = mapCenterPoint({
       rider,
       driver,
-      pickup,
-      dropoff,
+      pickup: pickupMarker,
+      dropoff: dropoffMarker,
       current: currentPoint,
     });
     let map: maplibregl.Map;
@@ -248,8 +265,8 @@ export default function MapView({
     };
 
     if (pickupMarker) addMarker(pickupMarker, 'pickup', {});
-    if (dropoff) addMarker(dropoff, 'destination', {});
-    stops?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
+    if (dropoffMarker) addMarker(dropoffMarker, 'destination', {});
+    stopMarkers?.forEach((stop, index) => addMarker(stop, 'stop', { stopIndex: index }));
     if (driver) addMarker(driver, 'vehicle', { heading: driver.heading }, driverMarkerTestID);
     if (rider) addMarker(rider, 'rider', { label: rider.label }, riderMarkerTestID);
 
@@ -259,19 +276,17 @@ export default function MapView({
     };
   }, [
     ready,
-    pickup?.lat,
-    pickup?.lng,
     pickupMarker?.lat,
     pickupMarker?.lng,
-    dropoff?.lat,
-    dropoff?.lng,
+    dropoffMarker?.lat,
+    dropoffMarker?.lng,
     driver?.lat,
     driver?.lng,
     driver?.heading,
     rider?.lat,
     rider?.lng,
     rider?.label,
-    stops,
+    stopsKey,
     driverMarkerTestID,
     riderMarkerTestID,
     theme,
@@ -293,13 +308,14 @@ export default function MapView({
       return;
     }
     if (result.action === 'fit-itinerary') {
-      const points = locatorItineraryPoints({
+      const points = displayLocatorItineraryPoints({
         pickup,
         stops,
         dropoff,
         driver,
         rider,
         route: route.status === 'error' ? [] : route.coordinates,
+        forceRaw: isRawEstimateRoute(route),
       });
       const framing = mapFraming(points);
       if (!framing) return;

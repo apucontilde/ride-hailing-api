@@ -1,10 +1,18 @@
-import type { ReactNode } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  type ComponentRef,
+  type ReactNode,
+} from 'react';
+import * as ReactNative from 'react-native';
 import { Pressable, ScrollView, Text, View, useWindowDimensions } from 'react-native';
 import type { HandlerEstimate } from '@ride-hailing/api-client';
 import type { RouteRenderState } from '@poc/mapkit';
 import {
   bodyText,
   metaText,
+  numericText,
   Button,
   ErrorRow,
   Icon,
@@ -25,17 +33,23 @@ import { ScreenFrame } from '../a11y/ScreenFrame';
 import { useTextScale } from '../a11y/textScale';
 import { formatApiMoney, tierIdFor, tierLabelFor } from '../ride/format';
 import { estimateBreakdownRows } from '../ride/estimateBreakdown';
+import {
+  parseRouteWaypoints,
+  resolveRouteDisplayMarkers,
+  type RouteWaypoint,
+} from '../ride/displayRouteMarkers';
 import { routeSummaryText } from '../ride/routeSummary';
 import { etaLabel, isUnknownEta } from '../ride/state';
-import { RIDE_MAX_STOPS } from '../ride/itinerary';
+import { itineraryStopKeys, RIDE_MAX_STOPS } from '../ride/itinerary';
 import MapView from '../map/MapView';
-import { PaymentMethodOptionRow } from '../payments/PaymentMethodOptionRow';
 import {
-  paymentMethodDetail,
-  paymentMethodLabel,
-  resolveSelectedPaymentMethodId,
+  AUTO_REQUEST_PAYMENT_SELECTION,
+  resolveRequestPayment,
+  type RequestPaymentSelection,
   type RiderPaymentMethodView,
 } from '../payments/payments';
+import { RequestPaymentControl } from './RequestPaymentControl';
+import { formatNearbyDriversTimer } from './nearbyDrivers';
 import type { NearbyDriversState } from './useNearbyDrivers';
 
 export type RiderLocationStatus = 'idle' | 'loading' | 'ready' | 'denied' | 'error';
@@ -44,6 +58,8 @@ export interface HomeScreenProps {
   readonly pickup: ApiPoint | null;
   readonly dropoff: ApiPoint | null;
   readonly stops?: readonly ApiPoint[];
+  /** Additive quote route `snapped_waypoints` in pickup → stops → dropoff order. */
+  readonly snappedWaypoints?: readonly RouteWaypoint[] | null;
   /** The rider's own current-location fix for the Home person marker. */
   readonly riderLocation?: { readonly lat: number; readonly lng: number } | null;
   readonly routeState: RouteRenderState;
@@ -55,6 +71,7 @@ export interface HomeScreenProps {
   readonly selectedTier: string | undefined;
   readonly loading: boolean;
   readonly quoteError: string | undefined;
+  readonly requestError?: string | undefined;
   readonly requestBusy: boolean;
   readonly nearbyDrivers?: NearbyDriversState;
   readonly notifications?: PushRegistrationState;
@@ -70,31 +87,34 @@ export interface HomeScreenProps {
   readonly onSwap?: () => void;
   readonly onAddStop?: () => void;
   readonly onRemoveStop?: (index: number) => void;
-  readonly onReorderStop?: (index: number) => void;
   readonly onSelectTier: (tierId: string) => void;
   readonly onRetryQuote: () => void;
   readonly onReview: () => void;
   readonly paymentMethods?: readonly RiderPaymentMethodView[];
   readonly paymentMethodsLoading?: boolean;
   readonly paymentMethodsError?: string | undefined;
-  readonly selectedPaymentMethodId?: string | undefined;
-  readonly onSelectPaymentMethod?: (paymentMethodId: string | undefined) => void;
+  readonly paymentSelection?: RequestPaymentSelection;
+  readonly onSelectPayment?: (selection: RequestPaymentSelection) => void;
   readonly onRetryPaymentMethods?: (() => void) | undefined;
   readonly promo?: ReactNode;
   readonly cancelSuccess?: ReactNode;
   readonly confirmation?: ReactNode;
+  readonly itineraryEditorOpen?: boolean;
+  readonly itineraryEditor?: ReactNode;
 }
 
 const NO_NEARBY_DRIVERS: NearbyDriversState = {
   status: 'idle',
   count: undefined,
   error: undefined,
+  refreshInSeconds: 10,
 };
 
 export default function HomeScreen({
   pickup,
   dropoff,
   stops = [],
+  snappedWaypoints = [],
   riderLocation,
   routeState,
   totalDistanceM,
@@ -105,6 +125,7 @@ export default function HomeScreen({
   selectedTier,
   loading,
   quoteError,
+  requestError,
   requestBusy,
   nearbyDrivers = NO_NEARBY_DRIVERS,
   notifications,
@@ -120,26 +141,68 @@ export default function HomeScreen({
   onSwap,
   onAddStop,
   onRemoveStop,
-  onReorderStop,
   onSelectTier,
   onRetryQuote,
   onReview,
   paymentMethods = [],
   paymentMethodsLoading = false,
   paymentMethodsError,
-  selectedPaymentMethodId,
-  onSelectPaymentMethod,
+  paymentSelection = AUTO_REQUEST_PAYMENT_SELECTION,
+  onSelectPayment,
   onRetryPaymentMethods,
   promo,
   cancelSuccess,
   confirmation,
+  itineraryEditorOpen = false,
+  itineraryEditor,
 }: HomeScreenProps) {
   const theme = useTheme();
   const textScale = useTextScale();
-  const effectivePaymentMethodId = resolveSelectedPaymentMethodId(
+  const addStopFocusRef = useRef<ComponentRef<typeof View> | null>(null);
+  const dropoffFocusRef = useRef<ComponentRef<typeof Pressable> | null>(null);
+  const editorWasOpenRef = useRef(false);
+
+  useEffect(() => {
+    if (itineraryEditorOpen) {
+      editorWasOpenRef.current = true;
+      return;
+    }
+    if (!editorWasOpenRef.current) return;
+    editorWasOpenRef.current = false;
+    const targetTestID = dropoff !== null ? 'rider-stop-add' : 'rider-dropoff';
+    if (typeof document !== 'undefined') {
+      const element = document.querySelector<HTMLElement>(`[data-testid="${targetTestID}"]`);
+      const focusable = element?.closest<HTMLElement>('button, [tabindex]') ?? element;
+      focusable?.focus?.();
+      return;
+    }
+    const targetRef = targetTestID === 'rider-stop-add'
+      ? addStopFocusRef.current
+      : dropoffFocusRef.current;
+    const accessibilityInfo = (
+      ReactNative as unknown as {
+        AccessibilityInfo?: { setAccessibilityFocus?: (tag: number) => void };
+      }
+    ).AccessibilityInfo;
+    const findNodeHandle = (
+      ReactNative as unknown as {
+        findNodeHandle?: (component: unknown) => number | null;
+      }
+    ).findNodeHandle;
+    if (targetRef && accessibilityInfo?.setAccessibilityFocus && findNodeHandle) {
+      const handle = findNodeHandle(targetRef);
+      if (handle !== null && handle !== undefined) {
+        accessibilityInfo.setAccessibilityFocus(handle);
+      }
+    }
+  }, [itineraryEditorOpen, dropoff]);
+  const resolvedRequestPayment = resolveRequestPayment(
+    paymentSelection,
     paymentMethods,
-    selectedPaymentMethodId,
+    { loading: paymentMethodsLoading, error: paymentMethodsError },
   );
+  const paymentBlocked = onSelectPayment !== undefined
+    && (paymentMethodsLoading || resolvedRequestPayment === undefined);
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const estimateEta = etaLabel(etaSeconds);
@@ -147,6 +210,32 @@ export default function HomeScreen({
   const hasEndpoints = pickup !== null && dropoff !== null;
   const pickupLabel = pickup?.label ?? (pickup ? 'Current location' : 'Choose pickup');
   const dropoffLabel = dropoff?.label ?? 'Where to?';
+  // Map markers resolve to the quote route's road-snapped waypoints while the
+  // draft labels/addresses and raw request inputs above stay raw. Memoize on
+  // the raw/waypoint/route-status contents so unrelated Home renders (nearby
+  // timer, loading flags) keep stable MapView marker props.
+  const displayKey = JSON.stringify([
+    pickup ? [pickup.lat, pickup.lng, pickup.label ?? 'Pickup'] : null,
+    dropoff ? [dropoff.lat, dropoff.lng, dropoff.label ?? 'Destination'] : null,
+    stops.map((stop) => [stop.lat, stop.lng, stop.label]),
+    routeState.status,
+    parseRouteWaypoints(snappedWaypoints),
+  ]);
+  const display = useMemo(() => resolveRouteDisplayMarkers({
+    pickup: pickup ? { ...pickup, label: pickup.label ?? 'Pickup' } : undefined,
+    dropoff: dropoff ? { ...dropoff, label: dropoff.label ?? 'Destination' } : undefined,
+    stops,
+    route: routeState,
+    waypoints: snappedWaypoints,
+  }), [displayKey]);
+  const stopKeys = itineraryStopKeys(stops);
+  const nearbyNotice = nearbyDrivers.status === 'ready' && nearbyDrivers.count !== undefined
+    ? nearbyDrivers.count === 0
+      ? 'No nearby drivers'
+      : 'Nearby drivers available'
+    : nearbyDrivers.status === 'error'
+      ? nearbyDrivers.error ?? 'Nearby drivers unavailable'
+      : 'Loading nearby drivers…';
   const selectedIndex = selectedTier === undefined
     ? -1
     : estimates.findIndex(
@@ -160,7 +249,9 @@ export default function HomeScreen({
     || selectedEstimate === undefined
     || estimates.length === 0
     || quoteError !== undefined
-    || confirmation !== undefined;
+    || confirmation !== undefined
+    || itineraryEditorOpen
+    || paymentBlocked;
   const routeSummary = hasEndpoints && routeState.status !== 'error'
     ? routeSummaryText(totalDistanceM, totalDurationS)
     : undefined;
@@ -172,16 +263,20 @@ export default function HomeScreen({
     <ScreenFrame
       testID="rider-home"
       keyboard={false}
-      style={{ flexDirection: portrait ? 'column' : 'row' }}
     >
+      <View
+        importantForAccessibility={itineraryEditorOpen ? 'no-hide-descendants' : 'auto'}
+        aria-hidden={itineraryEditorOpen ? true : undefined}
+        style={{ flex: 1, flexDirection: portrait ? 'column' : 'row' }}
+      >
       <View style={{ flex: 58 }}>
         <MapView
           testID="rider-home-map"
           locatorTestID="rider-map-locator"
           route={routeState}
-          pickup={pickup ? { ...pickup, label: pickup.label ?? 'Pickup' } : undefined}
-          dropoff={dropoff ? { ...dropoff, label: dropoff.label ?? 'Dropoff' } : undefined}
-          stops={stops}
+          pickup={display.pickup}
+          dropoff={display.dropoff}
+          stops={dropoff !== null ? display.stops : []}
           currentLocation={riderLocation ?? undefined}
           rider={riderLocation ? { ...riderLocation, label: 'You' } : undefined}
           riderMarkerTestID={riderLocation ? 'rider-home-marker' : undefined}
@@ -317,6 +412,7 @@ export default function HomeScreen({
             }}
           >
             <Pressable
+              ref={dropoffFocusRef}
               testID="rider-place-search"
               accessibilityRole="button"
               accessibilityLabel="Search places"
@@ -333,7 +429,7 @@ export default function HomeScreen({
               <Icon name="map-pin" size={Math.round(theme.font.heading * textScale)} color={theme.color.fg} />
               <View testID="rider-dropoff" style={{ flex: 1, gap: theme.space[1] }}>
                 <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-                  Dropoff
+                  Destination
                 </Text>
                 <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
                   {dropoffLabel}
@@ -358,7 +454,7 @@ export default function HomeScreen({
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}>
               <Button
                 testID="rider-swap"
-                label="Swap pickup and dropoff"
+                label="Swap pickup and destination"
                 variant="quiet"
                 density="compact"
                 onPress={onSwap}
@@ -368,54 +464,46 @@ export default function HomeScreen({
             </View>
           ) : null}
 
-          <View testID="rider-stops" style={{ gap: theme.space[1] }}>
-            {stops.map((stop, index) => (
-              <View
-                key={`${index}-${stop.lat}-${stop.lng}`}
-                style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}
-              >
-                <Icon name="map-pin" size={Math.round(theme.font.body * textScale)} color={theme.color.muted} />
-                <Text style={{ flex: 1, color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
-                  {stop.label ?? `Stop ${index + 1}`}
-                </Text>
-                {onReorderStop ? (
-                  <IconButton
-                    testID={`rider-stop-reorder-${index}`}
-                    name="refresh"
-                    accessibilityLabel={`Reorder stop ${index + 1}`}
-                    variant="quiet"
+          {dropoff !== null ? (
+            <View testID="rider-stops" style={{ gap: theme.space[1] }}>
+              {stops.map((stop, index) => (
+                <View
+                  key={stopKeys[index]}
+                  style={{ flexDirection: 'row', alignItems: 'center', gap: theme.space[2] }}
+                >
+                  <Icon name="map-pin" size={Math.round(theme.font.body * textScale)} color={theme.color.muted} />
+                  <Text style={{ flex: 1, color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+                    {stop.label ?? `Stop ${index + 1}`}
+                  </Text>
+                  {onRemoveStop ? (
+                    <IconButton
+                      testID={`rider-stop-remove-${index}`}
+                      name="x"
+                      accessibilityLabel={`Remove stop ${index + 1}`}
+                      variant="quiet"
+                      density="compact"
+                      onPress={() => onRemoveStop(index)}
+                      textScale={textScale}
+                    />
+                  ) : null}
+                </View>
+              ))}
+              {onAddStop ? (
+                <View ref={addStopFocusRef}>
+                  <Button
+                    testID="rider-stop-add"
+                    label="Add stop"
+                    icon="map-pin"
+                    variant="secondary"
                     density="compact"
-                    onPress={() => onReorderStop(index)}
-                    disabled={stops.length < 2}
+                    onPress={onAddStop}
+                    disabled={stops.length >= RIDE_MAX_STOPS}
                     textScale={textScale}
                   />
-                ) : null}
-                {onRemoveStop ? (
-                  <IconButton
-                    testID={`rider-stop-remove-${index}`}
-                    name="x"
-                    accessibilityLabel={`Remove stop ${index + 1}`}
-                    variant="quiet"
-                    density="compact"
-                    onPress={() => onRemoveStop(index)}
-                    textScale={textScale}
-                  />
-                ) : null}
-              </View>
-            ))}
-            {onAddStop ? (
-              <Button
-                testID="rider-stop-add"
-                label="Add stop"
-                icon="map-pin"
-                variant="secondary"
-                density="compact"
-                onPress={onAddStop}
-                disabled={stops.length >= RIDE_MAX_STOPS}
-                textScale={textScale}
-              />
-            ) : null}
-          </View>
+                </View>
+              ) : null}
+            </View>
+          ) : null}
 
           {routeSummary ? (
             <View testID="rider-route-summary" style={{ gap: theme.space[1] }}>
@@ -429,32 +517,88 @@ export default function HomeScreen({
           ) : null}
 
           {pickup ? (
-            <View testID="rider-nearby-drivers" style={{ gap: theme.space[1] }}>
-              {nearbyDrivers.status === 'ready' && nearbyDrivers.count !== undefined ? (
-                <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
-                  {nearbyDrivers.count === 0
-                    ? 'No nearby drivers'
-                    : `${nearbyDrivers.count} nearby ${nearbyDrivers.count === 1 ? 'driver' : 'drivers'}`}
+            <View
+              testID="rider-nearby-drivers"
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: theme.space[2],
+              }}
+            >
+              {nearbyDrivers.status === 'error' ? (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    color: theme.color.fg,
+                    ...bodyText(theme),
+                    fontSize: theme.font.body * textScale,
+                  }}
+                >
+                  {nearbyNotice}
                 </Text>
-              ) : nearbyDrivers.status === 'error' ? (
-                <View style={{ gap: theme.space[1] }}>
-                  <ErrorRow message={nearbyDrivers.error ?? 'Nearby drivers unavailable'} />
-                  {onRetryNearbyDrivers ? (
-                    <Button
-                      testID="rider-nearby-drivers-retry"
-                      label="Retry"
-                      variant="secondary"
-                      density="compact"
-                      onPress={onRetryNearbyDrivers}
-                      textScale={textScale}
-                    />
-                  ) : null}
-                </View>
+              ) : nearbyDrivers.status === 'ready' ? (
+                <Text
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    color: theme.color.fg,
+                    ...bodyText(theme),
+                    fontSize: theme.font.body * textScale,
+                  }}
+                >
+                  {nearbyNotice}
+                </Text>
               ) : (
-                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-                  Loading nearby drivers…
+                <Text
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    color: theme.color.muted,
+                    ...metaText(theme),
+                    fontSize: theme.font.meta * textScale,
+                  }}
+                >
+                  {nearbyNotice}
                 </Text>
               )}
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  flexShrink: 0,
+                  gap: theme.space[1],
+                }}
+              >
+                <IconButton
+                  testID="rider-nearby-drivers-retry"
+                  name="refresh"
+                  accessibilityLabel="Refresh nearby drivers"
+                  accessibilityHint="Refreshes nearby drivers. Automatic refresh runs every 10 seconds."
+                  accessibilityState={{ busy: nearbyDrivers.status === 'loading' }}
+                  variant="quiet"
+                  density="compact"
+                  size={Math.round(theme.size.marker * Math.min(textScale, 1.25))}
+                  onPress={onRetryNearbyDrivers}
+                  disabled={!onRetryNearbyDrivers}
+                  textScale={textScale}
+                />
+                <Text
+                  testID="rider-nearby-drivers-timer"
+                  accessibilityElementsHidden
+                  importantForAccessibility="no"
+                  style={{
+                    color: theme.color.muted,
+                    ...metaText(theme),
+                    fontSize: theme.font.meta * textScale,
+                    ...numericText(theme),
+                  }}
+                >
+                  {formatNearbyDriversTimer(nearbyDrivers.refreshInSeconds)}
+                </Text>
+              </View>
             </View>
           ) : null}
 
@@ -475,7 +619,14 @@ export default function HomeScreen({
             </View>
           ) : null}
 
-          {quoteError ? (
+          {requestError ? (
+            <ErrorRow
+              testID="rider-request-error"
+              message={requestError}
+              variant="banner"
+            />
+          ) : null}
+          {!itineraryEditorOpen && quoteError ? (
             <View style={{ gap: theme.space[2] }}>
               <ErrorRow message={quoteError} />
               <Button
@@ -488,7 +639,7 @@ export default function HomeScreen({
               />
             </View>
           ) : null}
-          {loading ? (
+          {!itineraryEditorOpen && loading ? (
             <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
               Updating quote…
             </Text>
@@ -568,60 +719,15 @@ export default function HomeScreen({
             })}
           </View>
 
-          {onSelectPaymentMethod ? (
-            <View testID="rider-request-payment" style={{ gap: theme.space[1] }}>
-              <Text
-                style={{
-                  color: theme.color.fg,
-                  ...bodyText(theme),
-                  fontSize: theme.font.body * textScale,
-                  fontWeight: theme.font.strong,
-                }}
-              >
-                Payment method
-              </Text>
-              {paymentMethodsLoading ? (
-                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-                  Loading payment methods…
-                </Text>
-              ) : null}
-              {!paymentMethodsLoading && paymentMethodsError ? (
-                <ErrorRow
-                  testID="rider-request-payment-error"
-                  message={paymentMethodsError}
-                  onRetry={onRetryPaymentMethods}
-                  variant="inline"
-                  density="compact"
-                />
-              ) : null}
-              {!paymentMethodsLoading && !paymentMethodsError ? (
-                <>
-                  <PaymentMethodOptionRow
-                    testID="rider-request-payment-none"
-                    label="No payment method"
-                    detail="Request without a saved method"
-                    selected={effectivePaymentMethodId === undefined}
-                    onPress={() => onSelectPaymentMethod(undefined)}
-                  />
-                  {paymentMethods.map((method) => (
-                    <PaymentMethodOptionRow
-                      key={method.id}
-                      testID={`rider-request-payment-option-${method.id}`}
-                      label={paymentMethodLabel(method)}
-                      detail={paymentMethodDetail(method)}
-                      badge={method.isDefault ? 'Default' : undefined}
-                      selected={effectivePaymentMethodId === method.id}
-                      onPress={() => onSelectPaymentMethod(method.id)}
-                    />
-                  ))}
-                  {paymentMethods.length === 0 ? (
-                    <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-                      No saved payment methods. You can still request a ride.
-                    </Text>
-                  ) : null}
-                </>
-              ) : null}
-            </View>
+          {onSelectPayment ? (
+            <RequestPaymentControl
+              selection={paymentSelection}
+              methods={paymentMethods}
+              loading={paymentMethodsLoading}
+              error={paymentMethodsError}
+              onSelect={onSelectPayment}
+              onRetry={onRetryPaymentMethods}
+            />
           ) : null}
 
           {promo}
@@ -640,7 +746,9 @@ export default function HomeScreen({
           )}
         </View>
       </View>
+      </View>
       {confirmation}
+      {itineraryEditor}
     </ScreenFrame>
   );
 }

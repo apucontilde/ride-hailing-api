@@ -13,6 +13,8 @@ export interface ApiItineraryStop {
   readonly address?: string;
 }
 
+export type StopMoveDirection = 'up' | 'down';
+
 export function canAddStop(stops: readonly unknown[]): boolean {
   return stops.length < RIDE_MAX_STOPS;
 }
@@ -32,20 +34,39 @@ export function removeStop<T extends ItineraryPoint>(
 }
 
 /**
- * Reorder one row: move it down one slot, or up when it is already the last row.
- * The array itself is always the visit order.
+ * Move one intermediate stop one slot up or down. Out-of-range indices and
+ * boundary moves are no-ops returning the same array; otherwise a new array is
+ * returned without mutating the input.
  */
-export function reorderStop<T extends ItineraryPoint>(
+export function moveStop<T extends ItineraryPoint>(
   stops: readonly T[],
   index: number,
+  direction: StopMoveDirection,
 ): readonly T[] {
-  if (stops.length < 2 || index < 0 || index >= stops.length) return stops;
-  const target = index < stops.length - 1 ? index + 1 : index - 1;
+  if (index < 0 || index >= stops.length) return stops;
+  const target = direction === 'up' ? index - 1 : index + 1;
+  if (target < 0 || target >= stops.length) return stops;
   const next = [...stops];
-  const [item] = next.splice(index, 1);
-  if (item === undefined) return stops;
-  next.splice(target, 0, item);
+  const item = next[index];
+  const other = next[target];
+  if (item === undefined || other === undefined) return stops;
+  next[index] = other;
+  next[target] = item;
   return next;
+}
+
+/**
+ * Stable row keys that preserve stop identity across move operations. Base is
+ * coordinates + trimmed label; duplicates get a deterministic occurrence suffix.
+ */
+export function itineraryStopKeys(stops: readonly ItineraryPoint[]): readonly string[] {
+  const seen = new Map<string, number>();
+  return stops.map((stop) => {
+    const base = `${stop.lat},${stop.lng},${stop.label ?? ''}`;
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return occurrence === 0 ? base : `${base}#${occurrence}`;
+  });
 }
 
 /** Quote, waypoint-route and create-ride share this exact stop payload shape. */

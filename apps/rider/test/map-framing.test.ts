@@ -78,4 +78,208 @@ describe('rider map framing', () => {
     expect(hasRiderFramingItinerary({ stops: [stop] })).toBe(true);
     expect(hasRiderFramingItinerary({})).toBe(false);
   });
+
+  it('resolves snapped display points and excludes raw off-road coords from framing bounds', () => {
+    const snappedPickup = { ...pickup, snappedLat: 40.713, snappedLng: -74.0065 };
+    const offRoadStop = {
+      lat: 42.5,
+      lng: -70.5,
+      label: 'Far off-road stop',
+      snappedLat: 40.75,
+      snappedLng: -73.95,
+    };
+    const snappedDropoff = { ...dropoff, snappedLat: 40.7585, snappedLng: -73.986 };
+    const malformedStop = { lat: 40.72, lng: -73.99, snappedLat: 0, snappedLng: 0 };
+
+    expect(riderFramingPoints({
+      pickup: snappedPickup,
+      stops: [offRoadStop, malformedStop],
+      dropoff: snappedDropoff,
+      route: readyRoute,
+    })).toEqual([
+      { lat: 40.713, lng: -74.0065 },
+      { lat: 40.75, lng: -73.95 },
+      { lat: 40.72, lng: -73.99 },
+      { lat: 40.7585, lng: -73.986 },
+      // Ready route geometry is included as-is (already server-snapped by the API).
+      { lat: pickup.lat, lng: pickup.lng },
+      { lat: routePoint.lat, lng: routePoint.lng },
+      { lat: dropoff.lat, lng: dropoff.lng },
+    ]);
+    const framing = riderMapFraming({
+      pickup: snappedPickup,
+      stops: [offRoadStop],
+      dropoff: snappedDropoff,
+      route: readyRoute,
+    });
+    expect(framing).toEqual({
+      kind: 'bounds',
+      bounds: {
+        west: -74.0065,
+        south: pickup.lat,
+        east: -73.95,
+        north: routePoint.lat,
+      },
+    });
+  });
+
+  it('keeps stops outside endpoint bounds included and preserves ready route geometry', () => {
+    const outsideStop = { lat: 41.5, lng: -75.5, label: 'Outside' };
+    const points = riderFramingPoints({
+      pickup,
+      stops: [outsideStop],
+      dropoff,
+      route: readyRoute,
+    });
+    expect(points).toContainEqual({ lat: outsideStop.lat, lng: outsideStop.lng });
+    expect(points).toContainEqual({ lat: routePoint.lat, lng: routePoint.lng });
+    expect(riderMapFraming({
+      pickup,
+      stops: [outsideStop],
+      dropoff,
+      route: readyRoute,
+    })?.kind).toBe('bounds');
+    expect(riderMapFraming({
+      pickup,
+      stops: [outsideStop],
+      dropoff,
+      route: readyRoute,
+    })).toEqual({
+      kind: 'bounds',
+      bounds: {
+        west: -75.5,
+        south: pickup.lat,
+        east: -73.96,
+        north: 41.5,
+      },
+    });
+  });
+
+  it('forces raw coordinates for the whole itinerary on estimate routes', () => {
+    const snappedPickup = { ...pickup, snappedLat: 40.713, snappedLng: -74.0065 };
+    const snappedStop = {
+      ...stop,
+      lat: 42.5,
+      lng: -70.5,
+      snappedLat: 40.75,
+      snappedLng: -73.95,
+    };
+    const snappedDropoff = { ...dropoff, snappedLat: 40.7585, snappedLng: -73.986 };
+    const estimateRoute = {
+      status: 'estimate' as const,
+      coordinates: [pickup, dropoff],
+    };
+    expect(riderFramingPoints({
+      pickup: snappedPickup,
+      stops: [snappedStop],
+      dropoff: snappedDropoff,
+      route: estimateRoute,
+    })).toEqual([
+      { lat: pickup.lat, lng: pickup.lng },
+      { lat: snappedStop.lat, lng: snappedStop.lng },
+      { lat: dropoff.lat, lng: dropoff.lng },
+    ]);
+    expect(riderMapFraming({
+      pickup: snappedPickup,
+      stops: [snappedStop],
+      dropoff: snappedDropoff,
+      route: estimateRoute,
+    })).toEqual({
+      kind: 'bounds',
+      bounds: {
+        west: -74.006,
+        south: pickup.lat,
+        east: -70.5,
+        north: snappedStop.lat,
+      },
+    });
+  });
+
+  it('keeps valid snapped coords on error routes and excludes raw off-road coords', () => {
+    const snappedPickup = {
+      ...pickup,
+      lat: 42.5,
+      lng: -70.5,
+      snappedLat: 40.713,
+      snappedLng: -74.0065,
+    };
+    const snappedStop = {
+      ...stop,
+      lat: 43.5,
+      lng: -69.5,
+      snappedLat: 40.75,
+      snappedLng: -73.95,
+    };
+    const snappedDropoff = { ...dropoff, snappedLat: 40.7585, snappedLng: -73.986 };
+    expect(riderFramingPoints({
+      pickup: snappedPickup,
+      stops: [snappedStop],
+      dropoff: snappedDropoff,
+      route: { status: 'error' },
+    })).toEqual([
+      { lat: 40.713, lng: -74.0065 },
+      { lat: 40.75, lng: -73.95 },
+      { lat: 40.7585, lng: -73.986 },
+    ]);
+    expect(riderMapFraming({
+      pickup: snappedPickup,
+      stops: [snappedStop],
+      dropoff: snappedDropoff,
+      route: { status: 'error' },
+    })).toEqual({
+      kind: 'bounds',
+      bounds: {
+        west: -74.0065,
+        south: 40.713,
+        east: -73.95,
+        north: 40.7585,
+      },
+    });
+  });
+
+  it('keys the itinerary on resolved display points and refits once on snapped hydration', () => {
+    const rawKey = riderItineraryKey({ pickup, stops: [stop], dropoff });
+    const readyRouteWithGeometry = {
+      status: 'ready' as const,
+      coordinates: [pickup, routePoint, dropoff],
+    };
+    const hydratedPickup = { ...pickup, snappedLat: 40.713, snappedLng: -74.0065 };
+    const hydratedStop = { ...stop, snappedLat: 40.7505, snappedLng: -73.9505 };
+    const hydratedDropoff = { ...dropoff, snappedLat: 40.7585, snappedLng: -73.986 };
+    const hydratedKey = riderItineraryKey({
+      pickup: hydratedPickup,
+      stops: [hydratedStop],
+      dropoff: hydratedDropoff,
+      route: readyRouteWithGeometry,
+    });
+    expect(hydratedKey).not.toBe(rawKey);
+    const renamedRouteWithGeometry = {
+      status: 'ready' as const,
+      coordinates: [hydratedPickup, { lat: 40.99, lng: -73.5 }, hydratedDropoff],
+    };
+    expect(hydratedKey).toBe(riderItineraryKey({
+      pickup: { ...hydratedPickup, label: 'Renamed' },
+      stops: [hydratedStop],
+      dropoff: hydratedDropoff,
+      route: renamedRouteWithGeometry,
+    }));
+    expect(riderItineraryKey({
+      pickup: hydratedPickup,
+      stops: [hydratedStop],
+      dropoff: hydratedDropoff,
+      route: { status: 'error' },
+    })).toBe(hydratedKey);
+    expect(riderItineraryKey({
+      pickup: hydratedPickup,
+      stops: [hydratedStop],
+      dropoff: hydratedDropoff,
+      route: { status: 'estimate' },
+    })).toBe(rawKey);
+    expect(hasRiderFramingItinerary({
+      pickup: hydratedPickup,
+      stops: [hydratedStop],
+      dropoff: hydratedDropoff,
+      route: readyRouteWithGeometry,
+    })).toBe(true);
+  });
 });

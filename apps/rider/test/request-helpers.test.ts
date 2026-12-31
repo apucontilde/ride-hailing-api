@@ -4,8 +4,9 @@ import { estimateBreakdownRows } from '../src/features/ride/estimateBreakdown';
 import {
   addStop,
   canAddStop,
+  itineraryStopKeys,
+  moveStop,
   removeStop,
-  reorderStop,
   RIDE_MAX_STOPS,
   stopsForApi,
 } from '../src/features/ride/itinerary';
@@ -70,14 +71,39 @@ describe('itinerary stops', () => {
     expect(addStop(stops, stop(99))).toBe(stops);
   });
 
-  it('removes and reorders middle and last rows without mutating input', () => {
+  it('removes and moves rows up/down without mutating input', () => {
     const original = [stop(1), stop(2), stop(3)];
     expect(removeStop(original, 1).map((item) => item.lat)).toEqual([1, 3]);
     expect(removeStop(original, 9)).toBe(original);
-    expect(reorderStop(original, 0).map((item) => item.lat)).toEqual([2, 1, 3]);
-    expect(reorderStop(original, 2).map((item) => item.lat)).toEqual([1, 3, 2]);
+    expect(moveStop(original, 0, 'down').map((item) => item.lat)).toEqual([2, 1, 3]);
+    expect(moveStop(original, 2, 'up').map((item) => item.lat)).toEqual([1, 3, 2]);
+    expect(moveStop(original, 1, 'up').map((item) => item.lat)).toEqual([2, 1, 3]);
+    expect(moveStop(original, 1, 'down').map((item) => item.lat)).toEqual([1, 3, 2]);
     expect(original.map((item) => item.lat)).toEqual([1, 2, 3]);
-    expect(reorderStop([stop(1)], 0)).toHaveLength(1);
+    // Boundary/out-of-range moves are no-ops returning the same array.
+    expect(moveStop(original, 0, 'up')).toBe(original);
+    expect(moveStop(original, 2, 'down')).toBe(original);
+    expect(moveStop(original, -1, 'down')).toBe(original);
+    expect(moveStop(original, 3, 'up')).toBe(original);
+    expect(moveStop([stop(1)], 0, 'up')).toEqual([stop(1)]);
+    expect(moveStop([stop(1)], 0, 'down')).toHaveLength(1);
+  });
+
+  it('derives stable stop row keys across moves and duplicate occurrences', () => {
+    const first = { lat: 1, lng: -84, label: 'A' };
+    const second = { lat: 2, lng: -84, label: 'B' };
+    const third = { lat: 3, lng: -84 };
+    const stops = [first, second, third];
+    const keys = itineraryStopKeys(stops);
+    expect(new Set(keys).size).toBe(3);
+    const moved = moveStop(stops, 1, 'up');
+    const movedKeys = itineraryStopKeys(moved);
+    expect(movedKeys).toEqual([keys[1], keys[0], keys[2]]);
+    expect(itineraryStopKeys([first, first, first])).toEqual([
+      '1,-84,A',
+      '1,-84,A#1',
+      '1,-84,A#2',
+    ]);
   });
 
   it('maps stops to the shared API payload shape', () => {
@@ -101,7 +127,7 @@ describe('itinerary stops', () => {
     const dropoff = { lat: 9, lng: 10 };
     const stops = [stop(3, 'A'), stop(4, 'B')];
     await api.price(pickup, dropoff, stops);
-    await api.requestRide({ pickup, dropoff, stops }, 'key-1');
+    await api.requestRide({ pickup, dropoff, stops, paymentMethodType: 'cash' }, 'key-1');
     await api.waypointRoute(pickup, dropoff, stops);
     expect(api.calls.map((call) => call.id)).toEqual([
       'postEstimatesPrice',

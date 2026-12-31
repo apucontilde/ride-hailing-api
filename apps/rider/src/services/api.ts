@@ -38,20 +38,30 @@ import {
   type HandlerRegisterResponse,
   type HandlerRideListResponse,
   type HandlerRideReceiptResponse,
+  type HandlerRideRequest,
   type HandlerRideResponse,
   type HandlerRideWithStopsResponse,
   type HandlerRiderProfileResponse,
   type HandlerRiderResponse,
   type HandlerSOSResponse,
+  type HandlerStopRequest,
   type HandlerTipRequest,
   type HandlerTipResponse,
   type HandlerTokenPair,
+  type HandlerUpdateRidePaymentMethodRequest,
   type HandlerUpdateRiderRequest,
   type HandlerVersionResponse,
   type OperationDescriptor,
 } from '@ride-hailing/api-client';
 import type { RatingRequestBody } from '@poc/ui';
 import { expectationFromVersion } from '../features/consistency/version';
+import {
+  requestPaymentCreateBodyFromSubmit,
+  ridePaymentChangeBody,
+  type RequestPaymentCreateBody,
+  type RidePaymentChangeBody,
+  type RidePaymentChangeTarget,
+} from '../features/payments/payments';
 import { stopsForApi } from '../features/ride/itinerary';
 import { newIdempotencyKey } from './idempotency';
 import type { PushPlatform } from './pushCore';
@@ -87,12 +97,55 @@ export interface ApiPoint {
   readonly placeId?: string;
 }
 
-export interface RideRequestInput {
+/** Explicit request payment selection: exactly one of Cash or a saved method. */
+export type RideRequestPayment =
+  | { readonly paymentMethodType: 'cash'; readonly paymentMethodId?: never }
+  | { readonly paymentMethodId: string; readonly paymentMethodType?: never };
+
+export type RideRequestInput = {
   readonly pickup: ApiPoint;
   readonly dropoff: ApiPoint;
   readonly stops?: readonly ApiPoint[];
   readonly vehicleType?: string;
-  readonly paymentMethodId?: string;
+} & RideRequestPayment;
+
+function rideRequestPaymentBody(input: RideRequestInput): RequestPaymentCreateBody | undefined {
+  const record = input as {
+    readonly paymentMethodType?: unknown;
+    readonly paymentMethodId?: unknown;
+  };
+  const hasType = record.paymentMethodType !== undefined;
+  const hasId = record.paymentMethodId !== undefined;
+  if (hasType === hasId) return undefined;
+  if (record.paymentMethodType === 'cash') {
+    return requestPaymentCreateBodyFromSubmit({ paymentMethodType: 'cash' });
+  }
+  if (typeof record.paymentMethodId === 'string') {
+    return requestPaymentCreateBodyFromSubmit({ paymentMethodId: record.paymentMethodId });
+  }
+  return undefined;
+}
+
+function ridePaymentUpdateBody(
+  payment: RidePaymentChangeTarget | RidePaymentChangeBody,
+  expectedVersion?: number,
+): RidePaymentChangeBody | undefined {
+  if ('kind' in payment) return ridePaymentChangeBody(payment, expectedVersion);
+  const record = payment as {
+    readonly payment_method_type?: unknown;
+    readonly payment_method_id?: unknown;
+    readonly expected_version?: number;
+  };
+  const hasType = record.payment_method_type !== undefined;
+  const hasId = record.payment_method_id !== undefined;
+  if (hasType === hasId) return undefined;
+  if (hasType && record.payment_method_type !== 'cash') return undefined;
+  if (hasId && typeof record.payment_method_id !== 'string') return undefined;
+  const target: RidePaymentChangeTarget = hasType
+    ? { kind: 'cash' }
+    : { kind: 'method', id: record.payment_method_id as string };
+  const expected = expectedVersion !== undefined ? expectedVersion : record.expected_version;
+  return ridePaymentChangeBody(target, expected);
 }
 
 export interface FeedbackInput {
@@ -617,24 +670,32 @@ export class RiderApi {
     return this.call(OPERATIONS.deleteRiderFavoritesById, { path: { id } });
   }
 
-  requestRide(input: RideRequestInput, idempotencyKey: string): Promise<HandlerRideWithStopsResponse> {
-    const body: Record<string, unknown> = {
+  async requestRide(
+    input: RideRequestInput,
+    idempotencyKey: string,
+  ): Promise<HandlerRideWithStopsResponse> {
+    const payment = rideRequestPaymentBody(input);
+    if (payment === undefined) {
+      throw new TypeError('requestRide requires exactly one explicit payment selection');
+    }
+    const itinerary: HandlerStopRequest[] = stopsForApi(input.stops ?? []).map((stop) => ({
+      lat: stop.lat,
+      lng: stop.lng,
+      ...(stop.address !== undefined ? { address: stop.address } : {}),
+    }));
+    const base = {
       pickup_lat: input.pickup.lat,
       pickup_lng: input.pickup.lng,
       dropoff_lat: input.dropoff.lat,
       dropoff_lng: input.dropoff.lng,
+      ...(itinerary.length > 0 ? { stops: itinerary } : {}),
+      ...(input.pickup.label !== undefined ? { pickup_address: input.pickup.label } : {}),
+      ...(input.dropoff.label !== undefined ? { dropoff_address: input.dropoff.label } : {}),
+      ...(input.vehicleType !== undefined ? { vehicle_type: input.vehicleType } : {}),
     };
-    const itinerary = stopsForApi(input.stops ?? []);
-    if (itinerary.length > 0) body.stops = itinerary;
-    if (input.pickup.label !== undefined) body.pickup_address = input.pickup.label;
-    if (input.dropoff.label !== undefined) body.dropoff_address = input.dropoff.label;
-    if (input.vehicleType !== undefined) body.vehicle_type = input.vehicleType;
-    if (
-      typeof input.paymentMethodId === 'string'
-      && input.paymentMethodId.trim().length > 0
-    ) {
-      body.payment_method_id = input.paymentMethodId;
-    }
+    const body: HandlerRideRequest = 'payment_method_type' in payment
+      ? { ...base, payment_method_type: 'cash' }
+      : { ...base, payment_method_id: payment.payment_method_id };
     return this.call(OPERATIONS.postRides, {
       body,
       headers: { 'Idempotency-Key': idempotencyKey },
@@ -675,15 +736,17 @@ export class RiderApi {
     });
   }
 
-  updateRidePaymentMethod(
+  async updateRidePaymentMethod(
     rideId: string,
-    paymentMethodId: string | null,
+    payment: RidePaymentChangeTarget | RidePaymentChangeBody,
     expectedVersion?: number,
     idempotencyKey: string = newIdempotencyKey(),
   ): Promise<HandlerRideResponse> {
-    const expected = expectationFromVersion(expectedVersion);
-    const body: Record<string, unknown> = { payment_method_id: paymentMethodId };
-    if (expected !== undefined) body.expected_version = expected;
+    const change = ridePaymentUpdateBody(payment, expectedVersion);
+    if (change === undefined) {
+      throw new TypeError('updateRidePaymentMethod requires exactly one explicit payment selection');
+    }
+    const body: HandlerUpdateRidePaymentMethodRequest = change;
     return this.call(OPERATIONS.putRidesByIdPayment, {
       body,
       path: { id: rideId },

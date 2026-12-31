@@ -263,7 +263,7 @@ describe('missing-local-ride WS recovery and terminal convergence', () => {
         ride_id: 'ride-9',
         status: 'accepted',
         pickup: { lat: 9.93, lng: -84.08, address: 'Pickup' },
-        dropoff: { lat: 9.94, lng: -84.09, address: 'Dropoff' },
+        dropoff: { lat: 9.94, lng: -84.09, address: 'Destination' },
         driver: { location: { lat: 9.931, lng: -84.081 } },
       },
     });
@@ -365,6 +365,41 @@ describe('missing-local-ride WS recovery and terminal convergence', () => {
       ride: null,
       terminalRideId: 'ride-13',
       terminalStatus: 'no_driver_available',
+      requestError: 'No driver available',
+    });
+  });
+
+  it('keeps a no-driver terminal reason and error through a late restore/create race', () => {
+    const terminal = riderLifecycleReducer(home, {
+      type: 'rideUpdated',
+      message: { type: 'ride.updated', ride_id: 'ride-14', status: 'no_driver_available' },
+    });
+    expect(terminal.requestError).toBe('No driver available');
+
+    const restored = riderLifecycleReducer(terminal, {
+      type: 'rideRestored',
+      ride: null,
+      stops: [],
+    });
+    expect(restored).toMatchObject({
+      stage: 'home',
+      ride: null,
+      terminalRideId: 'ride-14',
+      terminalStatus: 'no_driver_available',
+      requestError: 'No driver available',
+    });
+
+    const lateCreate = riderLifecycleReducer(restored, {
+      type: 'rideCreated',
+      ride: makeRide('ride-14', 'pending'),
+      stops: [],
+    });
+    expect(lateCreate).toMatchObject({
+      stage: 'home',
+      ride: null,
+      terminalRideId: 'ride-14',
+      terminalStatus: 'no_driver_available',
+      requestError: 'No driver available',
     });
   });
 

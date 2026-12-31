@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { ScrollView, View, useWindowDimensions } from 'react-native';
-import type { RouteRenderState } from '@poc/mapkit';
+import type { ModelRide } from '@ride-hailing/api-client';
+import type { RouteRenderState, SnapPair } from '@poc/mapkit';
 import {
   Button,
   MapOverlay,
@@ -15,12 +16,18 @@ import MapView from '../map/MapView';
 import { CancelRideControl, type CancelRideConfirmInput } from './CancelRideControl';
 import type { CancellationSubmitOutcome } from './cancelFlow';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
+import { resolveTripDisplayMarkers } from './displayRouteMarkers';
 import { isUnknownEta, riderStatusCopy } from './state';
 
 export interface MatchingScreenProps {
   readonly pickup: ApiPoint;
   readonly dropoff: ApiPoint;
   readonly routeState: RouteRenderState;
+  /** Authoritative ride snapshot carrying additive endpoint snapped fields. */
+  readonly ride?: ModelRide | null;
+  /** Optional flat snapped endpoint pairs when no full ride snapshot is supplied. */
+  readonly pickupSnap?: SnapPair | null;
+  readonly dropoffSnap?: SnapPair | null;
   readonly rideId?: string | undefined;
   readonly status: string | undefined;
   readonly etaSeconds: number | undefined;
@@ -34,10 +41,33 @@ export interface MatchingScreenProps {
   readonly promo?: ReactNode;
 }
 
+function snapSource(
+  ride: ModelRide | null | undefined,
+  pickupSnap: SnapPair | null | undefined,
+  dropoffSnap: SnapPair | null | undefined,
+): unknown {
+  if (!pickupSnap && !dropoffSnap) return ride ?? undefined;
+  const base = typeof ride === 'object' && ride !== null
+    ? { ...(ride as unknown as Record<string, unknown>) }
+    : {};
+  if (pickupSnap) {
+    base.pickup_snapped_lat = pickupSnap.snappedLat;
+    base.pickup_snapped_lng = pickupSnap.snappedLng;
+  }
+  if (dropoffSnap) {
+    base.dropoff_snapped_lat = dropoffSnap.snappedLat;
+    base.dropoff_snapped_lng = dropoffSnap.snappedLng;
+  }
+  return base;
+}
+
 export default function MatchingScreen({
   pickup,
   dropoff,
   routeState,
+  ride,
+  pickupSnap,
+  dropoffSnap,
   rideId,
   status,
   etaSeconds,
@@ -55,6 +85,12 @@ export default function MatchingScreen({
   const { width, height } = useWindowDimensions();
   const portrait = height >= width;
   const statusCopy = riderStatusCopy(status, { error, etaSeconds });
+  const display = resolveTripDisplayMarkers({
+    pickup: { ...pickup, label: pickup.label ?? 'Pickup' },
+    dropoff: { ...dropoff, label: dropoff.label ?? 'Destination' },
+    ride: snapSource(ride, pickupSnap, dropoffSnap),
+    route: routeState,
+  });
 
   return (
     <ScreenFrame
@@ -67,8 +103,8 @@ export default function MatchingScreen({
           testID="rider-matching-map"
           locatorTestID="rider-map-locator"
           route={routeState}
-          pickup={{ ...pickup, label: pickup.label ?? 'Pickup' }}
-          dropoff={{ ...dropoff, label: dropoff.label ?? 'Dropoff' }}
+          pickup={display.pickup}
+          dropoff={display.dropoff}
         />
         {routeState.status === 'estimate' ? (
           <View testID="rider-route-banner">

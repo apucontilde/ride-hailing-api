@@ -372,6 +372,8 @@ describe('receipt payment summary mapping', () => {
     });
 
     expect(result.payment).toEqual({
+      methodType: 'unknown',
+      methodLabel: 'Payment method',
       statusKey: 'partially_refunded',
       statusLabel: 'Partially refunded',
       rows: [
@@ -391,9 +393,94 @@ describe('receipt payment summary mapping', () => {
       breakdown({ currency: 'USD', minor_unit_exponent: 2 }),
     );
     expect(summary).toEqual({
+      methodType: 'unknown',
+      methodLabel: 'Payment method',
       statusKey: 'pending',
       statusLabel: 'Payment pending',
       rows: [{ testID: 'rider-receipt-payment-captured', label: 'Captured', value: '$2.50' }],
+    });
+  });
+
+  it('derives Cash receipt method/status from strict receipt.payment payment_method_type', () => {
+    const cashPaid = receiptBreakdown({
+      breakdown: breakdown({ grand_total_minor: 500, total_minor: 500 }),
+      payment: payment({
+        status: 'paid',
+        payment_method_type: 'cash',
+        amount_cents: 500,
+        captured_cents: 500,
+        net_cents: 500,
+      } as PaymentPayload & { payment_method_type: string }),
+    });
+    expect(cashPaid.payment).toMatchObject({
+      methodType: 'cash',
+      methodLabel: 'Cash',
+      statusKey: 'paid',
+      statusLabel: 'Payment received',
+    });
+    expect(cashPaid.payment?.rows).toContainEqual({
+      testID: 'rider-receipt-payment-captured',
+      label: 'Captured',
+      value: '$5.00',
+    });
+    expect(cashPaid.payment?.rows).toContainEqual({
+      testID: 'rider-receipt-payment-net',
+      label: 'Net',
+      value: '$5.00',
+    });
+
+    const cashPending = receiptBreakdown({
+      breakdown: breakdown({ grand_total_minor: 500, total_minor: 500 }),
+      payment: payment({
+        status: 'pending',
+        payment_method_type: 'cash',
+        amount_cents: 500,
+        captured_cents: 0,
+        net_cents: 0,
+      } as PaymentPayload & { payment_method_type: string }),
+    });
+    expect(cashPending.payment).toMatchObject({
+      methodType: 'cash',
+      methodLabel: 'Cash',
+      statusKey: 'pending',
+      statusLabel: 'Payment pending',
+    });
+
+    for (const invalid of ['CASH', ' cash', '', null, 7, {}]) {
+      const parsed = receiptBreakdown({
+        breakdown: breakdown(),
+        payment: {
+          ...payment({ status: 'paid' }),
+          payment_method_type: invalid,
+        } as never,
+      });
+      expect(parsed.payment).toMatchObject({
+        methodType: 'unknown',
+        methodLabel: 'Payment method',
+        statusLabel: 'Paid',
+      });
+    }
+  });
+
+  it('disables cancellation-fee card retry for a Cash-marked cancellation payment', () => {
+    const cashCancellation = receiptBreakdown({
+      cancellation: {
+        fee_cents: 500,
+        currency: 'USD',
+        reason_code: 'rider_changed_plan',
+        payment: {
+          status: 'failed',
+          amount_cents: 500,
+          currency: 'USD',
+          payment_method_type: 'cash',
+        },
+      },
+    }).cancellation;
+    expect(cashCancellation?.canRetryPayment).toBe(false);
+    expect(cashCancellation?.payment).toMatchObject({
+      methodType: 'cash',
+      methodLabel: 'Cash',
+      statusLabel: 'Payment failed',
     });
   });
 

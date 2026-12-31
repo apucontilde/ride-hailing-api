@@ -31,6 +31,8 @@ export interface ReceiptScreenProps {
   readonly onSubmitRating: (score: number, comment?: string) => Promise<boolean>;
   readonly onDone: () => void;
   readonly onRetryReceipt?: () => void;
+  readonly onRefreshPayment?: (() => void) | undefined;
+  readonly paymentRefreshing?: boolean | undefined;
   readonly payment?: RidePaymentSectionProps;
 }
 
@@ -46,6 +48,8 @@ export default function ReceiptScreen({
   onSubmitRating,
   onDone,
   onRetryReceipt,
+  onRefreshPayment,
+  paymentRefreshing = false,
   payment,
 }: ReceiptScreenProps) {
   const theme = useTheme();
@@ -135,6 +139,14 @@ export default function ReceiptScreen({
               Payment summary
             </Text>
             <TierRow
+              testID="rider-receipt-payment-method"
+              label="Method"
+              total={breakdown.payment.methodLabel}
+              variant="static"
+              density="compact"
+              textScale={textScale}
+            />
+            <TierRow
               testID="rider-receipt-payment-status"
               label="Status"
               total={breakdown.payment.statusLabel}
@@ -153,6 +165,20 @@ export default function ReceiptScreen({
                 textScale={textScale}
               />
             ))}
+            {onRefreshPayment ? (
+              <View style={{ padding: theme.space[2], paddingTop: theme.space[1] }}>
+                <Button
+                  testID="rider-receipt-payment-refresh"
+                  label={paymentRefreshing ? 'Refreshing…' : 'Refresh'}
+                  icon="refresh"
+                  variant="secondary"
+                  density="compact"
+                  onPress={onRefreshPayment}
+                  disabled={paymentRefreshing}
+                  textScale={textScale}
+                />
+              </View>
+            ) : null}
           </View>
         ) : null}
         {breakdown.cancellation ? (

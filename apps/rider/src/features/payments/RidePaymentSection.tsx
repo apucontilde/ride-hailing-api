@@ -11,12 +11,19 @@ import {
 } from '@poc/ui';
 import { useTextScale } from '../a11y/textScale';
 import {
+  CASH_PAYMENT_LABEL,
+  CASH_PAYMENT_SUPPORTING_COPY,
+  UNKNOWN_PAYMENT_METHOD_LABEL,
   canChangeRidePayment,
   canRetryRidePayment,
   paymentMethodDetail,
   paymentMethodLabel,
+  paymentMethodTypeDisplayLabel,
+  paymentMethodTypeFromSnapshot,
   paymentStatusFromRide,
   ridePaymentCopy,
+  savedPaymentMethodLabel,
+  type RidePaymentChangeTarget,
   type RiderPaymentMethodView,
 } from './payments';
 import { PaymentMethodOptionRow } from './PaymentMethodOptionRow';
@@ -32,7 +39,10 @@ export interface RidePaymentSectionProps {
   readonly error: string | undefined;
   readonly errorKind: 'change' | 'retry' | undefined;
   readonly retryNonRetryable: boolean;
-  readonly onChangePaymentMethod: (paymentMethodId: string | null) => void;
+  readonly refreshing?: boolean;
+  readonly onRefresh?: (() => void) | undefined;
+  readonly initialPickerOpen?: boolean | undefined;
+  readonly onChangePaymentMethod: (target: RidePaymentChangeTarget) => void;
   readonly onRetryPayment: () => void;
   readonly onRetryChangePaymentMethod?: (() => void) | undefined;
 }
@@ -52,25 +62,38 @@ export function RidePaymentSection({
   error,
   errorKind,
   retryNonRetryable,
+  refreshing = false,
+  onRefresh,
+  initialPickerOpen = false,
   onChangePaymentMethod,
   onRetryPayment,
   onRetryChangePaymentMethod,
 }: RidePaymentSectionProps) {
   const theme = useTheme();
   const textScale = useTextScale();
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(initialPickerOpen);
   const snapshot = paymentStatusFromRide(ride);
-  const copy = ridePaymentCopy(snapshot);
+  const copy = ridePaymentCopy(snapshot, status);
+  const methodType = paymentMethodTypeFromSnapshot(snapshot);
+  const cashMethod = methodType === 'cash';
   const currentMethodId = snapshot.methodId;
   const currentMethod = currentMethodId
     ? methods.find((method) => method.id === currentMethodId)
     : undefined;
-  const methodLabel = currentMethod
-    ? paymentMethodLabel(currentMethod)
-    : currentMethodId
-      ? 'Saved payment method selected'
-      : 'No payment method selected';
-  const methodDetail = currentMethod ? paymentMethodDetail(currentMethod) : undefined;
+  const methodLabel = cashMethod
+    ? CASH_PAYMENT_LABEL
+    : currentMethod
+      ? paymentMethodLabel(currentMethod)
+      : currentMethodId
+        ? savedPaymentMethodLabel(undefined)
+        : methodType === 'card' || methodType === 'wallet'
+          ? paymentMethodTypeDisplayLabel(methodType)
+          : UNKNOWN_PAYMENT_METHOD_LABEL;
+  const methodDetail = cashMethod
+    ? undefined
+    : currentMethod
+      ? paymentMethodDetail(currentMethod)
+      : undefined;
   const canChange = canChangeRidePayment(status, snapshot.status);
   const canRetry = canRetryRidePayment(status, snapshot);
   const completedNonPaid = status === 'completed' && snapshot.status !== 'paid';
@@ -104,6 +127,28 @@ export function RidePaymentSection({
         />
       </View>
 
+      {copy.detail ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}
+        >
+          {copy.detail}
+        </Text>
+      ) : null}
+
+      {onRefresh ? (
+        <Button
+          testID="rider-ride-payment-refresh"
+          label={refreshing ? 'Refreshing…' : 'Refresh'}
+          icon="refresh"
+          variant="secondary"
+          density="compact"
+          onPress={onRefresh}
+          disabled={busy || refreshing}
+          textScale={textScale}
+        />
+      ) : null}
+
       {copy.failed ? (
         <View
           testID="rider-ride-payment-failed"
@@ -132,7 +177,7 @@ export function RidePaymentSection({
         </View>
       ) : null}
 
-      {error ? (
+      {error && !(cashMethod && errorKind === 'retry') ? (
         <ErrorRow
           testID="rider-ride-payment-error"
           message={error}
@@ -140,7 +185,7 @@ export function RidePaymentSection({
           density="compact"
         />
       ) : null}
-      {errorKind === 'retry' && retryNonRetryable ? (
+      {!cashMethod && errorKind === 'retry' && retryNonRetryable ? (
         <Text
           testID="rider-ride-payment-unavailable"
           accessibilityLiveRegion="polite"
@@ -149,7 +194,7 @@ export function RidePaymentSection({
           Retrying is not available.
         </Text>
       ) : null}
-      {errorKind === 'change' && onRetryChangePaymentMethod ? (
+      {canChange && errorKind === 'change' && onRetryChangePaymentMethod ? (
         <Button
           testID="rider-ride-payment-change-retry"
           label={busy ? 'Saving…' : 'Retry payment method change'}
@@ -177,6 +222,14 @@ export function RidePaymentSection({
 
       {canChange && pickerOpen ? (
         <View style={{ gap: theme.space[1] }}>
+          <PaymentMethodOptionRow
+            testID="rider-ride-payment-option-cash"
+            label={CASH_PAYMENT_LABEL}
+            detail={CASH_PAYMENT_SUPPORTING_COPY}
+            selected={cashMethod}
+            disabled={busy || cashMethod}
+            onPress={() => onChangePaymentMethod({ kind: 'cash' })}
+          />
           {methodsLoading ? (
             <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
               Loading payment methods…
@@ -192,35 +245,28 @@ export function RidePaymentSection({
           ) : null}
           {!methodsLoading && !methodsError ? (
             <>
-              <PaymentMethodOptionRow
-                testID="rider-ride-payment-option-none"
-                label="No payment method"
-                selected={currentMethodId === undefined}
-                disabled={busy || currentMethodId === undefined}
-                onPress={() => onChangePaymentMethod(null)}
-              />
-              {methods.length === 0 ? (
-                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-                  No saved payment methods.
-                </Text>
-              ) : null}
               {methods.map((method) => (
                 <PaymentMethodOptionRow
                   key={method.id}
                   testID={`rider-ride-payment-option-${method.id}`}
                   label={paymentMethodLabel(method)}
                   detail={paymentMethodDetail(method)}
-                  selected={currentMethodId === method.id}
-                  disabled={busy || currentMethodId === method.id}
-                  onPress={() => onChangePaymentMethod(method.id)}
+                  selected={!cashMethod && currentMethodId === method.id}
+                  disabled={busy || (!cashMethod && currentMethodId === method.id)}
+                  onPress={() => onChangePaymentMethod({ kind: 'method', id: method.id })}
                 />
               ))}
+              {methods.length === 0 ? (
+                <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                  No saved payment methods.
+                </Text>
+              ) : null}
             </>
           ) : null}
         </View>
       ) : null}
 
-      {completedNonPaid ? (
+      {completedNonPaid && !cashMethod ? (
         canRetry ? (
           <Button
             testID="rider-ride-payment-retry"

@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { URL as NodeURL, fileURLToPath } from 'node:url';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -97,7 +99,7 @@ function makeSnapshot() {
     totalDistanceM: 2094,
     totalDurationS: 190,
     paymentMethods: [],
-    selectedPaymentMethodId: undefined,
+    paymentSelection: { kind: 'auto' },
     loading: false,
   })!;
 }
@@ -152,7 +154,11 @@ describe('rider RequestConfirmOverlay composition', () => {
     expect(html).toContain('Transit Center');
     expect(html).toContain('sedan');
     expect(html).toContain('Price tier only — dispatch does not guarantee this vehicle class.');
-    expect(html).toContain('No payment method');
+    expect(html).toContain('Cash');
+    expect(html).toContain(
+      'Pay the driver directly. The app only records that payment was received.',
+    );
+    expect(html).not.toContain('No payment method');
     expect(html).toContain('$7.11');
     expect(html).toContain('2.1 km · 4 min');
   });
@@ -169,5 +175,54 @@ describe('rider RequestConfirmOverlay composition', () => {
     const failed = renderOverlay({ error: 'route unavailable' });
     expect(failed).toContain('data-testid="rider-request-confirm-error"');
     expect(failed).toContain('route unavailable');
+  });
+
+  it('renders saved method label/detail in the confirmation payment section', () => {
+    const snapshot = buildRequestConfirmationSnapshot({
+      pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup Plaza' },
+      dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination Plaza' },
+      stops: [],
+      selectedTier: 'sedan',
+      estimates: [
+        {
+          vehicle_type: 'sedan',
+          total: 7.11,
+          currency: 'USD',
+        },
+      ],
+      currency: 'USD',
+      routeState: { status: 'ready', coordinates: [] },
+      totalDistanceM: 2094,
+      totalDurationS: 190,
+      paymentMethods: [{
+        id: 'pm-1',
+        methodType: 'card',
+        brand: 'visa',
+        last4: '4242',
+        expMonth: 12,
+        expYear: 2030,
+        createdAt: 't',
+        isDefault: true,
+      }],
+      paymentSelection: { kind: 'auto' },
+      loading: false,
+    });
+    expect(snapshot).toBeDefined();
+    const html = renderOverlay({ snapshot: snapshot! });
+    expect(html).toContain('Visa ending in 4242');
+    expect(html).toContain('Card · Expires 12/2030');
+    expect(html).not.toContain('No payment method');
+  });
+
+  it('constrains the confirmation sheet through the KAV instead of full window height', () => {
+    const source = readFileSync(
+      fileURLToPath(new NodeURL('../src/features/home/RequestConfirmOverlay.tsx', import.meta.url)),
+      'utf8',
+    );
+    expect(source).not.toContain('useWindowDimensions');
+    expect(source).not.toContain('maxHeight={maxHeight}');
+    expect(source).toContain("maxHeight: '94%'");
+    expect(source).toContain('flexShrink: 1');
+    expect(source).toContain('minHeight: 0');
   });
 });

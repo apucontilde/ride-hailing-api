@@ -11,12 +11,17 @@ import type { MapPoint } from '../map/types';
 import {
   mergeRidePaymentFields,
   paymentPatchFromRideMessage,
+  preserveConfirmedCashPaymentFields,
+  type RidePaymentChangeTarget,
   type RidePaymentPatch,
 } from '../payments/payments';
 import type { PlaceResult } from './places';
 import {
+  applyRiderPlaceInfoToRide,
+  applyRiderRidePlaceInfo,
   applyStopProgressToStops,
   mergeRiderStops,
+  parseRiderRideUpdatedPlaces,
   parseStopProgressMessage,
   type RiderRideStop,
 } from './stops';
@@ -241,16 +246,6 @@ export function isRiderLocationLive(stage: RiderStage): boolean {
   return stage === 'matching' || stage === 'trip';
 }
 
-/** Stops are the ordered server array; the top-level dropoff is not a stop. */
-export function pointsFromStops(stops: readonly ModelRideStop[] | undefined): MapPoint[] {
-  if (!Array.isArray(stops)) return [];
-  return stops.flatMap((stop): MapPoint[] => {
-    if (typeof stop.lat !== 'number' || typeof stop.lng !== 'number') return [];
-    if (!Number.isFinite(stop.lat) || !Number.isFinite(stop.lng)) return [];
-    return [{ lat: stop.lat, lng: stop.lng, label: stop.address }];
-  });
-}
-
 /** Restore screen stage from a persisted ride after login or a socket reconnect. */
 export function stageFromRide(status: string | undefined): RiderStage {
   switch (status) {
@@ -268,6 +263,8 @@ export function stageFromRide(status: string | undefined): RiderStage {
 }
 
 export type RiderTerminalStatus = 'cancelled' | 'no_driver_available' | 'completed';
+
+const NO_DRIVER_AVAILABLE_MESSAGE = 'No driver available';
 
 export function isTerminalRideStatus(status: string | undefined): status is RiderTerminalStatus {
   return status === 'cancelled' || status === 'no_driver_available' || status === 'completed';
@@ -287,26 +284,6 @@ const RIDE_STATUS_RANK: Readonly<Record<string, number>> = {
 export function rideStatusRank(status: string | undefined): number {
   if (status === undefined) return -1;
   return RIDE_STATUS_RANK[status] ?? -1;
-}
-
-function placeFromRideMessage(
-  message: RideUpdatedMessage,
-  key: 'pickup' | 'dropoff',
-): { readonly lat: number; readonly lng: number; readonly address?: string } | undefined {
-  const raw = (message as Record<string, unknown>)[key];
-  if (typeof raw !== 'object' || raw === null) return undefined;
-  const place = raw as { lat?: unknown; lng?: unknown; address?: unknown };
-  if (
-    typeof place.lat !== 'number' || typeof place.lng !== 'number'
-    || !Number.isFinite(place.lat) || !Number.isFinite(place.lng)
-  ) {
-    return undefined;
-  }
-  return {
-    lat: place.lat,
-    lng: place.lng,
-    ...(typeof place.address === 'string' ? { address: place.address } : {}),
-  };
 }
 
 /**
@@ -338,7 +315,7 @@ export interface RiderLifecycleState {
   readonly paymentErrorKind: 'change' | 'retry' | undefined;
   readonly paymentRetryNonRetryable: boolean;
   readonly paymentRequestId: number;
-  readonly paymentRetryChange: { readonly methodId: string | null } | undefined;
+  readonly paymentRetryChange: RidePaymentChangeTarget | undefined;
   readonly terminalRideId: string | undefined;
   readonly terminalStatus: RiderTerminalStatus | undefined;
 }
@@ -432,7 +409,7 @@ export type RiderLifecycleAction =
       readonly kind: 'change' | 'retry';
       readonly message: string;
       readonly nonRetryable?: boolean;
-      readonly retryChange?: { readonly methodId: string | null };
+      readonly retryChange?: RidePaymentChangeTarget;
     }
   | {
       readonly type: 'paymentSucceeded';
@@ -447,7 +424,7 @@ export type RiderLifecycleAction =
       readonly paymentConflict?: {
         readonly message: string;
         readonly requestId: number;
-        readonly retryChange: { readonly methodId: string | null };
+        readonly retryChange: RidePaymentChangeTarget;
       };
     }
   | { readonly type: 'rideDone' }
@@ -497,7 +474,11 @@ function activeMenuSection(
 
 function applyPaymentConflict(
   state: RiderLifecycleState,
-  conflict: { readonly message: string; readonly requestId: number; readonly retryChange: { readonly methodId: string | null } } | undefined,
+  conflict: {
+    readonly message: string;
+    readonly requestId: number;
+    readonly retryChange: RidePaymentChangeTarget;
+  } | undefined,
 ): RiderLifecycleState {
   if (conflict === undefined) return state;
   if (state.paymentRequestId !== conflict.requestId) return state;
@@ -561,21 +542,25 @@ function reduceRideSynced(
       menuSection: null,
       terminalRideId: incoming.id,
       terminalStatus: incomingStatus,
+      ...(incomingStatus === 'no_driver_available'
+        ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
+        : {}),
     };
   }
 
+  const syncedRide = preserveConfirmedCashPaymentFields(state.ride, incoming);
   if (incomingStatus === 'completed') {
     if (state.stage === 'receipt' || state.terminalStatus === 'completed') {
       return applyPaymentConflict({
         ...state,
-        ride: incoming,
+        ride: syncedRide,
         ...stopsPatch,
         rideStatus: 'completed',
       }, action.paymentConflict);
     }
     return applyPaymentConflict({
       ...state,
-      ride: incoming,
+      ride: syncedRide,
       ...stopsPatch,
       rideStatus: 'completed',
       stage: 'receipt',
@@ -598,7 +583,7 @@ function reduceRideSynced(
 
   const next: RiderLifecycleState = {
     ...state,
-    ride: incoming,
+    ride: syncedRide,
     ...stopsPatch,
     ...(incomingStatus !== undefined ? { rideStatus: incomingStatus } : {}),
   };
@@ -626,10 +611,18 @@ function reduceRideRestored(
       ...cleared,
       stage: state.stage === 'login' ? 'login' : 'home',
       menuSection: null,
+      // Keep a known terminal reason (e.g. no_driver_available) and its
+      // request error when a late null restore follows it, so the dismissal
+      // never turns into a silent return to Home.
+      ...(state.terminalStatus === 'no_driver_available'
+        ? {
+            requestError: state.requestError ?? NO_DRIVER_AVAILABLE_MESSAGE,
+            terminalStatus: state.terminalStatus,
+          }
+        : {}),
       // Remember the ride that vanished so a late WS event for it cannot
       // reopen matching/trip after an authoritative null restore.
       terminalRideId: state.ride?.id ?? state.terminalRideId,
-      terminalStatus: undefined,
     };
   }
 
@@ -678,6 +671,9 @@ function reduceRideRestored(
       menuSection: null,
       terminalRideId: action.ride.id,
       terminalStatus: incomingStatus,
+      ...(incomingStatus === 'no_driver_available'
+        ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
+        : {}),
     };
   }
   const nextStage = stageFromRide(incomingStatus);
@@ -692,12 +688,15 @@ function reduceRideRestored(
     };
   }
   const cleared = clearRideLocalFields(state);
+  const restoredRide = sameRide && state.ride !== null
+    ? preserveConfirmedCashPaymentFields(state.ride, action.ride)
+    : action.ride;
   const restoredStops = action.stops !== undefined
     ? mergeRiderStops(sameRide ? state.rideStops : [], action.stops)
     : sameRide ? state.rideStops : [];
   return {
     ...cleared,
-    ride: action.ride,
+    ride: restoredRide,
     rideStops: restoredStops,
     rideStatus: incomingStatus,
     stage: nextStage,
@@ -750,15 +749,21 @@ function reduceRideCreated(
       menuSection: null,
       terminalRideId: action.ride.id,
       terminalStatus: isTerminalRideStatus(status) ? status : undefined,
+      ...(status === 'no_driver_available'
+        ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
+        : {}),
     };
   }
   const cleared = clearRideLocalFields(state);
+  const createdRide = sameRide && state.ride !== null
+    ? preserveConfirmedCashPaymentFields(state.ride, action.ride)
+    : action.ride;
   const createdStops = action.stops !== undefined
     ? mergeRiderStops(sameRide ? state.rideStops : [], action.stops)
     : sameRide ? state.rideStops : [];
   return {
     ...cleared,
-    ride: action.ride,
+    ride: createdRide,
     rideStops: createdStops,
     rideStatus: status,
     stage: nextStage,
@@ -811,18 +816,40 @@ function reduceRideUpdated(
         : state;
     }
     if (status === undefined) {
-      const nextEta = etaFromRideMessage(message);
-      const nextDriver = driverPointFromRideMessage(message);
-      if (nextEta === undefined && nextDriver === undefined && paymentPatch === undefined) {
+      const currentRideStatus = state.rideStatus ?? state.ride.status;
+      const completedTerminal = state.terminalStatus === 'completed'
+        && state.terminalRideId === state.ride.id;
+      if (completedTerminal || currentRideStatus === 'completed') {
+        // Status-less legacy frames must never mutate a completed terminal
+        // ride's places or payment fields, even when the version is absent,
+        // equal, or newer.
         return state;
       }
+      const placed = applyRiderRidePlaceInfo(
+        { ride: state.ride, stops: state.rideStops },
+        message,
+      );
+      const placedRide = placed.ride ?? state.ride;
+      const nextEta = etaFromRideMessage(message);
+      const nextDriver = driverPointFromRideMessage(message);
+      if (
+        nextEta === undefined
+        && nextDriver === undefined
+        && paymentPatch === undefined
+        && placedRide === state.ride
+        && placed.stops === state.rideStops
+      ) {
+        return state;
+      }
+      const nextRide = paymentPatch !== undefined
+        ? applyRidePaymentPatch(placedRide, paymentPatch)
+        : placedRide;
       return {
         ...state,
+        ...(nextRide !== state.ride ? { ride: nextRide } : {}),
+        ...(placed.stops !== state.rideStops ? { rideStops: placed.stops } : {}),
         ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
         ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
-        ...(paymentPatch !== undefined
-          ? { ride: applyRidePaymentPatch(state.ride, paymentPatch) }
-          : {}),
       };
     }
 
@@ -835,15 +862,34 @@ function reduceRideUpdated(
         menuSection: null,
         terminalRideId: rideId,
         terminalStatus: status,
+        ...(status === 'no_driver_available'
+          ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
+          : {}),
       };
     }
 
     if (status === 'completed') {
       const rideId = state.ride.id;
-      if (state.terminalStatus === 'completed' && state.terminalRideId === rideId) return state;
+      const placed = applyRiderRidePlaceInfo(
+        { ride: state.ride, stops: state.rideStops },
+        message,
+      );
+      const placedRide = placed.ride ?? state.ride;
+      const nextRide = paymentPatch !== undefined
+        ? applyRidePaymentPatch(placedRide, paymentPatch)
+        : placedRide;
+      if (state.terminalStatus === 'completed' && state.terminalRideId === rideId) {
+        if (nextRide === state.ride && placed.stops === state.rideStops) return state;
+        return {
+          ...state,
+          ...(nextRide !== state.ride ? { ride: nextRide } : {}),
+          ...(placed.stops !== state.rideStops ? { rideStops: placed.stops } : {}),
+        };
+      }
       return {
         ...state,
-        ...(paymentPatch !== undefined ? { ride: applyRidePaymentPatch(state.ride, paymentPatch) } : {}),
+        ride: nextRide,
+        rideStops: placed.stops,
         rideStatus: 'completed',
         stage: 'receipt',
         menuSection: null,
@@ -863,12 +909,21 @@ function reduceRideUpdated(
       };
     }
 
+    const placed = applyRiderRidePlaceInfo(
+      { ride: state.ride, stops: state.rideStops },
+      message,
+    );
+    const placedRide = placed.ride ?? state.ride;
+    const nextRide = paymentPatch !== undefined
+      ? applyRidePaymentPatch(placedRide, paymentPatch)
+      : placedRide;
     const nextEta = etaFromRideMessage(message);
     const nextDriver = driverPointFromRideMessage(message);
     const nextStage = stageForStatus(status, state.stage);
     return {
       ...state,
-      ...(paymentPatch !== undefined ? { ride: applyRidePaymentPatch(state.ride, paymentPatch) } : {}),
+      ride: nextRide,
+      rideStops: placed.stops,
       rideStatus: status,
       stage: nextStage,
       ...(nextEta !== undefined ? { rideEta: nextEta } : {}),
@@ -890,18 +945,26 @@ function reduceRideUpdated(
       menuSection: null,
       terminalRideId: messageRideId,
       terminalStatus: status,
+      ...(status === 'no_driver_available'
+        ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
+        : {}),
     };
   }
 
-  if (status === 'completed') {
-    const recoveredRide = {
+  const places = parseRiderRideUpdatedPlaces(message);
+  const recoveredRideFor = (statusValue: string): ModelRide => {
+    const base = {
       id: messageRideId,
-      status: 'completed',
+      status: statusValue,
       ...(paymentPatch ?? {}),
     } as ModelRide;
+    return places === undefined ? base : applyRiderPlaceInfoToRide(base, places);
+  };
+
+  if (status === 'completed') {
     return {
       ...clearRideLocalFields(state),
-      ride: recoveredRide,
+      ride: recoveredRideFor('completed'),
       rideStops: [],
       rideStatus: 'completed',
       stage: 'receipt',
@@ -911,27 +974,7 @@ function reduceRideUpdated(
     };
   }
 
-  const pickup = placeFromRideMessage(message, 'pickup');
-  const dropoff = placeFromRideMessage(message, 'dropoff');
-  const recoveredRide = {
-    id: messageRideId,
-    status,
-    ...(pickup !== undefined
-      ? {
-          pickup_lat: pickup.lat,
-          pickup_lng: pickup.lng,
-          ...(pickup.address !== undefined ? { pickup_address: pickup.address } : {}),
-        }
-      : {}),
-    ...(dropoff !== undefined
-      ? {
-          dropoff_lat: dropoff.lat,
-          dropoff_lng: dropoff.lng,
-          ...(dropoff.address !== undefined ? { dropoff_address: dropoff.address } : {}),
-        }
-      : {}),
-    ...(paymentPatch ?? {}),
-  } as ModelRide;
+  const recoveredRide = recoveredRideFor(status);
   const nextEta = etaFromRideMessage(message);
   const nextDriver = driverPointFromRideMessage(message);
   const nextStage = stageFromRide(status);
