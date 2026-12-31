@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  displayItineraryFramingPoints,
+  displayLocatorItineraryPoints,
   firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
@@ -13,7 +15,11 @@ import {
   resolveLocatorPress,
   type LocatorFocus,
 } from '../src/locator.js';
-import { itineraryFramingPoints as framingFromBarrel } from '../src/index.js';
+import {
+  displayItineraryFramingPoints as displayFramingFromBarrel,
+  displayLocatorItineraryPoints as displayLocatorFromBarrel,
+  itineraryFramingPoints as framingFromBarrel,
+} from '../src/index.js';
 
 const WITH_TRIP = { hasLocation: true, hasItinerary: true } as const;
 const NO_TRIP = { hasLocation: true, hasItinerary: false } as const;
@@ -245,5 +251,82 @@ describe('shared map locator copy and itinerary bounds', () => {
       stops: [{ lat: 91, lng: 1 }],
       route: [{ lat: Number.NaN, lng: 1 }],
     })).toEqual([]);
+  });
+
+  it('resolves snapped framing/locator points and excludes raw off-road coords', () => {
+    expect(displayFramingFromBarrel).toBe(displayItineraryFramingPoints);
+    expect(displayLocatorFromBarrel).toBe(displayLocatorItineraryPoints);
+    const pickup = { lat: 9.93, lng: -84.08, snappedLat: 9.931, snappedLng: -84.081 };
+    const stop = { lat: 11.5, lng: -86.5, snappedLat: 10.4, snappedLng: -85.4 };
+    const dropoff = { lat: 9.95, lng: -84.05, snappedLat: 9.949, snappedLng: -84.052 };
+    const invalidSnapStop = { lat: 9.96, lng: -84.04, snappedLat: 0, snappedLng: 0 };
+    const route = [
+      { lat: 9.931, lng: -84.081 },
+      { lat: 10.6, lng: -85.6 },
+      { lat: 9.949, lng: -84.052 },
+    ];
+    const expected = [
+      { lat: 9.931, lng: -84.081 },
+      { lat: 10.4, lng: -85.4 },
+      { lat: 9.96, lng: -84.04 },
+      { lat: 9.949, lng: -84.052 },
+      { lat: 10.6, lng: -85.6 },
+    ];
+    const points = displayItineraryFramingPoints({
+      pickup,
+      stops: [stop, invalidSnapStop],
+      dropoff,
+      route,
+    });
+    expect(points).toEqual(expected);
+    // Raw off-road coordinates never enter the framing bounds when snapped exists.
+    expect(locatorBounds(points)).toEqual({
+      west: -85.6,
+      south: 9.931,
+      east: -84.04,
+      north: 10.6,
+    });
+
+    const driver = { lat: 5, lng: 5, snappedLat: 10.9, snappedLng: -85.9 };
+    const rider = { lat: 6, lng: 6, snappedLat: 10.8, snappedLng: -85.8 };
+    expect(displayLocatorItineraryPoints({
+      pickup,
+      stops: [stop, invalidSnapStop],
+      dropoff,
+      route,
+      driver,
+      rider,
+    })).toEqual([
+      { lat: 9.931, lng: -84.081 },
+      { lat: 10.4, lng: -85.4 },
+      { lat: 9.96, lng: -84.04 },
+      { lat: 9.949, lng: -84.052 },
+      ...route,
+      { lat: 5, lng: 5 },
+      { lat: 6, lng: 6 },
+    ]);
+
+    // A raw-pin estimate route forces raw coordinates for the whole itinerary.
+    expect(displayItineraryFramingPoints({
+      pickup,
+      stops: [stop],
+      dropoff,
+      forceRaw: true,
+    })).toEqual([
+      { lat: 9.93, lng: -84.08 },
+      { lat: 11.5, lng: -86.5 },
+      { lat: 9.95, lng: -84.05 },
+    ]);
+    expect(displayLocatorItineraryPoints({
+      pickup,
+      dropoff,
+      forceRaw: true,
+      rider,
+    })).toEqual([
+      { lat: 9.93, lng: -84.08 },
+      { lat: 9.95, lng: -84.05 },
+      { lat: 6, lng: 6 },
+    ]);
+    expect(displayItineraryFramingPoints({})).toEqual([]);
   });
 });

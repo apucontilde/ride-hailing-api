@@ -7,6 +7,7 @@
  * or fabricated coordinates belong in this module.
  */
 import type { LatLng } from './contract.js';
+import { snappedOrRaw, type SnapPair } from './snapped.js';
 
 export type LocatorFocus = 'idle' | 'current' | 'itinerary';
 
@@ -79,6 +80,20 @@ export interface ItineraryFramingInput {
   readonly stops?: readonly (LocatorPoint | null | undefined)[] | null;
   readonly dropoff?: LocatorPoint | null;
   readonly route?: readonly (LocatorPoint | null | undefined)[] | null;
+}
+
+/** A map/framing point that may carry a flat normalized snapped pair. */
+export type SnappedLocatorPoint = LocatorPoint & SnapPair;
+
+export interface DisplayItineraryInput {
+  readonly pickup?: SnappedLocatorPoint | null;
+  readonly stops?: readonly (SnappedLocatorPoint | null | undefined)[] | null;
+  readonly dropoff?: SnappedLocatorPoint | null;
+  readonly route?: readonly (LocatorPoint | null | undefined)[] | null;
+  readonly driver?: LocatorPoint | null;
+  readonly rider?: LocatorPoint | null;
+  /** True for a raw-pin estimate route: raw coords are used for the whole itinerary. */
+  readonly forceRaw?: boolean;
 }
 
 /** A fix must be finite, in range, and never the placeholder (0, 0). */
@@ -245,6 +260,48 @@ export function itineraryFramingPoints(input: ItineraryFramingInput): LatLng[] {
     points.push({ lat: point.lat, lng: point.lng });
   }
   return points;
+}
+
+function displayLocatorPoint(
+  point: SnappedLocatorPoint | null | undefined,
+  forceRaw: boolean,
+): SnappedLocatorPoint | undefined {
+  if (!point) return undefined;
+  return forceRaw ? point : snappedOrRaw(point, point);
+}
+
+/**
+ * Display itinerary framing points: pickup, ordered stops, dropoff, and route
+ * geometry using valid snapped coords when present else raw. When a point is
+ * snapped, only the snapped coordinate enters the set, so raw off-road
+ * coordinates are excluded. `forceRaw` (raw-pin estimate route) uses raw
+ * coords for the whole itinerary; stops outside endpoint bounds remain included.
+ */
+export function displayItineraryFramingPoints(input: DisplayItineraryInput): LatLng[] {
+  const forceRaw = input.forceRaw === true;
+  return itineraryFramingPoints({
+    pickup: displayLocatorPoint(input.pickup, forceRaw),
+    stops: input.stops?.map((stop) => displayLocatorPoint(stop, forceRaw)),
+    dropoff: displayLocatorPoint(input.dropoff, forceRaw),
+    route: input.route,
+  });
+}
+
+/**
+ * Display locator itinerary points (pickup, stops, dropoff, route bounds,
+ * driver, rider) resolved to snapped coords when valid else raw, excluding raw
+ * off-road coords when snapped exists. Driver/rider markers are never snapped.
+ */
+export function displayLocatorItineraryPoints(input: DisplayItineraryInput): LocatorPoint[] {
+  const forceRaw = input.forceRaw === true;
+  return locatorItineraryPoints({
+    pickup: displayLocatorPoint(input.pickup, forceRaw),
+    stops: input.stops?.map((stop) => displayLocatorPoint(stop, forceRaw)),
+    dropoff: displayLocatorPoint(input.dropoff, forceRaw),
+    route: input.route,
+    driver: input.driver,
+    rider: input.rider,
+  });
 }
 
 export function locatorBounds(points: readonly LocatorPoint[]): LocatorBounds | null {

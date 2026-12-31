@@ -7,12 +7,8 @@ import {
   markerColors,
   type LatLng,
 } from '../src/contract.js';
-import {
-  polylineProps,
-  routeStateFromResponse,
-  snapPickupToRoad,
-  type RouteResponseLike,
-} from '../src/route.js';
+import * as routeModule from '../src/route.js';
+import { polylineProps, routeStateFromResponse, type RouteResponseLike } from '../src/route.js';
 import { webRouteLine } from '../src/adapters/web.js';
 import { nativePolylineProps } from '../src/adapters/react-native.js';
 
@@ -80,27 +76,49 @@ describe('shared map contract', () => {
     }
   });
 
-  it('snaps the pickup marker to the nearest interior road point on ready routes', () => {
-    const rawPickup = { lat: 9.93, lng: -84.08, label: 'Pickup' };
+  it('never exports or computes a client-side road snap from route geometry', () => {
+    expect('snapPickupToRoad' in routeModule).toBe(false);
     const ready = routeStateFromResponse({
       polyline: [
-        rawPickup,
+        { lat: 9.93, lng: -84.08 },
         { lat: 9.931, lng: -84.079 },
         { lat: 9.936, lng: -84.077 },
         { lat: 9.94, lng: -84.1 },
       ],
     });
-    expect(snapPickupToRoad(rawPickup, ready)).toEqual({
-      lat: 9.931,
-      lng: -84.079,
-      label: 'Pickup',
+    // Route geometry is rendered exactly as the API sent it.
+    expect(ready).toEqual({
+      status: 'ready',
+      coordinates: [
+        { lat: 9.93, lng: -84.08 },
+        { lat: 9.931, lng: -84.079 },
+        { lat: 9.936, lng: -84.077 },
+        { lat: 9.94, lng: -84.1 },
+      ],
     });
-    const estimate = routeStateFromResponse({
-      polyline: [rawPickup, { lat: 9.94, lng: -84.1 }],
-      is_estimate: true,
-    });
-    expect(snapPickupToRoad(rawPickup, estimate)).toEqual(rawPickup);
-    expect(snapPickupToRoad(rawPickup, { status: 'error' })).toEqual(rawPickup);
+  });
+
+  it('accepts the API zero-length degenerate two-point polyline contract', () => {
+    const point = { lat: 9.9333, lng: -84.0833 };
+    const zeroLengthApiResponse = {
+      polyline: [point, point],
+      is_estimate: false,
+      total_distance_m: 0,
+      total_duration_s: 0,
+      total_ascent_m: 0,
+      total_descent_m: 0,
+      elevation_aware: false,
+    };
+    const ready = routeStateFromResponse(zeroLengthApiResponse);
+    expect(ready).toEqual({ status: 'ready', coordinates: [point, point] });
+    expect(polylineProps(ready, riderTokens)?.coordinates).toEqual([point, point]);
+
+    const estimate = routeStateFromResponse({ ...zeroLengthApiResponse, is_estimate: true });
+    expect(estimate).toEqual({ status: 'estimate', coordinates: [point, point] });
+    expect(polylineProps(estimate, riderTokens)?.dashed).toBe(true);
+    // A one-point polyline is still rejected (the API emits [p,p] instead).
+    expect(routeStateFromResponse({ ...zeroLengthApiResponse, polyline: [point] }))
+      .toEqual({ status: 'error' });
   });
 
   it('keeps estimate semantics for strictly valid geometry and never synthesizes a line', () => {

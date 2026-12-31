@@ -57,8 +57,12 @@ function isValidRoutePoint(point: unknown): point is LatLng {
  * must never synthesize a straight line on an outage or a failed leg.
  *
  * A response is accepted only when its polyline has at least two finite,
- * in-range points. Any malformed point rejects the whole response instead of
- * silently filtering into a one-point or partial line.
+ * in-range points. The API represents a zero-length route (identical pins or
+ * repeated waypoints) as a degenerate two-point polyline `[p, p]` with
+ * `total_distance_m: 0`, never as a one-point line; mapkit renders that geometry
+ * as-is without synthesizing a client-side line. Any malformed point rejects
+ * the whole response instead of silently filtering into a one-point or partial
+ * line.
  */
 export function routeStateFromResponse(
   response: RouteResponseLike | null | undefined,
@@ -76,34 +80,11 @@ export function routeStateFromResponse(
 }
 
 /**
- * Snaps a pickup pin to the nearest road vertex represented by a ready route.
- * The API pins the polyline endpoints to the raw request coordinates; the
- * interior vertices are the snapped road nodes. Estimate/error routes have no
- * road geometry, so the original pin is returned unchanged.
+ * Returns null for the error state: "no polyline" is the only honest error render.
+ * Route geometry is consumed as-is from the API (snapped road-edge endpoints on
+ * ready routes, raw request pins on estimates); mapkit never invents a client
+ * road snap or off-road connector.
  */
-export function snapPickupToRoad<T extends LatLng>(
-  pickup: T,
-  route: RouteRenderState,
-): T {
-  if (!isValidRoutePoint(pickup) || route.status !== 'ready') return pickup;
-  const interior = route.coordinates.filter(isValidRoutePoint).slice(1, -1);
-  if (interior.length === 0) return pickup;
-  const cosLat = Math.cos((pickup.lat * Math.PI) / 180);
-  let best = pickup;
-  let bestDistance = Number.POSITIVE_INFINITY;
-  for (const candidate of interior) {
-    const dLat = candidate.lat - pickup.lat;
-    const dLng = (candidate.lng - pickup.lng) * cosLat;
-    const distance = dLat * dLat + dLng * dLng;
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = candidate;
-    }
-  }
-  return { ...pickup, lat: best.lat, lng: best.lng };
-}
-
-/** Returns null for the error state: "no polyline" is the only honest error render. */
 export function polylineProps(
   state: RouteRenderState,
   tokens: MapKitTokenSource,

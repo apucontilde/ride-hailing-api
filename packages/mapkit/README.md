@@ -14,6 +14,10 @@ basemap; its roads and labels require network access. No route width or color is
 | `routeColor`, `routeWidth`, `RouteRenderState`, `routeStateFromResponse`, `polylineProps`, `PolylineProps` | Honest line props: `ready` → solid, `estimate` → dashed (dash metric derived from the width token), `error` → `null` (**draw nothing**). |
 | `@poc/mapkit/web` → `webMapOptions`, `toGeoJsonLine`, `webPolylineLayer`, `webRouteLine` | MapLibre GL JS adapters; `[lng, lat]` GeoJSON, attribution control on and not compacted. |
 | `@poc/mapkit/react-native` → `nativeMapOptions`, `toNativePolylineProps`, `nativePolylineProps` | MapLibre RN adapters; attribution and logo enabled, same style URL and colors. |
+| `SnapPair`, `isValidSnapPair`, `snappedPoint`, `snappedOrRaw`, `displayPointForRoute`, `isRawEstimateRoute` | Shared server-snapped coordinate contract: flat `{ snappedLat?, snappedLng? }`, validity (both finite/in-range/non-placeholder; malformed/one-sided = absent → raw fallback), field-preserving snapped-or-raw resolution, and raw-estimate force-raw behavior. |
+| `intermediateStops`, `pendingStops`, `markerStops`, `routeWaypoints` | **Raw** request/selector helpers: preserve order/metadata and never substitute snapped coordinates (`routeWaypoints` stays raw for server request targets). |
+| `displayStop`, `displayIntermediateStops`, `displayPendingStops`, `displayMarkerStops` | Display/marker stop resolvers: snapped coordinates when valid else raw, preserving raw address/kind/status/sequence/`passed_at`. |
+| `displayItineraryFramingPoints`, `displayLocatorItineraryPoints` | Display framing/locator point resolvers: snapped-or-raw endpoints/stops, excluding raw off-road coords when snapped exists; `forceRaw` for raw-pin estimates. |
 
 ```ts
 import { routeStateFromResponse } from '@poc/mapkit';
