@@ -1,15 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SafeAreaView, ScrollView, Text, View } from 'react-native';
+import { PixelRatio, SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorRow, SectionHeader, Sheet, TierRow, useTheme } from '@poc/ui';
 import { driverApi } from '../../api/client';
 import { retainOnNotModified } from '../../core/conditional';
 import { publicMessage } from '../../core/errors';
 import { formatEarningAmount } from '../../core/honesty';
 import { earningsFrom, type EarningsSnapshot } from '../../core/receipt';
-import { earningsAfterWithdrawal, newWithdrawKey, withdrawableCents } from '../../core/earnings';
+import {
+  CASH_EARNINGS_PAID_NOTE,
+  CASH_EARNINGS_SUPPORTING_COPY,
+  earningsAfterWithdrawal,
+  hasCashEarnings,
+  newWithdrawKey,
+  withdrawableCents,
+  type CashEarningsSnapshot,
+} from '../../core/earnings';
 
-export function EarningsScreen() {
+export interface EarningsScreenProps {
+  /** Optional explicit scale for tests/stories; defaults to the OS font scale. */
+  readonly textScale?: number;
+}
+
+export function EarningsScreen({ textScale: textScaleProp }: EarningsScreenProps = {}) {
   const theme = useTheme();
+  const textScale = Math.max(1, textScaleProp ?? PixelRatio.getFontScale());
   const [earnings, setEarnings] = useState<EarningsSnapshot | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | undefined>(undefined);
@@ -56,6 +70,7 @@ export function EarningsScreen() {
   const monthAccessibility = earnings?.monthTrips !== undefined
     ? `This month earnings: ${monthTotal}, ${earnings.monthTrips} trips`
     : `This month earnings: ${monthTotal}`;
+  const cash = hasCashEarnings(earnings) ? earnings?.cash : undefined;
   const canWithdraw = withdrawableCents(earnings?.availableCents) > 0;
 
   const openWithdraw = (): void => {
@@ -125,6 +140,7 @@ export function EarningsScreen() {
               density="compact"
               disabled={loading || withdrawBusy}
               onPress={() => void loadEarnings()}
+              textScale={textScale}
             />
           }
         />
@@ -138,6 +154,7 @@ export function EarningsScreen() {
               density="compact"
               testID="driver-earnings-today"
               accessibilityLabel={`Today earnings: ${today}`}
+              textScale={textScale}
             />
             <TierRow
               label="Available"
@@ -146,6 +163,7 @@ export function EarningsScreen() {
               density="compact"
               testID="driver-earnings"
               accessibilityLabel={`Available earnings: ${available}`}
+              textScale={textScale}
             />
             <TierRow
               label="This month"
@@ -155,18 +173,25 @@ export function EarningsScreen() {
               density="compact"
               testID="driver-earnings-month"
               accessibilityLabel={monthAccessibility}
+              textScale={textScale}
             />
           </View>
         </Sheet>
 
+        {cash ? (
+          <Sheet title="Earnings" density="comfortable" variant="flat">
+            <EarningsCashSection cash={cash} textScale={textScale} />
+          </Sheet>
+        ) : null}
+
         {loading && earnings === null ? (
-          <Text style={{ color: theme.color.muted, fontSize: theme.font.base }}>Loading…</Text>
+          <Text style={{ color: theme.color.muted, fontSize: theme.font.base * textScale }}>Loading…</Text>
         ) : null}
 
         {withdrawNotice ? (
           <Text
             accessibilityLiveRegion="polite"
-            style={{ color: theme.color.fg, fontSize: theme.font.base }}
+            style={{ color: theme.color.fg, fontSize: theme.font.base * textScale }}
           >
             {withdrawNotice}
           </Text>
@@ -176,7 +201,7 @@ export function EarningsScreen() {
           withdrawOpen ? (
             <Sheet title="Confirm withdrawal" density="comfortable" variant="flat">
               <View style={{ gap: theme.space[2] }}>
-                <Text style={{ color: theme.color.fg, fontSize: theme.font.base }}>
+                <Text style={{ color: theme.color.fg, fontSize: theme.font.base * textScale }}>
                   Withdraw {available} from your available balance?
                 </Text>
                 <Button
@@ -185,6 +210,7 @@ export function EarningsScreen() {
                   density="comfortable"
                   disabled={withdrawBusy}
                   onPress={() => void confirmWithdraw()}
+                  textScale={textScale}
                 />
                 <Button
                   label="Cancel"
@@ -192,6 +218,7 @@ export function EarningsScreen() {
                   density="comfortable"
                   disabled={withdrawBusy}
                   onPress={cancelWithdraw}
+                  textScale={textScale}
                 />
               </View>
             </Sheet>
@@ -202,6 +229,7 @@ export function EarningsScreen() {
               density="comfortable"
               disabled={withdrawBusy || loading}
               onPress={openWithdraw}
+              textScale={textScale}
             />
           )
         ) : null}
@@ -218,5 +246,71 @@ export function EarningsScreen() {
         ) : null}
       </ScrollView>
     </SafeAreaView>
+  );
+}
+
+export interface EarningsCashSectionProps {
+  readonly cash: CashEarningsSnapshot;
+  readonly textScale?: number;
+}
+
+/**
+ * Cash earnings split (paid directly to the driver). Presentation only; the
+ * strict all-or-nothing parser in core/earnings decides whether it renders.
+ */
+export function EarningsCashSection({ cash, textScale = 1 }: EarningsCashSectionProps) {
+  const theme = useTheme();
+  const total = formatEarningAmount(cash.totalCents, cash.currency);
+  const pending = formatEarningAmount(cash.pendingCents, cash.currency);
+  const confirmed = formatEarningAmount(cash.confirmedCents, cash.currency);
+  return (
+    <View
+      testID="driver-earnings-cash-section"
+      accessibilityLabel="Cash"
+      style={{ gap: theme.space[2] }}
+    >
+      <Text
+        style={{
+          color: theme.color.fg,
+          fontSize: theme.font.base * textScale,
+          fontWeight: theme.font.strong,
+        }}
+      >
+        Cash
+      </Text>
+      <Text style={{ color: theme.color.muted, fontSize: theme.font.micro * textScale }}>
+        {CASH_EARNINGS_SUPPORTING_COPY}
+      </Text>
+      <Text style={{ color: theme.color.muted, fontSize: theme.font.micro * textScale }}>
+        {CASH_EARNINGS_PAID_NOTE}
+      </Text>
+      <TierRow
+        label="Cash total"
+        total={total}
+        variant="static"
+        density="compact"
+        testID="driver-earnings-cash-total"
+        accessibilityLabel={`Cash total: ${total}`}
+        textScale={textScale}
+      />
+      <TierRow
+        label="Pending"
+        total={pending}
+        variant="static"
+        density="compact"
+        testID="driver-earnings-cash-pending"
+        accessibilityLabel={`Cash pending: ${pending}`}
+        textScale={textScale}
+      />
+      <TierRow
+        label="Confirmed"
+        total={confirmed}
+        variant="static"
+        density="compact"
+        testID="driver-earnings-cash-confirmed"
+        accessibilityLabel={`Cash confirmed: ${confirmed}`}
+        textScale={textScale}
+      />
+    </View>
   );
 }

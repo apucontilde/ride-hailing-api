@@ -12,8 +12,13 @@ import {
   historyFrom,
   historyPageFrom,
   historyPaginationView,
+  historyPaymentActionTestID,
+  historyPaymentStatusTestID,
+  historyPaymentSupportingCopy,
+  historyPaymentView,
   isCurrentHistoryRequest,
 } from '../src/core/history';
+import { COMPLETED_CASH_PENDING_COPY } from '../src/core/receipt';
 
 describe('driver trip history parsing', () => {
   it('parses ride history rows with addresses, status, date and fare', () => {
@@ -41,8 +46,50 @@ describe('driver trip history parsing', () => {
         date: '2026-12-20T12:30:00.000Z',
         fareMajor: 18.4,
         currency: 'USD',
+        paymentStatus: 'unknown',
+        paymentMethodType: 'unknown',
       },
     ]);
+  });
+
+  it('parses additive payment method/status/paid_at/version defensively', () => {
+    const rides = historyFrom({
+      rides: [
+        { id: 'cash-pending', status: 'completed', payment_status: 'pending', payment_method_type: 'cash', version: 5 },
+        { id: 'cash-paid', status: 'completed', payment_status: 'paid', payment_method_type: 'cash', payment_paid_at: '2026-12-30T10:00:00Z', version: 6 },
+        { id: 'card-failed', status: 'completed', payment_status: 'failed', payment_method_type: 'card', payment_failure_reason: 'card_declined', version: 2 },
+        { id: 'legacy', status: 'completed', payment_status: 'paid', payment_method_type: 'CASH' },
+        { id: 'malformed', status: 'completed', payment_status: 'captured', payment_method_type: 7, version: -1, payment_paid_at: '' },
+      ],
+    });
+    expect(rides[0]).toMatchObject({
+      paymentStatus: 'pending',
+      paymentMethodType: 'cash',
+      version: 5,
+    });
+    expect(rides[1]).toMatchObject({
+      paymentStatus: 'paid',
+      paymentMethodType: 'cash',
+      paymentPaidAt: '2026-12-30T10:00:00Z',
+      version: 6,
+    });
+    expect(rides[2]).toMatchObject({
+      paymentStatus: 'failed',
+      paymentMethodType: 'card',
+      paymentFailureReason: 'card_declined',
+      version: 2,
+    });
+    expect(rides[3]).toMatchObject({
+      paymentStatus: 'paid',
+      paymentMethodType: 'unknown',
+    });
+    expect(rides[3]).not.toHaveProperty('version');
+    expect(rides[4]).toMatchObject({
+      paymentStatus: 'unknown',
+      paymentMethodType: 'unknown',
+    });
+    expect(rides[4]).not.toHaveProperty('paymentPaidAt');
+    expect(rides[4]).not.toHaveProperty('version');
   });
 
   it('returns an empty list for missing or malformed payloads without inventing rows', () => {
@@ -58,6 +105,8 @@ describe('driver trip history parsing', () => {
         date: undefined,
         fareMajor: undefined,
         currency: undefined,
+        paymentStatus: 'unknown',
+        paymentMethodType: 'unknown',
       },
     ]);
   });
@@ -107,14 +156,14 @@ describe('driver trip history parsing', () => {
   it('appends pages in server order and dedupes by ride id without losing selection', () => {
     const merged = appendHistoryRides(
       [
-        { id: 'ride-1', status: 'completed' },
-        { id: 'ride-2', status: 'completed' },
+        { id: 'ride-1', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
+        { id: 'ride-2', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
       ],
       [
-        { id: 'ride-2', status: 'completed' },
-        { id: 'ride-3', status: 'cancelled' },
-        { id: 'ride-1', status: 'completed' },
-        { id: '', status: 'completed' },
+        { id: 'ride-2', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
+        { id: 'ride-3', status: 'cancelled', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
+        { id: 'ride-1', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
+        { id: '', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
       ],
     );
     expect(merged.map((ride) => ride.id)).toEqual(['ride-1', 'ride-2', 'ride-3']);
@@ -188,6 +237,127 @@ describe('driver trip history parsing', () => {
     cancelHistoryRequests(state);
     expect(isCurrentHistoryRequest(state, refreshed)).toBe(false);
     expect(endHistoryLoadMore(state, refreshed)).toBe(false);
+  });
+});
+
+describe('driver history per-trip payment visibility', () => {
+  const base = {
+    status: 'completed',
+    paymentStatus: 'unknown',
+    paymentMethodType: 'unknown',
+  } as const;
+
+  it('shows Cash pending with action and Cash confirmed without action only when completed', () => {
+    const pending = historyPaymentView({
+      ...base,
+      paymentStatus: 'pending',
+      paymentMethodType: 'cash',
+    });
+    expect(pending).toEqual({
+      methodLabel: 'Cash',
+      statusLabel: 'Payment pending',
+      text: 'Cash · Payment pending',
+      showAction: true,
+      readOnly: false,
+      failed: false,
+      supportingCopy: COMPLETED_CASH_PENDING_COPY,
+    });
+    expect(historyPaymentSupportingCopy({
+      ...base,
+      paymentStatus: 'pending',
+      paymentMethodType: 'cash',
+    })).toBe(COMPLETED_CASH_PENDING_COPY);
+
+    const paid = historyPaymentView({
+      ...base,
+      paymentStatus: 'paid',
+      paymentMethodType: 'cash',
+    });
+    expect(paid).toEqual({
+      methodLabel: 'Cash',
+      statusLabel: 'Payment received',
+      text: 'Cash · Payment received',
+      showAction: false,
+      readOnly: true,
+      failed: false,
+    });
+    expect(historyPaymentSupportingCopy({
+      ...base,
+      paymentStatus: 'paid',
+      paymentMethodType: 'cash',
+    })).toBeUndefined();
+
+    for (const status of ['in_progress', 'accepted', 'cancelled', 'no_driver_available']) {
+      expect(historyPaymentView({
+        ...base,
+        status,
+        paymentStatus: 'pending',
+        paymentMethodType: 'cash',
+      })).toBeUndefined();
+    }
+  });
+
+  it('renders card/wallet rows read-only with pending/paid/failed copy and failure code', () => {
+    expect(historyPaymentView({
+      ...base,
+      paymentStatus: 'pending',
+      paymentMethodType: 'card',
+    })).toMatchObject({
+      methodLabel: 'Saved payment method',
+      statusLabel: 'Payment pending',
+      text: 'Saved payment method · Payment pending',
+      showAction: false,
+      readOnly: true,
+    });
+    expect(historyPaymentView({
+      ...base,
+      paymentStatus: 'paid',
+      paymentMethodType: 'wallet',
+    })).toMatchObject({
+      methodLabel: 'Saved payment method',
+      statusLabel: 'Paid',
+      text: 'Saved payment method · Paid',
+      showAction: false,
+      readOnly: true,
+    });
+    expect(historyPaymentView({
+      ...base,
+      paymentStatus: 'failed',
+      paymentMethodType: 'card',
+      paymentFailureReason: 'card_declined',
+    })).toEqual({
+      methodLabel: 'Saved payment method',
+      statusLabel: 'Payment failed',
+      text: 'Saved payment method · Payment failed',
+      showAction: false,
+      readOnly: true,
+      failed: true,
+      failure: 'Card declined',
+    });
+  });
+
+  it('keeps legacy Paid status copy with no method row/action and hides unknown status', () => {
+    const legacy = historyPaymentView({
+      ...base,
+      paymentStatus: 'paid',
+      paymentMethodType: 'unknown',
+    });
+    expect(legacy).toEqual({
+      statusLabel: 'Paid',
+      text: 'Paid',
+      showAction: false,
+      readOnly: true,
+      failed: false,
+    });
+    expect(legacy).not.toHaveProperty('methodLabel');
+    expect(historyPaymentView({
+      ...base,
+      paymentStatus: 'unknown',
+      paymentMethodType: 'cash',
+    })).toBeUndefined();
+    expect(historyPaymentView(undefined)).toBeUndefined();
+    expect(historyPaymentActionTestID('ride-1')).toBe('driver-history-payment-received-ride-1');
+    expect(historyPaymentStatusTestID('ride-1')).toBe('driver-history-payment-status-ride-1');
   });
 });
 

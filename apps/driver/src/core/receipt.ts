@@ -1,9 +1,12 @@
 import type { HandlerRideReceiptChargeLine } from '@ride-hailing/api-client';
-import { asRecord } from './model';
+import { asRecord, optionalString, parseVersion } from './model';
 import {
   parseDriverCancellationReceipt,
   type DriverCancellationSnapshot,
 } from './cancellation';
+
+export type { CashEarningsSnapshot, EarningsSnapshot } from './earnings';
+export { earningsFrom } from './earnings';
 
 /** Receipt amounts are INTEGER MINOR UNITS (with currency exponent); earnings are INTEGER CENTS. */
 
@@ -46,15 +49,6 @@ export interface ReceiptSnapshot {
   readonly gradeUpliftPct?: number;
   /** Driver-safe cancellation snapshot (`receipt.cancellation`); never rider payment/tip. */
   readonly cancellation?: DriverCancellationSnapshot;
-}
-
-export interface EarningsSnapshot {
-  readonly currency?: string;
-  readonly todayCents?: number;
-  readonly availableCents?: number;
-  readonly monthTotalCents?: number;
-  readonly monthTrips?: number;
-  readonly completedTrips?: number;
 }
 
 function numberField(value: unknown): number | undefined {
@@ -146,11 +140,18 @@ export function receiptFrom(value: unknown): ReceiptSnapshot {
 }
 
 export type RidePaymentStatus = 'pending' | 'paid' | 'failed' | 'unknown';
+export type RidePaymentMethodType = 'cash' | 'card' | 'wallet' | 'unknown';
 
 export interface RidePaymentSnapshot {
   readonly status: RidePaymentStatus;
+  /** Strict API payment_method_type; missing/invalid stays `unknown` (never Cash). */
+  readonly methodType: RidePaymentMethodType;
   /** Only a fixed public failure code, never raw server/provider text. */
   readonly failureReason?: string;
+  /** Authoritative payment_paid_at when the API provides a non-empty string. */
+  readonly paidAt?: string;
+  /** Additive ride/payment version used for monotonic merge guards. */
+  readonly version?: number;
 }
 
 export interface PaymentStatusCopy {
@@ -159,11 +160,48 @@ export interface PaymentStatusCopy {
   readonly failed: boolean;
 }
 
+/** Approved driver copy constants (exact strings covered by unit tests). */
+export const CASH_LABEL = 'Cash';
+export const SAVED_PAYMENT_METHOD_LABEL = 'Saved payment method';
+export const CASH_SUPPORTING_COPY =
+  'Pay the driver directly. The app only records that payment was received.';
+export const COMPLETED_CASH_PENDING_COPY =
+  'Pay the driver directly. The driver confirms receipt in their app.';
+export const PAYMENT_PENDING_LABEL = 'Payment pending';
+export const PAYMENT_RECEIVED_LABEL = 'Payment received';
+export const PAYMENT_PAID_LABEL = 'Paid';
+export const PAYMENT_FAILED_LABEL = 'Payment failed';
+export const PAYMENT_NOT_REPORTED_LABEL = 'Not reported';
+export const PAYMENT_RECEIVED_TITLE = 'Payment received';
+export const PAYMENT_RECEIVED_BUSY_LABEL = 'Saving…';
+export const PAYMENT_NOT_NOW_LABEL = 'Not now';
+export const PAYMENT_RETRY_LABEL = 'Retry';
+export const PAYMENT_TRIP_TOTAL_LABEL = 'Trip total';
+export const PAYMENT_LOADING_TOTAL_LABEL = 'Loading total…';
+
+export const PAYMENT_COPY = {
+  cashLabel: CASH_LABEL,
+  savedMethodLabel: SAVED_PAYMENT_METHOD_LABEL,
+  paymentPending: PAYMENT_PENDING_LABEL,
+  paymentReceived: PAYMENT_RECEIVED_LABEL,
+  paid: PAYMENT_PAID_LABEL,
+  paymentFailed: PAYMENT_FAILED_LABEL,
+  notReported: PAYMENT_NOT_REPORTED_LABEL,
+  cashSupportingCopy: CASH_SUPPORTING_COPY,
+  completedCashPendingCopy: COMPLETED_CASH_PENDING_COPY,
+  windowTitle: PAYMENT_RECEIVED_TITLE,
+  windowBusyLabel: PAYMENT_RECEIVED_BUSY_LABEL,
+  windowNotNowLabel: PAYMENT_NOT_NOW_LABEL,
+  retryLabel: PAYMENT_RETRY_LABEL,
+  tripTotalLabel: PAYMENT_TRIP_TOTAL_LABEL,
+  loadingTotalLabel: PAYMENT_LOADING_TOTAL_LABEL,
+} as const;
+
 const PAYMENT_STATUS_COPY: Readonly<Record<RidePaymentStatus, string>> = {
-  pending: 'Payment pending',
-  paid: 'Paid',
-  failed: 'Payment failed',
-  unknown: 'Not reported',
+  pending: PAYMENT_PENDING_LABEL,
+  paid: PAYMENT_PAID_LABEL,
+  failed: PAYMENT_FAILED_LABEL,
+  unknown: PAYMENT_NOT_REPORTED_LABEL,
 };
 
 const PAYMENT_FAILURE_MESSAGES = new Map<string, string>([
@@ -180,21 +218,45 @@ export function publicPaymentFailureCode(value: unknown): string | undefined {
   return typeof value === 'string' && PAYMENT_FAILURE_MESSAGES.has(value) ? value : undefined;
 }
 
+/** Strict method parser: missing/invalid values stay unknown and never infer Cash. */
+export function paymentMethodTypeFrom(value: unknown): RidePaymentMethodType {
+  return value === 'cash' || value === 'card' || value === 'wallet' ? value : 'unknown';
+}
+
 /**
  * Payment state comes from the ride detail, never from the fare receipt. Missing,
- * legacy, or malformed values stay explicitly unknown — never inferred as paid.
+ * legacy, or malformed values stay explicitly unknown — never inferred as paid
+ * or Cash.
  */
 export function paymentStatusFromRide(value: unknown): RidePaymentSnapshot {
   const root = asRecord(value);
   const ride = asRecord(root?.ride) ?? root;
   const raw = ride?.payment_status;
-  if (raw !== 'pending' && raw !== 'paid' && raw !== 'failed') {
-    return { status: 'unknown' };
-  }
-  const failureReason = raw === 'failed'
+  const status: RidePaymentStatus = raw === 'pending' || raw === 'paid' || raw === 'failed'
+    ? raw
+    : 'unknown';
+  const methodType = paymentMethodTypeFrom(ride?.payment_method_type);
+  const failureReason = status === 'failed'
     ? publicPaymentFailureCode(ride?.payment_failure_reason)
     : undefined;
-  return failureReason ? { status: raw, failureReason } : { status: raw };
+  const paidAt = optionalString(ride?.payment_paid_at);
+  const version = parseVersion(ride?.version);
+  return {
+    status,
+    methodType,
+    ...(failureReason ? { failureReason } : {}),
+    ...(paidAt ? { paidAt } : {}),
+    ...(version !== undefined ? { version } : {}),
+  };
+}
+
+/** Method row label: Cash for Cash; Saved payment method for card/wallet; hidden for unknown. */
+export function paymentMethodLabel(
+  methodType: RidePaymentMethodType | null | undefined,
+): string | undefined {
+  if (methodType === 'cash') return CASH_LABEL;
+  if (methodType === 'card' || methodType === 'wallet') return SAVED_PAYMENT_METHOD_LABEL;
+  return undefined;
 }
 
 export function paymentStatusCopy(snapshot: RidePaymentSnapshot | null | undefined): PaymentStatusCopy {
@@ -204,30 +266,80 @@ export function paymentStatusCopy(snapshot: RidePaymentSnapshot | null | undefin
       ? PAYMENT_FAILURE_MESSAGES.get(snapshot.failureReason)
       : undefined;
     return {
-      status: PAYMENT_STATUS_COPY.failed,
+      status: PAYMENT_FAILED_LABEL,
       failed: true,
       failure: failure ?? PAYMENT_FAILURE_FALLBACK,
     };
   }
+  if (status === 'paid') {
+    return {
+      status: snapshot?.methodType === 'cash' ? PAYMENT_RECEIVED_LABEL : PAYMENT_PAID_LABEL,
+      failed: false,
+    };
+  }
   return {
-    status: PAYMENT_STATUS_COPY[status] ?? PAYMENT_STATUS_COPY.unknown,
+    status: PAYMENT_STATUS_COPY[status] ?? PAYMENT_NOT_REPORTED_LABEL,
     failed: false,
   };
 }
 
-export function earningsFrom(value: unknown): EarningsSnapshot {
-  const root = typeof value === 'object' && value !== null
-    ? (value as Record<string, unknown>)
-    : {};
-  const earnings = typeof root.earnings === 'object' && root.earnings !== null
-    ? (root.earnings as Record<string, unknown>)
-    : {};
+/** Resolved #1: payment state/action only for completed+Cash+pending; non-completed Cash hides. */
+export function isCompletedCashPending(
+  rideStatus: string | undefined,
+  snapshot: RidePaymentSnapshot | null | undefined,
+): boolean {
+  return rideStatus === 'completed'
+    && snapshot?.methodType === 'cash'
+    && snapshot.status === 'pending';
+}
+
+export function isNonCompletedCash(
+  rideStatus: string | undefined,
+  snapshot: RidePaymentSnapshot | null | undefined,
+): boolean {
+  return rideStatus !== 'completed' && snapshot?.methodType === 'cash';
+}
+
+export function paymentStateVisible(
+  rideStatus: string | undefined,
+  snapshot: RidePaymentSnapshot | null | undefined,
+): boolean {
+  return !isNonCompletedCash(rideStatus, snapshot);
+}
+
+export interface ReceiptPaymentView {
+  readonly visible: boolean;
+  readonly methodLabel?: string;
+  readonly status: string;
+  readonly failure?: string;
+  readonly failed: boolean;
+  readonly canConfirm: boolean;
+  readonly supportingCopy?: string;
+}
+
+/** Receipt payment section copy/action view; never infers Cash or paid. */
+export function receiptPaymentView(input: {
+  readonly rideStatus?: string;
+  readonly payment: RidePaymentSnapshot | null | undefined;
+}): ReceiptPaymentView {
+  if (isNonCompletedCash(input.rideStatus, input.payment)) {
+    return {
+      visible: false,
+      status: '',
+      failed: false,
+      canConfirm: false,
+    };
+  }
+  const copy = paymentStatusCopy(input.payment);
+  const methodLabel = paymentMethodLabel(input.payment?.methodType);
+  const canConfirm = isCompletedCashPending(input.rideStatus, input.payment);
   return {
-    currency: stringField(earnings.currency),
-    todayCents: numberField(earnings.today_cents),
-    availableCents: numberField(earnings.available_cents),
-    monthTotalCents: numberField(earnings.month_total_cents),
-    monthTrips: numberField(earnings.month_trips),
-    completedTrips: numberField(earnings.completed_trips),
+    visible: true,
+    ...(methodLabel ? { methodLabel } : {}),
+    status: copy.status,
+    ...(copy.failure ? { failure: copy.failure } : {}),
+    failed: copy.failed,
+    canConfirm,
+    ...(canConfirm ? { supportingCopy: COMPLETED_CASH_PENDING_COPY } : {}),
   };
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Text, View } from 'react-native';
 import { Camera, GeoJSONSource, Layer, Map, Marker, type CameraRef } from '@maplibre/maplibre-react-native';
 import {
@@ -6,7 +6,6 @@ import {
   firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
-  itineraryFramingPoints,
   locatorBounds,
   locatorCopy,
   markerLayout,
@@ -22,7 +21,11 @@ import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native'
 import { Icon, LocatorControl, useTheme } from '@poc/ui';
 import { mapKitTokens } from './tokens';
 import { routeLineFeature, routeLinePaint } from './routeGeoJson';
-import type { MapViewProps } from './mapTypes';
+import {
+  resolveMapDisplayPoints,
+  resolveMapFramingPoints,
+  type MapViewProps,
+} from './mapTypes';
 
 const DEFAULT_ZOOM = 13;
 const LOCATOR_ZOOM = 15;
@@ -30,8 +33,22 @@ const LOCATOR_ZOOM = 15;
 /** MapLibre RN mirrors the web contract; no browser globals are imported here. */
 export default function MapViewNative({ route, pickup, dropoff, stops, driver, locatorTestID }: MapViewProps) {
   const theme = useTheme();
-  const tokens = mapKitTokens(theme);
-  const options = nativeMapOptions(tokens);
+  const tokens = useMemo(() => mapKitTokens(theme), [theme]);
+  const options = useMemo(() => nativeMapOptions(tokens), [tokens]);
+  const routeStatus = route.status;
+  // Valid snapped fields on ready/error routes, raw coordinates for the whole
+  // itinerary on a raw-pin estimate; driver/vehicle stays the raw GPS fix.
+  const display = useMemo(
+    () => resolveMapDisplayPoints({ status: routeStatus }, pickup, dropoff, stops),
+    [pickup, dropoff, stops, routeStatus],
+  );
+  const displayPickup = display.pickup;
+  const displayDropoff = display.dropoff;
+  const displayStops = display.stops;
+  const framingPoints = useMemo(
+    () => resolveMapFramingPoints(route, display),
+    [route, display],
+  );
   const nativeLine = nativePolylineProps(route, tokens);
   const line = nativeLine ? {
     coordinates: nativeLine.coordinates,
@@ -50,12 +67,14 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
   }, []);
   const hasLocation = isValidLocation(driver);
   const currentPoint = hasLocation ? driver : undefined;
-  const hasItinerary = hasLocatorItinerary(pickup, dropoff);
+  const hasItinerary = hasLocatorItinerary(displayPickup, displayDropoff);
 
-  const centerPoint = firstValidLocation(driver, pickup, dropoff);
+  const centerPoint = firstValidLocation(driver, displayPickup, displayDropoff);
   const center: [number, number] = [centerPoint?.lng ?? 0, centerPoint?.lat ?? 0];
-  const stopsKey = stops?.map((stop) => `${stop.sequence}:${stop.lat},${stop.lng}`).join(';') ?? '';
-  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}|${stopsKey}`;
+  const stopsKey = displayStops
+    .map((stop) => `${stop.sequence}:${stop.lat},${stop.lng}`)
+    .join(';');
+  const endpointKey = `${displayPickup?.lat ?? ''},${displayPickup?.lng ?? ''}|${displayDropoff?.lat ?? ''},${displayDropoff?.lng ?? ''}|${stopsKey}`;
   const lastEndpointKey = useRef(endpointKey);
   const initialCameraSyncedRef = useRef(centerPoint !== undefined);
   useEffect(() => {
@@ -131,12 +150,7 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
       return;
     }
     if (result.action === 'fit-itinerary') {
-      const points = itineraryFramingPoints({
-        pickup,
-        stops,
-        dropoff,
-        route: route.status === 'error' ? [] : route.coordinates,
-      });
+      const points = [...framingPoints];
       if (isValidLocation(driver)) points.push({ lat: driver.lat, lng: driver.lng });
       const bounds = locatorBounds(points);
       if (!bounds) return;
@@ -194,17 +208,17 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
             <Layer id="driver-route-line" source="driver-route-source" type="line" paint={routeLinePaint(line)} />
           </GeoJSONSource>
         ) : null}
-        {pickup ? (
-          <Marker lngLat={[pickup.lng, pickup.lat]}>
+        {displayPickup ? (
+          <Marker lngLat={[displayPickup.lng, displayPickup.lat]}>
             {markerView('pickup', {}, 'driver-map-marker-pickup')}
           </Marker>
         ) : null}
-        {dropoff ? (
-          <Marker lngLat={[dropoff.lng, dropoff.lat]}>
+        {displayDropoff ? (
+          <Marker lngLat={[displayDropoff.lng, displayDropoff.lat]}>
             {markerView('destination', {}, 'driver-map-marker-destination')}
           </Marker>
         ) : null}
-        {stops?.map((stop, index) => {
+        {displayStops.map((stop, index) => {
           const stopIndex = Number.isFinite(stop.sequence) && stop.sequence > 0
             ? Math.trunc(stop.sequence) - 1
             : index;

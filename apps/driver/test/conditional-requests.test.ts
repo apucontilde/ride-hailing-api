@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { ApiFailure } from '@poc/core';
+import { OPERATIONS } from '@ride-hailing/api-client';
 import { conditionalCache, driverApi, session } from '../src/api/client';
 
 function jwt(sub: string): string {
@@ -16,6 +17,7 @@ interface FetchCall {
   readonly method: string;
   readonly authorization: string | null;
   readonly ifNoneMatch: string | null;
+  readonly idempotencyKey: string | null;
   readonly body: unknown;
 }
 
@@ -36,6 +38,7 @@ function stubFetch(
       method: init?.method ?? 'GET',
       authorization: headers.get('Authorization'),
       ifNoneMatch: headers.get('If-None-Match'),
+      idempotencyKey: headers.get('Idempotency-Key'),
       body: typeof rawBody === 'string' ? JSON.parse(rawBody) as unknown : undefined,
     };
     calls.push(call);
@@ -90,6 +93,9 @@ describe('driver conditional GET facade', () => {
           earnings: {
             available_cents: 4500,
             pending_cents: 0,
+            cash_pending_cents: 0,
+            cash_confirmed_cents: 0,
+            cash_total_cents: 0,
             withdrawn_cents: 3000,
             lifetime_cents: 10000,
             currency: 'USD',
@@ -287,15 +293,33 @@ describe('driver conditional GET facade', () => {
   it('never sends validators or caches no-store routes, and errors remain retryable', async () => {
     await session.save({ accessToken: TOKEN_A, refreshToken: 'refresh-a' });
     let profileAttempts = 0;
+    const from = { lat: 9.93, lng: -84.08 };
+    const to = { lat: 9.94, lng: -84.07 };
     const { calls } = stubFetch((call) => {
       const url = new URL(call.url);
       if (url.pathname === '/api/v1/driver/rides/current') {
         expect(call.ifNoneMatch).toBeNull();
         return json(200, { ride: null }, { 'Cache-Control': 'no-store' });
       }
-      if (url.pathname === '/api/v1/geo/eta' || url.pathname === '/api/v1/navigation/route') {
+      if (url.pathname === '/api/v1/geo/eta') {
         expect(call.ifNoneMatch).toBeNull();
         return json(200, { eta_seconds: 120 }, { 'Cache-Control': 'no-store' });
+      }
+      if (url.pathname === '/api/v1/navigation/route') {
+        expect(call.ifNoneMatch).toBeNull();
+        return json(200, {
+          polyline: [from, to],
+          total_distance_m: 1000,
+          total_duration_s: 90,
+          total_ascent_m: 0,
+          total_descent_m: 0,
+          elevation_aware: false,
+          is_estimate: true,
+          snapped_waypoints: [
+            { raw_lat: from.lat, raw_lng: from.lng },
+            { raw_lat: to.lat, raw_lng: to.lng },
+          ],
+        }, { 'Cache-Control': 'no-store' });
       }
       if (url.pathname === '/api/v1/version') {
         expect(call.ifNoneMatch).toBeNull();
@@ -317,8 +341,6 @@ describe('driver conditional GET facade', () => {
       throw new Error(`unexpected ${call.url}`);
     });
 
-    const from = { lat: 9.93, lng: -84.08 };
-    const to = { lat: 9.94, lng: -84.07 };
     await driverApi.getCurrentRide();
     await driverApi.getCurrentRide();
     await driverApi.getEta(from, to);
@@ -345,6 +367,56 @@ describe('driver conditional GET facade', () => {
       etag: '"recovered"',
     });
     expect(conditionalCache.size).toBe(1);
+  });
+
+  it('keeps payment confirmation off the conditional cache and validates the key before network', async () => {
+    await session.save({ accessToken: TOKEN_A, refreshToken: 'refresh-a' });
+    const { calls } = stubFetch(() => json(200, {
+      ride: {
+        id: 'ride-1',
+        status: 'completed',
+        payment_status: 'paid',
+        payment_method_type: 'cash',
+        version: 2,
+      },
+      stops: [],
+    }));
+    await expect(driverApi.confirmPaymentReceived('ride-1', '   ')).rejects.toThrow(/Idempotency-Key/);
+    expect(calls).toHaveLength(0);
+    expect(conditionalCache.size).toBe(0);
+
+    // When the generated operation is present, confirmation is a plain POST
+    // with the explicit key/optional version and never sends If-None-Match.
+    const generated = OPERATIONS as unknown as Record<string, unknown>;
+    if (generated.postDriverRidesByIdPaymentReceived) {
+      await driverApi.confirmPaymentReceived('ride-1', ' key-1 ', 4);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]).toMatchObject({
+        method: 'POST',
+        ifNoneMatch: null,
+        idempotencyKey: 'key-1',
+        body: { expected_version: 4 },
+      });
+      expect(calls[0]?.url).toContain('/api/v1/driver/rides/ride-1/payment/received');
+      expect(conditionalCache.size).toBe(0);
+    }
+  });
+
+  it('payment confirmation posts once and never auto-retries a 5xx failure', async () => {
+    await session.save({ accessToken: TOKEN_A, refreshToken: 'refresh-a' });
+    const { calls } = stubFetch(() =>
+      json(500, { error: { code: 'INTERNAL', message: 'confirm failed' } }));
+    await expect(driverApi.confirmPaymentReceived('ride-1', 'key-1')).rejects.toMatchObject({
+      status: 500,
+      message: 'confirm failed',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      method: 'POST',
+      ifNoneMatch: null,
+      idempotencyKey: 'key-1',
+    });
+    expect(conditionalCache.size).toBe(0);
   });
 
   it('does not turn a 304 with no cached body into invented data', async () => {

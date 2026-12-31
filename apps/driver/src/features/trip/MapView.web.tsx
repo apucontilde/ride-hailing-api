@@ -7,7 +7,6 @@ import {
   firstValidLocation,
   hasLocatorItinerary,
   isValidLocation,
-  itineraryFramingPoints,
   locatorCopy,
   mapFraming,
   markerSpec,
@@ -27,7 +26,11 @@ import {
 } from '@poc/mapkit/web';
 import { LocatorControl, useTheme } from '@poc/ui';
 import { mapKitTokens } from './tokens';
-import type { MapViewProps } from './mapTypes';
+import {
+  resolveMapDisplayPoints,
+  resolveMapFramingPoints,
+  type MapViewProps,
+} from './mapTypes';
 
 const DEFAULT_ZOOM = 13;
 const LOCATOR_ZOOM = 15;
@@ -52,20 +55,37 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
   }, []);
   const hasLocation = isValidLocation(driver);
   const currentPoint = hasLocation ? driver : undefined;
-  const hasItinerary = hasLocatorItinerary(pickup, dropoff);
-  const initialPoint = firstValidLocation(driver, pickup, dropoff);
-  const stopsKey = stops?.map((stop) => `${stop.sequence}:${stop.lat},${stop.lng}`).join(';') ?? '';
-  const endpointKey = `${pickup?.lat ?? ''},${pickup?.lng ?? ''}|${dropoff?.lat ?? ''},${dropoff?.lng ?? ''}|${stopsKey}`;
+  const routeStatus = route.status;
+  // Resolve display coordinates once per real input change: valid persisted
+  // snapped fields on ready/error routes, raw coordinates for the whole
+  // itinerary on a raw-pin estimate. Vehicle/driver stays the raw GPS fix.
+  const display = useMemo(
+    () => resolveMapDisplayPoints({ status: routeStatus }, pickup, dropoff, stops),
+    [pickup, dropoff, stops, routeStatus],
+  );
+  const displayPickup = display.pickup;
+  const displayDropoff = display.dropoff;
+  const displayStops = display.stops;
+  const hasItinerary = hasLocatorItinerary(displayPickup, displayDropoff);
+  const initialPoint = firstValidLocation(driver, displayPickup, displayDropoff);
+  const stopsKey = displayStops
+    .map((stop) => `${stop.sequence}:${stop.lat},${stop.lng}`)
+    .join(';');
+  const endpointKey = `${displayPickup?.lat ?? ''},${displayPickup?.lng ?? ''}|${displayDropoff?.lat ?? ''},${displayDropoff?.lng ?? ''}|${stopsKey}`;
   const lastEndpointKeyRef = useRef(endpointKey);
 
   const coordinateKey = route.status === 'error'
     ? 'error'
     : route.coordinates.map((point) => `${point.lat},${point.lng}`).join(';');
+  const framingPoints = useMemo(
+    () => resolveMapFramingPoints(route, display),
+    [route, display],
+  );
 
   useEffect(() => {
     const host = hostRef.current;
     if (!host || mapRef.current) return undefined;
-    const first = firstValidLocation(driver, pickup, dropoff);
+    const first = firstValidLocation(driver, displayPickup, displayDropoff);
     initialCameraSyncedRef.current = first !== undefined;
     const map = new maplibregl.Map({
       container: host as unknown as HTMLElement,
@@ -191,9 +211,9 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
         new maplibregl.Marker({ element }).setLngLat([point.lng, point.lat]).addTo(map),
       );
     };
-    if (pickup) addMarker(pickup, 'pickup', {}, 'driver-map-marker-pickup');
-    if (dropoff) addMarker(dropoff, 'destination', {}, 'driver-map-marker-destination');
-    stops?.forEach((stop, index) => {
+    if (displayPickup) addMarker(displayPickup, 'pickup', {}, 'driver-map-marker-pickup');
+    if (displayDropoff) addMarker(displayDropoff, 'destination', {}, 'driver-map-marker-destination');
+    displayStops.forEach((stop, index) => {
       const stopIndex = Number.isFinite(stop.sequence) && stop.sequence > 0
         ? Math.trunc(stop.sequence) - 1
         : index;
@@ -211,11 +231,11 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
     };
   }, [
     ready,
-    pickup?.lat,
-    pickup?.lng,
-    dropoff?.lat,
-    dropoff?.lng,
-    stops,
+    displayPickup?.lat,
+    displayPickup?.lng,
+    displayDropoff?.lat,
+    displayDropoff?.lng,
+    stopsKey,
     driver?.lat,
     driver?.lng,
     driver?.heading,
@@ -238,12 +258,7 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
       return;
     }
     if (result.action === 'fit-itinerary') {
-      const points = itineraryFramingPoints({
-        pickup,
-        stops,
-        dropoff,
-        route: route.status === 'error' ? [] : route.coordinates,
-      });
+      const points = [...framingPoints];
       if (isValidLocation(driver)) points.push({ lat: driver.lat, lng: driver.lng });
       const framing = mapFraming(points);
       if (!framing) return;

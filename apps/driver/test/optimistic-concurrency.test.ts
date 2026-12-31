@@ -403,9 +403,11 @@ describe('ride version parsing and WS updates', () => {
     })?.version).toBeUndefined();
   });
 
-  it('applies a WS version only to the matching active ride', () => {
+  it('applies a WS version only to the matching active ride and never downgrades it', () => {
     const ride = { id: 'ride-1', status: 'accepted', version: 3, stops: [] };
     expect(applyRideVersion(ride, 'ride-1', 4)).toEqual({ ...ride, version: 4 });
+    expect(applyRideVersion(ride, 'ride-1', 3)).toBe(ride);
+    expect(applyRideVersion(ride, 'ride-1', 2)).toBe(ride);
     expect(applyRideVersion(ride, 'ride-2', 4)).toBe(ride);
     expect(applyRideVersion(ride, 'ride-1', undefined)).toBe(ride);
     expect(applyRideVersion(ride, 'ride-1', -1)).toBe(ride);

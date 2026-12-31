@@ -1,21 +1,27 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiFailure } from '@poc/core';
 import { retainOnNotModified, unwrapConditionalRead } from '../src/core/conditional';
-import { applyHistoryPageState, type HistoryPageState } from '../src/core/history';
+import {
+  applyHistoryPageState,
+  historyFrom,
+  type HistoryPage,
+  type HistoryPageState,
+} from '../src/core/history';
+import { mergeHistoryPaymentStates } from '../src/core/paymentState';
 import { loadDriverProfile, shouldApplyDriverProfile } from '../src/features/profile/profileFlow';
 
 const loadedPages: HistoryPageState = {
   rides: [
-    { id: 'ride-1', status: 'completed' },
-    { id: 'ride-2', status: 'completed' },
+    { id: 'ride-1', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
+    { id: 'ride-2', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
   ],
   nextCursor: 'cursor-2',
   hasMore: true,
   loaded: true,
 };
 
-const firstPage = {
-  rides: [{ id: 'ride-1', status: 'completed' }],
+const firstPage: HistoryPage = {
+  rides: [{ id: 'ride-1', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' }],
   nextCursor: 'cursor-2',
   hasMore: true,
 };
@@ -80,12 +86,12 @@ describe('driver conditional profile retention', () => {
 describe('driver history pagination with 304 revalidation', () => {
   it('a 200 replace resets pagination to the returned page', () => {
     const next = applyHistoryPageState(loadedPages, {
-      rides: [{ id: 'ride-3', status: 'completed' }],
+      rides: [{ id: 'ride-3', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' }],
       nextCursor: undefined,
       hasMore: false,
     }, { append: false, notModified: false });
     expect(next).toEqual({
-      rides: [{ id: 'ride-3', status: 'completed' }],
+      rides: [{ id: 'ride-3', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' }],
       nextCursor: undefined,
       hasMore: false,
       loaded: true,
@@ -110,10 +116,10 @@ describe('driver history pagination with 304 revalidation', () => {
   });
 
   it('a 304 load-more appends the cached page idempotently without dropping earlier rows', () => {
-    const pageTwo = {
+    const pageTwo: HistoryPage = {
       rides: [
-        { id: 'ride-2', status: 'completed' },
-        { id: 'ride-3', status: 'completed' },
+        { id: 'ride-2', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
+        { id: 'ride-3', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
       ],
       nextCursor: 'cursor-3',
       hasMore: true,
@@ -124,11 +130,41 @@ describe('driver history pagination with 304 revalidation', () => {
     expect(next.hasMore).toBe(true);
   });
 
+  it('a stale pending history refresh never overwrites a confirmed paid row', () => {
+    const currentRides = historyFrom({
+      rides: [{
+        id: 'ride-1',
+        status: 'completed',
+        payment_status: 'paid',
+        payment_method_type: 'cash',
+        payment_paid_at: '2026-12-30T10:00:00Z',
+        version: 5,
+      }],
+    });
+    const stalePending = historyFrom({
+      rides: [{
+        id: 'ride-1',
+        status: 'completed',
+        payment_status: 'pending',
+        payment_method_type: 'cash',
+        version: 4,
+      }],
+    });
+    const merged = mergeHistoryPaymentStates(currentRides, stalePending);
+    expect(merged[0]).toMatchObject({
+      id: 'ride-1',
+      paymentStatus: 'paid',
+      paymentMethodType: 'cash',
+      paymentPaidAt: '2026-12-30T10:00:00Z',
+      version: 5,
+    });
+  });
+
   it('a changed 200 load-more appends server order without duplicates', () => {
-    const pageTwo = {
+    const pageTwo: HistoryPage = {
       rides: [
-        { id: 'ride-2', status: 'completed' },
-        { id: 'ride-4', status: 'cancelled' },
+        { id: 'ride-2', status: 'completed', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
+        { id: 'ride-4', status: 'cancelled', paymentStatus: 'unknown', paymentMethodType: 'unknown' },
       ],
       nextCursor: undefined,
       hasMore: false,

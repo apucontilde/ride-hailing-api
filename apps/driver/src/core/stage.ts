@@ -1,5 +1,12 @@
 import { toApiFailure } from '@poc/core';
-import { parseVersion, optionalString, type DriverStage, type RideSnapshot } from './model';
+import {
+  isStaleRideVersion,
+  parseVersion,
+  optionalString,
+  rideUpdateSource,
+  type DriverStage,
+  type RideSnapshot,
+} from './model';
 
 /** Only a `ride.updated` status advances the driver loop. */
 export function stageForStatus(status: unknown): DriverStage {
@@ -69,18 +76,25 @@ export interface RideUpdatedLike {
 /**
  * Applies a ride.updated frame. Frames for a different ride are ignored, and a
  * status the API does not define ('near_pickup' et al.) never mutates the stage.
+ * When the current ride snapshot is supplied, a valid older frame version is
+ * stale and cannot regress the stage.
  */
 export function stageAfterRideUpdated(
   current: DriverStage,
   message: RideUpdatedLike,
   activeRideId?: string,
+  currentRide?: RideSnapshot | null,
 ): DriverStage {
-  const frameRideId = optionalString(message.ride_id);
+  const source = rideUpdateSource(message);
+  const frameRideId = optionalString(source?.ride_id);
   if (activeRideId && frameRideId && frameRideId !== activeRideId) return current;
-  const next = stageForStatus(message.status);
+  if (currentRide !== undefined && isStaleRideVersion(currentRide, source?.version)) {
+    return current;
+  }
+  const status = optionalString(source?.status);
+  const next = stageForStatus(status);
   if (next === 'none') {
     // An unrecognised status is not a transition; explicit terminal statuses are.
-    const status = optionalString(message.status);
     return status === 'cancelled' || status === 'no_driver_available' ? 'none' : current;
   }
   return next;

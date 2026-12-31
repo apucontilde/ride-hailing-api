@@ -54,8 +54,9 @@ vi.mock('react-native-svg', async () => {
 
 vi.mock('react-native', async () => {
   const React = await import('react');
-  const passthrough = (name: string) => (props: Record<string, unknown>) =>
-    React.createElement(name, props, props.children);
+  const passthrough = (name: string) =>
+    (props: Record<string, unknown> & { children?: import('react').ReactNode }) =>
+      React.createElement(name, props, props.children);
   return {
     View: passthrough('div'),
     Text: passthrough('span'),

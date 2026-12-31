@@ -114,7 +114,7 @@ function openTag(html: string, testID: string): string {
 describe('driver receipt rating wiring', () => {
   it('starts with no default score and renders every committed driver selector', () => {
     const html = renderToStaticMarkup(
-      <DriverRating busy={false} submitted={false} onSubmit={() => true} />,
+      <DriverRating busy={false} submitted={false} onSubmit={() => Promise.resolve(true)} />,
     );
 
     expect(html).toContain('Rate rider');
@@ -159,7 +159,7 @@ describe('driver receipt rating wiring', () => {
         busy={false}
         submitted={false}
         error="Could not submit rating"
-        onSubmit={() => false}
+        onSubmit={() => Promise.resolve(false)}
       />,
     );
     expect(html).toContain('data-testid="driver-rating-error"');
@@ -171,7 +171,7 @@ describe('driver receipt rating wiring', () => {
 
   it('shows the shared submitted live region and hides the form once submitted', () => {
     const html = renderToStaticMarkup(
-      <DriverRating busy={false} submitted onSubmit={() => true} />,
+      <DriverRating busy={false} submitted onSubmit={() => Promise.resolve(true)} />,
     );
     expect(html).toContain('data-testid="driver-rating-submitted"');
     expect(html).toContain('aria-live="polite"');

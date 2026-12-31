@@ -25,6 +25,10 @@ type RouteTargetSource =
  * - A failed post-accept stops load (`stopsUnavailable`) or missing destination
  *   leaves the in-progress target unset so the map fails honestly instead of
  *   drawing a direct pickup → dropoff line.
+ *
+ * Every returned origin/waypoint is a raw coordinate copy: normalized snapped
+ * fields on `pickup`/`dropoff`/stops are deliberately ignored because the
+ * server owns snapping for the route request and response.
  */
 export function routeTargetsForStage(
   stage: DriverStage,

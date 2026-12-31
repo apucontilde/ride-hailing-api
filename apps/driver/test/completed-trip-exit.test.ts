@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createPaymentReceivedController } from '../src/core/paymentReceived';
 import type { DriverStage } from '../src/core/model';
 import { stageAfterRideUpdated } from '../src/core/stage';
 import {
@@ -144,5 +145,36 @@ describe('driver completed trip exit', () => {
     expect(ended.generation).toBeGreaterThan(exited.generation);
     expect(ended.exitedRideIds.size).toBe(0);
     expect(isExitedRide(ended, 'r1')).toBe(false);
+  });
+
+  it('retires the completed-ride payment prompt on exit and resets a cancelled ride prompt', () => {
+    const controller = createPaymentReceivedController();
+    expect(controller.autoPrompt({
+      accountKey: 'acct-a',
+      rideId: 'r1',
+      eligible: true,
+      total: '$19.50',
+    })).toBe(true);
+    const lifecycle = exitRideLifecycle(initialRideLifecycle(), 'r1');
+    expect(isExitedRide(lifecycle, 'r1')).toBe(true);
+    controller.retireRide('acct-a', 'r1');
+    expect(controller.getWindowFor('acct-a', 'r1')).toBeUndefined();
+    expect(controller.getPromptStatus('acct-a', 'r1')).toBe('dismissed');
+    expect(controller.autoPrompt({
+      accountKey: 'acct-a',
+      rideId: 'r1',
+      eligible: true,
+      total: '$19.50',
+    })).toBe(false);
+
+    expect(controller.autoPrompt({
+      accountKey: 'acct-a',
+      rideId: 'r2',
+      eligible: true,
+      total: '$8.00',
+    })).toBe(true);
+    controller.resetRide('acct-a', 'r2');
+    expect(controller.getWindowFor('acct-a', 'r2')).toBeUndefined();
+    expect(controller.getPromptStatus('acct-a', 'r2')).toBe('unseen');
   });
 });

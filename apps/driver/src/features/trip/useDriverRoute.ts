@@ -29,10 +29,41 @@ function distanceMeters(a: LatLng, b: LatLng): number {
   return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(h)));
 }
 
-function waypointKey(waypoints: readonly LatLng[] | undefined): string | undefined {
+/**
+ * Raw request key for ordered waypoints: only `lat`/`lng` participate, so
+ * snapped-only ride hydration never alters the route effect dependencies.
+ */
+export function routeWaypointKey(waypoints: readonly LatLng[] | undefined): string | undefined {
   if (!Array.isArray(waypoints) || waypoints.length === 0) return undefined;
   if (!waypoints.every((point) => isValidLocation(point))) return undefined;
   return waypoints.map((point) => `${point.lat},${point.lng}`).join(';');
+}
+
+export interface DriverRouteRequestPlan {
+  /** Raw driver origin copy (never snapped). */
+  readonly from: LatLng;
+  /** Raw ordered waypoints copy (never snapped). */
+  readonly waypoints: readonly LatLng[];
+  readonly key: string;
+}
+
+/**
+ * Build the raw-only route request plan. Extra fields on point objects (for
+ * example normalized `snappedLat`/`snappedLng` from ride hydration) are
+ * dropped, and `key` changes only when raw coordinates change.
+ */
+export function planDriverRouteRequest(
+  from: LatLng | undefined,
+  waypoints: readonly LatLng[] | undefined,
+): DriverRouteRequestPlan | undefined {
+  if (!isValidLocation(from)) return undefined;
+  const key = routeWaypointKey(waypoints);
+  if (key === undefined || !Array.isArray(waypoints)) return undefined;
+  return {
+    from: { lat: from.lat, lng: from.lng },
+    waypoints: waypoints.map((point) => ({ lat: point.lat, lng: point.lng })),
+    key,
+  };
 }
 
 /**
@@ -41,6 +72,11 @@ function waypointKey(waypoints: readonly LatLng[] | undefined): string | undefin
  * response `total_duration_s` is the stop-aware route ETA (no separate legacy
  * ETA read). Error means no geometry at all; an estimate keeps only
  * API-returned geometry.
+ *
+ * Request inputs are raw coordinates only. The effect dependencies are the raw
+ * origin lat/lng and raw waypoint key, so snapped-only ride hydration or
+ * destination-snap updates that leave raw coordinates unchanged issue no route
+ * request.
  *
  * Location updates are coalesced rather than canceling an in-flight request:
  * one route/ETA request runs at a time, with only the latest pending origin/
@@ -61,7 +97,7 @@ export function useDriverRoute(
 
   const fromLat = from?.lat;
   const fromLng = from?.lng;
-  const waypointsKey = waypointKey(waypoints);
+  const waypointsKey = routeWaypointKey(waypoints);
 
   const mountedRef = useRef(true);
   const generationRef = useRef(0);
@@ -127,32 +163,25 @@ export function useDriverRoute(
       invalidate();
       return;
     }
-    const start: LatLng = { lat: fromLat, lng: fromLng };
-    if (!isValidLocation(start)) {
+    const plan = planDriverRouteRequest({ lat: fromLat, lng: fromLng }, waypoints);
+    if (!plan) {
       invalidate();
       return;
     }
-    const ordered: readonly LatLng[] = (waypoints ?? []).map((point) => ({
-      lat: point.lat,
-      lng: point.lng,
-    }));
-    if (ordered.length === 0) {
-      invalidate();
-      return;
-    }
+    const start = plan.from;
 
     const retryChanged = lastVersionRef.current !== version;
     lastVersionRef.current = version;
     const previous = lastRequestedRef.current;
     const jitterOnly = previous !== undefined
-      && previous.key === waypointsKey
+      && previous.key === plan.key
       && !retryChanged
       && !lastFailedRef.current
       && distanceMeters(previous.from, start) < ROUTE_ORIGIN_REFRESH_METERS;
     if (jitterOnly) return;
 
-    lastRequestedRef.current = { from: start, key: waypointsKey };
-    pendingRef.current = { from: start, waypoints: ordered };
+    lastRequestedRef.current = { from: start, key: plan.key };
+    pendingRef.current = { from: start, waypoints: plan.waypoints };
     void pump();
   }, [fromLat, fromLng, waypointsKey, version, pump]);
 

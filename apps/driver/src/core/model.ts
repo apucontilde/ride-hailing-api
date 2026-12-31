@@ -1,9 +1,18 @@
 /** App-local view models. All wire values stay typed at the generated client boundary. */
+import { isValidSnapPair, type SnapPair } from '@poc/mapkit';
 
 export interface LatLng {
   readonly lat: number;
   readonly lng: number;
 }
+
+/**
+ * A raw point that may carry the normalized flat server snapped pair. Snapped
+ * fields are present only when the server pair is complete and valid; raw
+ * coordinates and labels remain authoritative for display metadata and route
+ * request inputs.
+ */
+export interface SnappedPoint extends LatLng, SnapPair {}
 
 export interface PositionFix extends LatLng {
   readonly accuracy?: number;
@@ -23,7 +32,7 @@ export type RideStopStatus = 'pending' | 'passed';
  * destination is rendered once via the top-level dropoff. `status`/`passed_at`
  * are authoritative server progress fields (never inferred from client GPS).
  */
-export interface RideStopSnapshot {
+export interface RideStopSnapshot extends SnapPair {
   readonly id?: string;
   readonly sequence: number;
   readonly kind: string;
@@ -37,8 +46,10 @@ export interface RideStopSnapshot {
 export interface RideSnapshot {
   readonly id: string;
   readonly status: string;
-  readonly pickup?: LatLng;
-  readonly dropoff?: LatLng;
+  /** Raw pickup with optional normalized flat snapped pair (never the sentinel copy). */
+  readonly pickup?: SnappedPoint;
+  /** Raw top-level dropoff with optional normalized flat snapped pair; authoritative over the sentinel. */
+  readonly dropoff?: SnappedPoint;
   readonly pickupAddress?: string;
   readonly dropoffAddress?: string;
   readonly currency?: string;
@@ -100,8 +111,26 @@ export function parseVersion(value: unknown): number | undefined {
 }
 
 /**
+ * True when `version` is a valid authoritative version strictly older than the
+ * current snapshot's version. Missing/malformed frame versions never count as
+ * stale so legacy version-less frames keep their existing behavior.
+ */
+export function isStaleRideVersion(
+  current: RideSnapshot | null,
+  version: unknown,
+): boolean {
+  const parsed = parseVersion(version);
+  const currentVersion = parseVersion(current?.version);
+  return current !== null
+    && parsed !== undefined
+    && currentVersion !== undefined
+    && parsed < currentVersion;
+}
+
+/**
  * Apply an additive WS `version` to the matching active ride only. Version-less
- * frames and frames for another ride leave the current snapshot untouched.
+ * frames, frames for another ride, and older versions leave the current
+ * snapshot untouched (a newer local version is never downgraded).
  */
 export function applyRideVersion(
   current: RideSnapshot | null,
@@ -110,18 +139,8 @@ export function applyRideVersion(
 ): RideSnapshot | null {
   const parsed = parseVersion(version);
   if (!current || !rideId || parsed === undefined || current.id !== rideId) return current;
+  if (isStaleRideVersion(current, parsed)) return current;
   return current.version === parsed ? current : { ...current, version: parsed };
-}
-
-function coordPair(record: Record<string, unknown>, prefix: 'pickup' | 'dropoff'): LatLng | undefined {
-  const lat = optionalNumber(record[`${prefix}_lat`]);
-  const lng = optionalNumber(record[`${prefix}_lng`]);
-  return lat === undefined || lng === undefined ? undefined : { lat, lng };
-}
-
-export interface ParsedRideStops {
-  readonly stops: RideStopSnapshot[];
-  readonly ok: boolean;
 }
 
 function validCoordinate(lat: number | undefined, lng: number | undefined): boolean {
@@ -132,11 +151,52 @@ function validCoordinate(lat: number | undefined, lng: number | undefined): bool
 }
 
 /**
+ * Normalize a server snapped pair (raw wire or already-normalized numbers)
+ * into the flat `SnappedPoint` contract. Missing, one-sided, non-finite,
+ * out-of-range, and `(0, 0)` placeholder pairs are treated as absent so they
+ * never reject a ride, drop a stop row, or set `stopsUnavailable`.
+ */
+export function parseSnapPair(snappedLat: unknown, snappedLng: unknown): SnapPair | undefined {
+  if (typeof snappedLat !== 'number' || typeof snappedLng !== 'number') return undefined;
+  const candidate = { snappedLat, snappedLng };
+  return isValidSnapPair(candidate) ? candidate : undefined;
+}
+
+function wireStopSnapPair(record: Record<string, unknown>): SnapPair | undefined {
+  const wire = parseSnapPair(record.snapped_lat, record.snapped_lng);
+  if (wire) return wire;
+  // `mergeAuthoritativeRide` re-parses already-normalized snapshots, so accept
+  // the flat camelCase pair as a fallback when wire keys are absent.
+  return parseSnapPair(record.snappedLat, record.snappedLng);
+}
+
+function coordPair(
+  record: Record<string, unknown>,
+  prefix: 'pickup' | 'dropoff',
+): SnappedPoint | undefined {
+  const lat = optionalNumber(record[`${prefix}_lat`]);
+  const lng = optionalNumber(record[`${prefix}_lng`]);
+  if (lat === undefined || lng === undefined || !validCoordinate(lat, lng)) return undefined;
+  const snapped = parseSnapPair(
+    record[`${prefix}_snapped_lat`],
+    record[`${prefix}_snapped_lng`],
+  );
+  return { lat, lng, ...(snapped ?? {}) };
+}
+
+export interface ParsedRideStops {
+  readonly stops: RideStopSnapshot[];
+  readonly ok: boolean;
+}
+
+/**
  * Parse the server `stops` sibling array (`ModelRideStop[]`) into typed rows,
  * preserving `kind`, `sequence`, `status`, `passed_at` and `address`. The
  * destination sentinel is retained for selectors (which exclude it by `kind`).
- * A missing/non-array payload or any row with an invalid coordinate marks the
- * load as failed (`ok: false`) so callers never silently drop a stop.
+ * A missing/non-array payload or any row with an invalid raw coordinate marks
+ * the load as failed (`ok: false`) so callers never silently drop a stop.
+ * Malformed/one-sided/invalid snapped fields simply fall back to raw: they
+ * never fail the stops load or drop the row.
  */
 export function parseRideStops(value: unknown): ParsedRideStops {
   if (!Array.isArray(value)) return { stops: [], ok: false };
@@ -150,7 +210,7 @@ export function parseRideStops(value: unknown): ParsedRideStops {
     }
     const lat = optionalNumber(record.lat);
     const lng = optionalNumber(record.lng);
-    if (!validCoordinate(lat, lng)) {
+    if (lat === undefined || lng === undefined || !validCoordinate(lat, lng)) {
       ok = false;
       return;
     }
@@ -171,15 +231,17 @@ export function parseRideStops(value: unknown): ParsedRideStops {
     const id = optionalString(record.id);
     const kind = optionalString(record.kind) ?? 'stop';
     const address = optionalString(record.address);
+    const snapped = wireStopSnapPair(record);
     stops.push({
       ...(id === undefined ? {} : { id }),
       sequence,
       kind,
-      lat: lat as number,
-      lng: lng as number,
+      lat,
+      lng,
       ...(address === undefined ? {} : { address }),
       status,
       passed_at: passedAt,
+      ...(snapped ?? {}),
     });
   });
   return { stops, ok };
@@ -199,6 +261,11 @@ export function parseRideStop(value: unknown): RideStopSnapshot | undefined {
  * parse is "no ride", never a synthetic ride with invented coordinates. Ride
  * responses that omit `stops` (e.g. status writes) keep the ride but flag
  * `stopsUnavailable` until the caller merges previously loaded stops.
+ *
+ * Snapped pairs are normalized onto `pickup`/`dropoff`/stop rows; malformed
+ * pairs fall back to raw absent snaps without rejecting the ride or stops.
+ * The top-level ride dropoff is authoritative over any destination sentinel
+ * row's snapped values (the sentinel is never used to patch `dropoff`).
  */
 export function parseRideResponse(value: unknown): RideSnapshot | null {
   const root = asRecord(value);
@@ -221,4 +288,123 @@ export function parseRideResponse(value: unknown): RideSnapshot | null {
     stops: parsedStops.stops,
   };
   return parsedStops.ok ? base : { ...base, stopsUnavailable: true };
+}
+
+/** Parsed WS `PlaceInfo` (`ride.updated` pickup/dropoff) preserving raw metadata. */
+export interface RidePlaceSnapshot extends SnappedPoint {
+  readonly address?: string;
+}
+
+export interface RidePlaceUpdate {
+  readonly pickup?: RidePlaceSnapshot;
+  readonly dropoff?: RidePlaceSnapshot;
+}
+
+export function rideUpdateSource(value: unknown): Record<string, unknown> | undefined {
+  const root = asRecord(value);
+  if (!root) return undefined;
+  // Direct listeners see flattened data; accept the raw `{type, data}` envelope too.
+  const data = asRecord(root.data);
+  return data ? { ...root, ...data } : root;
+}
+
+/**
+ * Parse one additive WS `PlaceInfo` object. A malformed raw coordinate makes
+ * the place unusable; a malformed snapped pair only removes the snapped fields
+ * so the raw place still applies.
+ */
+export function parsePlaceInfo(value: unknown): RidePlaceSnapshot | undefined {
+  const record = asRecord(value);
+  if (!record) return undefined;
+  const lat = optionalNumber(record.lat);
+  const lng = optionalNumber(record.lng);
+  if (lat === undefined || lng === undefined || !validCoordinate(lat, lng)) return undefined;
+  const snapped = parseSnapPair(record.snapped_lat, record.snapped_lng);
+  const address = optionalString(record.address);
+  return {
+    lat,
+    lng,
+    ...(snapped ?? {}),
+    ...(address === undefined ? {} : { address }),
+  };
+}
+
+/** Parse the `pickup`/`dropoff` PlaceInfo fields from a `ride.updated` frame. */
+export function parseRideUpdatedPlaces(value: unknown): RidePlaceUpdate | undefined {
+  const source = rideUpdateSource(value);
+  if (!source) return undefined;
+  const pickup = parsePlaceInfo(source.pickup);
+  const dropoff = parsePlaceInfo(source.dropoff);
+  if (!pickup && !dropoff) return undefined;
+  return {
+    ...(pickup ? { pickup } : {}),
+    ...(dropoff ? { dropoff } : {}),
+  };
+}
+
+function normalizedPlacePoint(place: RidePlaceSnapshot): SnappedPoint | undefined {
+  const lat = optionalNumber(place.lat);
+  const lng = optionalNumber(place.lng);
+  if (lat === undefined || lng === undefined || !validCoordinate(lat, lng)) return undefined;
+  const snapped = parseSnapPair(place.snappedLat, place.snappedLng);
+  return { lat, lng, ...(snapped ?? {}) };
+}
+
+/**
+ * Replace raw+snapped pickup/dropoff from parsed WS PlaceInfo updates while
+ * preserving everything else on the ride (`stops` rows, addresses when the
+ * place omits one, currency, version, status, ...). A supplied place replaces
+ * the endpoint wholesale (absent/invalid snap clears the old snap to raw
+ * fallback). Destination top-level dropoff stays authoritative; intermediate
+ * stops and the destination sentinel row are never mutated here.
+ */
+export function applyRidePlaces(
+  ride: RideSnapshot,
+  update: RidePlaceUpdate,
+): RideSnapshot {
+  let next = ride;
+  if (update.pickup) {
+    const point = normalizedPlacePoint(update.pickup);
+    if (point) {
+      const pickupAddress = optionalString(update.pickup.address);
+      next = {
+        ...next,
+        pickup: point,
+        ...(pickupAddress === undefined ? {} : { pickupAddress }),
+      };
+    }
+  }
+  if (update.dropoff) {
+    const point = normalizedPlacePoint(update.dropoff);
+    if (point) {
+      const dropoffAddress = optionalString(update.dropoff.address);
+      next = {
+        ...next,
+        dropoff: point,
+        ...(dropoffAddress === undefined ? {} : { dropoffAddress }),
+      };
+    }
+  }
+  return next;
+}
+
+/**
+ * Apply WS `ride.updated` PlaceInfo pickup/dropoff fields directly to the
+ * matching active ride. Wrong-ride frames and frames without usable places
+ * leave the snapshot untouched (callers still own generation/exit/version
+ * guards before applying).
+ */
+export function applyRidePlaceInfo(
+  current: RideSnapshot | null,
+  message: unknown,
+): RideSnapshot | null {
+  if (!current) return current;
+  const source = rideUpdateSource(message);
+  const frameRideId = optionalString(source?.ride_id);
+  if (frameRideId !== undefined && frameRideId !== current.id) return current;
+  // An older-version frame must not overwrite newer PlaceInfo/snap state.
+  if (isStaleRideVersion(current, source?.version)) return current;
+  const update = parseRideUpdatedPlaces(message);
+  if (!update) return current;
+  return applyRidePlaces(current, update);
 }

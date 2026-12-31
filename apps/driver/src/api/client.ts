@@ -12,6 +12,7 @@ import {
 } from '@ride-hailing/api-client';
 import type {
   HandlerCancellationOptionsResponse,
+  HandlerConfirmCashReceivedRequest,
   HandlerDeviceResponse,
   HandlerDriverVehicleResponse,
   HandlerEstimatesETAResponse,
@@ -20,6 +21,7 @@ import type {
   HandlerPutDriverVehicleRequest,
   HandlerRideListResponse,
   HandlerRideStopProgressResponse,
+  HandlerRideWithStopsResponse,
   HandlerUpdateDriverRequest,
   HandlerUpdateStatusRequest,
   HandlerWaypointRouteRequest,
@@ -197,6 +199,30 @@ export const driverApi = {
       path: { id },
       body,
       headers: { 'Idempotency-Key': key && key.length > 0 ? key : newIdempotencyKey() },
+    });
+  },
+  /**
+   * Driver Cash payment-received confirmation. A required non-empty
+   * Idempotency-Key is validated before network; optional expected_version is
+   * sent in the body; response is the typed `{ride,stops}` envelope. This is
+   * one POST with no automatic retry.
+   */
+  confirmPaymentReceived(
+    id: string,
+    idempotencyKey: string,
+    expectedVersion?: number,
+  ): Promise<HandlerRideWithStopsResponse> {
+    const key = idempotencyKey.trim();
+    if (key.length === 0) {
+      return Promise.reject(new Error('Idempotency-Key is required to confirm payment received'));
+    }
+    const body: HandlerConfirmCashReceivedRequest = expectedVersion === undefined
+      ? {}
+      : { expected_version: expectedVersion };
+    return callApi(OPERATIONS.postDriverRidesByIdPaymentReceived, {
+      path: { id },
+      body,
+      headers: { 'Idempotency-Key': key },
     });
   },
   acceptRide(id: string, idempotencyKey: string = newIdempotencyKey()) {

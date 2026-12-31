@@ -3,6 +3,7 @@ import { StatusBar } from 'expo-status-bar';
 import {
   AppState,
   KeyboardAvoidingView,
+  PixelRatio,
   Platform,
   SafeAreaView,
   ScrollView,
@@ -50,7 +51,14 @@ import {
 } from './src/features/cancel/cancellationShared';
 import { retainOnNotModified } from './src/core/conditional';
 import { publicMessage } from './src/core/errors';
-import { applyRideVersion, asRecord, optionalNumber, optionalString, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
+import type { HistoryRide } from './src/core/history';
+import {
+  createPaymentReceivedController,
+  type PaymentConfirmIntent,
+  type PaymentReceivedController,
+} from './src/core/paymentReceived';
+import { mergePaymentSnapshots } from './src/core/paymentState';
+import { applyRideVersion, asRecord, optionalString, parseRideResponse, type DriverStage, type OfferDetails, type PositionFix, type RideSnapshot } from './src/core/model';
 import {
   applyStopProgressToRide,
   mergeAuthoritativeRide,
@@ -76,7 +84,6 @@ import {
   initialRideLifecycle,
   isCurrentRideGeneration,
   isExitedRide,
-  isIgnoredRideUpdated,
   type RideLifecycle,
 } from './src/core/tripExit';
 import {
@@ -90,6 +97,7 @@ import * as backgroundLocation from './src/core/backgroundLocation';
 import { currentPosition, ensurePermission as ensureLocationPermission, watchPosition } from './src/core/location';
 import {
   earningsFrom,
+  isCompletedCashPending,
   paymentStatusFromRide,
   receiptFrom,
   type EarningsSnapshot,
@@ -110,13 +118,21 @@ import { DriverAppMenu, DriverTopBar, type DriverSection } from './src/features/
 import { OnlineScreen } from './src/features/online/OnlineScreen';
 import { shouldRunBackgroundTracking, toggleDriverOnline } from './src/features/online/onlineFlow';
 import { OfferSheet } from './src/features/offer/OfferSheet';
+import { PaymentReceivedWindow } from './src/features/payment/PaymentReceivedWindow';
 import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
+import {
+  PAYMENT_TOTAL_UNAVAILABLE_MESSAGE,
+  receiptTotalLabel,
+  runPaymentConfirmRefreshes,
+  submitPaymentConfirm,
+} from './src/features/payment/paymentReceivedFlow';
 import { ProfileScreen } from './src/features/profile/ProfileScreen';
 import { FeedbackScreen } from './src/features/support/FeedbackScreen';
 import { VehicleScreen } from './src/features/vehicle/VehicleScreen';
 import { TripScreen } from './src/features/trip/TripScreen';
 import { routeTargetsForStage } from './src/features/trip/routeTargets';
 import { submitRideStatusTransition, type DriverRideStatus } from './src/features/trip/rideStatusFlow';
+import { applyRideUpdatedFrame, applyRideUpdatedToRide } from './src/features/trip/rideUpdated';
 import { submitPassNextStop } from './src/features/trip/stopPassFlow';
 import { useDriverRoute } from './src/features/trip/useDriverRoute';
 
@@ -150,6 +166,15 @@ function DriverApp() {
   const [receipt, setReceipt] = useState<ReceiptSnapshot | null>(null);
   const [earnings, setEarnings] = useState<EarningsSnapshot | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<RidePaymentSnapshot | null>(null);
+  const [confirmedPaymentSnapshots, setConfirmedPaymentSnapshots] = useState<
+    ReadonlyMap<string, RidePaymentSnapshot>
+  >(() => new Map());
+  const [paymentLockedRideIds, setPaymentLockedRideIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const [paymentRefreshError, setPaymentRefreshError] = useState<string | undefined>(undefined);
+  const [historyRefreshSignal, setHistoryRefreshSignal] = useState(0);
+  const [, refreshPaymentSurface] = useReducer((value: number) => value + 1, 0);
   const [completionError, setCompletionError] = useState<string | undefined>(undefined);
   const [ratingError, setRatingError] = useState<string | undefined>(undefined);
   const [appError, setAppError] = useState<string | undefined>(undefined);
@@ -191,7 +216,18 @@ function DriverApp() {
   const cancelSubmittingRideRef = useRef<string | undefined>(undefined);
   const receiptRideIdRef = useRef<string | undefined>(undefined);
   const paymentRideIdRef = useRef<string | undefined>(undefined);
+  const paymentStatusRef = useRef<RidePaymentSnapshot | null>(null);
+  const receiptRef = useRef<ReceiptSnapshot | null>(null);
+  const confirmedPaymentSnapshotsRef = useRef<ReadonlyMap<string, RidePaymentSnapshot>>(new Map());
+  const paymentLockedRideIdsRef = useRef<ReadonlySet<string>>(new Set());
+  const paymentControllerRef = useRef<PaymentReceivedController | null>(null);
+  const paymentTotalRequestRef = useRef(0);
+  const accountKeyRef = useRef<string | null | undefined>(undefined);
   const pushControllerRef = useRef<PushRegistrationController | null>(null);
+  paymentStatusRef.current = paymentStatus;
+  receiptRef.current = receipt;
+  confirmedPaymentSnapshotsRef.current = confirmedPaymentSnapshots;
+  paymentLockedRideIdsRef.current = paymentLockedRideIds;
 
   const getPushController = useCallback((): PushRegistrationController => {
     if (!pushControllerRef.current) {
@@ -207,6 +243,334 @@ function DriverApp() {
     }
     return pushControllerRef.current;
   }, []);
+
+  const getPaymentController = useCallback((): PaymentReceivedController => {
+    if (!paymentControllerRef.current) {
+      paymentControllerRef.current = createPaymentReceivedController();
+    }
+    return paymentControllerRef.current;
+  }, []);
+
+  const bumpPaymentSurface = useCallback((): void => {
+    refreshPaymentSurface();
+  }, []);
+
+  const applyPaymentSnapshotForRide = useCallback((
+    rideId: string,
+    incoming: RidePaymentSnapshot | null | undefined,
+    options: { readonly notModified?: boolean } = {},
+  ): RidePaymentSnapshot | null => {
+    if (!incoming) return paymentStatusRef.current;
+    if (paymentRideIdRef.current !== rideId) {
+      paymentRideIdRef.current = rideId;
+      paymentStatusRef.current = incoming;
+      setPaymentStatus(incoming);
+      return incoming;
+    }
+    if (options.notModified) return paymentStatusRef.current;
+    const merged = mergePaymentSnapshots(paymentStatusRef.current, incoming) ?? null;
+    if (merged === paymentStatusRef.current) return paymentStatusRef.current;
+    paymentStatusRef.current = merged;
+    setPaymentStatus(merged);
+    return merged;
+  }, []);
+
+  const recordConfirmedPaymentSnapshot = useCallback((
+    rideId: string,
+    incoming: RidePaymentSnapshot | null | undefined,
+  ): void => {
+    if (!incoming || incoming.status !== 'paid' || incoming.methodType !== 'cash') return;
+    const current = confirmedPaymentSnapshotsRef.current.get(rideId);
+    const merged = mergePaymentSnapshots(current, incoming);
+    if (!merged || merged === current) return;
+    const next = new Map(confirmedPaymentSnapshotsRef.current);
+    next.set(rideId, merged);
+    confirmedPaymentSnapshotsRef.current = next;
+    setConfirmedPaymentSnapshots(next);
+  }, []);
+
+  const lockPaymentActionForRide = useCallback((rideId: string): void => {
+    if (paymentLockedRideIdsRef.current.has(rideId)) return;
+    const next = new Set(paymentLockedRideIdsRef.current);
+    next.add(rideId);
+    paymentLockedRideIdsRef.current = next;
+    setPaymentLockedRideIds(next);
+  }, []);
+
+  const resetPaymentSession = useCallback((): void => {
+    paymentControllerRef.current?.resetSession();
+    paymentControllerRef.current = createPaymentReceivedController();
+    paymentTotalRequestRef.current += 1;
+    paymentRideIdRef.current = undefined;
+    paymentStatusRef.current = null;
+    setPaymentStatus(null);
+    confirmedPaymentSnapshotsRef.current = new Map();
+    setConfirmedPaymentSnapshots(new Map());
+    paymentLockedRideIdsRef.current = new Set();
+    setPaymentLockedRideIds(new Set());
+    setPaymentRefreshError(undefined);
+    bumpPaymentSurface();
+  }, [bumpPaymentSurface]);
+
+  const loadPaymentTotalForWindow = useCallback(async (
+    accountKey: string,
+    rideId: string,
+  ): Promise<void> => {
+    const controller = getPaymentController();
+    const requestId = paymentTotalRequestRef.current + 1;
+    paymentTotalRequestRef.current = requestId;
+    controller.beginTotalLoad(accountKey, rideId);
+    bumpPaymentSurface();
+    try {
+      const result = await driverApi.getReceiptConditional(rideId);
+      if (requestId !== paymentTotalRequestRef.current) return;
+      const active = controller.getWindowFor(accountKey, rideId);
+      if (!active) return;
+      const total = receiptTotalLabel(receiptFrom(result.data));
+      if (total === undefined) {
+        controller.totalFailed(accountKey, rideId, PAYMENT_TOTAL_UNAVAILABLE_MESSAGE);
+      } else {
+        controller.totalResolved(accountKey, rideId, total);
+      }
+      bumpPaymentSurface();
+    } catch (cause) {
+      if (requestId !== paymentTotalRequestRef.current) return;
+      const active = controller.getWindowFor(accountKey, rideId);
+      if (!active) return;
+      controller.totalFailed(accountKey, rideId, publicMessage(cause));
+      bumpPaymentSurface();
+    }
+  }, [bumpPaymentSurface, getPaymentController]);
+
+  const tryAutoPromptPaymentReceived = useCallback((
+    rideId: string,
+    paymentOverride?: RidePaymentSnapshot | null,
+    rideStatusOverride?: string,
+  ): void => {
+    const accountKey = activeAccountKey();
+    if (!accountKey) return;
+    if (paymentLockedRideIdsRef.current.has(rideId)) return;
+    const rideStatus = rideStatusOverride
+      ?? (rideRef.current?.id === rideId ? rideRef.current.status : undefined);
+    const payment = paymentOverride
+      ?? (paymentRideIdRef.current === rideId ? paymentStatusRef.current : null);
+    if (!isCompletedCashPending(rideStatus, payment)) return;
+    if (receiptRideIdRef.current !== rideId) return;
+    const total = receiptTotalLabel(receiptRef.current);
+    if (total === undefined) return;
+    if (getPaymentController().autoPrompt({
+      accountKey,
+      rideId,
+      eligible: true,
+      total,
+    })) {
+      bumpPaymentSurface();
+    }
+  }, [bumpPaymentSurface, getPaymentController]);
+
+  const openPaymentReceivedWindow = useCallback((rideId: string): void => {
+    const accountKey = activeAccountKey();
+    if (!accountKey || paymentLockedRideIdsRef.current.has(rideId)) return;
+    const controller = getPaymentController();
+    if (!controller.openManual({ accountKey, rideId })) return;
+    setPaymentRefreshError(undefined);
+    bumpPaymentSurface();
+    void loadPaymentTotalForWindow(accountKey, rideId);
+  }, [bumpPaymentSurface, getPaymentController, loadPaymentTotalForWindow]);
+
+  const openPaymentReceivedFromReceipt = useCallback((): void => {
+    const currentRide = rideRef.current;
+    if (!currentRide || currentRide.id !== paymentRideIdRef.current) return;
+    if (!isCompletedCashPending(currentRide.status, paymentStatusRef.current)) return;
+    openPaymentReceivedWindow(currentRide.id);
+  }, [openPaymentReceivedWindow]);
+
+  const openPaymentReceivedFromHistory = useCallback((ride: HistoryRide): void => {
+    if (ride.status !== 'completed') return;
+    if (ride.paymentMethodType !== 'cash' || ride.paymentStatus !== 'pending') return;
+    openPaymentReceivedWindow(ride.id);
+  }, [openPaymentReceivedWindow]);
+
+  const dismissPaymentReceived = useCallback((): void => {
+    const controller = getPaymentController();
+    const window = controller.getActiveWindow();
+    if (!window) return;
+    if (!controller.dismiss(window.accountKey, window.rideId)) return;
+    paymentTotalRequestRef.current += 1;
+    bumpPaymentSurface();
+  }, [bumpPaymentSurface, getPaymentController]);
+
+  const retryPaymentTotal = useCallback((): void => {
+    const window = getPaymentController().getActiveWindow();
+    if (!window || window.busy) return;
+    void loadPaymentTotalForWindow(window.accountKey, window.rideId);
+  }, [getPaymentController, loadPaymentTotalForWindow]);
+
+  const refreshAfterPaymentConfirm = useCallback(async (
+    rideId: string,
+    authGeneration: number,
+  ): Promise<void> => {
+    const isCurrentAuth = (): boolean =>
+      authenticatedRef.current && authGenerationRef.current === authGeneration;
+    const failures = await runPaymentConfirmRefreshes([
+      async () => {
+        const result = await driverApi.getRideByIdConditional(rideId);
+        if (!isCurrentAuth() || result.notModified) return;
+        const parsedPayment = paymentStatusFromRide(result.data);
+        if (parsedPayment.status === 'paid') {
+          recordConfirmedPaymentSnapshot(rideId, parsedPayment);
+        }
+        if (rideRef.current?.id === rideId) {
+          applyPaymentSnapshotForRide(rideId, parsedPayment);
+        }
+        const parsedRide = parseRideResponse(result.data);
+        if (parsedRide && parsedRide.id === rideId && rideRef.current?.id === rideId) {
+          const current = rideRef.current;
+          if (current) {
+            const merged = mergeAuthoritativeRide(current, parsedRide);
+            const next = applyRideVersion(merged, rideId, parsedRide.version) ?? merged;
+            rideRef.current = next;
+            setRide(next);
+          }
+        }
+      },
+      async () => {
+        const result = await driverApi.getEarningsConditional();
+        if (!isCurrentAuth()) return;
+        const incoming = earningsFrom(result.data);
+        setEarnings((current) => retainOnNotModified(current, incoming, result.notModified));
+      },
+    ]);
+    if (failures.length > 0 && isCurrentAuth()) {
+      setPaymentRefreshError(failures[0]);
+      bumpPaymentSurface();
+    }
+  }, [applyPaymentSnapshotForRide, bumpPaymentSurface, recordConfirmedPaymentSnapshot]);
+
+  const reconcileAuthoritativeRideAfterPaymentConflict = useCallback(async (
+    rideId: string,
+    authGeneration: number,
+  ): Promise<void> => {
+    const isCurrentAuth = (): boolean =>
+      authenticatedRef.current && authGenerationRef.current === authGeneration;
+    const failures = await runPaymentConfirmRefreshes([
+      async () => {
+        const result = await driverApi.getRideByIdConditional(rideId);
+        if (!isCurrentAuth() || result.notModified) return;
+        const parsedPayment = paymentStatusFromRide(result.data);
+        if (parsedPayment.status === 'paid') {
+          recordConfirmedPaymentSnapshot(rideId, parsedPayment);
+        }
+        if (rideRef.current?.id === rideId) {
+          applyPaymentSnapshotForRide(rideId, parsedPayment);
+          const parsedRide = parseRideResponse(result.data);
+          if (parsedRide && parsedRide.id === rideId) {
+            const current = rideRef.current;
+            if (current) {
+              const merged = mergeAuthoritativeRide(current, parsedRide);
+              const next = applyRideVersion(merged, rideId, parsedRide.version) ?? merged;
+              rideRef.current = next;
+              setRide(next);
+            }
+          }
+        }
+      },
+    ]);
+    if (failures.length > 0 && isCurrentAuth()) {
+      setPaymentRefreshError(failures[0]);
+      bumpPaymentSurface();
+    }
+  }, [applyPaymentSnapshotForRide, bumpPaymentSurface, recordConfirmedPaymentSnapshot]);
+
+  const submitPaymentConfirmationIntent = useCallback(async (
+    intent: PaymentConfirmIntent,
+  ): Promise<void> => {
+    const controller = getPaymentController();
+    const generation = authGenerationRef.current;
+    const isCurrent = (): boolean =>
+      authenticatedRef.current && authGenerationRef.current === generation;
+    const outcome = await submitPaymentConfirm({
+      confirmReceived: (rideId, idempotencyKey, expectedVersion) =>
+        driverApi.confirmPaymentReceived(rideId, idempotencyKey, expectedVersion),
+      isCurrent,
+    }, {
+      rideId: intent.rideId,
+      idempotencyKey: intent.idempotencyKey,
+    });
+    if (outcome.kind === 'ignored' || !isCurrent()) return;
+    if (outcome.kind === 'confirmed') {
+      recordConfirmedPaymentSnapshot(outcome.ride.id, outcome.payment);
+      if (rideRef.current?.id === outcome.ride.id) {
+        applyPaymentSnapshotForRide(outcome.ride.id, outcome.payment);
+        const current = rideRef.current;
+        if (current) {
+          const merged = mergeAuthoritativeRide(current, outcome.ride);
+          const next = applyRideVersion(merged, outcome.ride.id, outcome.ride.version) ?? merged;
+          rideRef.current = next;
+          setRide(next);
+        }
+      }
+      controller.confirmSucceeded(intent.accountKey, intent.rideId);
+      paymentTotalRequestRef.current += 1;
+      setPaymentRefreshError(undefined);
+      setHistoryRefreshSignal((value) => value + 1);
+      bumpPaymentSurface();
+      void refreshAfterPaymentConfirm(intent.rideId, generation);
+      return;
+    }
+    if (outcome.kind === 'conflict') {
+      paymentTotalRequestRef.current += 1;
+      lockPaymentActionForRide(intent.rideId);
+      controller.reconcileConflict(intent.accountKey, intent.rideId, outcome.message);
+      setHistoryRefreshSignal((value) => value + 1);
+      bumpPaymentSurface();
+      void reconcileAuthoritativeRideAfterPaymentConflict(intent.rideId, generation);
+      return;
+    }
+    if (outcome.kind === 'unavailable') {
+      paymentTotalRequestRef.current += 1;
+      lockPaymentActionForRide(intent.rideId);
+      controller.reconcileUnavailable(intent.accountKey, intent.rideId, outcome.message);
+      bumpPaymentSurface();
+      return;
+    }
+    controller.confirmFailed(intent.accountKey, intent.rideId, {
+      message: outcome.message,
+      retryable: outcome.retryable,
+    });
+    bumpPaymentSurface();
+  }, [
+    applyPaymentSnapshotForRide,
+    bumpPaymentSurface,
+    getPaymentController,
+    lockPaymentActionForRide,
+    reconcileAuthoritativeRideAfterPaymentConflict,
+    recordConfirmedPaymentSnapshot,
+    refreshAfterPaymentConfirm,
+  ]);
+
+  const confirmPaymentReceived = useCallback((): void => {
+    const controller = getPaymentController();
+    const window = controller.getActiveWindow();
+    if (!window) return;
+    const intent = controller.beginConfirm(window.accountKey, window.rideId);
+    if (!intent) return;
+    bumpPaymentSurface();
+    void submitPaymentConfirmationIntent(intent);
+  }, [bumpPaymentSurface, getPaymentController, submitPaymentConfirmationIntent]);
+
+  const retryPaymentReceived = useCallback((): void => {
+    const controller = getPaymentController();
+    const window = controller.getActiveWindow();
+    if (!window) return;
+    const intent = controller.retryConfirm(window.accountKey, window.rideId);
+    if (!intent) return;
+    bumpPaymentSurface();
+    void submitPaymentConfirmationIntent(intent);
+  }, [bumpPaymentSurface, getPaymentController, submitPaymentConfirmationIntent]);
+
+  const isPaymentActionDisabled = useCallback((rideId: string): boolean =>
+    paymentLockedRideIds.has(rideId), [paymentLockedRideIds]);
 
   const publisher = useCallback((): LocationPublishController => {
     if (!publisherRef.current) {
@@ -321,68 +685,105 @@ function DriverApp() {
       isCurrentRideGeneration(lifecycleRef.current, generation) && rideIdRef.current === rideId;
     setCompletionError(undefined);
     setRatingError(undefined);
-    if (paymentRideIdRef.current !== rideId) {
-      paymentRideIdRef.current = undefined;
+    const hadPaymentSnapshotForRide = paymentRideIdRef.current === rideId;
+    if (!hadPaymentSnapshotForRide) {
+      paymentRideIdRef.current = rideId;
+      paymentStatusRef.current = null;
       setPaymentStatus(null);
     }
     // Read-only payment status is additive: a slow or failed ride-detail read must
     // never delay or block fare/earnings/rating.
-    void driverApi.getRideByIdConditional(rideId)
+    const detailPromise = driverApi.getRideByIdConditional(rideId)
       .then((result) => {
         if (!isCurrent()) return;
-        if (!(result.notModified && paymentRideIdRef.current === rideId)) {
-          setPaymentStatus(paymentStatusFromRide(result.data));
-          paymentRideIdRef.current = rideId;
+        if (!(result.notModified && hadPaymentSnapshotForRide)) {
+          const incoming = paymentStatusFromRide(result.data);
+          const known = confirmedPaymentSnapshotsRef.current.get(rideId);
+          const mergedKnown = known
+            ? mergePaymentSnapshots(known, incoming) ?? incoming
+            : incoming;
+          applyPaymentSnapshotForRide(rideId, mergedKnown);
+          if (incoming.status === 'paid') {
+            recordConfirmedPaymentSnapshot(rideId, incoming);
+          }
         }
         const parsed = parseRideResponse(result.data);
         if (parsed && parsed.id === rideId) {
-          setRide((current) => {
-            if (result.notModified && current && current.id === rideId) return current;
-            if (!current) {
-              return parsed.stopsUnavailable
-                ? { ...parsed, stopsError: parsed.stopsError ?? STOPS_UNAVAILABLE_MESSAGE }
-                : parsed;
-            }
+          const current = rideRef.current;
+          if (result.notModified && current && current.id === rideId) {
+            // Keep the rendered snapshot on a 304; payment merge above is monotonic.
+          } else if (!current || current.id !== rideId) {
+            const next = parsed.stopsUnavailable
+              ? { ...parsed, stopsError: parsed.stopsError ?? STOPS_UNAVAILABLE_MESSAGE }
+              : parsed;
+            rideRef.current = next;
+            setRide(next);
+          } else {
             const merged = mergeAuthoritativeRide(current, parsed);
-            return applyRideVersion(merged, rideId, parsed.version) ?? merged;
-          });
+            const next = applyRideVersion(merged, rideId, parsed.version) ?? merged;
+            rideRef.current = next;
+            setRide(next);
+          }
+          const payment = paymentRideIdRef.current === rideId
+            ? paymentStatusRef.current
+            : undefined;
+          if (parsed.status === 'completed') {
+            tryAutoPromptPaymentReceived(rideId, payment, parsed.status);
+          }
         }
       })
       .catch(() => {
-        if (isCurrent()) {
-          paymentRideIdRef.current = undefined;
-          setPaymentStatus(null);
-        }
+        // Payment detail is additive/best-effort; never clear a confirmed snapshot.
       });
-    try {
-      const [receiptResult, earningsResult] = await Promise.all([
-        driverApi.getReceiptConditional(rideId),
-        driverApi.getEarningsConditional(),
-      ]);
-      if (!isCurrent()) return;
+    const [receiptOutcome, earningsOutcome] = await Promise.allSettled([
+      driverApi.getReceiptConditional(rideId),
+      driverApi.getEarningsConditional(),
+    ]);
+    await detailPromise;
+    if (!isCurrent()) return;
+    const refreshErrors: string[] = [];
+    if (receiptOutcome.status === 'fulfilled') {
+      const receiptResult = receiptOutcome.value;
       if (!(receiptResult.notModified && receiptRideIdRef.current === rideId)) {
-        setReceipt(receiptFrom(receiptResult.data));
+        const nextReceipt = receiptFrom(receiptResult.data);
+        receiptRef.current = nextReceipt;
         receiptRideIdRef.current = rideId;
+        setReceipt(nextReceipt);
       }
+      tryAutoPromptPaymentReceived(rideId);
+    } else {
+      refreshErrors.push(publicMessage(receiptOutcome.reason));
+    }
+    if (earningsOutcome.status === 'fulfilled') {
+      const earningsResult = earningsOutcome.value;
       const incomingEarnings = earningsFrom(earningsResult.data);
       setEarnings((current) => retainOnNotModified(current, incomingEarnings, earningsResult.notModified));
-    } catch (cause) {
-      if (!isCurrent()) return;
-      setCompletionError(publicMessage(cause));
+    } else {
+      refreshErrors.push(publicMessage(earningsOutcome.reason));
     }
-  }, []);
+    if (refreshErrors.length > 0) setCompletionError(refreshErrors[0]);
+  }, [
+    applyPaymentSnapshotForRide,
+    recordConfirmedPaymentSnapshot,
+    tryAutoPromptPaymentReceived,
+  ]);
 
   /** Reconnect restores the active ride; repeated opens of one ride do no work twice. */
   const restoreCurrentRide = useCallback(async () => {
     const generation = lifecycleRef.current.generation;
     const isCurrent = (): boolean => isCurrentRideGeneration(lifecycleRef.current, generation);
     try {
-      const parsed = parseRideResponse(await driverApi.getCurrentRide());
+      const raw = await driverApi.getCurrentRide();
+      const parsed = parseRideResponse(raw);
       if (!isCurrent()) return;
       if (!parsed) {
         if (restoredIdRef.current !== undefined) {
           restoredIdRef.current = undefined;
           rideIdRef.current = undefined;
+          paymentRideIdRef.current = undefined;
+          paymentStatusRef.current = null;
+          setPaymentStatus(null);
+          rideRef.current = null;
           setRide(null);
           setStopPassBusy(false);
           setStopPassError(undefined);
@@ -391,6 +792,10 @@ function DriverApp() {
         return;
       }
       if (isExitedRide(lifecycleRef.current, parsed.id)) return;
+      const restoredPayment = paymentStatusFromRide(raw);
+      if (restoredPayment.status === 'paid') {
+        recordConfirmedPaymentSnapshot(parsed.id, restoredPayment);
+      }
       const restored = mergeAuthoritativeRide(null, parsed.stopsUnavailable
         ? { ...parsed, stopsError: parsed.stopsError ?? STOPS_UNAVAILABLE_MESSAGE }
         : parsed);
@@ -398,6 +803,7 @@ function DriverApp() {
         // Same active ride: converge only when the GET is not older than the
         // confirmed WS/HTTP state (a stale reconnect must not roll back).
         if (!shouldApplyDriverRestoreSnapshot(rideRef.current, stageRef.current, parsed)) return;
+        applyPaymentSnapshotForRide(parsed.id, restoredPayment);
         const merged = mergeAuthoritativeRide(rideRef.current, parsed);
         const next = merged.stopsUnavailable
           ? { ...merged, stopsUnavailable: true, stopsError: merged.stopsError ?? STOPS_UNAVAILABLE_MESSAGE }
@@ -412,6 +818,7 @@ function DriverApp() {
       rideIdRef.current = parsed.id;
       offerIdRef.current = undefined;
       setOffer(null);
+      applyPaymentSnapshotForRide(parsed.id, restoredPayment);
       rideRef.current = restored;
       setRide(restored);
       applyStage(stageForStatus(parsed.status));
@@ -420,7 +827,12 @@ function DriverApp() {
       if (!isCurrent()) return;
       setAppError(publicMessage(cause));
     }
-  }, [applyStage, loadCompletion]);
+  }, [
+    applyPaymentSnapshotForRide,
+    applyStage,
+    loadCompletion,
+    recordConfirmedPaymentSnapshot,
+  ]);
 
   const applyRideStatusOutcome = useCallback((
     result: Awaited<ReturnType<typeof submitRideStatusTransition>>,
@@ -444,11 +856,27 @@ function DriverApp() {
   const clearCancelledTrip = useCallback((rideId: string | undefined): void => {
     lifecycleRef.current = exitRideLifecycle(lifecycleRef.current, rideId);
     const reset = cancelledTripResetState();
+    if (rideId) {
+      const accountKey = activeAccountKey();
+      if (accountKey) getPaymentController().resetRide(accountKey, rideId);
+      if (paymentLockedRideIdsRef.current.has(rideId)) {
+        const nextLocked = new Set(paymentLockedRideIdsRef.current);
+        nextLocked.delete(rideId);
+        paymentLockedRideIdsRef.current = nextLocked;
+        setPaymentLockedRideIds(nextLocked);
+      }
+      bumpPaymentSurface();
+    }
+    paymentTotalRequestRef.current += 1;
+    setPaymentRefreshError(undefined);
     rideIdRef.current = undefined;
     restoredIdRef.current = undefined;
     offerIdRef.current = undefined;
     receiptRideIdRef.current = undefined;
     paymentRideIdRef.current = undefined;
+    paymentStatusRef.current = null;
+    receiptRef.current = reset.receipt;
+    rideRef.current = reset.ride;
     applyStage(reset.stage);
     setSection(reset.section);
     setMenuOpen(reset.menuOpen);
@@ -467,7 +895,7 @@ function DriverApp() {
     setStopPassBusy(false);
     setStopPassError(undefined);
     setOfferAnnouncement(reset.offerAnnouncement);
-  }, [applyStage]);
+  }, [applyStage, bumpPaymentSurface, getPaymentController]);
 
   const applyCancelledAuthoritativeRide = useCallback((
     cancelledRideId: string,
@@ -731,10 +1159,16 @@ function DriverApp() {
     });
 
     const offUpdated = rideSocket.on('ride.updated', (message: RideUpdatedMessage) => {
-      if (isIgnoredRideUpdated(lifecycleRef.current, rideIdRef.current, message as RideUpdatedLike)) return;
-      const frameRideId = message.ride_id;
+      const frame = applyRideUpdatedFrame(
+        lifecycleRef.current,
+        rideIdRef.current,
+        rideRef.current,
+        message as RideUpdatedLike,
+      );
+      if (frame.ignored || frame.stale) return;
+      const frameRideId = frame.frameRideId;
       if (
-        (message.status === 'cancelled' || message.status === 'no_driver_available')
+        (frame.status === 'cancelled' || frame.status === 'no_driver_available')
         && frameRideId !== undefined
         && (rideIdRef.current === frameRideId || rideRef.current?.id === frameRideId)
         // The confirm flow owns the terminal reset/success while its POST is
@@ -747,14 +1181,35 @@ function DriverApp() {
         return;
       }
       if (frameRideId) rideIdRef.current = frameRideId;
-      const eta = optionalNumber(asRecord(message)?.eta_seconds);
-      if (eta !== undefined) setMessageEta(eta);
-      const version = asRecord(message)?.version;
-      const versioned = applyRideVersion(rideRef.current, frameRideId, version);
-      rideRef.current = versioned;
-      setRide((current) => applyRideVersion(current, frameRideId, version));
-      applyStage(stageAfterRideUpdated(stageRef.current, message as RideUpdatedLike, rideIdRef.current));
-      if (message.status === 'completed' && frameRideId) void loadCompletion(frameRideId);
+      if (frame.etaSeconds !== undefined) setMessageEta(frame.etaSeconds);
+      // PlaceInfo pickup/dropoff raw+snapped and additive version apply under
+      // the lifecycle/ride-id/stale-version guards; raw endpoint changes then
+      // refresh the route/framing through the normal ride state flow.
+      rideRef.current = frame.ride;
+      setRide((current) => applyRideUpdatedToRide(current, message as RideUpdatedLike).ride);
+      const framePayment = frame.payment;
+      const paymentRideId = frameRideId ?? rideIdRef.current;
+      if (
+        framePayment
+        && paymentRideId
+        && (framePayment.status !== 'unknown' || framePayment.methodType !== 'unknown')
+      ) {
+        const known = confirmedPaymentSnapshotsRef.current.get(paymentRideId);
+        const mergedKnown = known
+          ? mergePaymentSnapshots(known, framePayment) ?? framePayment
+          : framePayment;
+        applyPaymentSnapshotForRide(paymentRideId, mergedKnown);
+        if (framePayment.status === 'paid') {
+          recordConfirmedPaymentSnapshot(paymentRideId, framePayment);
+        }
+      }
+      applyStage(stageAfterRideUpdated(
+        stageRef.current,
+        message as RideUpdatedLike,
+        rideIdRef.current,
+        rideRef.current,
+      ));
+      if (frame.status === 'completed' && frameRideId) void loadCompletion(frameRideId);
     });
 
     const offStopProgress = rideSocket.on(
@@ -803,17 +1258,31 @@ function DriverApp() {
       offStatus();
       rideSocket.stop();
     };
-  }, [authenticated, applyStage, clearCancelledTrip, loadCompletion, restoreCurrentRide]);
+  }, [
+    authenticated,
+    applyPaymentSnapshotForRide,
+    applyStage,
+    clearCancelledTrip,
+    loadCompletion,
+    recordConfirmedPaymentSnapshot,
+    restoreCurrentRide,
+  ]);
 
   // Account partition changes clear local push token state without touching
   // online/location/ride flows; registration is always best-effort.
   useEffect(() => {
     const syncAccount = (): void => {
-      getPushController().setAccount(activeAccountKey());
+      const nextAccountKey = activeAccountKey();
+      const previousAccountKey = accountKeyRef.current;
+      if (previousAccountKey !== undefined && previousAccountKey !== nextAccountKey) {
+        resetPaymentSession();
+      }
+      accountKeyRef.current = nextAccountKey;
+      getPushController().setAccount(nextAccountKey);
     };
     syncAccount();
     return session.subscribe?.(syncAccount);
-  }, [getPushController]);
+  }, [getPushController, resetPaymentSession]);
 
   useEffect(() => {
     let alive = true;
@@ -1274,11 +1743,21 @@ function DriverApp() {
   const exitCompletedTrip = useCallback(() => {
     const completedRideId = rideIdRef.current ?? ride?.id;
     lifecycleRef.current = exitRideLifecycle(lifecycleRef.current, completedRideId);
+    if (completedRideId) {
+      const accountKey = activeAccountKey();
+      if (accountKey) getPaymentController().retireRide(accountKey, completedRideId);
+      bumpPaymentSurface();
+    }
+    paymentTotalRequestRef.current += 1;
+    setPaymentRefreshError(undefined);
     const reset = completedTripResetState();
     rideIdRef.current = undefined;
     restoredIdRef.current = undefined;
     receiptRideIdRef.current = undefined;
     paymentRideIdRef.current = undefined;
+    paymentStatusRef.current = null;
+    receiptRef.current = reset.receipt;
+    rideRef.current = reset.ride;
     applyStage(reset.stage);
     setSection(reset.section);
     setMenuOpen(reset.menuOpen);
@@ -1296,7 +1775,7 @@ function DriverApp() {
     setStopPassBusy(false);
     setStopPassError(undefined);
     setOfferAnnouncement(reset.offerAnnouncement);
-  }, [applyStage, ride]);
+  }, [applyStage, bumpPaymentSurface, getPaymentController, ride]);
 
   const finishDriverAuthReset = useCallback((): void => {
     authenticatedRef.current = false;
@@ -1316,6 +1795,10 @@ function DriverApp() {
     restoredIdRef.current = undefined;
     receiptRideIdRef.current = undefined;
     paymentRideIdRef.current = undefined;
+    accountKeyRef.current = undefined;
+    resetPaymentSession();
+    rideRef.current = null;
+    receiptRef.current = null;
     setRide(null);
     setOffer(null);
     setReceipt(null);
@@ -1334,7 +1817,7 @@ function DriverApp() {
     setOfferAnnouncement('');
     getPushController().reset();
     conditionalCache.clear();
-  }, [applyStage, getPushController]);
+  }, [applyStage, getPushController, resetPaymentSession]);
 
   /**
    * Invalid/expired refresh or access token (or an external session clear):
@@ -1402,11 +1885,19 @@ function DriverApp() {
     && driverCancellationEntryAllowed(stage, ride.status)
     && cancelState.unavailableRideId !== ride.id
     && !cancelState.open;
+  const paymentController = getPaymentController();
+  const paymentWindow = paymentController.getActiveWindow();
+  const paymentNotice = paymentController.getNotice();
+  const paymentTextScale = Math.max(1, PixelRatio.getFontScale());
+  // `dataSet` is a react-native-web prop (asserted by web E2E); native View has no such prop.
+  const rootWebAttributes = Platform.OS === 'web'
+    ? { dataSet: { appearance: appearanceState.appearance, tokenMode: 'driver' } }
+    : {};
 
   return (
     <View
       testID="driver-app-root"
-      dataSet={{ appearance: appearanceState.appearance, tokenMode: 'driver' }}
+      {...rootWebAttributes}
       style={{ flex: 1, backgroundColor: theme.color.bg }}
     >
       <StatusBar style={appearanceState.appearance === 'dark' ? 'light' : 'dark'} />
@@ -1434,6 +1925,31 @@ function DriverApp() {
         <>
           <DriverTopBar open={menuOpen} onOpen={() => setMenuOpen(true)} />
           <View style={{ flex: 1 }}>
+            {paymentNotice?.message || paymentRefreshError ? (
+              <View
+                testID="driver-payment-notice"
+                accessibilityLiveRegion="polite"
+                style={{
+                  paddingHorizontal: theme.space[3],
+                  paddingTop: theme.space[2],
+                  gap: theme.space[1],
+                }}
+              >
+                {paymentNotice?.message ? (
+                  <Text style={{ color: theme.color.fg, fontSize: theme.font.micro }}>
+                    {paymentNotice.message}
+                  </Text>
+                ) : null}
+                {paymentRefreshError ? (
+                  <Text
+                    testID="driver-payment-refresh-error"
+                    style={{ color: theme.color.fg, fontSize: theme.font.micro }}
+                  >
+                    {paymentRefreshError}
+                  </Text>
+                ) : null}
+              </View>
+            ) : null}
             {section === 'home' ? (
               <>
                 {cancelState.success ? (
@@ -1493,11 +2009,16 @@ function DriverApp() {
                     receipt={receipt}
                     earnings={earnings}
                     paymentStatus={paymentStatus}
+                    rideStatus={ride?.status}
                     error={completionError}
                     ratingError={ratingError}
                     busy={busy}
                     ratingBusy={ratingBusy}
                     onRetry={retryCompletion}
+                    onOpenPaymentReceived={openPaymentReceivedFromReceipt}
+                    paymentActionDisabled={
+                      ride ? isPaymentActionDisabled(ride.id) : false
+                    }
                     onClearRatingError={() => setRatingError(undefined)}
                     onSubmitRating={(score, comment) => submitRating(score, comment)}
                     onDone={exitCompletedTrip}
@@ -1507,7 +2028,14 @@ function DriverApp() {
             ) : null}
             {section === 'earnings' ? <EarningsScreen /> : null}
             {section === 'vehicle' ? <VehicleScreen /> : null}
-            {section === 'history' ? <HistoryScreen /> : null}
+            {section === 'history' ? (
+              <HistoryScreen
+                onOpenPaymentReceived={openPaymentReceivedFromHistory}
+                isPaymentActionDisabled={isPaymentActionDisabled}
+                confirmedPayments={confirmedPaymentSnapshots}
+                refreshSignal={historyRefreshSignal}
+              />
+            ) : null}
             {section === 'profile' ? (
               <ProfileScreen onDriverVersionChange={handleDriverVersionChange} />
             ) : null}
@@ -1533,6 +2061,27 @@ function DriverApp() {
               >
                 <Text style={{ color: theme.color.fg, fontSize: theme.font.micro }}>{appError}</Text>
               </View>
+            ) : null}
+            {paymentWindow ? (
+              <PaymentReceivedWindow
+                visible={paymentWindow.open}
+                total={paymentWindow.total.status === 'ready'
+                  ? paymentWindow.total.total
+                  : undefined}
+                totalLoading={paymentWindow.total.status === 'loading'}
+                totalError={paymentWindow.total.status === 'error'
+                  ? paymentWindow.total.message
+                  : undefined}
+                onRetryTotal={retryPaymentTotal}
+                busy={paymentWindow.busy}
+                error={paymentWindow.error}
+                errorRetryable={paymentWindow.errorRetryable}
+                onConfirm={confirmPaymentReceived}
+                onRetryConfirm={retryPaymentReceived}
+                onDismiss={dismissPaymentReceived}
+                confirmDisabled={paymentWindow.locked}
+                textScale={paymentTextScale}
+              />
             ) : null}
             {cancelState.open && cancelState.rideId ? (
               <KeyboardAvoidingView

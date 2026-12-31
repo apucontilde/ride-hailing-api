@@ -12,9 +12,10 @@ import {
   useTheme,
   type TripStateRailStage,
 } from '@poc/ui';
-import { markerStops, pendingStops, type RouteRenderState } from '@poc/mapkit';
+import { pendingStops, type RouteRenderState } from '@poc/mapkit';
 import type { DriverStage, LatLng, RideSnapshot } from '../../core/model';
 import { canMarkArrivedManually } from '../../core/stage';
+import { displayRouteMarkers } from './displayMarkers';
 import MapView from './MapView';
 import { RouteHonesty } from './RouteHonesty';
 
@@ -85,10 +86,15 @@ export function TripScreen({
     () => (inProgress ? pendingStops(ride?.stops) : []),
     [inProgress, ride?.stops],
   );
-  const mapStopMarkers = React.useMemo(
-    () => (inProgress ? markerStops(ride?.stops) : []),
-    [inProgress, ride?.stops],
-  );
+  // Map display points are resolved once per raw/snap input change: valid
+  // persisted snaps on ready/error routes, raw whole itinerary on an estimate,
+  // and no intermediate stop markers before `in_progress`. Row labels/addresses
+  // above remain raw; the driver GPS marker is passed through unsnapped.
+  const routeStatus = route.status;
+  const displayMarkers = React.useMemo(() => {
+    const resolved = displayRouteMarkers(ride, { status: routeStatus });
+    return inProgress ? resolved : { ...resolved, stops: [] };
+  }, [inProgress, ride?.id, ride?.pickup, ride?.dropoff, ride?.stops, routeStatus]);
   const stopsUnavailable = inProgress && ride?.stopsUnavailable === true;
   // Passing only advances when another intermediate stop follows. When the
   // next stop is the last remaining stop (or none remain), hide the control
@@ -111,9 +117,9 @@ export function TripScreen({
         <View testID="driver-map" style={{ flex: 58, minHeight: theme.size.touchMin }}>
           <MapView
             route={route}
-            pickup={ride?.pickup}
-            dropoff={ride?.dropoff}
-            stops={mapStopMarkers}
+            pickup={displayMarkers.pickup}
+            dropoff={displayMarkers.dropoff}
+            stops={displayMarkers.stops}
             driver={driver}
             locatorTestID="driver-map-locator"
           />

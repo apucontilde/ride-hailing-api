@@ -289,7 +289,7 @@ describe('money units', () => {
       { testID: 'driver-receipt-discount', label: 'Discount', value: '$1.00' },
     ]);
     expect(rows.some((row) => row.label === 'Total')).toBe(false);
-    expect(rows.some((row) => row.testID === 'driver-receipt-tip')).toBe(false);
+    expect(rows.some((row) => String(row.testID) === 'driver-receipt-tip')).toBe(false);
   });
 
   it('ignores an unexpected nonzero driver tip and uses the pre-tip total defensively', () => {
@@ -323,7 +323,7 @@ describe('money units', () => {
     expect(missingPreTip.totalMinor).toBeUndefined();
     const rows = driverReceiptRows(snapshot);
     expect(rows.find((row) => row.testID === 'driver-receipt-subtotal')?.value).toContain('1,628');
-    expect(rows.some((row) => row.testID === 'driver-receipt-tip')).toBe(false);
+    expect(rows.some((row) => String(row.testID) === 'driver-receipt-tip')).toBe(false);
     expect(rows.some((row) => row.label === 'Total')).toBe(false);
     expect(JSON.stringify(snapshot)).not.toContain('100');
   });

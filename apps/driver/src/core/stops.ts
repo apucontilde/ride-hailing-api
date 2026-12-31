@@ -3,6 +3,7 @@ import {
   optionalString,
   parseRideStop,
   parseRideStops,
+  parseVersion,
   type RideSnapshot,
   type RideStopSnapshot,
 } from './model';
@@ -118,6 +119,24 @@ function mergePassedStatus(
  * - a failed stops load with nothing loaded stays flagged `stopsUnavailable` so
  *   in-progress routing/markers fail honestly.
  */
+function preserveNewerVersion(
+  current: RideSnapshot | null,
+  sameRide: boolean,
+  incoming: RideSnapshot,
+  merged: RideSnapshot,
+): RideSnapshot {
+  if (!sameRide || current === null) return merged;
+  const currentVersion = parseVersion(current.version);
+  const incomingVersion = parseVersion(incoming.version);
+  if (
+    currentVersion !== undefined
+    && (incomingVersion === undefined || incomingVersion < currentVersion)
+  ) {
+    return merged.version === currentVersion ? merged : { ...merged, version: currentVersion };
+  }
+  return merged;
+}
+
 export function mergeAuthoritativeRide(
   current: RideSnapshot | null,
   incoming: RideSnapshot,
@@ -128,19 +147,24 @@ export function mergeAuthoritativeRide(
       parseRideStops(incoming.stops).stops,
       sameRide && !current.stopsUnavailable ? current.stops : [],
     );
-    return { ...incoming, stops, stopsUnavailable: undefined, stopsError: undefined };
+    return preserveNewerVersion(current, sameRide, incoming, {
+      ...incoming,
+      stops,
+      stopsUnavailable: undefined,
+      stopsError: undefined,
+    });
   }
   if (sameRide && !current.stopsUnavailable) {
-    return {
+    return preserveNewerVersion(current, sameRide, incoming, {
       ...incoming,
       stops: current.stops,
       stopsUnavailable: undefined,
       stopsError: undefined,
-    };
+    });
   }
-  return {
+  return preserveNewerVersion(current, sameRide, incoming, {
     ...incoming,
     stopsUnavailable: true,
     stopsError: incoming.stopsError ?? STOPS_UNAVAILABLE_MESSAGE,
-  };
+  });
 }

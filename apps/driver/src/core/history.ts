@@ -3,6 +3,18 @@ import {
   parseDriverCancellationRide,
   type DriverCancellationSnapshot,
 } from './cancellation';
+import {
+  CASH_LABEL,
+  COMPLETED_CASH_PENDING_COPY,
+  PAYMENT_RECEIVED_LABEL,
+  SAVED_PAYMENT_METHOD_LABEL,
+  paymentMethodLabel,
+  paymentStatusCopy,
+  paymentStatusFromRide,
+  type RidePaymentMethodType,
+  type RidePaymentSnapshot,
+  type RidePaymentStatus,
+} from './receipt';
 
 export const HISTORY_PAGE_LIMIT = 20;
 
@@ -17,6 +29,12 @@ export interface HistoryRide {
   readonly currency?: string;
   /** Driver-safe cancellation snapshot for cancelled rides (reason/fee/waiver/fault). */
   readonly cancellation?: DriverCancellationSnapshot;
+  /** Strict payment method/status; missing/malformed stays unknown (never Cash/paid). */
+  readonly paymentStatus: RidePaymentStatus;
+  readonly paymentMethodType: RidePaymentMethodType;
+  readonly paymentFailureReason?: string;
+  readonly paymentPaidAt?: string;
+  readonly version?: number;
 }
 
 export interface HistoryPage {
@@ -37,6 +55,7 @@ function historyRideFrom(value: unknown): HistoryRide | undefined {
   const id = optionalString(ride?.id);
   if (!ride || !id) return undefined;
   const cancellation = parseDriverCancellationRide(ride);
+  const payment = paymentStatusFromRide(ride);
   return {
     id,
     status: optionalString(ride.status) ?? 'unknown',
@@ -46,8 +65,121 @@ function historyRideFrom(value: unknown): HistoryRide | undefined {
     fareMajor: optionalNumber(ride.total_fare),
     currency: optionalString(ride.fare_currency),
     ...(cancellation !== undefined ? { cancellation } : {}),
+    paymentStatus: payment.status,
+    paymentMethodType: payment.methodType,
+    ...(payment.failureReason !== undefined ? { paymentFailureReason: payment.failureReason } : {}),
+    ...(payment.paidAt !== undefined ? { paymentPaidAt: payment.paidAt } : {}),
+    ...(payment.version !== undefined ? { version: payment.version } : {}),
   };
 }
+
+export interface HistoryPaymentView {
+  readonly methodLabel?: string;
+  readonly statusLabel: string;
+  /** Row/detail copy: `Cash · Payment pending`, `Cash · Payment received`, etc. */
+  readonly text: string;
+  readonly showAction: boolean;
+  readonly readOnly: boolean;
+  readonly failed: boolean;
+  readonly failure?: string;
+  readonly supportingCopy?: string;
+}
+
+/**
+ * Per-trip history payment state per resolved decisions:
+ * - non-completed rides hide payment state/action entirely;
+ * - Cash pending: `Cash · Payment pending` + per-trip action;
+ * - Cash confirmed: `Cash · Payment received`, no action;
+ * - card/wallet: read-only pending/paid/failed labels;
+ * - missing/unknown method: existing status copy only (legacy paid keeps `Paid`),
+ *   no method row/action; unknown status is not shown.
+ */
+export function historyPaymentView(
+  ride: Pick<
+    HistoryRide,
+    'status' | 'paymentStatus' | 'paymentMethodType' | 'paymentFailureReason'
+  > | null | undefined,
+): HistoryPaymentView | undefined {
+  if (!ride || ride.status !== 'completed') return undefined;
+  if (ride.paymentStatus === 'unknown') return undefined;
+  const snapshot: RidePaymentSnapshot = {
+    status: ride.paymentStatus,
+    methodType: ride.paymentMethodType,
+    ...(ride.paymentFailureReason !== undefined ? { failureReason: ride.paymentFailureReason } : {}),
+  };
+  const copy = paymentStatusCopy(snapshot);
+  const methodLabel = paymentMethodLabel(ride.paymentMethodType);
+  if (ride.paymentMethodType === 'cash') {
+    if (ride.paymentStatus === 'pending') {
+      return {
+        methodLabel: CASH_LABEL,
+        statusLabel: copy.status,
+        text: `${CASH_LABEL} · ${copy.status}`,
+        showAction: true,
+        readOnly: false,
+        failed: false,
+        supportingCopy: COMPLETED_CASH_PENDING_COPY,
+      };
+    }
+    if (ride.paymentStatus === 'paid') {
+      return {
+        methodLabel: CASH_LABEL,
+        statusLabel: PAYMENT_RECEIVED_LABEL,
+        text: `${CASH_LABEL} · ${PAYMENT_RECEIVED_LABEL}`,
+        showAction: false,
+        readOnly: true,
+        failed: false,
+      };
+    }
+    return {
+      methodLabel: CASH_LABEL,
+      statusLabel: copy.status,
+      text: `${CASH_LABEL} · ${copy.status}`,
+      showAction: false,
+      readOnly: true,
+      failed: copy.failed,
+      ...(copy.failure !== undefined ? { failure: copy.failure } : {}),
+    };
+  }
+  if (methodLabel !== undefined) {
+    return {
+      methodLabel,
+      statusLabel: copy.status,
+      text: `${methodLabel} · ${copy.status}`,
+      showAction: false,
+      readOnly: true,
+      failed: copy.failed,
+      ...(copy.failure !== undefined ? { failure: copy.failure } : {}),
+    };
+  }
+  return {
+    statusLabel: copy.status,
+    text: copy.status,
+    showAction: false,
+    readOnly: true,
+    failed: copy.failed,
+    ...(copy.failure !== undefined ? { failure: copy.failure } : {}),
+  };
+}
+
+export function historyPaymentSupportingCopy(
+  ride: Pick<
+    HistoryRide,
+    'status' | 'paymentStatus' | 'paymentMethodType' | 'paymentFailureReason'
+  > | null | undefined,
+): string | undefined {
+  return historyPaymentView(ride)?.supportingCopy;
+}
+
+export function historyPaymentActionTestID(rideId: string): string {
+  return `driver-history-payment-received-${rideId}`;
+}
+
+export function historyPaymentStatusTestID(rideId: string): string {
+  return `driver-history-payment-status-${rideId}`;
+}
+
+export { SAVED_PAYMENT_METHOD_LABEL };
 
 /**
  * Parse the generated cursor envelope defensively. Malformed rows are omitted

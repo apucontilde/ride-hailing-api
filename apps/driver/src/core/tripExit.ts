@@ -1,4 +1,4 @@
-import { optionalString } from './model';
+import { optionalString, rideUpdateSource } from './model';
 import type { DriverStage } from './model';
 import type { RideUpdatedLike } from './stage';
 
@@ -55,7 +55,7 @@ export function isIgnoredRideUpdated(
   activeRideId: string | undefined,
   message: RideUpdatedLike,
 ): boolean {
-  const frameRideId = optionalString(message.ride_id);
+  const frameRideId = optionalString(rideUpdateSource(message)?.ride_id);
   if (!frameRideId) return activeRideId === undefined;
   if (lifecycle.exitedRideIds.has(frameRideId)) return true;
   return activeRideId !== undefined && frameRideId !== activeRideId;

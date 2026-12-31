@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { KeyboardAvoidingView, PixelRatio, Platform, SafeAreaView, ScrollView, Text, View } from 'react-native';
 import { Button, ErrorRow, Sheet, TierRow, TripStateRail, useTheme } from '@poc/ui';
 import type { EarningsSnapshot, ReceiptSnapshot, RidePaymentSnapshot } from '../../core/receipt';
-import { paymentStatusCopy } from '../../core/receipt';
+import { PAYMENT_RECEIVED_LABEL, receiptPaymentView } from '../../core/receipt';
 import { driverReceiptRows, formatEarningAmount, formatRideMinor } from '../../core/honesty';
 import { isCompletedTripExitDisabled } from '../../core/tripExit';
 import { CancellationSummary } from '../cancel/CancellationSummary';
@@ -14,15 +14,23 @@ import {
   isDriverRatingEntryDisabled,
 } from './rating';
 
-interface ReceiptScreenProps {
+export interface ReceiptScreenProps {
   readonly receipt: ReceiptSnapshot | null;
   readonly earnings: EarningsSnapshot | null;
   readonly paymentStatus?: RidePaymentSnapshot | null;
+  /**
+   * Authoritative ride status for payment-state gating; ReceiptScreen is only
+   * mounted for the completed stage, so it defaults to `completed`.
+   */
+  readonly rideStatus?: string;
   readonly error?: string;
   readonly ratingError?: string;
   readonly busy: boolean;
   readonly ratingBusy: boolean;
   readonly onRetry: () => void;
+  readonly onOpenPaymentReceived?: () => void;
+  /** Disables the manual reopen without hiding completed pending Cash state. */
+  readonly paymentActionDisabled?: boolean;
   readonly onClearRatingError?: () => void;
   readonly onSubmitRating: (score: number, comment?: string) => Promise<boolean>;
   readonly onDone: () => void;
@@ -33,11 +41,14 @@ export function ReceiptScreen({
   receipt,
   earnings,
   paymentStatus,
+  rideStatus = 'completed',
   error,
   ratingError,
   busy,
   ratingBusy,
   onRetry,
+  onOpenPaymentReceived,
+  paymentActionDisabled = false,
   onClearRatingError,
   onSubmitRating,
   onDone,
@@ -58,7 +69,7 @@ export function ReceiptScreen({
   const monthAccessibility = earnings?.monthTrips !== undefined
     ? `This month earnings: ${monthTotal}, ${earnings.monthTrips} trips`
     : `This month earnings: ${monthTotal}`;
-  const payment = paymentStatusCopy(paymentStatus);
+  const payment = receiptPaymentView({ rideStatus, payment: paymentStatus });
 
   const submitRating = async (score: number, comment?: string): Promise<boolean> => {
     const submitted = await onSubmitRating(score, comment);
@@ -125,27 +136,73 @@ export function ReceiptScreen({
           />
         ) : null}
 
-        <Sheet title="Rider payment" density="comfortable" variant="flat">
-          <View style={{ gap: theme.space[2] }}>
-            <TierRow
-              label="Status"
-              total={payment.status}
-              variant="static"
-              density="compact"
-              testID="driver-receipt-payment-status"
-              accessibilityLabel={`Rider payment: ${payment.status}`}
-              textScale={textScale}
-            />
-            {payment.failed && payment.failure ? (
-              <Text
-                testID="driver-receipt-payment-failed"
-                style={{ color: theme.color.muted, fontSize: theme.font.micro * textScale }}
-              >
-                {payment.failure}
-              </Text>
-            ) : null}
-          </View>
-        </Sheet>
+        {payment.visible ? (
+          <Sheet title="Rider payment" density="comfortable" variant="flat">
+            <View style={{ gap: theme.space[2] }}>
+              {payment.methodLabel ? (
+                <View
+                  testID="driver-receipt-payment-method"
+                  accessibilityLabel={`Payment method: ${payment.methodLabel}`}
+                  style={{ gap: theme.space[1] }}
+                >
+                  <Text
+                    style={{
+                      color: theme.color.muted,
+                      fontSize: theme.font.micro * textScale,
+                    }}
+                  >
+                    Payment method
+                  </Text>
+                  <Text
+                    style={{
+                      color: theme.color.fg,
+                      fontSize: theme.font.base * textScale,
+                      fontWeight: theme.font.strong,
+                    }}
+                  >
+                    {payment.methodLabel}
+                  </Text>
+                </View>
+              ) : null}
+              <TierRow
+                label="Status"
+                total={payment.status}
+                variant="static"
+                density="compact"
+                testID="driver-receipt-payment-status"
+                accessibilityLabel={`Rider payment: ${payment.status}`}
+                textScale={textScale}
+              />
+              {payment.failed && payment.failure ? (
+                <Text
+                  testID="driver-receipt-payment-failed"
+                  style={{ color: theme.color.muted, fontSize: theme.font.micro * textScale }}
+                >
+                  {payment.failure}
+                </Text>
+              ) : null}
+              {payment.supportingCopy ? (
+                <Text
+                  style={{ color: theme.color.muted, fontSize: theme.font.micro * textScale }}
+                >
+                  {payment.supportingCopy}
+                </Text>
+              ) : null}
+              {payment.canConfirm ? (
+                <Button
+                  testID="driver-receipt-payment-received"
+                  label={PAYMENT_RECEIVED_LABEL}
+                  icon="check"
+                  onPress={onOpenPaymentReceived}
+                  variant="primary"
+                  disabled={!onOpenPaymentReceived || paymentActionDisabled}
+                  density="comfortable"
+                  textScale={textScale}
+                />
+              ) : null}
+            </View>
+          </Sheet>
+        ) : null}
 
         <Sheet title="Earnings" density="comfortable" variant="flat">
           <View style={{ gap: theme.space[2] }}>

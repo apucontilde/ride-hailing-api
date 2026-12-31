@@ -1,10 +1,10 @@
 import React from 'react';
 import { SafeAreaView, Text, View } from 'react-native';
 import { Button, EmptyState, SectionHeader, StatusChip, useTheme } from '@poc/ui';
-import type { RouteRenderState } from '@poc/mapkit';
+import { displayPointForRoute, type RouteRenderState } from '@poc/mapkit';
 import type { BackgroundNotice } from '../../core/backgroundTracking';
 import { onlineWaitingMessage } from '../../core/backgroundTracking';
-import type { LatLng } from '../../core/model';
+import type { LatLng, SnappedPoint } from '../../core/model';
 import MapView from '../trip/MapView';
 import { RouteHonesty } from '../trip/RouteHonesty';
 
@@ -16,8 +16,8 @@ interface OnlineScreenProps {
   readonly routeError?: string;
   readonly routeRetryable?: boolean;
   readonly etaSeconds?: number;
-  readonly pickup?: LatLng;
-  readonly dropoff?: LatLng;
+  readonly pickup?: SnappedPoint;
+  readonly dropoff?: SnappedPoint;
   readonly offerActive?: boolean;
   readonly driver?: LatLng;
   readonly nearPickup: boolean;
@@ -51,6 +51,15 @@ export function OnlineScreen({
   onRetryRoute,
 }: OnlineScreenProps) {
   const theme = useTheme();
+  const routeStatus = route.status;
+  const displayPickup = React.useMemo(
+    () => (pickup ? displayPointForRoute(pickup, pickup, { status: routeStatus }) : undefined),
+    [pickup, routeStatus],
+  );
+  const displayDropoff = React.useMemo(
+    () => (dropoff ? displayPointForRoute(dropoff, dropoff, { status: routeStatus }) : undefined),
+    [dropoff, routeStatus],
+  );
   const statusLabel = online ? 'Online' : 'Offline';
   const toggleLabel = busy ? 'Updating…' : online ? 'Go offline' : 'Go online';
   const toggleIcon = online ? 'power' : 'play';
@@ -61,8 +70,8 @@ export function OnlineScreen({
       <View testID="driver-map" style={{ flex: 1, minHeight: theme.size.touchMin }}>
         <MapView
           route={route}
-          pickup={pickup}
-          dropoff={dropoff}
+          pickup={displayPickup}
+          dropoff={displayDropoff}
           driver={driver}
           locatorTestID="driver-map-locator"
         />

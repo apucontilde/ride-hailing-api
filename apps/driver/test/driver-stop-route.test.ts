@@ -55,6 +55,10 @@ describe('driver waypoint route loader', () => {
       polyline: [PICKUP, STOP_1, STOP_2, DROPOFF],
       total_duration_s: 321,
       is_estimate: false,
+      snapped_waypoints: [PICKUP, STOP_1, STOP_2, DROPOFF].map((point) => ({
+        raw_lat: point.lat,
+        raw_lng: point.lng,
+      })),
     });
     const result = await loadDriverRoute(
       { route },
@@ -79,6 +83,10 @@ describe('driver waypoint route loader', () => {
           polyline: [PICKUP, DROPOFF],
           total_duration_s: 100,
           is_estimate: true,
+          snapped_waypoints: [PICKUP, DROPOFF].map((point) => ({
+            raw_lat: point.lat,
+            raw_lng: point.lng,
+          })),
         }),
       },
       { from: PICKUP, waypoints: [DROPOFF] },
@@ -120,6 +128,10 @@ describe('driver waypoint route loader', () => {
             { lat: DROPOFF.lat, lng: DROPOFF.lng },
           ],
           total_duration_s: 250,
+          snapped_waypoints: [PICKUP, STOP_1, DROPOFF].map((point) => ({
+            raw_lat: point.lat,
+            raw_lng: point.lng,
+          })),
         }),
       },
       { from: PICKUP, waypoints: [STOP_1, DROPOFF] },
@@ -133,14 +145,30 @@ describe('driver waypoint route loader', () => {
 
   it('ignores stale results and supports an explicit retry call', async () => {
     const stale = await loadDriverRoute(
-      { route: async () => ({ polyline: [PICKUP, DROPOFF], total_duration_s: 10 }) },
+      {
+        route: async () => ({
+          polyline: [PICKUP, DROPOFF],
+          total_duration_s: 10,
+          snapped_waypoints: [PICKUP, DROPOFF].map((point) => ({
+            raw_lat: point.lat,
+            raw_lng: point.lng,
+          })),
+        }),
+      },
       { from: PICKUP, waypoints: [DROPOFF] },
       () => false,
     );
     expect(stale).toBeUndefined();
     const route = vi.fn()
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ polyline: [PICKUP, DROPOFF], total_duration_s: 45 });
+      .mockResolvedValueOnce({
+        polyline: [PICKUP, DROPOFF],
+        total_duration_s: 45,
+        snapped_waypoints: [PICKUP, DROPOFF].map((point) => ({
+          raw_lat: point.lat,
+          raw_lng: point.lng,
+        })),
+      });
     const first = await loadDriverRoute({ route }, { from: PICKUP, waypoints: [DROPOFF] }, () => true);
     expect(first?.state).toEqual({ status: 'error' });
     const retry = await loadDriverRoute({ route }, { from: PICKUP, waypoints: [DROPOFF] }, () => true);
@@ -169,6 +197,10 @@ describe('driver waypoint route + stop-pass API facade', () => {
       return new Response(JSON.stringify({
         polyline: [PICKUP, STOP_1, DROPOFF],
         total_duration_s: 99,
+        snapped_waypoints: [PICKUP, STOP_1, STOP_2, DROPOFF].map((point) => ({
+          raw_lat: point.lat,
+          raw_lng: point.lng,
+        })),
       }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }) as typeof fetch;
 
@@ -193,7 +225,13 @@ describe('driver waypoint route + stop-pass API facade', () => {
     let body: unknown;
     globalThis.fetch = (async (_input: string | URL | Request, init?: RequestInit) => {
       body = typeof init?.body === 'string' ? JSON.parse(init.body) as unknown : undefined;
-      return new Response(JSON.stringify({ polyline: [PICKUP, DROPOFF] }), {
+      return new Response(JSON.stringify({
+        polyline: [PICKUP, DROPOFF],
+        snapped_waypoints: [PICKUP, DROPOFF].map((point) => ({
+          raw_lat: point.lat,
+          raw_lng: point.lng,
+        })),
+      }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       });
