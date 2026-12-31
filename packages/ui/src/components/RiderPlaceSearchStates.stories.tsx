@@ -218,7 +218,7 @@ function RiderPlaceSearchState({
                 </View>
                 <Button
                   testID="rider-favorite-save"
-                  label="Save current drop-off"
+                  label="Save current destination"
                   icon="star"
                   variant="secondary"
                   density="compact"

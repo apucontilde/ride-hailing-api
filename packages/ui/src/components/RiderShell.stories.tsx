@@ -36,7 +36,7 @@ function RiderShell() {
             <Text style={{ color: t.color.fg, ...bodyText(t) }}>San José Central</Text>
           </View>
           <View style={{ gap: t.space[1], borderBottomColor: t.color.line, borderBottomWidth: t.border.width, paddingVertical: t.space[2] }}>
-            <Text style={{ color: t.color.muted, ...metaText(t) }}>Dropoff</Text>
+            <Text style={{ color: t.color.muted, ...metaText(t) }}>Destination</Text>
             <Text style={{ color: t.color.fg, ...bodyText(t) }}>Escazú</Text>
           </View>
           <TierRow label="Standard" detail="Price tier only" total="₡ 4,250" selected />

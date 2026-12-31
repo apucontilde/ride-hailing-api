@@ -25,6 +25,7 @@ interface RiderActiveTripStateProps {
   readonly etaUnavailable?: boolean;
   readonly textScale?: number;
   readonly paymentError?: string;
+  readonly paymentMethod?: 'card' | 'cash';
 }
 
 function RiderActiveTripState({
@@ -33,6 +34,7 @@ function RiderActiveTripState({
   etaUnavailable = false,
   textScale = 1,
   paymentError,
+  paymentMethod = 'card',
 }: RiderActiveTripStateProps) {
   const t = useTheme();
   const matching = stage === 'matching';
@@ -97,10 +99,14 @@ function RiderActiveTripState({
                 </Text>
               ) : null}
               <StoryCard>
-                <View style={{ gap: t.space[1] }}>
+                <View testID="rider-ride-payment-method" style={{ gap: t.space[1] }}>
                   <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment method</Text>
-                  <StoryLabel textScale={textScale}>Visa ···· 4242</StoryLabel>
-                  <Text style={{ color: t.color.muted, ...metaText(t) }}>Expires 12/2030</Text>
+                  <StoryLabel textScale={textScale}>
+                    {paymentMethod === 'cash' ? 'Cash' : 'Visa ···· 4242'}
+                  </StoryLabel>
+                  {paymentMethod === 'cash' ? null : (
+                    <Text style={{ color: t.color.muted, ...metaText(t) }}>Expires 12/2030</Text>
+                  )}
                 </View>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
                   <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment status</Text>
@@ -112,6 +118,11 @@ function RiderActiveTripState({
                     textScale={textScale}
                   />
                 </View>
+                {paymentMethod === 'cash' && !paymentError ? (
+                  <Text style={{ color: t.color.muted, ...metaText(t), fontSize: t.font.meta * textScale }}>
+                    Pay the driver directly. The app only records that payment was received.
+                  </Text>
+                ) : null}
                 {paymentError ? (
                   <ErrorRow
                     testID="rider-ride-payment-error"
@@ -120,6 +131,14 @@ function RiderActiveTripState({
                     density="compact"
                   />
                 ) : null}
+                <Button
+                  testID="rider-ride-payment-refresh"
+                  label="Refresh"
+                  icon="refresh"
+                  variant="secondary"
+                  density="compact"
+                  textScale={textScale}
+                />
                 <Button
                   testID="rider-ride-payment-change"
                   label="Change payment method"
@@ -200,6 +219,10 @@ export const PaymentError: Story = {
     route: 'ready',
     paymentError: 'Payment could not be updated. Please try again.',
   },
+};
+
+export const CashPending: Story = {
+  args: { stage: 'accepted', route: 'ready', paymentMethod: 'cash' },
 };
 
 export const TextScale200: Story = {

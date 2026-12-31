@@ -34,6 +34,8 @@ export interface StoryScreenFrameProps {
   readonly safeArea?: boolean;
   readonly keyboardOpen?: boolean;
   readonly testID?: string;
+  /** Clamp the composed screen to the viewport so inner ScrollViews scroll. */
+  readonly constrainHeight?: boolean;
 }
 
 export function StoryScreenFrame({
@@ -41,13 +43,22 @@ export function StoryScreenFrame({
   safeArea = true,
   keyboardOpen = false,
   testID,
+  constrainHeight = false,
 }: StoryScreenFrameProps) {
   const t = useTheme();
   const { height } = useWindowDimensions();
   const frameHeight = Math.max(height - t.space[4] * 2, t.size.touchMin * 12);
   const body = (
     <View style={{ flex: 1, backgroundColor: t.color.bg }}>
-      <View testID={testID} style={{ flex: 1, backgroundColor: t.color.bg, minHeight: frameHeight }}>
+      <View
+        testID={testID}
+        style={{
+          flex: 1,
+          backgroundColor: t.color.bg,
+          minHeight: frameHeight,
+          ...(constrainHeight ? { height: frameHeight, maxHeight: frameHeight } : {}),
+        }}
+      >
         {children}
       </View>
       {keyboardOpen ? (
@@ -110,6 +121,7 @@ export function StoryTopBar({ variant = 'home', textScale = 1 }: StoryTopBarProp
 
 export interface StoryAddressRowProps {
   readonly testID: string;
+  readonly innerTestID?: string;
   readonly label: string;
   readonly value: string;
   readonly icon: IconName;
@@ -119,6 +131,7 @@ export interface StoryAddressRowProps {
 
 export function StoryAddressRow({
   testID,
+  innerTestID,
   label,
   value,
   icon,
@@ -143,7 +156,7 @@ export function StoryAddressRow({
       }}
     >
       <Icon name={icon} size={t.font.heading} color={t.color.action} />
-      <View style={{ flex: 1, gap: t.space[1] }}>
+      <View testID={innerTestID} style={{ flex: 1, gap: t.space[1] }}>
         <Text style={{ color: t.color.muted, ...metaText(t) }}>{label}</Text>
         <Text style={{ color: t.color.fg, ...bodyText(t), fontSize: t.font.body * textScale }}>
           {value}

@@ -26,6 +26,12 @@ export interface ButtonProps {
   accessibilityLabel?: string;
   accessibilityHint?: string;
   accessibilityState?: AccessibilityState;
+  /**
+   * Allow long labels to wrap onto multiple lines instead of ellipsizing.
+   * Defaults to true at 200% text scale (`textScale > 1`) so labels stay
+   * readable; pass false to force single-line ellipsis.
+   */
+  wrapLabel?: boolean;
   testID?: string;
   textScale?: number;
 }
@@ -43,10 +49,12 @@ export function Button({
   accessibilityLabel,
   accessibilityHint,
   accessibilityState,
+  wrapLabel,
   testID,
   textScale = 1,
 }: ButtonProps) {
   const t = useTheme(mode);
+  const shouldWrapLabel = wrapLabel ?? textScale > 1;
   const horizontal =
     density === 'compact' ? t.space[2] : density === 'comfortable' ? t.space[4] : t.space[3];
   const vertical = density === 'compact' ? t.space[1] : t.space[2];
@@ -96,12 +104,13 @@ export function Button({
         />
       ) : null}
       <Text
-        numberOfLines={1}
-        ellipsizeMode="tail"
+        numberOfLines={shouldWrapLabel ? undefined : 1}
+        ellipsizeMode={shouldWrapLabel ? undefined : 'tail'}
         style={{
           color: ink,
           fontSize: t.font.base * textScale,
           flexShrink: 1,
+          ...(shouldWrapLabel ? { minWidth: 0 } : {}),
           textAlign: 'center',
           ...numericText(t),
         }}

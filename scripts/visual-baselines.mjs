@@ -114,15 +114,35 @@ async function auditRiderLayout(page) {
     const controls = Array.from(
       document.querySelectorAll('[role="button"], button, input, textarea, select, [role="textbox"]'),
     );
+    const hiddenBackground = (element) => {
+      if (element.closest('[aria-hidden="true"], [inert]')) return true;
+      for (let node = element; node && node !== document.documentElement; node = node.parentElement) {
+        if (window.getComputedStyle(node).pointerEvents === 'none') return true;
+      }
+      return false;
+    };
+    const verticallyClipped = (element, rect) => {
+      for (let node = element.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+        const overflowY = window.getComputedStyle(node).overflowY;
+        if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'hidden' || overflowY === 'clip') {
+          const clip = node.getBoundingClientRect();
+          if (rect.top < clip.top - 1 || rect.bottom > clip.bottom + 1) return true;
+        }
+      }
+      return false;
+    };
     const measured = [];
     for (const element of controls) {
+      if (hiddenBackground(element)) continue;
       const style = window.getComputedStyle(element);
       const rect = element.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) continue;
       if (style.visibility === 'hidden' || style.display === 'none' || Number(style.opacity) === 0) continue;
-      const scrim = style.position === 'absolute'
-        && rect.width >= vw * 0.9
-        && rect.height >= vh * 0.9;
+      const fullInset = style.position === 'absolute'
+        && ['top', 'bottom', 'left', 'right'].every((side) => style[side] === '0px');
+      const scrim = fullInset
+        && rect.width >= vw * 0.8
+        && rect.height >= vh * 0.8;
       if (scrim) continue;
       const tag = element.tagName.toLowerCase();
       const testID = element.getAttribute('data-testid') ?? '';
@@ -150,13 +170,85 @@ async function auditRiderLayout(page) {
       }
       measured.push({ element, rect, name, tag });
     }
-    for (let i = 0; i < measured.length; i += 1) {
-      for (let j = i + 1; j < measured.length; j += 1) {
-        const a = measured[i];
-        const b = measured[j];
+    const scrollSnapshots = [];
+    for (const node of document.querySelectorAll('*')) {
+      if (
+        node.scrollTop !== 0
+        || node.scrollLeft !== 0
+        || node.scrollHeight > node.clientHeight
+        || node.scrollWidth > node.clientWidth
+      ) {
+        scrollSnapshots.push({ node, left: node.scrollLeft, top: node.scrollTop });
+      }
+    }
+    const windowX = window.scrollX;
+    const windowY = window.scrollY;
+    const restoreScroll = () => {
+      for (const snapshot of scrollSnapshots) {
+        snapshot.node.scrollLeft = snapshot.left;
+        snapshot.node.scrollTop = snapshot.top;
+      }
+      window.scrollTo(windowX, windowY);
+    };
+    for (const item of measured) {
+      restoreScroll();
+      let rect = item.element.getBoundingClientRect();
+      if (
+        rect.top < -0.5
+        || rect.bottom > vh + 0.5
+        || verticallyClipped(item.element, rect)
+      ) {
+        item.element.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        rect = item.element.getBoundingClientRect();
+      }
+      if (
+        rect.top < -0.5
+        || rect.bottom > vh + 0.5
+        || verticallyClipped(item.element, rect)
+      ) {
+        problems.push(
+          `control unreachable vertically: ${item.name} (${rect.top.toFixed(1)}..${rect.bottom.toFixed(1)} of ${vh})`,
+        );
+      }
+    }
+    restoreScroll();
+    const clippedRect = (element, rect) => {
+      let left = rect.left;
+      let top = rect.top;
+      let right = rect.right;
+      let bottom = rect.bottom;
+      for (let node = element.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+        const style = window.getComputedStyle(node);
+        const clipX = style.overflowX !== 'visible';
+        const clipY = style.overflowY !== 'visible';
+        if (!clipX && !clipY) continue;
+        const clip = node.getBoundingClientRect();
+        if (clipX) {
+          left = Math.max(left, clip.left);
+          right = Math.min(right, clip.right);
+        }
+        if (clipY) {
+          top = Math.max(top, clip.top);
+          bottom = Math.min(bottom, clip.bottom);
+        }
+      }
+      left = Math.max(left, 0);
+      top = Math.max(top, 0);
+      right = Math.min(right, vw);
+      bottom = Math.min(bottom, vh);
+      if (right - left <= 0.5 || bottom - top <= 0.5) return null;
+      return { left, top, right, bottom };
+    };
+    const visibleControls = measured
+      .map((item) => ({ ...item, visible: clippedRect(item.element, item.rect) }))
+      .filter((item) => item.visible !== null);
+    for (let i = 0; i < visibleControls.length; i += 1) {
+      for (let j = i + 1; j < visibleControls.length; j += 1) {
+        const a = visibleControls[i];
+        const b = visibleControls[j];
         if (a.element.contains(b.element) || b.element.contains(a.element)) continue;
-        const overlapX = Math.min(a.rect.right, b.rect.right) - Math.max(a.rect.left, b.rect.left);
-        const overlapY = Math.min(a.rect.bottom, b.rect.bottom) - Math.max(a.rect.top, b.rect.top);
+        const overlapX = Math.min(a.visible.right, b.visible.right) - Math.max(a.visible.left, b.visible.left);
+        const overlapY = Math.min(a.visible.bottom, b.visible.bottom) - Math.max(a.visible.top, b.visible.top);
         if (overlapX > 1 && overlapY > 1) {
           problems.push(`overlapping controls: ${a.name} and ${b.name}`);
         }

@@ -26,10 +26,25 @@ import authMeta, {
 import homeMeta, {
   EtaUnavailable,
   Estimated,
+  NearbyError,
+  NearbyRefreshing,
+  PaymentCashDefault,
+  PaymentError,
+  PaymentLoading,
+  PaymentMenuOpen,
+  PaymentSavedDefault,
   Ready,
   RouteFailed,
   TextScale200 as HomeTextScale200,
 } from '../src/components/RiderHomeStates.stories';
+import itineraryEditorMeta, {
+  DestinationMissing as ItineraryDestinationMissing,
+  DestinationPicked as ItineraryDestinationPicked,
+  EditorAtCap as ItineraryEditorAtCap,
+  EditorEmptyStops as ItineraryEditorEmptyStops,
+  EditorWithStops as ItineraryEditorWithStops,
+  TextScale200 as ItineraryTextScale200,
+} from '../src/components/RiderItineraryEditorStates.stories';
 import searchMeta, {
   Detail,
   DetailEmpty,
@@ -40,12 +55,15 @@ import searchMeta, {
 import tripMeta, {
   Accepted,
   Arrived,
+  CashPending as TripCashPending,
   InProgress,
   Matching,
   RouteFailed as TripRouteFailed,
   TextScale200 as TripTextScale200,
 } from '../src/components/RiderActiveTripStates.stories';
 import receiptMeta, {
+  CashPending as ReceiptCashPending,
+  CashReceived as ReceiptCashReceived,
   PaymentRefunded,
   RatingOpen,
   Receipt,
@@ -85,9 +103,9 @@ import riderCancellationMeta, {
 } from '../src/components/RiderCancellationStates.stories';
 import rideConfirmMeta, {
   Busy as RideConfirmBusy,
+  CashPayment as RideConfirmCashPayment,
   Error as RideConfirmError,
   Loading as RideConfirmLoading,
-  NoPayment as RideConfirmNoPayment,
   Stale as RideConfirmStale,
   TextScale200 as RideConfirmTextScale200,
   UnknownPrice as RideConfirmUnknownPrice,
@@ -95,7 +113,7 @@ import rideConfirmMeta, {
   WithoutStops as RideConfirmWithoutStops,
 } from '../src/components/RideConfirmSheet.stories';
 import riderRequestConfirmMeta, {
-  NoPayment as RiderRequestConfirmNoPayment,
+  CashPayment as RiderRequestConfirmCashPayment,
   Stale as RiderRequestConfirmStale,
   WithStops as RiderRequestConfirmWithStops,
 } from '../src/components/RiderRequestConfirmStates.stories';
@@ -563,7 +581,20 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'home/estimated', meta: homeMeta, story: Estimated },
   { id: 'home/route-failed', meta: homeMeta, story: RouteFailed },
   { id: 'home/eta-unavailable', meta: homeMeta, story: EtaUnavailable },
+  { id: 'home/nearby-refreshing', meta: homeMeta, story: NearbyRefreshing },
+  { id: 'home/nearby-error', meta: homeMeta, story: NearbyError },
+  { id: 'home/payment-cash', meta: homeMeta, story: PaymentCashDefault },
+  { id: 'home/payment-saved', meta: homeMeta, story: PaymentSavedDefault },
+  { id: 'home/payment-menu-open', meta: homeMeta, story: PaymentMenuOpen },
+  { id: 'home/payment-loading', meta: homeMeta, story: PaymentLoading },
+  { id: 'home/payment-error', meta: homeMeta, story: PaymentError },
   { id: 'home/text-scale-200', meta: homeMeta, story: HomeTextScale200 },
+  { id: 'itinerary/destination-missing', meta: itineraryEditorMeta, story: ItineraryDestinationMissing },
+  { id: 'itinerary/destination-picked', meta: itineraryEditorMeta, story: ItineraryDestinationPicked },
+  { id: 'itinerary/editor-with-stops', meta: itineraryEditorMeta, story: ItineraryEditorWithStops },
+  { id: 'itinerary/editor-empty-stops', meta: itineraryEditorMeta, story: ItineraryEditorEmptyStops },
+  { id: 'itinerary/editor-at-cap', meta: itineraryEditorMeta, story: ItineraryEditorAtCap },
+  { id: 'itinerary/text-scale-200', meta: itineraryEditorMeta, story: ItineraryTextScale200 },
   { id: 'search/results', meta: searchMeta, story: Results },
   { id: 'search/detail', meta: searchMeta, story: Detail },
   { id: 'search/detail-empty', meta: searchMeta, story: DetailEmpty },
@@ -572,6 +603,7 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'trip/matching', meta: tripMeta, story: Matching },
   { id: 'trip/accepted', meta: tripMeta, story: Accepted },
   { id: 'trip/arrived', meta: tripMeta, story: Arrived },
+  { id: 'trip/cash-pending', meta: tripMeta, story: TripCashPending },
   { id: 'trip/in-progress', meta: tripMeta, story: InProgress },
   { id: 'trip/route-failed', meta: tripMeta, story: TripRouteFailed },
   { id: 'trip/text-scale-200', meta: tripMeta, story: TripTextScale200 },
@@ -580,6 +612,8 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'receipt/rating-open', meta: receiptMeta, story: RatingOpen },
   { id: 'receipt/tip-error', meta: receiptMeta, story: TipError },
   { id: 'receipt/payment-refunded', meta: receiptMeta, story: PaymentRefunded },
+  { id: 'receipt/cash-pending', meta: receiptMeta, story: ReceiptCashPending },
+  { id: 'receipt/cash-received', meta: receiptMeta, story: ReceiptCashReceived },
   { id: 'receipt/text-scale-200', meta: receiptMeta, story: ReceiptTextScale200 },
   { id: 'account/profile', meta: accountMeta, story: Profile },
   { id: 'account/preferences', meta: accountMeta, story: Preferences },
@@ -607,7 +641,7 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'cancellation/composed-text-scale-200', meta: riderCancellationMeta, story: RiderCancellationTextScale200 },
   { id: 'confirmation/with-stops', meta: rideConfirmMeta, story: RideConfirmWithStops },
   { id: 'confirmation/without-stops', meta: rideConfirmMeta, story: RideConfirmWithoutStops },
-  { id: 'confirmation/no-payment', meta: rideConfirmMeta, story: RideConfirmNoPayment },
+  { id: 'confirmation/cash-payment', meta: rideConfirmMeta, story: RideConfirmCashPayment },
   { id: 'confirmation/unknown-price', meta: rideConfirmMeta, story: RideConfirmUnknownPrice },
   { id: 'confirmation/loading', meta: rideConfirmMeta, story: RideConfirmLoading },
   { id: 'confirmation/error', meta: rideConfirmMeta, story: RideConfirmError },
@@ -615,7 +649,7 @@ const ALL_COMPOSED_STORIES: ReadonlyArray<{ readonly id: string; readonly meta: 
   { id: 'confirmation/stale', meta: rideConfirmMeta, story: RideConfirmStale },
   { id: 'confirmation/text-scale-200', meta: rideConfirmMeta, story: RideConfirmTextScale200 },
   { id: 'confirmation/rider-with-stops', meta: riderRequestConfirmMeta, story: RiderRequestConfirmWithStops },
-  { id: 'confirmation/rider-no-payment', meta: riderRequestConfirmMeta, story: RiderRequestConfirmNoPayment },
+  { id: 'confirmation/rider-cash-payment', meta: riderRequestConfirmMeta, story: RiderRequestConfirmCashPayment },
   { id: 'confirmation/rider-stale', meta: riderRequestConfirmMeta, story: RiderRequestConfirmStale },
 ];
 
@@ -676,6 +710,8 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
       'rider-place-search',
       'rider-route-summary',
       'rider-nearby-drivers',
+      'rider-nearby-drivers-retry',
+      'rider-nearby-drivers-timer',
       'rider-quote',
       'rider-tier-standard',
       'rider-tier-comfort',
@@ -686,6 +722,130 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expect(readyTags.some((tag) => tag.attrs['aria-label'] === 'Destination')).toBe(true);
     expect(readyTags.some((tag) => tag.attrs['aria-label'] === 'Pickup')).toBe(true);
     expect(findTag(readyTags, 'rider-home-marker').attrs['aria-label']).toBe('You');
+    expect(ready).toContain('Nearby drivers available');
+    expect(ready).not.toMatch(/Dropoff|Drop-off/);
+    const readyNearby = findTag(readyTags, 'rider-nearby-drivers');
+    expect(readyNearby.attrs['data-style-flex-direction']).toBe('row');
+    const nearbyRetry = findTag(readyTags, 'rider-nearby-drivers-retry');
+    expect(nearbyRetry.attrs['aria-label']).toBe('Refresh nearby drivers');
+    expect(nearbyRetry.attrs['aria-description']).toBe(
+      'Refreshes nearby drivers. Automatic refresh runs every 10 seconds.',
+    );
+    expect(nearbyRetry.attrs['data-busy']).toBe('false');
+    expect(elementMarkupByTestID(ready, 'rider-nearby-drivers-retry', 'button')).not.toMatch(/Retry/);
+    const nearbyTimer = findTag(readyTags, 'rider-nearby-drivers-timer');
+    expect(elementMarkupByTestID(ready, 'rider-nearby-drivers-timer', 'span')).toBe('08s');
+    expect(nearbyTimer.attrs['data-accessibility-elements-hidden']).toBe('true');
+    expect(nearbyTimer.attrs['data-important-for-accessibility']).toBe('no');
+    expect(nearbyTimer.attrs['data-style-font-weight']).toBe('700');
+    expect(nearbyTimer.attrs['data-style-letter-spacing']).toBeDefined();
+    expect(nearbyTimer.attrs['aria-live']).toBeUndefined();
+
+    const nearbyRefreshing = renderStory(homeMeta, NearbyRefreshing);
+    expectTestIDs(nearbyRefreshing, [
+      'rider-nearby-drivers',
+      'rider-nearby-drivers-retry',
+      'rider-nearby-drivers-timer',
+    ]);
+    expect(nearbyRefreshing).toContain('Loading nearby drivers…');
+    expect(findTag(parseTags(nearbyRefreshing), 'rider-nearby-drivers-retry').attrs['data-busy'])
+      .toBe('true');
+    expect(elementMarkupByTestID(nearbyRefreshing, 'rider-nearby-drivers-timer', 'span')).toBe('10s');
+
+    const nearbyError = renderStory(homeMeta, NearbyError);
+    expectTestIDs(nearbyError, [
+      'rider-nearby-drivers',
+      'rider-nearby-drivers-retry',
+      'rider-nearby-drivers-timer',
+    ]);
+    expect(nearbyError).toContain('Nearby drivers unavailable.');
+    const nearbyErrorTags = parseTags(nearbyError);
+    expect(nearbyErrorTags.some((tag) => tag.attrs['aria-live'] === 'polite')).toBe(true);
+    expect(elementMarkupByTestID(nearbyError, 'rider-nearby-drivers', 'div')).not.toMatch(/>\s*Retry\s*</);
+
+    const missingDestination = renderStory(itineraryEditorMeta, ItineraryDestinationMissing);
+    expectTestIDs(missingDestination, ['rider-home', 'rider-dropoff', 'rider-place-search']);
+    expectNoTestID(missingDestination, 'rider-stops');
+    expectNoTestID(missingDestination, 'rider-stop-add');
+    expect(missingDestination).toContain('Destination');
+    expect(missingDestination).not.toMatch(/Dropoff|Drop-off/);
+
+    const destinationPicked = renderStory(itineraryEditorMeta, ItineraryDestinationPicked);
+    expectTestIDs(destinationPicked, [
+      'rider-home',
+      'rider-stops',
+      'rider-stop-add',
+      'rider-stop-remove-0',
+      'rider-request',
+    ]);
+    expectNoTestID(destinationPicked, 'rider-stop-reorder-0');
+    expect(findTag(parseTags(destinationPicked), 'rider-request').attrs['data-disabled']).toBe('false');
+
+    const editorWithStops = renderStory(itineraryEditorMeta, ItineraryEditorWithStops);
+    expectTestIDs(editorWithStops, [
+      'rider-itinerary-editor',
+      'rider-itinerary-editor-close',
+      'rider-itinerary-editor-stops',
+      'rider-itinerary-editor-stop-0',
+      'rider-itinerary-editor-stop-1',
+      'rider-itinerary-editor-move-up-0',
+      'rider-itinerary-editor-move-down-0',
+      'rider-itinerary-editor-remove-0',
+      'rider-itinerary-editor-add-stop',
+      'rider-itinerary-editor-destination',
+      'rider-itinerary-editor-change-destination',
+    ]);
+    const editorTags = parseTags(editorWithStops);
+    expect(findTag(editorTags, 'rider-itinerary-editor-move-up-0').attrs['aria-label'])
+      .toBe('Move stop 1 up');
+    expect(findTag(editorTags, 'rider-itinerary-editor-move-up-0').attrs['data-disabled'])
+      .toBe('true');
+    expect(findTag(editorTags, 'rider-itinerary-editor-move-down-1').attrs['data-disabled'])
+      .toBe('true');
+    expect(findTag(editorTags, 'rider-itinerary-editor-remove-0').attrs['aria-label'])
+      .toBe('Remove stop 1');
+    expect(findTag(editorTags, 'rider-itinerary-editor').attrs['data-style-z-index']).toBe('20');
+    expect(editorWithStops).toContain('Destination');
+    expect(editorWithStops.indexOf('rider-itinerary-editor-stops'))
+      .toBeLessThan(editorWithStops.indexOf('rider-itinerary-editor-destination'));
+    expect(editorWithStops).not.toMatch(/Dropoff|Drop-off/);
+
+    const editorEmpty = renderStory(itineraryEditorMeta, ItineraryEditorEmptyStops);
+    expectTestIDs(editorEmpty, [
+      'rider-itinerary-editor',
+      'rider-itinerary-editor-add-stop',
+      'rider-itinerary-editor-destination',
+      'rider-itinerary-editor-change-destination',
+    ]);
+    expectNoTestID(editorEmpty, 'rider-itinerary-editor-stop-0');
+
+    const editorAtCap = renderStory(itineraryEditorMeta, ItineraryEditorAtCap);
+    expectTestIDs(editorAtCap, [
+      'rider-itinerary-editor-stop-7',
+      'rider-itinerary-editor-move-down-7',
+      'rider-itinerary-editor-add-stop',
+    ]);
+    expect(findTag(parseTags(editorAtCap), 'rider-itinerary-editor-add-stop').attrs['data-disabled'])
+      .toBe('true');
+    expect(findTag(parseTags(editorAtCap), 'rider-itinerary-editor-move-down-7').attrs['data-disabled'])
+      .toBe('true');
+
+    const hiddenHome = editorTags.find(
+      (tag) => tag.attrs['aria-hidden'] === 'true'
+        && tag.attrs['data-important-for-accessibility'] === 'no-hide-descendants',
+    );
+    expect(hiddenHome).toBeDefined();
+    expect(editorWithStops).toContain('rider-home-map');
+    expect(editorWithStops).toContain('rider-home-marker');
+    expect(hiddenHome?.attrs['data-style-display']).toBeUndefined();
+    expect(hiddenHome?.attrs['data-style-flex']).toBe('1');
+    const editorKav = editorTags.find(
+      (tag) => tag.attrs['data-keyboard-avoiding'] === 'true'
+        && tag.attrs['data-style-max-height'] === '94%',
+    );
+    expect(editorKav).toBeDefined();
+    expect(editorKav?.attrs['data-style-flex-shrink']).toBe('1');
+    expect(editorKav?.attrs['data-style-min-height']).toBe('0');
 
     const estimated = renderStory(homeMeta, Estimated);
     expectTestIDs(estimated, ['rider-route-banner', 'rider-route-summary']);
@@ -703,6 +863,81 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expectTestIDs(eta, ['rider-eta-unavailable']);
     expect(eta).toContain('ETA unavailable');
     expectNoTestID(eta, 'rider-route-banner');
+
+    const paymentCash = renderStory(homeMeta, PaymentCashDefault);
+    const paymentCashTags = expectTestIDs(paymentCash, [
+      'rider-request-payment',
+      'rider-request-payment-selected',
+    ]);
+    expect(findTag(paymentCashTags, 'rider-request-payment-selected').attrs['aria-label'])
+      .toBe('Cash, Default');
+    expect(findTag(paymentCashTags, 'rider-request-payment-selected').attrs['data-expanded'])
+      .toBe('false');
+    expect(findTag(paymentCashTags, 'rider-request-payment-selected').attrs['data-disabled'])
+      .toBe('false');
+    expectNoTestID(paymentCash, 'rider-request-payment-menu');
+    expectNoTestID(paymentCash, 'rider-request-payment-none');
+    expect(paymentCash).toContain('Default');
+
+    const paymentSaved = renderStory(homeMeta, PaymentSavedDefault);
+    expect(findTag(parseTags(paymentSaved), 'rider-request-payment-selected').attrs['aria-label'])
+      .toBe('Visa ending in 4242, Default');
+    expectNoTestID(paymentSaved, 'rider-request-payment-menu');
+
+    const paymentOpen = renderStory(homeMeta, PaymentMenuOpen);
+    const paymentOpenTags = expectTestIDs(paymentOpen, [
+      'rider-request-payment-menu',
+      'rider-request-payment-option-cash',
+      'rider-request-payment-option-pm1',
+      'rider-request-payment-option-pm2',
+    ]);
+    expect(findTag(paymentOpenTags, 'rider-request-payment-selected').attrs['data-expanded'])
+      .toBe('true');
+    expect(findTag(paymentOpenTags, 'rider-request-payment-option-cash').attrs['aria-label'])
+      .toBe('Cash');
+    expect(findTag(paymentOpenTags, 'rider-request-payment-option-pm1').attrs['aria-label'])
+      .toBe('Visa ending in 4242, Default');
+    expect(
+      paymentOpenTags.some(
+        (tag) => tag.attrs['aria-label'] === 'Selected' && tag.attrs.role === 'image',
+      ),
+    ).toBe(true);
+    expect(elementMarkupByTestID(paymentOpen, 'rider-request-payment-option-pm1', 'button'))
+      .not.toMatch(/>\s*Selected\s*</);
+    expect(elementMarkupByTestID(paymentOpen, 'rider-request-payment-option-pm1', 'button'))
+      .toContain('data-icon="check"');
+    expect(findTag(paymentOpenTags, 'rider-request-payment-menu').attrs['data-style-max-height'])
+      .toBe('336');
+    expect(paymentOpen).toContain(
+      'Pay the driver directly. The app only records that payment was received.',
+    );
+    expect(paymentOpen).not.toContain('No payment method');
+    expect(paymentOpen.indexOf('rider-request-payment-option-cash'))
+      .toBeLessThan(paymentOpen.indexOf('rider-request-payment-option-pm1'));
+
+    const paymentLoading = renderStory(homeMeta, PaymentLoading);
+    const paymentLoadingTags = expectTestIDs(paymentLoading, [
+      'rider-request-payment',
+      'rider-request-payment-selected',
+    ]);
+    expect(findTag(paymentLoadingTags, 'rider-request-payment-selected').attrs['data-disabled'])
+      .toBe('true');
+    expect(findTag(paymentLoadingTags, 'rider-request-payment-selected').attrs['aria-label'])
+      .toBe('Payment method, loading');
+    expect(paymentLoading).toContain('Loading payment methods…');
+    expectNoTestID(paymentLoading, 'rider-request-payment-menu');
+
+    const paymentError = renderStory(homeMeta, PaymentError);
+    const paymentErrorTags = expectTestIDs(paymentError, [
+      'rider-request-payment',
+      'rider-request-payment-selected',
+      'rider-request-payment-error',
+    ]);
+    expect(findTag(paymentErrorTags, 'rider-request-payment-selected').attrs['data-disabled'])
+      .toBe('true');
+    expect(paymentError).toContain('Payment methods unavailable.');
+    expect(paymentErrorTags.some((tag) => tag.attrs['aria-label'] === 'Retry')).toBe(true);
+    expectNoTestID(paymentError, 'rider-request-payment-menu');
 
     const results = renderStory(searchMeta, Results);
     expectTestIDs(results, [
@@ -775,6 +1010,19 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expect(arrived).toContain('Driver arrived');
     expect(arrived).toContain('Waiting at pickup');
 
+    const tripCashPending = renderStory(tripMeta, TripCashPending);
+    expectTestIDs(tripCashPending, [
+      'rider-ride-payment-method',
+      'rider-ride-payment-status',
+      'rider-ride-payment-change',
+      'rider-ride-payment-refresh',
+    ]);
+    expect(tripCashPending).toContain('Cash');
+    expect(tripCashPending).toContain('Payment pending');
+    expect(tripCashPending).toContain(
+      'Pay the driver directly. The app only records that payment was received.',
+    );
+
     const inProgress = renderStory(tripMeta, InProgress);
     const inProgressTags = expectTestIDs(inProgress, [
       'rider-trip-status',
@@ -833,6 +1081,35 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expectTestIDs(refunded, ['rider-receipt-payment-summary', 'rider-receipt-payment-refunded']);
     expect(refunded).toContain('Partially refunded');
     expect(refunded).toContain('USD 16.50');
+
+    const receiptCashPending = renderStory(receiptMeta, ReceiptCashPending);
+    expectTestIDs(receiptCashPending, [
+      'rider-receipt-payment-method',
+      'rider-receipt-payment-status',
+      'rider-receipt-payment-refresh',
+      'rider-ride-payment-method',
+      'rider-ride-payment-status',
+      'rider-ride-payment-refresh',
+    ]);
+    expect(receiptCashPending).toContain('Cash');
+    expect(receiptCashPending).toContain('Payment pending');
+    expect(receiptCashPending).toContain(
+      'Pay the driver directly. The driver confirms receipt in their app.',
+    );
+    expectNoTestID(receiptCashPending, 'rider-ride-payment-retry');
+    expect(receiptCashPending).not.toContain('Attempt payment');
+    expectNoTestID(receiptCashPending, 'rider-ride-payment-change');
+
+    const receiptCashReceived = renderStory(receiptMeta, ReceiptCashReceived);
+    const receiptCashReceivedTags = expectTestIDs(receiptCashReceived, [
+      'rider-receipt-payment-method',
+      'rider-receipt-payment-status',
+      'rider-ride-payment-status',
+    ]);
+    expect((receiptCashReceived.match(/Payment received/g) ?? []).length)
+      .toBeGreaterThanOrEqual(2);
+    expectNoTestID(receiptCashReceived, 'rider-ride-payment-retry');
+    expect(findTag(receiptCashReceivedTags, 'rider-receipt-payment-method')).toBeDefined();
 
     const receiptError = renderStory(receiptMeta, ReceiptError);
     expectTestIDs(receiptError, ['rider-receipt-error', 'rider-receipt-retry', 'rider-receipt-done']);
@@ -982,6 +1259,27 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     expect(home).toContain('data-safe-area="true"');
     expect(home).toContain('data-scroll="true"');
     expect(elementMarkupByTestID(home, 'rider-request')).toContain('data-style-font-size="32"');
+    expect(findTag(parseTags(home), 'rider-nearby-drivers-timer').attrs['data-style-font-size'])
+      .toBe('28');
+    const homeTags200 = expectTestIDs(home, [
+      'rider-request-payment-menu',
+      'rider-request-payment-option-cash',
+    ]);
+    const paymentMenu200 = findTag(homeTags200, 'rider-request-payment-menu');
+    expect(paymentMenu200.attrs['data-style-max-height']).toBe('672');
+    expect(paymentMenu200.attrs['data-scroll']).toBe('true');
+
+    const itinerary200 = renderStory(itineraryEditorMeta, ItineraryTextScale200);
+    expect(itinerary200).toContain('data-safe-area="true"');
+    expect(itinerary200).toContain('data-scroll="true"');
+    expect(elementMarkupByTestID(itinerary200, 'rider-itinerary-editor-close'))
+      .toContain('data-style-font-size="32"');
+    expect(elementMarkupByTestID(itinerary200, 'rider-itinerary-editor-move-up-0'))
+      .toContain('data-style-font-size="32"');
+    const itineraryStopButtons = parseTags(itinerary200).filter(
+      (tag) => tag.attrs['data-testid'] === 'rider-itinerary-editor-move-up-0',
+    );
+    expect(itineraryStopButtons).toHaveLength(1);
 
     const search = renderStory(searchMeta, SearchTextScale200);
     expect(search).toContain('data-safe-area="true"');
@@ -1056,9 +1354,9 @@ describe('rider composition regression gates', () => {
   it('keeps composed rider fixtures role-agnostic and token-only', () => {
     const fixtureFiles = readdirSync(componentsDir).filter((name) =>
       name === 'RiderCompositionFixtures.tsx'
-      || /^Rider(?:Auth|Home|PlaceSearch|ActiveTrip|Receipt|Account)States\.stories\.tsx$/.test(name),
+      || /^Rider(?:Auth|Home|PlaceSearch|ActiveTrip|Receipt|Account|ItineraryEditor)States\.stories\.tsx$/.test(name),
     );
-    expect(fixtureFiles).toHaveLength(7);
+    expect(fixtureFiles).toHaveLength(8);
     for (const name of fixtureFiles) {
       const source = readFileSync(join(componentsDir, name), 'utf8');
       expect(source, `${name} has a raw color`).not.toMatch(/#(?:[0-9a-f]{3,8})\b|\b(?:rgba?|hsla?)\s*\(/i);
@@ -1067,5 +1365,15 @@ describe('rider composition regression gates', () => {
       expect(source, `${name} branches on role`).not.toMatch(/\b(?:mode|role|app)\s*===\s*['"](?:rider|driver)['"]/);
       expect(source, `${name} invents a non-contract selector`).not.toContain('rider-payment-methods-list');
     }
+    const homeStorySource = readFileSync(
+      join(componentsDir, 'RiderHomeStates.stories.tsx'),
+      'utf8',
+    );
+    expect(homeStorySource).toMatch(
+      /Math\.max\([\s\S]*?t\.size\.touchMin \* 4[\s\S]*?height \* 0\.4[\s\S]*?t\.size\.touchMin \* 7[\s\S]*?\) \* textScale/,
+    );
+    expect(homeStorySource).toContain('nestedScrollEnabled');
+    expect(homeStorySource).toContain('keyboardShouldPersistTaps="handled"');
+    expect(homeStorySource).not.toMatch(/>\s*Selected\s*</);
   });
 });

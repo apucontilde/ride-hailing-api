@@ -21,7 +21,7 @@ const commonArgs: RideConfirmSheetProps = {
   eyebrow: 'CONFIRM REQUEST',
   pickupLabel: 'Pickup',
   pickup: 'San José Central',
-  dropoffLabel: 'Dropoff',
+  dropoffLabel: 'Destination',
   dropoff: 'Escazú Village',
   stops: [
     { label: 'Stop 1', detail: 'E2E Transit Center' },
@@ -71,11 +71,11 @@ export const WithoutStops: Story = {
   },
 };
 
-export const NoPayment: Story = {
+export const CashPayment: Story = {
   args: {
     ...commonArgs,
-    paymentMethod: 'No payment method',
-    paymentDetail: undefined,
+    paymentMethod: 'Cash',
+    paymentDetail: 'Pay the driver directly. The app only records that payment was received.',
   },
 };
 

@@ -59,7 +59,7 @@ const baseProps: RideConfirmSheetProps = {
   eyebrow: 'CONFIRM REQUEST',
   pickupLabel: 'Pickup',
   pickup: 'San José Central',
-  dropoffLabel: 'Dropoff',
+  dropoffLabel: 'Destination',
   dropoff: 'Escazú Village',
   stops: [
     { label: 'Stop 1', detail: 'E2E Transit Center' },
@@ -124,6 +124,7 @@ describe('shared RideConfirmSheet', () => {
     }
     expect(html).toContain('Review your ride');
     expect(html).toContain('CONFIRM REQUEST');
+    expect(html).toContain('Destination');
     expect(html).toContain('San José Central');
     expect(html).toContain('Escazú Village');
     expect(html).toContain('Stop 1');
@@ -154,17 +155,19 @@ describe('shared RideConfirmSheet', () => {
     expect(expanded).toContain('₡ 4,250');
   });
 
-  it('shows explicit No stops and No payment method states', () => {
+  it('shows explicit No stops and Cash payment copy', () => {
     const html = renderSheet({
       stops: [],
       routeSummary: undefined,
-      paymentMethod: 'No payment method',
-      paymentDetail: undefined,
+      paymentMethod: 'Cash',
+      paymentDetail: 'Pay the driver directly. The app only records that payment was received.',
     });
     expect(html).toContain('No stops');
     expect(html).not.toContain('rider-request-confirm-stop-0');
     expect(html).not.toContain('Route summary');
-    expect(html).toContain('No payment method');
+    expect(html).toContain('Cash');
+    expect(html).toContain('Pay the driver directly. The app only records that payment was received.');
+    expect(html).not.toContain('No payment method');
   });
 
   it('keeps unknown prices honest instead of rendering a fabricated zero', () => {

@@ -15,7 +15,14 @@ import {
   StoryTopBar,
 } from './RiderCompositionFixtures';
 
-type ReceiptView = 'receipt' | 'receiptError' | 'ratingOpen' | 'tipError' | 'paymentRefunded';
+type ReceiptView =
+  | 'receipt'
+  | 'receiptError'
+  | 'ratingOpen'
+  | 'tipError'
+  | 'paymentRefunded'
+  | 'cashPending'
+  | 'cashReceived';
 
 interface RiderReceiptStateProps {
   readonly view?: ReceiptView;
@@ -57,6 +64,15 @@ const REFUNDED_PAYMENT_ROWS: ReadonlyArray<readonly [string, string, string]> = 
   ['rider-receipt-payment-net', 'Net', 'USD 16.50'],
 ];
 
+const CASH_PENDING_PAYMENT_ROWS: ReadonlyArray<readonly [string, string, string]> = [
+  ['rider-receipt-payment-amount', 'Amount', 'USD 21.50'],
+  ['rider-receipt-payment-captured', 'Captured', 'USD 0.00'],
+  ['rider-receipt-payment-refunded', 'Refunded', 'USD 0.00'],
+  ['rider-receipt-payment-chargeback', 'Chargeback', 'USD 0.00'],
+  ['rider-receipt-payment-adjustment', 'Adjustment', 'USD 0.00'],
+  ['rider-receipt-payment-net', 'Net', 'USD 0.00'],
+];
+
 function RiderReceiptState({
   view = 'receipt',
   textScale = 1,
@@ -66,8 +82,22 @@ function RiderReceiptState({
   const receiptError = view === 'receiptError';
   const ratingOpen = view === 'ratingOpen';
   const paymentRefunded = view === 'paymentRefunded';
-  const paymentStatus = paymentRefunded ? 'Partially refunded' : 'Paid';
-  const paymentRows = paymentRefunded ? REFUNDED_PAYMENT_ROWS : PAYMENT_ROWS;
+  const cashPending = view === 'cashPending';
+  const cashReceived = view === 'cashReceived';
+  const cash = cashPending || cashReceived;
+  const paymentStatus = paymentRefunded
+    ? 'Partially refunded'
+    : cashPending
+      ? 'Payment pending'
+      : cashReceived
+        ? 'Payment received'
+        : 'Paid';
+  const paymentMethodLabel = cash ? 'Cash' : 'Card';
+  const paymentRows = paymentRefunded
+    ? REFUNDED_PAYMENT_ROWS
+    : cashPending
+      ? CASH_PENDING_PAYMENT_ROWS
+      : PAYMENT_ROWS;
   return (
     <StoryScreenFrame
       testID="rider-receipt"
@@ -128,6 +158,14 @@ function RiderReceiptState({
               <StoryCard testID="rider-receipt-payment-summary">
                 <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment summary</Text>
                 <TierRow
+                  testID="rider-receipt-payment-method"
+                  label="Method"
+                  total={paymentMethodLabel}
+                  variant="static"
+                  density="compact"
+                  textScale={textScale}
+                />
+                <TierRow
                   testID="rider-receipt-payment-status"
                   label="Status"
                   total={paymentStatus}
@@ -146,6 +184,16 @@ function RiderReceiptState({
                     textScale={textScale}
                   />
                 ))}
+                <View style={{ padding: t.space[2], paddingTop: t.space[1] }}>
+                  <Button
+                    testID="rider-receipt-payment-refresh"
+                    label="Refresh"
+                    icon="refresh"
+                    variant="secondary"
+                    density="compact"
+                    textScale={textScale}
+                  />
+                </View>
               </StoryCard>
             ) : null}
 
@@ -164,30 +212,45 @@ function RiderReceiptState({
             ) : null}
 
             <StoryCard>
-              <View style={{ gap: t.space[1] }}>
+              <View testID="rider-ride-payment-method" style={{ gap: t.space[1] }}>
                 <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment method</Text>
                 <Text style={{ color: t.color.fg, ...bodyText(t), fontSize: t.font.body * textScale }}>
-                  Visa ···· 4242
+                  {cash ? 'Cash' : 'Visa ···· 4242'}
                 </Text>
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
                 <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment status</Text>
                 <StatusChip
                   testID="rider-ride-payment-status"
-                  label="Payment pending"
-                  tone="neutral"
+                  label={cashReceived ? 'Payment received' : 'Payment pending'}
+                  tone={cashReceived ? 'accent' : 'neutral'}
                   density="compact"
                   textScale={textScale}
                 />
               </View>
+              {cashPending ? (
+                <Text style={{ color: t.color.muted, ...metaText(t), fontSize: t.font.meta * textScale }}>
+                  Pay the driver directly. The driver confirms receipt in their app.
+                </Text>
+              ) : null}
               <Button
-                testID="rider-ride-payment-retry"
-                label="Attempt payment"
+                testID="rider-ride-payment-refresh"
+                label="Refresh"
                 icon="refresh"
                 variant="secondary"
                 density="compact"
                 textScale={textScale}
               />
+              {cash ? null : (
+                <Button
+                  testID="rider-ride-payment-retry"
+                  label="Attempt payment"
+                  icon="refresh"
+                  variant="secondary"
+                  density="compact"
+                  textScale={textScale}
+                />
+              )}
             </StoryCard>
 
             {!receiptError ? (
@@ -306,6 +369,14 @@ export const TipError: Story = {
 
 export const PaymentRefunded: Story = {
   args: { view: 'paymentRefunded' },
+};
+
+export const CashPending: Story = {
+  args: { view: 'cashPending' },
+};
+
+export const CashReceived: Story = {
+  args: { view: 'cashReceived' },
 };
 
 export const TextScale200: Story = {

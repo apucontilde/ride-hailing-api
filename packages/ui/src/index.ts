@@ -25,6 +25,18 @@ export { TextField } from './components/TextField';
 export type { TextFieldProps, TextFieldVariant } from './components/TextField';
 export { Sheet } from './components/Sheet';
 export type { SheetProps, SheetVariant } from './components/Sheet';
+export { ModalWindow } from './components/ModalWindow';
+export type { ModalWindowProps } from './components/ModalWindow';
+export {
+  MODAL_FOCUSABLE_SELECTOR,
+  focusableElementsWithin,
+  isFocusableRef,
+  isModalDismissKey,
+  nextTrapFocusIndex,
+  resolveModalWindowTestIDs,
+  shouldDismissModal,
+} from './components/modalWindowModel';
+export type { ModalWindowTestIDs, ResolvedModalWindowTestIDs } from './components/modalWindowModel';
 export { TierRow } from './components/TierRow';
 export type { TierRowProps, TierRowVariant } from './components/TierRow';
 export { StatusChip } from './components/StatusChip';

@@ -91,16 +91,19 @@ export function RideConfirmSheet({
   };
 
   return (
-    <View testID={resolved.root}>
+    <View testID={resolved.root} style={{ flexShrink: 1, minHeight: 0 }}>
       <Sheet
         title={title}
         eyebrow={eyebrow}
         density={density}
         mode={mode}
-        style={maxHeight !== undefined ? { maxHeight } : undefined}
+        style={[
+          maxHeight !== undefined ? { maxHeight } : null,
+          { flexShrink: 1, minHeight: 0 },
+        ]}
       >
         <ScrollView
-          style={{ flexShrink: 1 }}
+          style={{ flexShrink: 1, minHeight: 0 }}
           contentContainerStyle={{ gap: theme.space[1] }}
           keyboardShouldPersistTaps="handled"
         >

@@ -164,7 +164,7 @@ function RiderCancellationState({
               <Pressable
                 testID="rider-history-row-cancelled-1"
                 accessibilityRole="button"
-                accessibilityLabel="Ride cancelled, pickup to dropoff"
+                accessibilityLabel="Ride cancelled, pickup to destination"
                 style={{
                   minHeight: t.size.touchMin,
                   padding: t.space[3],

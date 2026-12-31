@@ -7,7 +7,7 @@ import {
   StoryTopBar,
 } from './RiderCompositionFixtures';
 
-type ConfirmVariant = 'withStops' | 'noPayment' | 'stale';
+type ConfirmVariant = 'withStops' | 'cash' | 'stale';
 
 interface RiderRequestConfirmStateProps {
   readonly variant?: ConfirmVariant;
@@ -19,7 +19,7 @@ function RiderRequestConfirmState({
   textScale = 1,
 }: RiderRequestConfirmStateProps) {
   const t = useTheme();
-  const noPayment = variant === 'noPayment';
+  const cash = variant === 'cash';
   return (
     <StoryScreenFrame testID="rider-home">
       <View style={{ flex: 1 }}>
@@ -34,7 +34,7 @@ function RiderRequestConfirmState({
               eyebrow="CONFIRM REQUEST"
               pickupLabel="Pickup"
               pickup="San José Central"
-              dropoffLabel="Dropoff"
+              dropoffLabel="Destination"
               dropoff="Escazú Village"
               stops={[
                 { label: 'Stop 1', detail: 'E2E Transit Center' },
@@ -57,8 +57,10 @@ function RiderRequestConfirmState({
               total="₡ 4,250"
               totalNote="Quoted total from the server, not a charged final fare."
               paymentHeading="Payment"
-              paymentMethod={noPayment ? 'No payment method' : 'Visa ending in 4242'}
-              paymentDetail={noPayment ? undefined : 'Card · Expires 12/2030'}
+              paymentMethod={cash ? 'Cash' : 'Visa ending in 4242'}
+              paymentDetail={cash
+                ? 'Pay the driver directly. The app only records that payment was received.'
+                : 'Card · Expires 12/2030'}
               stale={variant === 'stale'}
               staleMessage="Your ride details changed. Refresh to review the latest quote."
               refreshLabel="Refresh"
@@ -88,5 +90,5 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const WithStops: Story = { args: { variant: 'withStops' } };
-export const NoPayment: Story = { args: { variant: 'noPayment' } };
+export const CashPayment: Story = { args: { variant: 'cash' } };
 export const Stale: Story = { args: { variant: 'stale' } };
