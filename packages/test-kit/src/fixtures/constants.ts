@@ -11,10 +11,27 @@ export const RATE_ID = 'rate-fixture-1';
 export const REGION_ID = 'cr-sj';
 export const FARE_CURRENCY = 'USD';
 
+/** Raw request/ride coordinates (rider-entered/GPS pins). */
 export const COORDS = {
   pickup: { lat: -23.5505, lng: -46.6333 },
   stop: { lat: -23.5555, lng: -46.6444 },
   dropoff: { lat: -23.561, lng: -46.656 },
+} as const;
+
+/**
+ * Deterministic server-snapped road projections for the fixture pins above.
+ * Distinct from `COORDS` so tests can prove snapped-as-display vs raw-as-input.
+ */
+export const SNAPPED_COORDS = {
+  pickup: { lat: -23.5508, lng: -46.633 },
+  stop: { lat: -23.5558, lng: -46.6442 },
+  dropoff: { lat: -23.5608, lng: -46.6556 },
+} as const;
+
+export const ADDRESSES = {
+  pickup: 'Fixture Pickup Ave',
+  stop: 'Fixture Intermediate Stop',
+  dropoff: 'Fixture Dropoff St',
 } as const;
 
 export const TIME = {

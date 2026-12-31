@@ -39,11 +39,19 @@ export const nearbyDrivers: HandlerNearbyDriversResponse = {
   drivers: [{ ...driverLocation, distance_m: 25 }],
 };
 
-/** Ledger money is INTEGER CENTS here (4500 = 45.00), unlike ride/estimate major units. */
+/**
+ * Ledger money is INTEGER CENTS here (4500 = 45.00), unlike ride/estimate major
+ * units. `available_cents`/`pending_cents` are platform-only; Cash ride credits
+ * are reported separately with `cash_total_cents = pending + confirmed` and are
+ * never part of the withdrawable balance.
+ */
 export const earningsSummary: ClientEarningsSummary = {
   earnings: {
     available_cents: 4500,
     pending_cents: 0,
+    cash_pending_cents: 800,
+    cash_confirmed_cents: 1200,
+    cash_total_cents: 2000,
     withdrawn_cents: 3000,
     lifetime_cents: 10000,
     currency: FARE_CURRENCY,

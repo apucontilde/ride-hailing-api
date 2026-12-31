@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { SetupServer } from 'msw/node';
 import { createMockServer } from '../src/msw/server.js';
 import type { MockOptions, MockState } from '../src/msw/resolver.js';
+import { COORDS, SNAPPED_COORDS, roadRoute } from '../src/index.js';
 
 const open: SetupServer[] = [];
 
@@ -40,11 +41,19 @@ describe('MSW core loop', () => {
         body: JSON.stringify({
           pickup_lat: -23.5505, pickup_lng: -46.6333,
           dropoff_lat: -23.561, dropoff_lng: -46.656,
+          payment_method_type: 'cash',
         }),
       });
       expect(created.status).toBe(201);
-      const createdBody = await created.json() as { ride: { status: string }; stops: Array<{ kind: string }> };
-      expect(createdBody.ride.status).toBe('pending');
+      const createdBody = await created.json() as {
+        ride: { status: string; payment_method_type: string; payment_status: string };
+        stops: Array<{ kind: string }>;
+      };
+      expect(createdBody.ride).toMatchObject({
+        status: 'pending',
+        payment_method_type: 'cash',
+        payment_status: 'pending',
+      });
       expect(createdBody.stops.at(-1)?.kind).toBe('destination');
 
       const accepted = await call('/api/v1/driver/rides/ride-fixture-1/accept', { method: 'POST' });
@@ -61,18 +70,108 @@ describe('MSW core loop', () => {
     });
   });
 
-  it('keeps is_estimate as a 200 flag and outages as 5xx envelopes', async () => {
+  it('keeps is_estimate as a 200 flag with raw-pin geometry and outages as 5xx envelopes', async () => {
     await withMocks({ scenario: 'estimate-route' }, async () => {
       const response = await call('/api/v1/navigation/route?from_lat=1&from_lng=2&to_lat=3&to_lng=4');
       expect(response.status).toBe(200);
-      const body = await response.json() as { is_estimate: boolean; polyline: unknown[] };
+      const body = await response.json() as {
+        is_estimate: boolean;
+        polyline: unknown[];
+        snapped_waypoints?: Array<Record<string, unknown>>;
+      };
       expect(body.is_estimate).toBe(true);
-      expect(body.polyline).toHaveLength(2);
+      expect(body.polyline).toEqual([COORDS.pickup, COORDS.dropoff]);
+      expect(body.snapped_waypoints).toHaveLength(2);
+      for (const waypoint of body.snapped_waypoints ?? []) {
+        expect(Object.keys(waypoint).sort()).toEqual(['raw_lat', 'raw_lng']);
+        expect(waypoint).not.toHaveProperty('snapped_lat');
+        expect(waypoint).not.toHaveProperty('snapped_lng');
+        expect(waypoint).not.toHaveProperty('kind');
+        expect(waypoint).not.toHaveProperty('sequence');
+      }
     });
     await withMocks({ scenario: 'outage' }, async () => {
       const response = await call('/api/v1/navigation/route?from_lat=1&from_lng=2&to_lat=3&to_lng=4');
       expect(response.status).toBe(500);
       expect(await response.json()).toEqual({ error: { code: 'INTERNAL', message: 'failed to calculate route' } });
+    });
+  });
+
+  it('serves snapped route waypoints and snapped ride/stop fields on the happy path', async () => {
+    await withMocks({}, async () => {
+      const routeResponse = await call('/api/v1/navigation/route?from_lat=1&from_lng=2&to_lat=3&to_lng=4');
+      expect(routeResponse.status).toBe(200);
+      const route = await routeResponse.json() as typeof roadRoute;
+      expect(route).toEqual(roadRoute);
+      expect(route.polyline?.[0]).toEqual(SNAPPED_COORDS.pickup);
+      expect(route.polyline?.at(-1)).toEqual(SNAPPED_COORDS.dropoff);
+      expect(route.snapped_waypoints?.map(({ raw_lat, raw_lng, snapped_lat, snapped_lng }) => ({
+        raw_lat,
+        raw_lng,
+        snapped_lat,
+        snapped_lng,
+      }))).toEqual([
+        {
+          raw_lat: COORDS.pickup.lat,
+          raw_lng: COORDS.pickup.lng,
+          snapped_lat: SNAPPED_COORDS.pickup.lat,
+          snapped_lng: SNAPPED_COORDS.pickup.lng,
+        },
+        {
+          raw_lat: COORDS.stop.lat,
+          raw_lng: COORDS.stop.lng,
+          snapped_lat: SNAPPED_COORDS.stop.lat,
+          snapped_lng: SNAPPED_COORDS.stop.lng,
+        },
+        {
+          raw_lat: COORDS.dropoff.lat,
+          raw_lng: COORDS.dropoff.lng,
+          snapped_lat: SNAPPED_COORDS.dropoff.lat,
+          snapped_lng: SNAPPED_COORDS.dropoff.lng,
+        },
+      ]);
+      for (const waypoint of route.snapped_waypoints ?? []) {
+        expect(waypoint).not.toHaveProperty('kind');
+        expect(waypoint).not.toHaveProperty('sequence');
+      }
+
+      const created = await call('/api/v1/rides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pickup_lat: COORDS.pickup.lat, pickup_lng: COORDS.pickup.lng,
+          dropoff_lat: COORDS.dropoff.lat, dropoff_lng: COORDS.dropoff.lng,
+          payment_method_type: 'cash',
+        }),
+      });
+      expect(created.status).toBe(201);
+      const body = await created.json() as {
+        ride: Record<string, unknown>;
+        stops: Array<Record<string, unknown>>;
+      };
+      expect(body.ride).toMatchObject({
+        payment_method_id: null,
+        payment_method_type: 'cash',
+        payment_status: 'pending',
+        pickup_lat: COORDS.pickup.lat,
+        pickup_snapped_lat: SNAPPED_COORDS.pickup.lat,
+        pickup_snapped_lng: SNAPPED_COORDS.pickup.lng,
+        dropoff_lat: COORDS.dropoff.lat,
+        dropoff_snapped_lat: SNAPPED_COORDS.dropoff.lat,
+        dropoff_snapped_lng: SNAPPED_COORDS.dropoff.lng,
+      });
+      expect(body.stops[0]).toMatchObject({
+        kind: 'stop',
+        lat: COORDS.stop.lat,
+        snapped_lat: SNAPPED_COORDS.stop.lat,
+        snapped_lng: SNAPPED_COORDS.stop.lng,
+      });
+      expect(body.stops.at(-1)).toMatchObject({
+        kind: 'destination',
+        lat: COORDS.dropoff.lat,
+        snapped_lat: body.ride.dropoff_snapped_lat,
+        snapped_lng: body.ride.dropoff_snapped_lng,
+      });
     });
   });
 
@@ -124,6 +223,7 @@ describe('MSW core loop', () => {
           };
           payment?: {
             status: string;
+            payment_method_type: string;
             amount_cents: number;
             captured_cents: number;
             net_cents: number;
@@ -148,6 +248,7 @@ describe('MSW core loop', () => {
         .toBe(breakdown.fees_minor);
       expect(body.receipt.payment).toMatchObject({
         status: 'paid',
+        payment_method_type: 'card',
         amount_cents: breakdown.total_minor,
         captured_cents: breakdown.total_minor,
         net_cents: breakdown.total_minor,
@@ -196,10 +297,23 @@ describe('MSW core loop', () => {
   it('serves earnings in integer cents and stubs the skip list', async () => {
     await withMocks({}, async () => {
       const earnings = await (await call('/api/v1/driver/me/earnings')).json() as {
-        earnings: { available_cents: number; currency: string };
+        earnings: {
+          available_cents: number;
+          cash_pending_cents: number;
+          cash_confirmed_cents: number;
+          cash_total_cents: number;
+          currency: string;
+        };
       };
-      expect(earnings.earnings.available_cents).toBe(4500);
-      expect(earnings.earnings.currency).toBe('USD');
+      expect(earnings.earnings).toMatchObject({
+        available_cents: 4500,
+        cash_pending_cents: 800,
+        cash_confirmed_cents: 1200,
+        cash_total_cents: 2000,
+        currency: 'USD',
+      });
+      expect(earnings.earnings.cash_total_cents)
+        .toBe(earnings.earnings.cash_pending_cents + earnings.earnings.cash_confirmed_cents);
 
       for (const [method, path] of [
         ['GET', '/api/v1/rider/payment-methods'],

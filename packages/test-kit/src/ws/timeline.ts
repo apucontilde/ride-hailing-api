@@ -2,7 +2,7 @@
 // These deterministic timelines are handed to the app's WebSocket adapter in
 // tests (the adapter owns reconnection/heartbeat, not this package).
 import type { ClientMessage, ServerMessage } from '@ride-hailing/api-client';
-import { COORDS, DRIVER_ID, RIDE_ID, TIME } from '../fixtures/index.js';
+import { COORDS, DRIVER_ID, RIDE_ID, TIME, snappedDropoffPlace, snappedPickupPlace } from '../fixtures/index.js';
 import type { ScenarioName } from '../msw/resolver.js';
 
 export function wsTimeline(scenario: ScenarioName = 'happy'): ServerMessage[] {
@@ -36,6 +36,8 @@ export function wsTimeline(scenario: ScenarioName = 'happy'): ServerMessage[] {
     type: 'ride.updated',
     ride_id: RIDE_ID,
     status: scenario === 'no-driver' ? 'no_driver_available' : 'accepted',
+    pickup: snappedPickupPlace,
+    dropoff: snappedDropoffPlace,
   };
   return [offer, updated, location];
 }
