@@ -1009,6 +1009,109 @@ test.describe('driver core loop — Expo web', () => {
     }
   });
 
+  test('on the way shows driver marker + pickup-only road route, refreshes with moved GPS, and switches to full trip route on Start', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    // Isolate dispatch from stale online drivers left by other specs.
+    const pickup = { lat: 40.9, lng: -74.2 };
+    const dropoff = { lat: 40.95, lng: -74.15 };
+    const stop = { lat: 40.92, lng: -74.18, address: 'E2E Enroute Stop' };
+    const driverStart = { latitude: 40.88, longitude: -74.22 };
+    const dispatchSpot = { latitude: 40.889, longitude: -74.211 };
+    const movedSpot = { latitude: 40.8885, longitude: -74.2105 };
+    try {
+      const page = await context.newPage();
+      const routeBodies: WaypointRouteBody[] = [];
+      page.on('request', (outgoing: Request) => {
+        if (outgoing.method() === 'POST' && outgoing.url().includes('/api/v1/navigation/route')) {
+          try {
+            routeBodies.push(outgoing.postDataJSON() as WaypointRouteBody);
+          } catch {
+            // Ignore non-JSON diagnostic requests.
+          }
+        }
+      });
+      await installDriverSnappedRouteFixture(page);
+      await goOnlineThroughUiAt(page, context, driver, request, driverStart, dispatchSpot);
+      await requestRideViaApi(request, rider, {
+        pickup,
+        dropoff,
+        stops: [stop],
+        paymentMethod: 'card',
+      });
+
+      // Pre-accept offer stays private: no route request at all.
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await page.waitForTimeout(500);
+      expect(routeBodies).toEqual([]);
+
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-map-marker-vehicle')).toBeVisible();
+      await expect(tid(page, 'driver-trip-stage-enroute')).toBeVisible();
+      const isPickupOnly = (body: WaypointRouteBody): boolean =>
+        (!Array.isArray(body.stops) || body.stops.length === 0)
+        && body.dropoff_lat === pickup.lat
+        && body.dropoff_lng === pickup.lng;
+
+      await expect.poll(() => routeBodies.some(isPickupOnly)).toBe(true);
+      // Enroute request is raw driver origin → raw pickup only (no stops/destination preview).
+      await expect.poll(() => routeBodies.some((body) =>
+        isPickupOnly(body)
+        && body.pickup_lat === dispatchSpot.latitude
+        && body.pickup_lng === dispatchSpot.longitude)).toBe(true);
+      expect(routeBodies.every(isPickupOnly)).toBe(true);
+      await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
+
+      // Meaningful GPS movement refreshes the driver→pickup route from the new raw fix.
+      await nudgeLocation(context, movedSpot);
+      await expect.poll(() => routeBodies.some((body) =>
+        isPickupOnly(body)
+        && body.pickup_lat === movedSpot.latitude
+        && body.pickup_lng === movedSpot.longitude)).toBe(true);
+      expect(routeBodies.every(isPickupOnly)).toBe(true);
+
+      // Driver arrival keeps the pickup-only approach until Start trip.
+      const arrival = await driverPickupApproachPoint(request, driver, pickup);
+      await nudgeLocation(context, arrival.point);
+      await waitForRideStatus(request, driver, ['driver_arrived'], 45_000);
+      await expect(tid(page, 'driver-trip-start')).toBeVisible({ timeout: 45_000 });
+      await expect.poll(() => routeBodies.some((body) =>
+        isPickupOnly(body)
+        && body.pickup_lat === arrival.point.latitude
+        && body.pickup_lng === arrival.point.longitude)).toBe(true);
+      expect(routeBodies.every(isPickupOnly)).toBe(true);
+      await expect(tid(page, 'driver-trip-stops')).toHaveCount(0);
+      await expect(tid(page, 'driver-map-marker-stop-1')).toHaveCount(0);
+
+      // Confirmed Start trip issues the full ordered itinerary and shows stop rows/markers.
+      await tid(page, 'driver-trip-start').click();
+      await expect(tid(page, 'driver-trip-stage-in-progress')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-trip-stop-1')).toContainText('E2E Enroute Stop', { timeout: 30_000 });
+      await expect(tid(page, 'driver-map-marker-stop-1')).toBeVisible();
+      await expect.poll(() => routeBodies.some((body) => {
+        const stops = body.stops;
+        return Array.isArray(stops)
+          && stops.length === 1
+          && stops[0]?.lat === stop.lat
+          && stops[0]?.lng === stop.lng
+          && body.dropoff_lat === dropoff.lat
+          && body.dropoff_lng === dropoff.lng
+          && body.pickup_lat === arrival.point.latitude
+          && body.pickup_lng === arrival.point.longitude;
+      })).toBe(true);
+
+      await tid(page, 'driver-trip-complete').click();
+      await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
+    } finally {
+      await setDriverOffline(request, driver).catch(() => undefined);
+      await context.close();
+    }
+  });
+
   test('destination change via WS ride.updated PlaceInfo updates raw+snapped dropoff and refreshes the route', async ({ browser, request }) => {
     test.slow();
     const rider = await createAccount(request, uniqueCredentials('rider'));

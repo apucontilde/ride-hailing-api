@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isValidLocation, type RouteRenderState } from '@poc/mapkit';
 import { driverApi } from '../../api/client';
 import type { LatLng } from '../../core/model';
-import { loadDriverRoute, type DriverRouteInput } from './routeLoader';
+import {
+  loadDriverRoute,
+  type DriverRouteInput,
+  type DriverRouteLoadDeps,
+  type DriverRouteLoadResult,
+} from './routeLoader';
 
 export interface DriverRoute {
   readonly state: RouteRenderState;
@@ -67,6 +72,125 @@ export function planDriverRouteRequest(
 }
 
 /**
+ * Request/result coordinator behind `useDriverRoute` (pure, React-free so the
+ * stage-switch and coalescing rules are unit-testable):
+ *
+ * - One request runs at a time; only the latest pending origin/waypoints waits
+ *   behind it (an in-flight request is never canceled).
+ * - The waypoint key is the stage/itinerary identity (driver→pickup vs
+ *   driver→stops→destination). Changing it bumps the generation and clears the
+ *   displayed result immediately, so a superseded enroute response can never
+ *   leak across the confirmed `in_progress` switch (and a full-itinerary
+ *   response can never appear pre-start).
+ * - Same-key origin updates keep the live geometry visible while the coalesced
+ *   refresh runs; sub-10 m jitter is ignored unless waypoints changed or a
+ *   retry was requested.
+ */
+export interface DriverRouteCoordinatorCallbacks {
+  readonly onResult: (key: string, result: DriverRouteLoadResult) => void;
+  readonly onClear: () => void;
+}
+
+export interface DriverRouteCoordinator {
+  start: () => void;
+  dispose: () => void;
+  update: (input: DriverRouteInput | undefined, version: number) => void;
+}
+
+export function createDriverRouteCoordinator(
+  route: DriverRouteLoadDeps['route'],
+  callbacks: DriverRouteCoordinatorCallbacks,
+): DriverRouteCoordinator {
+  let active = true;
+  let generation = 0;
+  let inFlight = false;
+  let pending: (DriverRouteInput & { readonly key: string }) | undefined;
+  let lastRequested: { readonly from: LatLng; readonly key: string } | undefined;
+  let lastFailed = false;
+  let lastVersion = 0;
+  let lastKey: string | undefined;
+
+  const invalidate = (): void => {
+    generation += 1;
+    pending = undefined;
+    lastRequested = undefined;
+    lastFailed = false;
+    lastKey = undefined;
+    callbacks.onClear();
+  };
+
+  const pump = async (): Promise<void> => {
+    if (inFlight) return;
+    inFlight = true;
+    try {
+      while (active && pending !== undefined) {
+        const request = pending;
+        pending = undefined;
+        const requestGeneration = generation;
+        const result = await loadDriverRoute(
+          { route },
+          { from: request.from, waypoints: request.waypoints },
+          () => active && requestGeneration === generation,
+        );
+        if (!result || !active || requestGeneration !== generation) continue;
+        // A newer same-key request is already queued; let it settle instead of
+        // flashing a transient error for the superseded request.
+        if (result.failed && result.error !== undefined && pending !== undefined) continue;
+        lastFailed = result.failed;
+        callbacks.onResult(request.key, result);
+      }
+    } finally {
+      inFlight = false;
+    }
+  };
+
+  return {
+    start: () => {
+      active = true;
+    },
+    dispose: () => {
+      active = false;
+      generation += 1;
+      pending = undefined;
+    },
+    update: (input, version) => {
+      if (!active) return;
+      if (!input) {
+        invalidate();
+        return;
+      }
+      const plan = planDriverRouteRequest(input.from, input.waypoints);
+      if (!plan) {
+        invalidate();
+        return;
+      }
+      const retryChanged = lastVersion !== version;
+      lastVersion = version;
+      if (lastKey !== plan.key) {
+        generation += 1;
+        pending = undefined;
+        lastRequested = undefined;
+        lastFailed = false;
+        lastKey = plan.key;
+        callbacks.onClear();
+      }
+      const start = plan.from;
+      const previous = lastRequested;
+      const jitterOnly = previous !== undefined
+        && previous.key === plan.key
+        && !retryChanged
+        && !lastFailed
+        && distanceMeters(previous.from, start) < ROUTE_ORIGIN_REFRESH_METERS;
+      if (jitterOnly) return;
+
+      lastRequested = { from: start, key: plan.key };
+      pending = { from: start, waypoints: plan.waypoints, key: plan.key };
+      void pump();
+    },
+  };
+}
+
+/**
  * One honest route state shared by the online, offer and trip surfaces. Calls
  * the generated `POST /navigation/route` once with the ordered waypoints; the
  * response `total_duration_s` is the stop-aware route ETA (no separate legacy
@@ -77,113 +201,61 @@ export function planDriverRouteRequest(
  * origin lat/lng and raw waypoint key, so snapped-only ride hydration or
  * destination-snap updates that leave raw coordinates unchanged issue no route
  * request.
- *
- * Location updates are coalesced rather than canceling an in-flight request:
- * one route/ETA request runs at a time, with only the latest pending origin/
- * waypoints waiting behind it. Jitter is ignored unless waypoints changed or a
- * retry was requested.
  */
 export function useDriverRoute(
   from: LatLng | undefined,
   waypoints: readonly LatLng[] | undefined,
 ): DriverRoute {
-  const [state, setState] = useState<RouteRenderState>({ status: 'error' });
-  const [error, setError] = useState<string | undefined>(undefined);
-  const [etaSeconds, setEtaSeconds] = useState<number | undefined>(undefined);
-  const [retryable, setRetryable] = useState(false);
+  const [result, setResult] = useState<
+    { readonly key: string; readonly value: DriverRouteLoadResult } | undefined
+  >(undefined);
   const [version, setVersion] = useState(0);
 
   const retry = useCallback(() => setVersion((current) => current + 1), []);
+
+  const coordinatorRef = useRef<DriverRouteCoordinator | undefined>(undefined);
+  if (coordinatorRef.current === undefined) {
+    coordinatorRef.current = createDriverRouteCoordinator(
+      (origin, ordered) => driverApi.getWaypointRoute(origin, ordered),
+      {
+        onResult: (key, value) => setResult({ key, value }),
+        onClear: () => setResult(undefined),
+      },
+    );
+  }
+
+  useEffect(() => {
+    const coordinator = coordinatorRef.current;
+    coordinator?.start();
+    return () => coordinator?.dispose();
+  }, []);
 
   const fromLat = from?.lat;
   const fromLng = from?.lng;
   const waypointsKey = routeWaypointKey(waypoints);
 
-  const mountedRef = useRef(true);
-  const generationRef = useRef(0);
-  const pendingRef = useRef<DriverRouteInput | undefined>(undefined);
-  const inFlightRef = useRef(false);
-  const lastRequestedRef = useRef<{ readonly from: LatLng; readonly key: string } | undefined>(undefined);
-  const lastFailedRef = useRef(false);
-  const lastVersionRef = useRef(version);
-
   useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
+    coordinatorRef.current?.update(
+      fromLat === undefined || fromLng === undefined || waypointsKey === undefined
+        ? undefined
+        : { from: { lat: fromLat, lng: fromLng }, waypoints: waypoints ?? [] },
+      version,
+    );
+  }, [fromLat, fromLng, waypointsKey, version]);
 
-  const pump = useCallback(async (): Promise<void> => {
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    try {
-      while (mountedRef.current && pendingRef.current !== undefined) {
-        const request = pendingRef.current;
-        pendingRef.current = undefined;
-        const generation = generationRef.current;
-        const result = await loadDriverRoute(
-          { route: (origin, ordered) => driverApi.getWaypointRoute(origin, ordered) },
-          request,
-          () => mountedRef.current && generation === generationRef.current,
-        );
-        if (!result || !mountedRef.current || generation !== generationRef.current) continue;
-        // A newer request is already queued; let it settle instead of flashing
-        // a transient error for the superseded request.
-        if (result.failed && result.error !== undefined && pendingRef.current !== undefined) continue;
-        setState(result.state);
-        setError(result.error);
-        setEtaSeconds(result.etaSeconds);
-        setRetryable(result.retryable);
-        lastFailedRef.current = result.failed;
-      }
-    } finally {
-      inFlightRef.current = false;
-    }
-  }, []);
+  const current = fromLat !== undefined
+    && fromLng !== undefined
+    && waypointsKey !== undefined
+    && result !== undefined
+    && result.key === waypointsKey
+    ? result.value
+    : undefined;
 
-  useEffect(() => {
-    const invalidate = (): void => {
-      generationRef.current += 1;
-      pendingRef.current = undefined;
-      lastRequestedRef.current = undefined;
-      lastFailedRef.current = false;
-      lastVersionRef.current = version;
-      setState({ status: 'error' });
-      setError(undefined);
-      setEtaSeconds(undefined);
-      setRetryable(false);
-    };
-
-    if (
-      fromLat === undefined
-      || fromLng === undefined
-      || waypointsKey === undefined
-    ) {
-      invalidate();
-      return;
-    }
-    const plan = planDriverRouteRequest({ lat: fromLat, lng: fromLng }, waypoints);
-    if (!plan) {
-      invalidate();
-      return;
-    }
-    const start = plan.from;
-
-    const retryChanged = lastVersionRef.current !== version;
-    lastVersionRef.current = version;
-    const previous = lastRequestedRef.current;
-    const jitterOnly = previous !== undefined
-      && previous.key === plan.key
-      && !retryChanged
-      && !lastFailedRef.current
-      && distanceMeters(previous.from, start) < ROUTE_ORIGIN_REFRESH_METERS;
-    if (jitterOnly) return;
-
-    lastRequestedRef.current = { from: start, key: plan.key };
-    pendingRef.current = { from: start, waypoints: plan.waypoints };
-    void pump();
-  }, [fromLat, fromLng, waypointsKey, version, pump]);
-
-  return { state, error, etaSeconds, retry, retryable };
+  return {
+    state: current?.state ?? { status: 'error' },
+    error: current?.error,
+    etaSeconds: current?.etaSeconds,
+    retry,
+    retryable: current?.retryable ?? false,
+  };
 }

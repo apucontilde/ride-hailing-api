@@ -82,6 +82,15 @@ env:
     timeout: 45000
 - assertVisible:
     id: driver-trip-stage
+- assertVisible:
+    id: driver-map
+# Enroute is pickup-only: no stop rows/markers or destination itinerary preview
+# before Start trip (native MapLibre route/marker geometry is outside the view
+# hierarchy; the web spec asserts the map markers/geometry directly).
+- assertNotVisible:
+    id: driver-trip-stops
+- assertNotVisible:
+    id: driver-trip-stop-1
 # No manual arrived button: a fresh fix at the ride's snapped pickup drives the
 # geofence (api.js outputs the server snapped pickup, or raw pickup fallback).
 - setLocation:
@@ -93,6 +102,8 @@ env:
     timeout: 45000
 - assertVisible:
     id: driver-trip-start
+- assertNotVisible:
+    id: driver-trip-stop-1
 - tapOn:
     id: driver-trip-start
 - extendedWaitUntil:
