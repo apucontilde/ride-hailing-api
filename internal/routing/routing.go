@@ -96,6 +96,15 @@ type Graph struct {
 	// for duplicate triples.
 	edgeByKey map[edgeLookupKey]int
 
+	// noTurns/onlyTurns are the immutable per-node transition index for OSM
+	// turn restrictions (right-of-way stage 02). Keyed by (via node, incoming
+	// edge id): noTurns lists forbidden exit edge ids; onlyTurns lists the
+	// permitted exit edge ids (every other exit is forbidden). Both are nil/empty
+	// for regions without restrictions, in which case the original node-state
+	// A* runs unchanged.
+	noTurns   map[turnKey]map[int64]struct{}
+	onlyTurns map[turnKey]map[int64]struct{}
+
 	// Uniform spatial grid over the node bbox: cells holds node IDs,
 	// bucketed by row-major index row*gridCols+col. Used to answer
 	// NearestNode in ~O(1) instead of a linear scan.
@@ -218,6 +227,19 @@ func RoutableNodeIDs(nodes []Node, edges []Edge) map[int64]bool {
 // grid/coverage set regardless of direction; adjacency entries are added only
 // for permitted directions (Edge.Oneway).
 func NewGraph(nodes []Node, edges []Edge) *Graph {
+	return NewGraphWithOptions(nodes, edges)
+}
+
+// NewGraphWithOptions builds a graph like NewGraph and applies additive
+// options (currently only WithTurnRestrictions). Callers that pass no options
+// get the exact pre-turn-restriction graph.
+func NewGraphWithOptions(nodes []Node, edges []Edge, opts ...GraphOption) *Graph {
+	var cfg graphOptions
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
 	routable := RoutableNodeIDs(nodes, edges)
 	g := &Graph{
 		nodes:     make(map[int64]Node, len(routable)),
@@ -260,6 +282,7 @@ func NewGraph(nodes []Node, edges []Edge) *Graph {
 			g.adj[e.Target] = append(g.adj[e.Target], adjEdge{to: e.Source, cost: e.Cost, edgeIndex: idx, forward: false, class: e.Class})
 		}
 	}
+	g.buildTurnIndex(cfg.restrictions)
 	g.buildGrid()
 	g.buildEdgeGrid()
 	return g
@@ -475,6 +498,9 @@ func (g *Graph) RouteWithWeightsIDs(fromID, toID int64, w CostWeights) (*Path, e
 func (g *Graph) routeBetween(start, goal Node, w CostWeights) (*Path, error) {
 	if start.ID == goal.ID {
 		return &Path{Nodes: []int64{start.ID}, Expanded: 1}, nil
+	}
+	if g.hasTurnRestrictions() {
+		return g.routeBetweenRestricted(start, goal, w)
 	}
 
 	open := &nodeHeap{}

@@ -148,7 +148,7 @@ func NewRoutingRepositoryWithFlags(db *sqlx.DB, pools *DatasourcePools, cfg *con
 			DeadbandM: e.DeadbandM,
 		}, e.Enabled, e.MinCoverage)
 	}
-	var rightOfWay bool
+	rightOfWay := false
 	if cfg != nil {
 		rightOfWay = cfg.Features.RoutingRightOfWayEnabled
 	}
@@ -156,6 +156,14 @@ func NewRoutingRepositoryWithFlags(db *sqlx.DB, pools *DatasourcePools, cfg *con
 		rightOfWay = flags.IsEnabled(features.FeatureRoutingRightOfWay)
 	}
 	native = native.configureRightOfWay(rightOfWay)
+	turnRestrictions := false
+	if cfg != nil {
+		turnRestrictions = cfg.Features.TurnRestrictionsEnabled
+	}
+	if flags != nil {
+		turnRestrictions = flags.IsEnabled(features.FeatureTurnRestrictions)
+	}
+	native = native.configureTurnRestrictions(turnRestrictions)
 	pgrouting := NewPGRoutingRepoWithDatasources(db, pools, snapRadiusM)
 	return NewCompositeNavigationRepo(native, pgrouting, flags)
 }

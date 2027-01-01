@@ -163,6 +163,15 @@ type roadEdge struct {
 	RoadClass int16 `db:"road_class"`
 }
 
+type roadTurnRestrictionRow struct {
+	ID         int64  `db:"id"`
+	FromEdgeID int64  `db:"from_edge_id"`
+	ViaNodeID  int64  `db:"via_node_id"`
+	ToEdgeID   int64  `db:"to_edge_id"`
+	Kind       string `db:"kind"`
+	Manoeuvre  string `db:"manoeuvre"`
+}
+
 type regionRow struct {
 	RegionID   string  `db:"region_id"`
 	Level      string  `db:"level"`
@@ -359,12 +368,18 @@ type NativeNavigationRepo struct {
 	minCover float64
 
 	// rightOfWay is the boot-time FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED value.
-	// It selects the flag-on 6-column edge query (oneway/road_class), directed
+	// It selects the flag-on edge query columns (oneway/road_class), directed
 	// adjacency and the default road-class profile. Read when a region graph is
 	// built, never per request: toggling the env flag requires a restart because
-	// graphs are cached in-process. Off keeps the legacy 4-column query and
-	// undirected graph.
+	// graphs are cached in-process. Off keeps stored-geometry loading but leaves
+	// direction/class zero (undirected graph, flat weights).
 	rightOfWay bool
+
+	// turnRestrictions is FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED (global,
+	// default off). When true loadRegionGraph reads road_turn_restrictions and
+	// builds a state-expanded graph; when false the table is never queried and
+	// routing is pre-turn-restriction behaviour.
+	turnRestrictions bool
 
 	// regionCache holds the operator-owned routing_regions registry snapshot
 	// (api_plans/api_plans/STATUS.md [cache]). It is invalidated by
@@ -436,6 +451,15 @@ func (r *NativeNavigationRepo) configureElevation(elev routing.CostWeights, enab
 		r.elevOn = false
 	}
 	r.minCover = minCover
+	return r
+}
+
+// configureTurnRestrictions sets the global right-of-way stage 02 flag. It is
+// called by the engine factory with the shared feature resolver. Disabled (the
+// default) reproduces the pre-turn-restriction loader/search exactly and never
+// queries road_turn_restrictions.
+func (r *NativeNavigationRepo) configureTurnRestrictions(enabled bool) *NativeNavigationRepo {
+	r.turnRestrictions = enabled
 	return r
 }
 
@@ -602,7 +626,20 @@ func (r *NativeNavigationRepo) loadRegionGraph(regionID, datasource string) (*ro
 		log.Printf("[routing] region %q right-of-way on: directed adjacency + road-class preference profile", regionID)
 	}
 
-	return routing.NewGraph(nodes, edges), weights, nil
+	if !r.turnRestrictions {
+		return routing.NewGraph(nodes, edges), weights, nil
+	}
+	restrictions, err := loadRegionTurnRestrictions(db, regionID, nodes, edges)
+	if err != nil {
+		// Turn-restriction integrity/loader failures are routing-layer
+		// failures: fail closed (500), never an estimate on a remote pool.
+		return nil, routing.CostWeights{}, err
+	}
+	if len(restrictions) == 0 {
+		return routing.NewGraph(nodes, edges), weights, nil
+	}
+	log.Printf("[routing] region %q loaded %d turn restriction(s) (FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED on)", regionID, len(restrictions))
+	return routing.NewGraphWithOptions(nodes, edges, routing.WithTurnRestrictions(restrictions)), weights, nil
 }
 
 // pruneUnroutableNodes drops vertices without a usable incident edge using the
@@ -904,6 +941,92 @@ func roadEdgeToRoutingEdge(regionID string, row roadEdge) (routing.Edge, error) 
 		Cost:     row.Cost,
 		Geometry: pts,
 	}, nil
+}
+
+// loadRegionTurnRestrictions reads and validates one region's via-node turn
+// restrictions (right-of-way stage 02). Validation is fail-closed (plan
+// decision 5): a row whose from/to edge is unknown or non-routable, or whose
+// via node is unknown or not an endpoint of BOTH edges, aborts graph load with
+// the offending row id, region and re-import hint. Silently dropping such a
+// row would serve an illegal turn. A missing table/column is also a graph-load
+// error (flag on requires migration 054).
+func loadRegionTurnRestrictions(db *sqlx.DB, regionID string, nodes []routing.Node, edges []routing.Edge) ([]routing.TurnRestriction, error) {
+	query := `
+		SELECT id, from_edge_id, via_node_id, to_edge_id, kind,
+		       COALESCE(manoeuvre, '') AS manoeuvre
+		FROM road_turn_restrictions
+		WHERE region_id = $1
+		ORDER BY id
+	`
+	var rows []roadTurnRestrictionRow
+	if err := db.Select(&rows, query, regionID); err != nil {
+		return nil, fmt.Errorf(
+			"load road turn restrictions for region %q: %w (apply migrations and re-import: scripts/import-road-network.sh --region %s --force)",
+			regionID, err, regionID)
+	}
+	return validateTurnRestrictions(regionID, rows, nodes, edges)
+}
+
+// validateTurnRestrictions is the pure validation/translation step of the
+// loader, kept DB-free so it is unit-testable with fixtures.
+func validateTurnRestrictions(
+	regionID string,
+	rows []roadTurnRestrictionRow,
+	nodes []routing.Node,
+	edges []routing.Edge,
+) ([]routing.TurnRestriction, error) {
+	nodeSet := make(map[int64]bool, len(nodes))
+	for _, n := range nodes {
+		nodeSet[n.ID] = true
+	}
+	type endpoints struct{ source, target int64 }
+	edgeSet := make(map[int64]endpoints, len(edges))
+	for _, e := range edges {
+		if !routing.IsRoutableEdge(e) {
+			continue
+		}
+		if !nodeSet[e.Source] || !nodeSet[e.Target] {
+			continue
+		}
+		edgeSet[e.ID] = endpoints{source: e.Source, target: e.Target}
+	}
+
+	invalid := func(rowID int64, reason string) error {
+		return fmt.Errorf(
+			"invalid turn restriction row %d for region %q: %s (re-import: scripts/import-road-network.sh --region %s --force)",
+			rowID, regionID, reason, regionID)
+	}
+
+	out := make([]routing.TurnRestriction, 0, len(rows))
+	for _, row := range rows {
+		if row.Kind != routing.TurnRestrictionNo && row.Kind != routing.TurnRestrictionOnly {
+			return nil, invalid(row.ID, fmt.Sprintf("unknown kind %q (want %q or %q)", row.Kind, routing.TurnRestrictionNo, routing.TurnRestrictionOnly))
+		}
+		if !nodeSet[row.ViaNodeID] {
+			return nil, invalid(row.ID, fmt.Sprintf("via node %d is not a routable vertex in this region", row.ViaNodeID))
+		}
+		from, ok := edgeSet[row.FromEdgeID]
+		if !ok {
+			return nil, invalid(row.ID, fmt.Sprintf("from edge %d is missing or not routable in this region", row.FromEdgeID))
+		}
+		to, ok := edgeSet[row.ToEdgeID]
+		if !ok {
+			return nil, invalid(row.ID, fmt.Sprintf("to edge %d is missing or not routable in this region", row.ToEdgeID))
+		}
+		if from.source != row.ViaNodeID && from.target != row.ViaNodeID {
+			return nil, invalid(row.ID, fmt.Sprintf("via node %d is not an endpoint of from edge %d (%d->%d)", row.ViaNodeID, row.FromEdgeID, from.source, from.target))
+		}
+		if to.source != row.ViaNodeID && to.target != row.ViaNodeID {
+			return nil, invalid(row.ID, fmt.Sprintf("via node %d is not an endpoint of to edge %d (%d->%d)", row.ViaNodeID, row.ToEdgeID, to.source, to.target))
+		}
+		out = append(out, routing.TurnRestriction{
+			FromEdgeID: row.FromEdgeID,
+			ViaNodeID:  row.ViaNodeID,
+			ToEdgeID:   row.ToEdgeID,
+			Kind:       row.Kind,
+		})
+	}
+	return out, nil
 }
 
 // RegisteredRegions satisfies the region-scoped NavigationRepository contract

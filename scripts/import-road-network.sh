@@ -272,6 +272,9 @@ fi
 if [ "$(psql_local -Atq -c "SELECT to_regclass('public.routing_regions') IS NOT NULL;" || echo f)" != "t" ]; then
   die "routing_regions does not exist. Apply the migrations (013_region_schema) and retry."
 fi
+if [ "$(psql_local -Atq -c "SELECT to_regclass('public.road_turn_restrictions') IS NOT NULL;" || echo f)" != "t" ]; then
+  die "road_turn_restrictions does not exist. Apply the migrations (054_turn_restrictions) and retry."
+fi
 
 # ---- Datasource (optional) ----------------------------------------------
 # A datasource's row is provisioned by ops; the password is NEVER stored in
@@ -305,24 +308,63 @@ fi
 # osm2pgrouting's in-RAM graph. Skipped with --no-filter or if osmium is
 # missing. Writes roads-filtered.osm.pbf next to the source; reused as long as
 # it is newer than the source.
+#
+# Right-of-way stage 02: the filter also keeps `r/type=restriction` relations
+# (plus their member ways/nodes via --add-referenced when the installed osmium
+# supports it) so osmtool can extract turn restrictions after osm2pgrouting
+# loads the ways. An old filtered PBF without the marker is re-filtered because
+# it may have been produced by the pre-restriction filter.
 FILTERED_PBF=""
+FILTER_MARKER_SUFFIX=".turn-restrictions-v1"
 filter_to_roads() {
-  local src="$1" dir dst
+  local src="$1" dir dst marker
   dir="$(dirname "$src")"
   dst="$dir/roads-filtered.osm.pbf"
+  marker="$dst$FILTER_MARKER_SUFFIX"
   if [ "$(basename "$src")" = "roads-filtered.osm.pbf" ]; then
     FILTERED_PBF="$src"
     return 0
   fi
-  if [ "$FORCE" = false ] && [ -f "$dst" ] && [ "$dst" -nt "$src" ]; then
+  if [ "$FORCE" = false ] && [ -f "$dst" ] && [ "$dst" -nt "$src" ] && [ -f "$marker" ]; then
     echo "==> Reusing existing filtered road extract: $dst"
     FILTERED_PBF="$dst"
     return 0
   fi
   echo "==> Filtering $src to road network (osmium tags-filter)..."
+  local filter_args=()
+  if osmium tags-filter --help 2>&1 | grep -q -- '--add-referenced'; then
+    filter_args+=(--add-referenced)
+  else
+    echo "    NOTE: osmium tags-filter lacks --add-referenced; restriction members that"
+    echo "          match nwr/highway are kept by the highway filter (verify the report)."
+  fi
   osmium tags-filter "$src" -o "$dst" --overwrite \
-    'nwr/highway' 'nwr/cycleway' 'nwr/tracktype' 'nwr/junction'
+    ${filter_args[@]+"${filter_args[@]}"} \
+    'nwr/highway' 'nwr/cycleway' 'nwr/tracktype' 'nwr/junction' 'r/type=restriction'
+  : > "$marker"
   FILTERED_PBF="$dst"
+}
+
+# Resolve the pair osm2pgrouting/osmtool consume: OSM_FILE (XML, the actual
+# input) and OSM_PBF (the source to convert from, empty for XML).
+resolve_osm_paths() {
+  OSM_FILE=""
+  OSM_PBF=""
+  case "$INPUT" in
+    *.pbf)
+      OSM_PBF="$INPUT"
+      base="${INPUT%.pbf}"
+      case "$base" in
+        *.osm) OSM_FILE="$base" ;;
+        *)     OSM_FILE="$base.osm" ;;
+      esac
+      ;;
+    *.osm) OSM_FILE="$INPUT" ;;
+    *)
+      echo "ERROR: unsupported input extension: $INPUT (expected .osm or .osm.pbf)" >&2
+      exit 1
+      ;;
+  esac
 }
 
 # osm2pgrouting only reads .osm XML; convert the .pbf if the XML is missing.
@@ -416,6 +458,7 @@ SQL
 wipe_region_pgr() {
   echo "==> Deleting existing pgr rows for region '$REGION'..."
   psql_data -q -v region="$REGION" <<'SQL'
+DELETE FROM road_turn_restrictions   WHERE region_id = :'region';
 DELETE FROM road_network_edges_pgr    WHERE region_id = :'region';
 DELETE FROM road_network_vertices_pgr WHERE region_id = :'region';
 SQL
@@ -491,25 +534,35 @@ if [ "$FULL_RUN" = true ]; then
 
   # Resolve the pair osm2pgrouting consumes: OSM_FILE (XML, the actual input)
   # and OSM_PBF (the source to convert from, empty for XML).
-  OSM_FILE=""
-  OSM_PBF=""
-  case "$INPUT" in
-    *.pbf)
-      OSM_PBF="$INPUT"
-      base="${INPUT%.pbf}"
-      case "$base" in
-        *.osm) OSM_FILE="$base" ;;
-        *)     OSM_FILE="$base.osm" ;;
-      esac
-      ;;
-    *.osm) OSM_FILE="$INPUT" ;;
-    *)
-      echo "ERROR: unsupported input extension: $INPUT (expected .osm or .osm.pbf)" >&2
-      exit 1
-      ;;
-  esac
+  resolve_osm_paths
   echo "==> Input: $OSM_FILE (source: ${OSM_PBF:-XML as-is})"
 fi
+
+# Extract OSM type=restriction relations into road_turn_restrictions. Must run
+# while the raw osm2pgrouting `ways` / `ways_vertices_pgr` tables still exist
+# (osm2pgrouting imports ways/nodes only, never relations). Requires the OSM
+# XML extract even on --skip-osm2pgrouting; the filtered PBF is not a relation
+# source once the raw tables are dropped.
+extract_turn_restrictions() {
+  if [ -z "${OSM_FILE:-}" ]; then
+    die "turn restriction extraction requires the OSM XML source extract. Pass the input path (or run without --skip-osm2pgrouting); osm2pgrouting drops relations, so the extract is the only relation source."
+  fi
+  if [ ! -f "$OSM_FILE" ]; then
+    if [ -n "${OSM_PBF:-}" ] && [ -f "$OSM_PBF" ]; then
+      ensure_osm_xml
+    else
+      die "OSM XML source extract not found at '$OSM_FILE'. Turn restriction extraction requires the source extract because osm2pgrouting drops relations; restore the extract and re-run."
+    fi
+  fi
+  echo "==> Extracting OSM turn restrictions from $OSM_FILE (region '$REGION')..."
+  (
+    cd "$SCRIPT_DIR/.." &&
+      DB_HOST="$DATA_HOST" DB_PORT="$DATA_PORT" DB_NAME="$DATA_DB" \
+      DB_USER="$DATA_USER" DB_PASSWORD="$DATA_PASSWORD" \
+      DB_SSLMODE="${DB_SSLMODE:-disable}" \
+      go run ./cmd/osmtool --input "$OSM_FILE" --region "$REGION"
+  ) || die "turn restriction extraction failed for region '$REGION' (source extract: $OSM_FILE)"
+}
 
 run_osm2pgrouting() {
   ensure_osm_xml
@@ -789,6 +842,11 @@ SQL
   fi
   echo "==> Right-of-way report for region '$REGION': oneway[-1=$OW_NEG,0=$OW_ZERO,1=$OW_POS] road_class[0=$C0,1=$C1,2=$C2,3=$C3,4=$C4,5=$C5,6=$C6,7=$C7] highway_type_null_or_empty=$HW_UNKNOWN"
 
+  # Relations are not imported by osm2pgrouting: extract turn restrictions
+  # while the raw `ways`/`ways_vertices_pgr` tables still exist, after the
+  # region's edges/vertices are in place (FKs point at the pgr tables).
+  extract_turn_restrictions
+
   # Integrity report: self-loop ways are dropped (they become isolated vertices
   # in the native graph and are not valid routing edges) and vertices with no
   # usable incident edge are reported so operators can see import junk. Runtime
@@ -958,6 +1016,12 @@ SQL
   if [ "$WAYS_EXISTS" != "t" ]; then
     die "ways tables don't exist. Run without --skip-osm2pgrouting first."
   fi
+  # Turn-restriction extraction still needs the OSM XML source extract (the
+  # only relation source); resolve it before any destructive copy.
+  resolve_osm_paths
+  if [ ! -f "$OSM_FILE" ] && [ -z "${OSM_PBF:-}" ]; then
+    die "OSM XML source extract not found at '$OSM_FILE'. --skip-osm2pgrouting still needs the extract for turn restrictions; pass the extract path."
+  fi
   copy_data
   drop_raw_tables
 
@@ -976,7 +1040,9 @@ REGION_ROWS=$(psql_data -Atq -v region="$REGION" <<'SQL' || true
 SELECT (SELECT count(*) FROM road_network_vertices_pgr WHERE region_id = :'region')::text
        || ' vertices, '
        || (SELECT count(*) FROM road_network_edges_pgr WHERE region_id = :'region')::text
-       || ' edges';
+       || ' edges, '
+       || (SELECT count(*) FROM road_turn_restrictions WHERE region_id = :'region')::text
+       || ' turn restrictions';
 SQL
 )
 echo "==> Done. Road network imported for region '$REGION'${DATASOURCE:+ (datasource $DATASOURCE)}."

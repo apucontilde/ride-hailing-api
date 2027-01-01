@@ -90,7 +90,7 @@ engine (including when pgRouting is selected, via the native edge-snap fallback)
 applies wherever the native elevation gate is active; the legacy pgRouting engine switch is never
 an edge-snap authority. Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED`,
 `FEATURE_PGROUTING_ENABLED`, `FEATURE_PROMOTIONS_ENABLED`, and
-`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` default false;
+`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` and `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` default false;
 `FEATURE_ARRIVAL_GEOFENCE_ENABLED` defaults **true** (unset/empty = on, explicit booleans/`on`/`off`
 accepted, malformed fails closed to off) and gates the server proximity arrival geofence and its
 additive `driver.location` fields (disabled = no auto `accepted -> driver_arrived`, legacy location
@@ -168,9 +168,12 @@ required per-region deploy step. Money is cents internally, major units on the r
    canonical `promotions` shape, 025 uses `ride_tips.amount_cents`, 033 creates canonical
    `rider_favorites`). Add new schema changes as new numbered `.up.sql` files; keep the fresh-schema
    path working. Do not add legacy data backfill/audit migrations unless a deployed database exists
-   and the owner explicitly approves an upgrade path. Current migration head: `053` right-of-way
-   edge attributes on `road_network_edges_pgr` (`oneway SMALLINT NOT NULL DEFAULT 0 CHECK (-1,0,1)`,
-   `highway_type TEXT`, `road_class SMALLINT NOT NULL DEFAULT 0 CHECK 0..7`, `osm_way_id BIGINT`,
+   and the owner explicitly approves an upgrade path. Current migration head: `054` turn
+   restrictions (`road_turn_restrictions`: region-scoped composite FKs to
+   `road_network_edges_pgr`/`road_network_vertices_pgr`, `kind IN ('no','only')`, via-node
+   indexes), after `053` right-of-way edge attributes on `road_network_edges_pgr`
+   (`oneway SMALLINT NOT NULL DEFAULT 0 CHECK (-1,0,1)`, `highway_type TEXT`,
+   `road_class SMALLINT NOT NULL DEFAULT 0 CHECK 0..7`, `osm_way_id BIGINT`,
    `max_speed_kmh INTEGER`; `cost` stays pure metres), after `052` ride/stop
    road-snap coordinates (nullable `rides.pickup_snapped_*`/`dropoff_snapped_*`,
    `ride_stops.snapped_*`), after `051` Cash direct payment/earnings split (it adds
@@ -178,17 +181,22 @@ required per-region deploy step. Money is cents internally, major units on the r
    message** if existing `rides` rows would be silently relabeled — drop/recreate or reset
    local/dev DBs and rerun migrations).
 5. **Road graph + immutable routing/fare reads are cached in-process.** After `make import-osm`
-   (or any change to `road_network_*_pgr`) restart the API or the route endpoint serves the old
-   graph (the cached native graph includes edge IDs/stored `road_edges.geom` geometry and the edge
-   spatial grid used for nearest-edge snapping). Persisted ride/stop snapped coordinates are
-   booking-time values and do not follow later graph/elevation changes. Existing databases imported
-   before the `road_edges.id = ways.gid` geometry-identity fix must be re-imported for the
-   fail-closed geometry loader (`./scripts/import-road-network.sh --region <id> --force`, then
-   `./scripts/import-elevation.sh --region <id>`) and the API restarted. Same after any elevation backfill: the graph holds `EleM` values loaded at boot, and
+   (or any change to `road_network_*_pgr` / `road_turn_restrictions`) restart the API or the
+   route endpoint serves the old graph (the cached native graph includes edge IDs/stored
+   `road_edges.geom` geometry, turn restrictions and the edge spatial grid used for nearest-edge
+   snapping). Persisted ride/stop snapped coordinates are booking-time values and do not follow
+   later graph/elevation changes. Existing databases imported before the `road_edges.id = ways.gid`
+   geometry-identity fix must be re-imported for the fail-closed geometry loader
+   (`./scripts/import-road-network.sh --region <id> --force`, then
+   `./scripts/import-elevation.sh --region <id>`) and the API restarted. Same after any elevation
+   backfill: the graph holds `EleM` values loaded at boot, and
    `make import-osm` never writes `elevation_m`, so a re-import yields zero elevation coverage by
    construction. Since the elevation flip this is no longer a no-op: a re-import without a
    following `make import-elevation` silently yields **flat routing on the default path**
-   (coverage 0 → the runtime gate degrades to flat), where pre-flip it changed nothing. Routing
+   (coverage 0 → the runtime gate degrades to flat), where pre-flip it changed nothing. The importer
+   extracts OSM via-node turn restrictions into `road_turn_restrictions` from the source XML extract
+   (which must remain available; `--skip-osm2pgrouting` needs it too) while the raw `ways` tables
+   exist; existing regions need a re-import to gain restrictions. Routing
    region registry and fare-region/rate-card/demand-window/default-region reads use bounded
    in-process `atomic.Pointer` caches (5-minute max-age, active rate expiry at the effective
    boundary, failures never cached); seed changes become visible on expiry/restart. Live fleet
@@ -289,6 +297,18 @@ routing undirected. A covered but directed-unreachable trip is `routing.ErrNoRou
 `is_estimate`. Re-import after migration 053 (`make import-osm-force` / script `--region <id>
 --force`) then backfill elevation and restart; wire contract/route response shape is unchanged.
 
+**Turn restrictions (right-of-way stage 02, opt-in):** behind global default-off
+`FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` (`features.turn_restrictions` on `/version`), the
+native loader reads `road_turn_restrictions` (via-node `no_*`/`only_*` only; way-via,
+`restriction:conditional`, car-exempt `except` incl. `psv`, and unknown manoeuvres are skipped and
+reported by `cmd/osmtool`). Loader validation is fail-closed: a row referencing a missing/non-routable
+edge/vertex or a via node not incident to both edges fails graph load with row id/region and a
+re-import hint; flag on with a missing table also fails closed. Restrictions are a search-transition
+constraint (state-expanded edge-based A*), never an edge cost — `cost` stays pure metres and
+telemetry/wire shape are unchanged. A covered graph with no legal route is `ErrNoRoute` → 500, never
+an estimate. Flag off never queries the table and is the pre-restriction engine exactly. pgRouting
+ignores restrictions; served edge-snap routes always run native A*, the authoritative path.
+
 **Required capability, fail closed:** production native/composite repos implement
 `EdgeSnapRepository` + `EdgeSnapRouteRepository`; a repo missing either fails closed `500` (never
 vertex/raw fallback inside a covered route). The production graph loader joins `road_edges` on
@@ -376,8 +396,8 @@ return.
   no app-local duplicate/shim); preserve/review selector contracts in `design/specs/e2e-contract.md`
   before changes; update Storybook compositions and visual baselines intentionally.
 - **Feature flags:** opt-in features are default-off global env flags (`FEATURE_TIPS_ENABLED`/
-  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`/`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`);
-  `FEATURE_ARRIVAL_GEOFENCE_ENABLED`
+  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`/`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`/
+  `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED`); `FEATURE_ARRIVAL_GEOFENCE_ENABLED`
   is global-only and default-on, gating the server arrival geofence, proximity fields, `/version`
   and admin features (disabled keeps the legacy location shape and no auto arrival, while manual
   `PUT /driver/rides/:id/status` stays available). Per-region overrides are not supported for now,

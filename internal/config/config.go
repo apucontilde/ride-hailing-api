@@ -318,6 +318,13 @@ type FeatureFlags struct {
 	// path that reads oneway/road_class. Read at boot/graph construction only:
 	// toggling it requires an API restart because region graphs are cached.
 	RoutingRightOfWayEnabled bool
+	// TurnRestrictionsEnabled is FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED's
+	// value (default false): right-of-way stage 02. When true the native graph
+	// loader reads road_turn_restrictions (fail-closed on invalid rows or a
+	// missing table) and the native A* enforces via-node no_*/only_* turn
+	// restrictions with a state-expanded search. When false the loader never
+	// touches the table and routing is the pre-turn-restriction behaviour.
+	TurnRestrictionsEnabled bool
 }
 
 // Fare defaults (api_plans/STATUS.md [fare]). USD is the
@@ -517,6 +524,7 @@ func Load() *Config {
 			PromotionsEnabled:        featureFlagFromEnv("FEATURE_PROMOTIONS_ENABLED"),
 			ArrivalGeofenceEnabled:   featureFlagDefaultOnFromEnv("FEATURE_ARRIVAL_GEOFENCE_ENABLED"),
 			RoutingRightOfWayEnabled: featureFlagFromEnv("FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED"),
+			TurnRestrictionsEnabled:  featureFlagFromEnv("FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED"),
 		},
 		RoutingSnapRadiusM:        snapRadiusM,
 		RoutingSnapRadiusError:    snapRadiusErr,

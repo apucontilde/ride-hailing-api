@@ -80,6 +80,20 @@ description: Use when working on API routing or the road network — the /api/v1
   `road_network_vertices_pgr`; `make import-elevation` fills them from SRTM tiles and then
   restarts the API. The native graph caches vertex elevation in-process, so restart after any
   re-import/backfill, and a re-import without `make import-elevation` degrades to flat routing.
+- **Turn restrictions (right-of-way stage 02):** migration **054** adds region-scoped
+  `road_turn_restrictions(region_id, id, from_edge_id, via_node_id, to_edge_id, kind, manoeuvre)`
+  with composite FKs to `road_network_edges_pgr`/`road_network_vertices_pgr`, `kind IN
+  ('no','only')`, and via/from indexes. Only OSM via-node restrictions are stored (`from` way +
+  `via` node + `to` way); way-via, `restriction:conditional`, car-exempt `except`
+  (`motorcar`/`motor_vehicle`/`psv`), unknown manoeuvres and unresolved/ambiguous rows are
+  skipped and counted by the importer, never mis-applied. Enforcement is behind global default-off
+  `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` (`/version` exposes `features.turn_restrictions`);
+  flag off never queries the table and is the pre-restriction engine exactly. Flag on loads and
+  validates fail-closed (dangling edge, missing vertex, via not incident to both edges, missing
+  table → graph-load error with row id/region + re-import hint). The native A* switches to a
+  state-expanded (incoming-edge) search that forbids `no_*` transitions and permits only the
+  named `only_*` exits; costs stay pure metres and partial-edge starts/goals apply restrictions at
+  the first/last junction (same-edge direct and a start exactly on a vertex are unrestricted).
 
 ## Importing / refreshing the road network
 
@@ -97,19 +111,19 @@ The script (`scripts/import-road-network.sh`), in order:
 
 1. Pre-filters the extract to the road network with `osmium tags-filter` — keeps object with a
    `highway`, `cycleway`, `tracktype`, or `junction` key (the exact tag set osm2pgrouting's
-   `mapconfig.xml` evaluates) plus every node they reference, so the filtered PBF is
-   self-contained. Written as `roads-filtered.osm.pbf` next to the input and reused while newer
-   than the source. `--index-type=sparse_file_array` (as in `scripts/export-places.sh`) is NOT
-   usable here — `osmium cat`/`tags-filter` do not expose it, and osm2pgrouting has no disk
-   index at all; the filter is the memory fix (bounds osm2pgrouting's in-RAM graph). Use
-   `--no-filter` to skip it.
+   `mapconfig.xml` evaluates) plus `r/type=restriction` relations (and `--add-referenced` when the
+   installed osmium supports it), so the filtered PBF is self-contained. Written as
+   `roads-filtered.osm.pbf` next to the input and reused while newer than the source **and** its
+   `.turn-restrictions-v1` marker exists (old pre-restriction filtered files are re-filtered).
+   `--index-type=sparse_file_array` (as in `scripts/export-places.sh`) is NOT usable here —
+   `osmium cat`/`tags-filter` do not expose it, and osm2pgrouting has no disk index at all; the
+   filter is the memory fix (bounds osm2pgrouting's in-RAM graph). Use `--no-filter` to skip it.
 2. Converts the (filtered) `.pbf` → `.osm` with `osmconvert` (or `osmium cat`) when the XML is
    missing — **osm2pgrouting 2.3.8 reads XML only, PBF parsing fails** ("not well-formed").
 3. Checks `osm2pgrouting` exists (decided before filtering on `road_network_edges_pgr`'s row
    count, so an already-imported DB is not re-filtered).
 4. Runs `osm2pgrouting --clean` → `ways`, `ways_vertices_pgr`, `configuration`.
 5. Copies `ways_vertices_pgr` → `road_network_vertices_pgr` (id, the_geom, lat, lng).
-6. Copies `ways` → `road_network_edges_pgr` with `id=gid`, `source`, `target`,
 6. Copies `ways` → `road_network_edges_pgr` with `id=gid`, `source`, `target`,
    `cost=length_m` (skips null/zero-length rows), plus right-of-way attributes: `oneway`
    normalized from osm2pgrouting's `ways.one_way` (2.3.8: 1 forward-only, -1 reverse-only,
@@ -124,6 +138,18 @@ The script (`scripts/import-road-network.sh`), in order:
    `road_edges` row on `(region_id,id,source,target)` with a non-empty `LineString(…,4326)`,
    ≥2 distinct in-range points and endpoints matching the source/target vertices (either
    orientation); failures exit non-zero with sample ids.
+8. **Turn restrictions:** while the raw `ways`/`ways_vertices_pgr` tables still exist, runs
+   `go run ./cmd/osmtool --input <filtered OSM XML> --region <id>` (DB_* = region datasource): it
+   parses `type=restriction` relations, resolves from/to way OSM ids to the pgr edge incident to
+   the via node (ambiguous/missing skipped + reported), inserts into `road_turn_restrictions`
+   after wiping that region's old rows, and prints read/resolved/skipped-by-reason counts (zero is
+   valid but warned loudly). It needs the OSM XML source extract even on `--skip-osm2pgrouting`
+   (relations are not in the pgr tables after the raw tables are dropped).
+
+The importer's region wipe deletes `road_turn_restrictions` first, then edges, then vertices
+(composite FK order). Existing regions need `--force` re-import (or special handling) plus a
+following `make import-elevation`, then an API restart with
+`FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED=true` to gain restriction-aware routing.
 
 **After any import, restart the API** (`make run`) — the graph is cached in the process.
 
@@ -169,9 +195,15 @@ HTTP 200; a missing param → HTTP 422.
   ./scripts/import-elevation.sh --region cr-sj
   FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=true make run
   ```
-  Flag off needs no re-import and keeps the legacy 4-column loader/undirected routes.
+  Flag off needs no right-of-way data re-import and ignores direction/class (stored geometry is
+  still required by the fail-closed geometry loader).
 - Covered-but-directed-unreachable trips return `routing.ErrNoRoute` → `500 INTERNAL` (never
   `is_estimate`; estimates are only for uncovered geometry/cross-region/down datasource).
+- Turn restrictions are transitions, not weights: keep `cost` pure metres and never encode a
+  forbidden turn as a huge edge cost. Flag off = no restriction table query and the original
+  node-state A*; flag on with zero restriction rows also falls back to the node-state A*.
+- `osmtool` resolution intentionally skips ambiguous from/to edges (an OSM way split on both sides
+  of the via node) and reports them; check the importer's skipped-by-reason report after a re-import.
 - Change `MockNavigationRepo` only if the interface changes; the mocked route is 5000 m / 454 s
   and several tests assert those exact values.
 - `internal/routing/routing_test.go` covers multi-hop, unreachable, same-node, empty-graph,

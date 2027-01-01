@@ -487,6 +487,9 @@ type snapLink struct {
 }
 
 func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapResult, w CostWeights) (*Path, error) {
+	if g.hasTurnRestrictions() {
+		return g.routeBetweenSnapsRestricted(fromEdge, toEdge, from, to, w)
+	}
 	scale := w.heuristicScale()
 	goalPoint := Point{Lat: to.Lat, Lng: to.Lng}
 

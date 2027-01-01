@@ -24,10 +24,14 @@ const (
 	// (one-way directionality + road-class preference) and the flag-on loader
 	// path. It is default OFF and read at boot/graph construction only.
 	FeatureRoutingRightOfWay = "routing_right_of_way"
+	// FeatureTurnRestrictions gates the native engine's OSM turn-restriction
+	// enforcement (right-of-way stage 02): loading road_turn_restrictions and
+	// the state-expanded A* that enforces no_*/only_* rules. Default off.
+	FeatureTurnRestrictions = "turn_restrictions"
 )
 
 // All lists the feature keys exposed on GET /api/v1/version.
-var All = []string{FeatureTips, FeaturePGRouting, FeaturePromotions, FeatureArrivalGeofence, FeatureRoutingRightOfWay}
+var All = []string{FeatureTips, FeaturePGRouting, FeaturePromotions, FeatureArrivalGeofence, FeatureRoutingRightOfWay, FeatureTurnRestrictions}
 
 // Resolver resolves whether a global feature flag is enabled. A nil resolver
 // is safe and resolves every feature to disabled (fail-closed).
@@ -67,6 +71,8 @@ func (f *Flags) DefaultEnabled(feature string) bool {
 		return f.defaults.ArrivalGeofenceEnabled
 	case FeatureRoutingRightOfWay:
 		return f.defaults.RoutingRightOfWayEnabled
+	case FeatureTurnRestrictions:
+		return f.defaults.TurnRestrictionsEnabled
 	default:
 		return false
 	}
