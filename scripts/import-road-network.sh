@@ -369,7 +369,13 @@ resolve_osm_paths() {
 
 # osm2pgrouting only reads .osm XML; convert the .pbf if the XML is missing.
 ensure_osm_xml() {
-  [ -f "$OSM_FILE" ] && return 0
+  # Reuse the XML only when it is at least as new as its source PBF: a stale
+  # converted XML (e.g. roads-filtered.osm left from a pre-restriction import)
+  # would otherwise silently feed old data/relations to osm2pgrouting/osmtool
+  # even after the PBF was re-filtered with r/type=restriction.
+  if [ -f "$OSM_FILE" ] && { [ -z "$OSM_PBF" ] || [ "$OSM_FILE" -nt "$OSM_PBF" ]; }; then
+    return 0
+  fi
   if command -v osmconvert &>/dev/null; then
     echo "==> Converting $OSM_PBF -> $OSM_FILE (osmconvert)..."
     osmconvert "$OSM_PBF" -o="$OSM_FILE"
