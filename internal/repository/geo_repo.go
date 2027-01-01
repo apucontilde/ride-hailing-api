@@ -33,10 +33,15 @@ type GeoRepository interface {
 // CONTRACT the driver app must satisfy: while a driver is online it has to
 // refresh its presence at least this often (a location update, or the API's own
 // refresh when their status is written as online, via TouchDriverPresence), or
-// dispatch stops seeing them. 30s has been the window since the original query;
-// it is exported because the dispatch offer path documents the contract against
-// it (internal/service/dispatch_observability.go).
-const DriverLivenessWindow = 30 * time.Second
+// dispatch stops seeing them.
+//
+// 60s (was 30s): the 15s stationary heartbeat left only one missed beat of
+// margin, so a client throttled/backgrounded right around ride completion could
+// silently age out while the app still showed "online". 60s tolerates three
+// missed heartbeats and pairs with the ride-completion presence refresh in
+// RideService.AdvanceStatus. It is exported because the dispatch offer path
+// documents the contract against it (internal/service/dispatch_observability.go).
+const DriverLivenessWindow = 60 * time.Second
 
 // driverLivenessSeconds is DriverLivenessWindow as the float64 the SQL binds.
 // It MUST stay .Seconds() and MUST NOT become a time.Duration.

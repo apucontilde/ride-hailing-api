@@ -56,7 +56,7 @@ func onlyDriverRow(t *testing.T, srv *testutil.TestServer) string {
 // driver who has NEVER sent a fix: there are no coordinates to dispatch to, so
 // staying invisible is correct. This file covers the adjacent case that WAS the
 // reported false negative — a driver with a perfectly good last known position
-// whose row has simply aged past the 30s dispatch liveness window, because they
+// whose row has simply aged past the dispatch liveness window, because they
 // parked. Going online again now re-arms that window from the last known
 // coordinates (GeoRepository.TouchDriverPresence), so the driver is dispatchable
 // again immediately instead of only after they next move.
@@ -92,7 +92,7 @@ func TestOfferToDriverWhoGoesOnlineWithoutMoving(t *testing.T) {
 		t.Fatalf("driver %s has no position row", driverID)
 	}
 	if age < 30*time.Second {
-		t.Fatalf("presence age = %s, want >= 30s so the driver starts outside the liveness window", age)
+		t.Fatalf("presence age = %s, want a stale row outside the liveness window", age)
 	}
 
 	// The driver goes online again without moving. This must re-arm the window.
@@ -166,6 +166,114 @@ func TestGoingOnlineWithoutAnyPositionIsStillNotDispatchable(t *testing.T) {
 	if _, ok := srv.GeoRepo.DriverPresenceAge(driverID); ok {
 		t.Error("going online invented a driver_positions row; the presence refresh " +
 			"must only re-arm an EXISTING position and never fabricate coordinates")
+	}
+}
+
+// TestRideCompletionRefreshesDriverPresence pins the post-ride presence fix:
+// a driver whose position row aged out while the ride was being finished must
+// become dispatch-eligible again as soon as the assigned driver completes the
+// ride, without an offline/online toggle. The profile status still says online;
+// only the stored position liveness was stale.
+func TestRideCompletionRefreshesDriverPresence(t *testing.T) {
+	srv := testutil.NewStrictTestServer(t)
+	if srv == nil {
+		return
+	}
+	defer srv.Close()
+
+	const seed = 924
+	f := setupOfferFixture(t, srv, seed)
+	if f.driverID == "" {
+		t.Fatal("fixture driver has no recorded position")
+	}
+
+	if err := f.driverConn.WriteJSON(wsAcceptFrame(f.rideID)); err != nil {
+		t.Fatalf("write WS accept: %v", err)
+	}
+	readWSFrameOfType(t, f.riderConn, "ride.updated", 3*time.Second)
+
+	for _, status := range []string{"driver_arrived", "in_progress"} {
+		resp := srv.DoRequest("PUT", "/api/v1/driver/rides/"+f.rideID+"/status", f.driverToken,
+			map[string]string{"status": status})
+		resp.AssertStatus(t, http.StatusOK)
+	}
+
+	// The app stops publishing fixes around completion: age the row far past
+	// the liveness window while the driver profile still says online.
+	if !srv.GeoRepo.AgeDriverPresence(f.driverID, time.Hour) {
+		t.Fatalf("driver %s has no position row to age", f.driverID)
+	}
+
+	resp := srv.DoRequest("PUT", "/api/v1/driver/rides/"+f.rideID+"/status", f.driverToken,
+		map[string]string{"status": "completed"})
+	resp.AssertStatus(t, http.StatusOK)
+
+	age, ok := srv.GeoRepo.DriverPresenceAge(f.driverID)
+	if !ok {
+		t.Fatal("completing the ride removed the driver's position row")
+	}
+	if age > 5*time.Second {
+		t.Errorf("presence age after completion = %s, want < 5s: completion must re-arm the online driver's liveness window", age)
+	}
+
+	pickupLat, pickupLng, _, _, _, _ := offerCoords(seed)
+	drivers, err := srv.GeoRepo.FindNearbyDrivers(pickupLat, pickupLng, 1000, 5)
+	if err != nil {
+		t.Fatalf("FindNearbyDrivers: %v", err)
+	}
+	found := false
+	for _, d := range drivers {
+		if d.DriverID == f.driverID {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("driver %s is not dispatch-eligible after completion; drivers = %+v", f.driverID, drivers)
+	}
+}
+
+// TestRideCompletionDoesNotResurrectOfflineDriver pins the boundary: the
+// completion refresh only applies while the driver profile still says online.
+// A driver who went offline must stay out of dispatch after completing a ride.
+func TestRideCompletionDoesNotResurrectOfflineDriver(t *testing.T) {
+	srv := testutil.NewStrictTestServer(t)
+	if srv == nil {
+		return
+	}
+	defer srv.Close()
+
+	const seed = 925
+	f := setupOfferFixture(t, srv, seed)
+	if f.driverID == "" {
+		t.Fatal("fixture driver has no recorded position")
+	}
+
+	if err := f.driverConn.WriteJSON(wsAcceptFrame(f.rideID)); err != nil {
+		t.Fatalf("write WS accept: %v", err)
+	}
+	readWSFrameOfType(t, f.riderConn, "ride.updated", 3*time.Second)
+	for _, status := range []string{"driver_arrived", "in_progress"} {
+		resp := srv.DoRequest("PUT", "/api/v1/driver/rides/"+f.rideID+"/status", f.driverToken,
+			map[string]string{"status": status})
+		resp.AssertStatus(t, http.StatusOK)
+	}
+
+	srv.DoRequest("PUT", "/api/v1/driver/me/status", f.driverToken,
+		map[string]string{"status": "offline"}).AssertStatus(t, http.StatusOK)
+	if !srv.GeoRepo.AgeDriverPresence(f.driverID, time.Hour) {
+		t.Fatalf("driver %s has no position row to age", f.driverID)
+	}
+
+	resp := srv.DoRequest("PUT", "/api/v1/driver/rides/"+f.rideID+"/status", f.driverToken,
+		map[string]string{"status": "completed"})
+	resp.AssertStatus(t, http.StatusOK)
+
+	age, ok := srv.GeoRepo.DriverPresenceAge(f.driverID)
+	if !ok {
+		t.Fatal("completing the ride removed the driver's position row")
+	}
+	if age < 30*time.Second {
+		t.Errorf("presence age after completion = %s, want the stale value untouched: an offline driver must not be re-armed", age)
 	}
 }
 

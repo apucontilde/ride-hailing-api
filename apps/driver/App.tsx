@@ -117,6 +117,7 @@ import { HistoryScreen } from './src/features/history/HistoryScreen';
 import { DriverAppMenu, DriverTopBar, type DriverSection } from './src/features/menu/AppMenu';
 import { OnlineScreen } from './src/features/online/OnlineScreen';
 import { shouldRunBackgroundTracking, toggleDriverOnline } from './src/features/online/onlineFlow';
+import { refreshDriverPresence } from './src/features/online/presence';
 import { OfferSheet } from './src/features/offer/OfferSheet';
 import { PaymentReceivedWindow } from './src/features/payment/PaymentReceivedWindow';
 import { ReceiptScreen } from './src/features/payment/ReceiptScreen';
@@ -610,6 +611,33 @@ function DriverApp() {
       .catch(() => {
         // Permission can be denied; the loop stays usable without a fix.
       });
+  }, [publisher]);
+
+  /**
+   * Force a presence refresh on the explicit "back on the online surface"
+   * moments (receipt done, app foreground): a real fix is published even when
+   * the normal throttle/stationary gate or the Android background-task split
+   * would skip it, re-arming the server's dispatch liveness window. The
+   * foreground publish is recorded against the shared background throttle clock
+   * so the native task does not send a duplicate inside the same window.
+   */
+  const refreshDispatchPresence = useCallback((): void => {
+    if (!authenticatedRef.current || !onlineRef.current) return;
+    void refreshDriverPresence({
+      authenticated: authenticatedRef.current,
+      online: onlineRef.current,
+      getFix: async () => {
+        const current = await currentPosition().catch(() => undefined);
+        if (current) return current;
+        const persisted = await backgroundLocation.getLastFix().catch(() => undefined);
+        return persisted ?? publisher().lastFix();
+      },
+      publishForced: (fix) => {
+        setDriver(fix);
+        return publisher().publish(fix, { online: true, force: true });
+      },
+      noteForegroundPublish: () => backgroundLocation.noteForegroundPublish(),
+    });
   }, [publisher]);
 
   const routeTarget = routeTargetsForStage(stage, driver, ride);
@@ -1487,8 +1515,10 @@ function DriverApp() {
     return undefined;
   }, [authenticated, online]);
 
-  // Resuming the app restores the last known position locally and re-checks
-  // permissions granted from the settings deep-link without forcing a duplicate publish.
+  // Resuming the app restores the last known position locally, re-checks
+  // permissions granted from the settings deep-link and forces a presence
+  // refresh so a driver who went quiet in the background is dispatchable again
+  // immediately without an offline/online toggle.
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (nextState) => {
       if (nextState !== 'active') return;
@@ -1501,10 +1531,11 @@ function DriverApp() {
         const lastFix = persisted ?? publisher().lastFix();
         if (lastFix) setDriver(lastFix);
         await syncBackgroundTracking(false);
+        refreshDispatchPresence();
       })();
     });
     return () => subscription.remove();
-  }, [getPushController, publisher, syncBackgroundTracking]);
+  }, [getPushController, publisher, refreshDispatchPresence, syncBackgroundTracking]);
 
   const handleBackgroundNoticeAction = (): void => {
     if (!actionableBackgroundNotice) return;
@@ -1775,7 +1806,14 @@ function DriverApp() {
     setStopPassBusy(false);
     setStopPassError(undefined);
     setOfferAnnouncement(reset.offerAnnouncement);
-  }, [applyStage, bumpPaymentSurface, getPaymentController, ride]);
+    // Returning to Online & offers is an explicit presence checkpoint: keep the
+    // Android background task armed and force one real fix so a silent patch
+    // around completion cannot leave the driver outside dispatch liveness.
+    if (authenticatedRef.current && onlineRef.current) {
+      void syncBackgroundTracking(false);
+      refreshDispatchPresence();
+    }
+  }, [applyStage, bumpPaymentSurface, getPaymentController, refreshDispatchPresence, ride, syncBackgroundTracking]);
 
   const finishDriverAuthReset = useCallback((): void => {
     authenticatedRef.current = false;

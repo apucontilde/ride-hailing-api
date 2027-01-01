@@ -30,9 +30,9 @@ type DriverLivenessSweeper struct {
 }
 
 // DefaultSweeperInterval is how often the liveness sweep runs. It is well under
-// the 30s liveness window so a driver is reconciled within a few seconds of
-// going quiet, without turning the sweep into meaningful database load: it is
-// one indexed UPDATE of a small table.
+// the liveness window (repository.DriverLivenessWindow) so a driver is
+// reconciled within a few seconds of going quiet, without turning the sweep
+// into meaningful database load: it is one indexed UPDATE of a small table.
 const DefaultSweeperInterval = 10 * time.Second
 
 // NewDriverLivenessSweeper builds a sweeper. An interval <= 0 falls back to

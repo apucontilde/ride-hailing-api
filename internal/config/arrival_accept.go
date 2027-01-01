@@ -8,9 +8,11 @@ import (
 )
 
 // DefaultGeofenceAcceptFixMaxAgeS is GEOFENCE_ACCEPT_FIX_MAX_AGE_S's shipped
-// default: the offer contract's worst-case fix age (30s liveness window + 30s
-// offer timeout) for accept-time arrival evaluation
-// (api_plans/STATUS.md [arrival] D1=A).
+// default (60s). It bounds accept-time arrival evaluation to a fix no older
+// than this, intentionally at least as strict as the offer contract's
+// worst-case fix age; it is an independent knob from the dispatch liveness
+// window (repository.DriverLivenessWindow, 60s), which can be widened without
+// loosening accept-time arrival (api_plans/STATUS.md [arrival] D1=A).
 const DefaultGeofenceAcceptFixMaxAgeS = 60
 
 // GeofenceAcceptFixMaxAgeFromEnv parses GEOFENCE_ACCEPT_FIX_MAX_AGE_S

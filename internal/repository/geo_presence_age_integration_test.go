@@ -91,8 +91,8 @@ func readPosition(t *testing.T, db *sqlx.DB, id string) (status string, age time
 
 // TestTouchDriverPresenceRefusesAnAncientFix is THE regression test for the age
 // bound. A driver who opens the app far from home and taps online before the
-// first GPS fix used to re-arm the 30 s liveness window at their old
-// coordinates, and FindNearbyDrivers then offered that stale position.
+// first GPS fix used to re-arm the liveness window at their old coordinates,
+// and FindNearbyDrivers then offered that stale position.
 func TestTouchDriverPresenceRefusesAnAncientFix(t *testing.T) {
 	db := presenceAgeDB(t)
 	geo := NewGeoRepo(db)

@@ -18,7 +18,7 @@ export const MAX_PENDING_LOCATION_FIXES = 20;
 /** Skip near-stationary fixes until the heartbeat is due. */
 export const LOCATION_MIN_MOVE_METERS = 10;
 
-/** Keep an online stationary driver within the server's 30 s liveness window. */
+/** Keep an online stationary driver within the server's 60 s liveness window (repository.DriverLivenessWindow). */
 export const LOCATION_HEARTBEAT_MS = 15_000;
 
 /** Initial-session stabilization thresholds. */

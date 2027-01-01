@@ -80,11 +80,20 @@
 - **Driver location stabilization + publish debounce:** session start waits for a stable fix
   (≤30 m accuracy + nearby pair, 4 s best-fix fallback), then the shared controller throttles to
   ≥5 s, skips <10 m stationary updates until a 15 s heartbeat, and coalesces failed fixes into
-  batches; AppState resume no longer force-publishes and web/native fixes carry accuracy/timestamp —
-  `packages/core/src/location.ts:13-27,128-226,289-360`,
+  batches; web/native fixes carry accuracy/timestamp — `packages/core/src/location.ts:13-27,128-226,289-360`,
   `apps/driver/App.tsx:390-478`, `apps/driver/src/core/location.native.ts:17-29`,
   `apps/driver/src/core/location.web.ts:12-25`, `apps/driver/src/core/backgroundTracking.ts:23-100`;
   unit gates green (`packages/core/test/location.test.ts`, `apps/driver/test/background-tracking.test.ts`).
+- **Post-ride dispatch presence refresh:** returning to Online & offers after a completed ride
+  (`exitCompletedTrip`) and foregrounding the app force one location publish that bypasses the
+  throttle/stationary gate (and records the attempt against the shared Android background throttle
+  clock so the native task does not double-send), re-arming server dispatch liveness without an
+  offline/online toggle; the same exit path re-syncs/arms Android background tracking so the
+  foreground service stays armed across ride completion — `apps/driver/src/features/online/presence.ts:20`,
+  `apps/driver/App.tsx:624,1523,1812`, tests `apps/driver/test/presence-refresh.test.ts`.
+  Historical note: the earlier 2026-12-28 stabilization pass deliberately removed AppState
+  resume force-publish; this entry supersedes that for the explicit foreground/receipt-done
+  presence checkpoints only (normal watched-fix publishing still debounces).
 - **Flutter hard-deleted:** `rider_app/`, `driver_app/`, `shared/`, `pubspec.yaml`, `pubspec.lock`,
   `melos_ride_hailing.iml`, Flutter Makefile targets, and Flutter-era plans are gone; rollback tag
   `pre-expo-hard-delete` exists; git history is the archive — `Makefile`, `AGENTS.md:9-35`,

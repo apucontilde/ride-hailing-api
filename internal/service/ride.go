@@ -694,6 +694,40 @@ func serviceActor(role, userID string) authz.Actor {
 	}
 }
 
+// refreshDriverPresenceOnCompletion re-arms the assigned driver's dispatch
+// liveness when a ride completes and their profile still says "online". The
+// completion path has no other presence writer, so a client that pauses its
+// location stream around completion (backgrounding, foreground-service stall,
+// missed stationary heartbeat) would silently age out of dispatch while the app
+// still shows Online until the driver toggled offline/online. Best-effort: the
+// completion is already committed and must never fail or report an error
+// because of this side effect. An explicitly offline driver is never
+// resurrected; a driver with no position row (or one older than
+// DriverPresenceMaxAgeS) stays honestly undispatchable.
+func (s *RideService) refreshDriverPresenceOnCompletion(ride *model.Ride) {
+	if s == nil || s.geoRepo == nil || s.userRepo == nil || ride == nil || ride.DriverID == nil || *ride.DriverID == "" {
+		return
+	}
+	driverID := *ride.DriverID
+	driver, err := s.userRepo.FindDriverByID(driverID)
+	if err != nil {
+		log.Printf("[dispatch] ride %s completed but driver %s profile could not be read for presence refresh: %v", ride.ID, driverID, err)
+		return
+	}
+	if driver == nil || driver.Status != "online" {
+		return
+	}
+	if err := s.geoRepo.TouchDriverPresence(driverID, "online"); err != nil {
+		if errors.Is(err, repository.ErrNotFound) {
+			log.Printf("[dispatch] driver=%s status=online reason=no_position_on_completion: ride %s completed; "+
+				"driver has no dispatchable position (never sent a fix, or the last fix is older than %ds)",
+				driverID, ride.ID, repository.DriverPresenceMaxAgeS)
+			return
+		}
+		log.Printf("[dispatch] ride %s completed but presence refresh failed for driver %s: %v", ride.ID, driverID, err)
+	}
+}
+
 // AdvanceStatus transitions a ride on behalf of the assigned driver (or the
 // internal proximity geofence, actor "system"). The caller identity is checked
 // through the central authz ride-advance policy before the state machine runs;
@@ -748,6 +782,15 @@ func (s *RideService) AdvanceStatus(rideID, newStatus, actor, callerID string) (
 		ride = transitioned
 	} else {
 		ride.Status = newStatus
+	}
+
+	// A completed ride frees the driver for the next dispatch immediately.
+	// Re-arm their dispatch liveness from the last known fix when their profile
+	// still says "online", so a client that goes quiet around completion does
+	// not silently age out of dispatch while the app shows Online. Best-effort:
+	// completion is already committed and must never fail because of this.
+	if newStatus == "completed" {
+		s.refreshDriverPresenceOnCompletion(ride)
 	}
 
 	msg := websocket.OutgoingMessage{

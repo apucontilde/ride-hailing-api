@@ -8,6 +8,7 @@ import (
 
 	"github.com/gorilla/websocket"
 
+	"ride-hailing-api/internal/repository"
 	"ride-hailing-api/tests/testutil"
 )
 
@@ -18,7 +19,7 @@ import (
 // driver when none is online (testutil.MockGeoRepo.FabricateNearbyDriver), so
 // every ride was dispatched to a fictional "simulated-driver". These tests run
 // against NewStrictTestServer instead, where a driver is only reachable if it
-// genuinely went online, pushed a location inside the 30s liveness window, and
+// genuinely went online, pushed a location inside the liveness window, and
 // holds a live /ws connection — exactly the three conditions the production
 // query enforces (internal/repository/geo_repo.go:61-87) plus the hub's
 // IsConnected gate (internal/service/dispatch.go:97).
@@ -244,16 +245,17 @@ func TestNoOfferWhenDriverNeverPushedLocation(t *testing.T) {
 }
 
 // TestNoOfferWhenDriverLocationIsStale pins the dispatch behaviour when a
-// driver's last fix has aged past the 30-second liveness window: the driver
-// stops receiving offers even while their profile still says "online".
+// driver's last fix has aged past the liveness window: the driver stops
+// receiving offers even while their profile still says "online".
 //
-// NOTE: the 30s gate exercised here is MOCK logic, not production SQL. The
+// NOTE: the staleness gate exercised here is MOCK logic, not production SQL. The
 // filter lives in MockGeoRepo.FindNearbyDrivers (tests/testutil/mock_repos.go),
-// which mirrors the shape of the real query only in spirit. This test therefore
-// does NOT certify the real `updated_at > NOW() - INTERVAL '30 seconds'`
-// predicate; coverage of the production GeoRepo.FindNearbyDrivers query belongs
-// to a DB-backed integration test. What is pinned here is the dispatch
-// outcome on top of a candidate set the repo reports as empty.
+// which mirrors the shape of the real query only in spirit and now reads
+// repository.DriverLivenessWindow. This test therefore does NOT certify the
+// real `updated_at > NOW() - make_interval(secs => ...)` predicate; coverage of
+// the production GeoRepo.FindNearbyDrivers query belongs to a DB-backed
+// integration test. What is pinned here is the dispatch outcome on top of a
+// candidate set the repo reports as empty.
 func TestNoOfferWhenDriverLocationIsStale(t *testing.T) {
 	srv := testutil.NewStrictTestServer(t)
 	if srv == nil {
@@ -278,9 +280,9 @@ func TestNoOfferWhenDriverLocationIsStale(t *testing.T) {
 	riderConn := srv.DialWS(t, riderToken)
 	defer func() { _ = riderConn.Close() }()
 
-	// The driver's last fix ages past the 30s window — a parked driver whose
-	// geolocator stream went quiet.
-	srv.GeoRepo.AgeDriverPosition(driverIDOf(t, srv, driverToken), 45*time.Second)
+	// The driver's last fix ages past the liveness window — a parked driver
+	// whose geolocator stream went quiet.
+	srv.GeoRepo.AgeDriverPosition(driverIDOf(t, srv, driverToken), repository.DriverLivenessWindow+time.Minute)
 
 	createResp := srv.DoRequest("POST", "/api/v1/rides", riderToken, map[string]any{
 		"payment_method_type": "cash",

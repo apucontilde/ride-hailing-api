@@ -289,6 +289,20 @@
   records one `skipSocketNotConnected` — `internal/websocket/hub.go:23,220`,
   `internal/service/dispatch.go:194,200`. Closes bug #11 (the driver-side keep-alive half landed in
   the driver app).
+- **Post-ride dispatch presence (driver no longer needs offline/online toggle):** a completed
+  ride re-arms the assigned online driver's dispatch liveness via
+  `RideService.refreshDriverPresenceOnCompletion` (`internal/service/ride.go:707`, called at
+  `:793`; never resurrects an offline profile, never fails completion, no-op without a fresh
+  position row); the dispatch liveness window is widened to 60s
+  (`internal/repository/geo_repo.go:44`) so a quiet client is not dropped by a single missed
+  15s heartbeat; the driver app force-publishes a fix (bypassing throttle/stationary skip and
+  noting the shared Android background clock) on app foreground and on receipt-done
+  (`apps/driver/App.tsx:624,1523,1812`, `apps/driver/src/features/online/presence.ts:20`),
+  keeping the Android foreground-service path armed across completion. Driver app evidence:
+  `apps/driver/test/presence-refresh.test.ts`; Go evidence:
+  `internal/service/ride_completion_presence_test.go`,
+  `tests/dispatch_liveness_test.go` (`TestRideCompletionRefreshesDriverPresence`,
+  `TestRideCompletionDoesNotResurrectOfflineDriver`).
 - `POST /api/v1/driver/rides/:id/decline` is real: bound to `rideHandler.DeclineRide`
   (`internal/router/router.go:254`, `internal/handler/ride_decline.go:25`),
   funnelling through `DispatchService.DeclineOffer` (records `skipDriverDeclined`) — active offer →
@@ -1190,6 +1204,8 @@ The index below keeps every used bug number resolvable for cross-file references
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `[routing]_road_geometry.md` | routing | landed road-edge snapped routing endpoints (`STATUS.md` `[routing]`) | **Open — geometry-accurate road routing/polylines**: importer preserves `ways.gid` into `road_edges.id` + geometry integrity gate (current pgr/geometry ID match only 936/182,903); native graph loads stored `road_edges.geom` LineStrings, snaps/projects/coverage/partial-edge metrics/polylines along full geometry (arc-length `S`, full-edge cost preserved, deadband/clamp once), fail-closed missing/invalid geometry, tests/benchmarks/runbook/docs sync; cross-domain chain head for rider `routing` stage 01 + driver stage 02. |
+| `01_[routing]_right_of_way.md` | routing | `[routing]_road_geometry.md` (open chain head) | **Stage 01 — directionality + road-class preference**: migration adds `oneway`/`highway_type`/`road_class`/`osm_way_id` to `road_network_edges_pgr` (cost stays metres), importer copies direction+class, directed adjacency + direction-aware partial edges, Go class weights (penalty >= 1, flat identity default), boot-time default-off `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`, fail-closed loader, tests/benchmarks/docs; wire contract unchanged |
+| `02_[routing]_turn_restrictions.md` | routing | `01_[routing]_right_of_way.md` (open) | **Stage 02 — turn restrictions**: `road_turn_restrictions` table, importer filter `r/type=restriction` + via-node resolution (skip way-via/conditional/except), loader fail-closed validation, state-expanded (edge-based) A* enforcing `no_*`/`only_*` at junctions and partial-edge boundaries, tests/benchmarks/docs; wire contract unchanged |
 | `[elevation]_duration_calibration_data.md` | elevation | landed elevation cost model + DEM ingest + default-on flip (`STATUS.md` `[routing]`); landed actual trip distance/duration capture (`STATUS.md` `[tracking]`) | **Chain head — local dataset partial/data-blocked; reconciled external reference landed (2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. External shape-only reference (Chen et al. 2017, PLoS ONE, `doi:10.1371/journal.pone.0184142`) reconciled in `data/elevation_duration_calibration/external_reference_*` with citation/extraction/limitations/fit procedure and executed output `external_reference_fit_result.md`; supported for `kUp`/`kDown` only (fixed local `v0`, `vFloor` uncalibrated, `|g|<=0.04`). Remaining: collect real completed ride traces meeting the acceptance bar for a full local four-constant fit |
 | `01_[elevation]_duration_model.md` | elevation | `[elevation]_duration_calibration_data.md` (open chain head) | Grade-aware `total_duration_s`; **partial — external shape-only fallback implemented and verified (STATUS `[elevation]`); remaining: local full four-constant calibration (local `vFloor`/`v0`) and owner reconciliation of the documented downhill branch `1−kDown·|g|` whose constraint forces `kDown=0`**. Distance stays true meters; flat fallback preserved |
 | `[elevation]_pgrouting_parity.md` | elevation | landed pgRouting engine + `elevation_m`/cost model (`STATUS.md` `[routing]`) | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |

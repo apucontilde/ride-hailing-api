@@ -1847,16 +1847,16 @@ func (m *MockGeoRepo) SetFailNext(err error) {
 
 // NewStrictMockGeoRepo returns a repo that never fabricates a driver: a ride
 // is only dispatched to a driver that actually went online, pushed a location
-// inside the 30s liveness window, and is within the search radius.
+// inside the repository.DriverLivenessWindow, and is within the search radius.
 func NewStrictMockGeoRepo() *MockGeoRepo {
 	m := NewMockGeoRepo()
 	m.FabricateNearbyDriver = false
 	return m
 }
 
-// AgeDriverPosition backdates a driver's last fix so the 30s staleness filter
-// (the same INTERVAL the real query uses) excludes them. Used to pin the rule
-// that a driver who stops moving stops being dispatchable.
+// AgeDriverPosition backdates a driver's last fix so the liveness staleness
+// filter (the same INTERVAL the real query uses) excludes them. Used to pin the
+// rule that a driver who stops moving stops being dispatchable.
 func (m *MockGeoRepo) AgeDriverPosition(driverID string, age time.Duration) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -1910,7 +1910,7 @@ func (m *MockGeoRepo) FindNearbyDrivers(lat, lng float64, radiusM float64, limit
 		if d.status != "online" {
 			continue
 		}
-		if time.Since(d.updatedAt) > 30*time.Second {
+		if time.Since(d.updatedAt) > repository.DriverLivenessWindow {
 			continue
 		}
 		dist := haversine(lat, lng, d.lat, d.lng) * 1000
@@ -1989,7 +1989,7 @@ func (m *MockGeoRepo) CountNearbyDrivers(lat, lng float64, radiusM float64) (int
 		if d.status != "online" {
 			continue
 		}
-		if time.Since(d.updatedAt) > 30*time.Second {
+		if time.Since(d.updatedAt) > repository.DriverLivenessWindow {
 			continue
 		}
 		dist := haversine(lat, lng, d.lat, d.lng) * 1000
@@ -2004,7 +2004,7 @@ func (m *MockGeoRepo) MarkStaleDriversOffline() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, d := range m.drivers {
-		if d.status == "online" && time.Since(d.updatedAt) > 30*time.Second {
+		if d.status == "online" && time.Since(d.updatedAt) > repository.DriverLivenessWindow {
 			d.status = "offline"
 		}
 	}
