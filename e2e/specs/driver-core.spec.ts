@@ -159,6 +159,9 @@ function expectReadyRouteFixture(
 
   const polyline = entry.polyline;
   expect(polyline.length).toBeGreaterThanOrEqual(2);
+  // Realistic road geometry is multi-bend: every leg contributes extra points
+  // beyond the ordered snapped waypoints.
+  expect(polyline.length).toBeGreaterThanOrEqual(expectedRawPoints.length + 2);
   const originSnap = driverSnappedPoint(expectedRaw.pickup);
   const dropoffSnap = driverSnappedPoint(expectedRaw.dropoff);
   expect(polyline[0]).toEqual(originSnap);
@@ -991,6 +994,13 @@ test.describe('driver core loop — Expo web', () => {
         stops: [rawStopTwo],
         dropoff: rawDropoff,
       });
+      // The passed stop is gone from the refreshed curved geometry as well.
+      const passedStopSnap = driverSnappedPoint(rawStopOne);
+      expect(pointIndexIn(
+        afterPassRoute?.polyline ?? [],
+        passedStopSnap.lat,
+        passedStopSnap.lng,
+      )).toBe(-1);
 
       await tid(page, 'driver-trip-complete').click();
       await expect(tid(page, 'driver-receipt')).toBeVisible({ timeout: 45_000 });
@@ -1499,7 +1509,8 @@ test.describe('driver core loop — Expo web', () => {
         routeMethods.push(method);
         expect(method).toBe('POST');
         const body = route.request().postDataJSON() as WaypointRouteBody;
-        // Raw-pin estimate: straight line through raw waypoints and raw-only
+        // Raw-pin estimate: the API still sends a straight line through the raw
+        // waypoints (never a road-bent ready polyline) with raw-only
         // snapped_waypoints entries (no snapped fields).
         const response = {
           polyline: polylineThroughBody(body),

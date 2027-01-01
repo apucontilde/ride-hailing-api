@@ -44,6 +44,7 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
   const hostRef = useRef<View | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const markerRefs = useRef<maplibregl.Marker[]>([]);
+  const appliedPaintKeysRef = useRef<string[]>([]);
   const [ready, setReady] = useState(false);
   const initialCameraSyncedRef = useRef(false);
   const userInteractedRef = useRef(false);
@@ -159,19 +160,36 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
     if (!line) {
       if (map.getLayer(ROUTE_LAYER_ID)) map.removeLayer(ROUTE_LAYER_ID);
       if (source) map.removeSource(ROUTE_SOURCE_ID);
+      appliedPaintKeysRef.current = [];
       return undefined;
     }
+    // The shared mapkit builder owns every route paint rule (color/width, dash
+    // metrics, join/cap). Apply its paint wholistically and clear any key the
+    // previous state set but the new shared paint omits (e.g. estimate dashes
+    // when a ready route arrives), so no styling rule is duplicated here.
+    const paint = line.layer.paint as unknown as Readonly<Record<string, unknown>>;
+    const paintKeys = Object.keys(paint);
+    const applyPaint = (): void => {
+      for (const [property, value] of Object.entries(paint)) {
+        map.setPaintProperty(ROUTE_LAYER_ID, property, value ?? null);
+      }
+      for (const property of appliedPaintKeysRef.current) {
+        if (!(property in paint)) {
+          map.setPaintProperty(ROUTE_LAYER_ID, property, null);
+        }
+      }
+      appliedPaintKeysRef.current = paintKeys;
+    };
 
     // Refresh geometry in place while a route is live so location updates do
     // not remove/re-add the line (and fade it) on every response.
     if (source) {
       source.setData(line.feature as unknown as GeoJSON.Feature);
       if (map.getLayer(ROUTE_LAYER_ID)) {
-        map.setPaintProperty(ROUTE_LAYER_ID, 'line-color', line.layer.paint['line-color']);
-        map.setPaintProperty(ROUTE_LAYER_ID, 'line-width', line.layer.paint['line-width']);
-        map.setPaintProperty(ROUTE_LAYER_ID, 'line-dasharray', line.layer.paint['line-dasharray'] ?? null);
+        applyPaint();
       } else {
         map.addLayer(line.layer as maplibregl.LayerSpecification);
+        appliedPaintKeysRef.current = paintKeys;
       }
       return undefined;
     }
@@ -187,6 +205,7 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
       },
     } as maplibregl.LayerSpecification;
     map.addLayer(layer);
+    appliedPaintKeysRef.current = paintKeys;
     const frame = globalThis.requestAnimationFrame(() => {
       if (map.getLayer(ROUTE_LAYER_ID)) map.setPaintProperty(ROUTE_LAYER_ID, 'line-opacity', 1);
     });

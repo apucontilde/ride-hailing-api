@@ -1038,6 +1038,29 @@ function driverRawPoints(body: DriverWaypointRouteBody): DriverRouteWaypoint[] {
   ];
 }
 
+/**
+ * Deterministic off-chord road bend between two consecutive snapped waypoints.
+ * The offset is capped relative to the segment so short city blocks still get
+ * visible curvature without any bend coinciding with a raw request pin.
+ */
+function driverRoadBend(
+  from: DriverRouteWaypoint,
+  to: DriverRouteWaypoint,
+  fraction: number,
+  side: number,
+): DriverRouteWaypoint {
+  const dLat = to.lat - from.lat;
+  const dLng = to.lng - from.lng;
+  const length = Math.hypot(dLat, dLng);
+  if (length === 0) return { ...from };
+  const offset = Math.min(0.0009, length * 0.18) * side;
+  const scale = offset / length;
+  return {
+    lat: from.lat + dLat * fraction + dLng * scale,
+    lng: from.lng + dLng * fraction - dLat * scale,
+  };
+}
+
 /** Raw-only ordered waypoints for a raw-pin estimate (no snapped fields). */
 export function driverEstimateWaypoints(body: DriverWaypointRouteBody): SnappedWaypointFixture[] {
   return buildSnappedWaypoints(driverRawPoints(body).map((raw) => ({ raw })));
@@ -1056,10 +1079,15 @@ export function driverReadyWaypoints(body: DriverWaypointRouteBody): SnappedWayp
   );
 }
 
-/** Ready road route fixture: snapped endpoints/geometry + additive `snapped_waypoints`. */
+/**
+ * Ready road route fixture: snapped endpoints plus realistic multi-bend
+ * road-following geometry through every ordered snapped stop. The polyline
+ * still starts/ends at the snapped endpoints, preserves stop order, never
+ * contains a raw request pin, and never duplicates the destination.
+ */
 export function buildDriverReadyRoute(body: DriverWaypointRouteBody): DriverSnappedRouteResponse {
   const waypoints = driverReadyWaypoints(body);
-  const polyline: DriverRouteWaypoint[] = [];
+  const roadWaypoints: DriverRouteWaypoint[] = [];
   for (const waypoint of waypoints) {
     if (
       waypoint.snapped_lat === undefined
@@ -1068,11 +1096,41 @@ export function buildDriverReadyRoute(body: DriverWaypointRouteBody): DriverSnap
       || waypoint.snapped_lng === null
     ) continue;
     const point = { lat: waypoint.snapped_lat, lng: waypoint.snapped_lng };
+    const previous = roadWaypoints[roadWaypoints.length - 1];
+    if (!previous || previous.lat !== point.lat || previous.lng !== point.lng) {
+      roadWaypoints.push(point);
+    }
+  }
+  const rawKeys = new Set(driverRawPoints(body).map((point) => `${point.lat},${point.lng}`));
+  const polyline: DriverRouteWaypoint[] = [];
+  const pushPoint = (point: DriverRouteWaypoint): void => {
     const previous = polyline[polyline.length - 1];
     if (!previous || previous.lat !== point.lat || previous.lng !== point.lng) {
       polyline.push(point);
     }
-  }
+  };
+  const pushBend = (
+    from: DriverRouteWaypoint,
+    to: DriverRouteWaypoint,
+    fraction: number,
+    side: number,
+  ): void => {
+    let candidate = driverRoadBend(from, to, fraction, side);
+    let attempt = 1;
+    while (rawKeys.has(`${candidate.lat},${candidate.lng}`)) {
+      attempt += 1;
+      candidate = driverRoadBend(from, to, fraction, side * attempt);
+    }
+    pushPoint(candidate);
+  };
+  roadWaypoints.forEach((waypoint, index) => {
+    pushPoint(waypoint);
+    const next = roadWaypoints[index + 1];
+    if (!next) return;
+    // Two opposite-side bends per leg create a curved, multi-bend road shape.
+    pushBend(waypoint, next, 0.3, 1);
+    pushBend(waypoint, next, 0.65, -1);
+  });
   return {
     polyline,
     snapped_waypoints: waypoints,

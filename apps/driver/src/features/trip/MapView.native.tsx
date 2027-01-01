@@ -49,14 +49,7 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
     () => resolveMapFramingPoints(route, display),
     [route, display],
   );
-  const nativeLine = nativePolylineProps(route, tokens);
-  const line = nativeLine ? {
-    coordinates: nativeLine.coordinates,
-    color: nativeLine.lineColor,
-    width: nativeLine.lineWidth,
-    dashed: nativeLine.dashed,
-    dashArray: nativeLine.dashArray,
-  } : undefined;
+  const line = nativePolylineProps(route, tokens);
   const [cameraVersion, setCameraVersion] = useState(0);
   const cameraRef = useRef<CameraRef | null>(null);
   const [locatorFocus, setLocatorFocusState] = useState<LocatorFocus>('idle');

@@ -94,6 +94,11 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
     padding?: Record<string, number>;
     lngLat?: [number, number];
     zoom?: number;
+    data?: unknown;
+    id?: string;
+    type?: string;
+    source?: string;
+    paint?: unknown;
   }
   const Container = ({ children }: MockProps) =>
     React.createElement('div', { 'data-maplibre': 'true' }, children);
@@ -116,12 +121,24 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
       { 'data-testid': 'mock-marker', 'data-lnglat': JSON.stringify(lngLat) },
       children,
     );
+  const GeoJSONSource = ({ children, data }: MockProps) =>
+    React.createElement(
+      'div',
+      { 'data-testid': 'mock-geojson-source', 'data-geo-data': JSON.stringify(data) },
+      children,
+    );
+  const Layer = ({ paint, id }: MockProps) =>
+    React.createElement('div', {
+      'data-testid': 'mock-line-layer',
+      'data-layer-id': id,
+      'data-paint': JSON.stringify(paint),
+    });
   return {
     Map: Container,
     Camera,
     Marker,
-    GeoJSONSource: ({ children }: MockProps) => React.createElement('div', null, children),
-    Layer: () => null,
+    GeoJSONSource,
+    Layer,
   };
 });
 
@@ -415,5 +432,74 @@ describe('driver native MapView snapped markers and camera', () => {
     expect(html).toContain(
       `data-center="[${PICKUP_SNAP.snappedLng},${PICKUP_SNAP.snappedLat}]"`,
     );
+  });
+
+  it('renders dense curved route geometry verbatim with shared paint on the native line layer', () => {
+    const denseCurved = [
+      PICKUP,
+      { lat: 9.9405, lng: -84.0692 },
+      { lat: 9.941, lng: -84.0683 },
+      { lat: 9.9425, lng: -84.067 },
+      { lat: 9.945, lng: -84.064 },
+      { lat: 9.948, lng: -84.061 },
+      DROPOFF,
+    ];
+    const extractJson = (name: string, html: string): unknown => {
+      const match = new RegExp(`${name}="([^"]*)"`).exec(html);
+      expect(match?.[1], `missing ${name}`).toBeDefined();
+      return JSON.parse(decodeAttr(match?.[1] ?? ''));
+    };
+    const readyHtml = render(
+      createElement(MapViewNative, {
+        route: { status: 'ready', coordinates: denseCurved },
+        pickup: PICKUP,
+        dropoff: DROPOFF,
+      }),
+    );
+    const readyFeature = extractJson('data-geo-data', readyHtml) as {
+      geometry: { coordinates: number[][] };
+      properties: { dashed: boolean };
+    };
+    expect(readyFeature.geometry.coordinates).toEqual(
+      denseCurved.map((point) => [point.lng, point.lat]),
+    );
+    expect(readyFeature.geometry.coordinates).toHaveLength(denseCurved.length);
+    expect(readyFeature.properties.dashed).toBe(false);
+    const readyPaint = extractJson('data-paint', readyHtml) as Record<string, unknown>;
+    expect(readyPaint['line-color']).toBeTruthy();
+    expect(typeof readyPaint['line-width']).toBe('number');
+    expect(readyPaint['line-dasharray']).toBeUndefined();
+
+    const estimateHtml = render(
+      createElement(MapViewNative, {
+        route: { status: 'estimate', coordinates: denseCurved },
+        pickup: PICKUP,
+        dropoff: DROPOFF,
+      }),
+    );
+    const estimateFeature = extractJson('data-geo-data', estimateHtml) as {
+      geometry: { coordinates: number[][] };
+      properties: { dashed: boolean };
+    };
+    expect(estimateFeature.geometry.coordinates).toEqual(
+      denseCurved.map((point) => [point.lng, point.lat]),
+    );
+    expect(estimateFeature.properties.dashed).toBe(true);
+    const estimatePaint = extractJson('data-paint', estimateHtml) as Record<string, unknown>;
+    expect(estimatePaint['line-dasharray']).toHaveLength(2);
+    expect(estimatePaint['line-color']).toBe(readyPaint['line-color']);
+    expect(estimatePaint['line-width']).toBe(readyPaint['line-width']);
+  });
+
+  it('renders no native route source or line layer for an error route', () => {
+    const html = render(
+      createElement(MapViewNative, {
+        route: { status: 'error' },
+        pickup: PICKUP,
+        dropoff: DROPOFF,
+      }),
+    );
+    expect(html).not.toContain('data-testid="mock-geojson-source"');
+    expect(html).not.toContain('data-testid="mock-line-layer"');
   });
 });
