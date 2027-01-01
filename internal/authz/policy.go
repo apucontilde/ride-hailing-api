@@ -36,6 +36,7 @@ const (
 	RideActionPassStop             RideAction = "pass_stop"
 	RideActionPreviewCancellation  RideAction = "preview_cancellation"
 	RideActionConfirmCashReceived  RideAction = "confirm_cash_received"
+	RideActionReportCashPayment    RideAction = "report_cash_payment"
 )
 
 // Privileged scope helpers. Read scopes are honored only for admin/support
@@ -410,6 +411,16 @@ func CanModifyRide(actor Actor, ride model.Ride, action RideAction) Decision {
 		// role, including the rider owner) are hidden rather than forbidden.
 		// Non-cash/non-completed state outcomes are the service's 409 contract.
 		if !assigned {
+			return Deny(ReasonHidden)
+		}
+		return Allow()
+
+	case RideActionReportCashPayment:
+		// Rider-reported Cash payment is owner-rider-only with a hidden-404
+		// pattern: foreign riders, drivers (even assigned) and other roles are
+		// hidden rather than forbidden. Non-cash/non-completed state outcomes
+		// are the service's 409 contract.
+		if !owner {
 			return Deny(ReasonHidden)
 		}
 		return Allow()

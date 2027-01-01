@@ -493,6 +493,78 @@ func (m *MockPaymentDomainRepo) ConfirmCashReceived(ctx context.Context, req rep
 	return &repository.ConfirmCashReceivedResult{Ride: updated, PaymentID: paymentSnapshot.ID}, nil
 }
 
+// ReportCashPayment mirrors production's advisory rider cash report: owner +
+// completed Cash + pending validation, idempotent replay for already-reported
+// or already-paid rides, version-guarded first transition setting
+// cash_payment_reported_at, and a transactional audit hook. It never mutates
+// payments, ledger or earnings.
+func (m *MockPaymentDomainRepo) ReportCashPayment(ctx context.Context, req repository.ReportCashPaymentRequest) (*repository.ReportCashPaymentResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	m.mu.Lock()
+	rideRepo := m.rideRepo
+	m.mu.Unlock()
+	if rideRepo == nil {
+		return nil, errors.New("mock cash payment report: ride repository not linked")
+	}
+	ride, err := rideRepo.FindByID(req.RideID)
+	if err != nil {
+		return nil, err
+	}
+	if ride.RiderID == "" || ride.RiderID != req.RiderID {
+		return nil, fmt.Errorf("lock ride for cash payment report: %w: %w", repository.ErrNotFound, errors.New("not owner"))
+	}
+	if ride.PaymentMethodType != model.PaymentMethodTypeCash {
+		return nil, fmt.Errorf("report cash payment: %w: %w", repository.ErrConflict, repository.ErrCashPaymentNotSupported)
+	}
+	if ride.Status != "completed" {
+		return nil, fmt.Errorf("report cash payment: %w: %w", repository.ErrConflict, repository.ErrCashPaymentNotCompleted)
+	}
+	if ride.PaymentStatus == model.PaymentStatusPaid || ride.CashPaymentReportedAt != nil {
+		return &repository.ReportCashPaymentResult{Ride: ride, FirstReport: false}, nil
+	}
+	if ride.PaymentStatus != model.PaymentStatusPending {
+		return nil, fmt.Errorf("report cash payment: %w: payment_status=%s: %w",
+			repository.ErrConflict, ride.PaymentStatus, repository.ErrCashPaymentNotConfirmable)
+	}
+	if req.ExpectedVersion != nil && ride.Version != *req.ExpectedVersion {
+		return nil, fmt.Errorf("report cash payment: %w: %w", repository.ErrStaleVersion, repository.ErrConflict)
+	}
+	snapshot := cloneRideForMock(ride)
+	rideRepo.mu.Lock()
+	stored, ok := rideRepo.rides[ride.ID]
+	if !ok {
+		rideRepo.mu.Unlock()
+		return nil, fmt.Errorf("lock ride for cash payment report: %w", repository.ErrNotFound)
+	}
+	reportedAt := now
+	stored.CashPaymentReportedAt = &reportedAt
+	stored.UpdatedAt = now
+	stored.Version++
+	updated := cloneRideForMock(stored)
+	rideRepo.mu.Unlock()
+
+	if req.Hooks.RecordAudit != nil {
+		driverID := ""
+		if updated.DriverID != nil {
+			driverID = *updated.DriverID
+		}
+		info := repository.ReportCashPaymentInfo{RideID: updated.ID, RiderID: updated.RiderID, DriverID: driverID}
+		if herr := req.Hooks.RecordAudit(ctx, nil, info); herr != nil {
+			rideRepo.mu.Lock()
+			rideRepo.rides[ride.ID] = snapshot
+			rideRepo.mu.Unlock()
+			return nil, fmt.Errorf("record cash payment report audit: %w", herr)
+		}
+	}
+	return &repository.ReportCashPaymentResult{Ride: updated, FirstReport: true}, nil
+}
+
 func (m *MockPaymentDomainRepo) verifyMockCashReplay(
 	ride *model.Ride,
 	payment *model.Payment,

@@ -1,11 +1,11 @@
 {
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/openapi.json",
-  "sourceSha256": "6407b1cea410bb628ae70048c96362e8d3c3dcd84a682ce03ab2bf30807c1104",
+  "sourceSha256": "c15658c89a6253afc84b8981aad0cd4d1ca5cacaf20905048995e26e5fa774ca",
   "overlaysSha256": "d33178c98b7bd3cb8eac8d778a3fb84be98e33c22f1473ee677e3b3b0489a63e",
   "specVersion": "3.1.0",
   "definitionCount": 158,
-  "operationCount": 120,
+  "operationCount": 121,
   "errorRegistryVersion": "1.0",
   "errorCodeCount": 11,
   "idempotencyRequiredOperations": [
@@ -22,6 +22,7 @@
     "postRidesByIdCancel",
     "postRidesByIdCancellationFeeAttempts",
     "postRidesByIdPaymentAttempts",
+    "postRidesByIdPaymentCashReport",
     "postRidesByIdRate",
     "postRidesByIdTip",
     "putDriverRidesByIdStatus",

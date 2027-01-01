@@ -1,5 +1,5 @@
 // GENERATED FILE — DO NOT EDIT.
-// Source: docs/openapi.json (sha256 6407b1cea410bb62…).
+// Source: docs/openapi.json (sha256 c15658c89a6253af…).
 // Regenerate with: npm run api:generate. Verified by: npm run api:check.
 
 import { z } from 'zod';
@@ -859,6 +859,7 @@ export const ModelRideSchema = z.object({
   "cancellation_reason_label": z.string().optional(),
   "cancelled_at": z.string().nullable().optional(),
   "cancelled_by": z.string().optional(),
+  "cash_payment_reported_at": z.string().optional(),
   "completed_at": z.string().nullable().optional(),
   "created_at": z.string().optional(),
   "distance_fare": z.number().optional(),

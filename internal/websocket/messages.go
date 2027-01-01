@@ -119,6 +119,10 @@ type RideUpdateData struct {
 	// rides.payment_status (pending/paid/failed) so a connected client can show
 	// a failed payment without an extra poll.
 	PaymentStatus string `json:"payment_status,omitempty"`
+	// CashPaymentReportedAt is additive on the rider-reported Cash payment
+	// frame (migration 055): when the rider reported paying the driver directly.
+	// Advisory only; it never changes payment_status.
+	CashPaymentReportedAt *time.Time `json:"cash_payment_reported_at,omitempty"`
 }
 
 type DriverInfo struct {

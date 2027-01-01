@@ -104,6 +104,7 @@ func setupPaymentSchema(t *testing.T) *sqlx.DB {
 		payment_paid_at TIMESTAMPTZ,
 		payment_failed_at TIMESTAMPTZ,
 		payment_failure_reason TEXT NOT NULL DEFAULT '',
+		cash_payment_reported_at TIMESTAMPTZ,
 		quoted_base_fare DOUBLE PRECISION,
 		quoted_distance_fare DOUBLE PRECISION,
 		quoted_time_fare DOUBLE PRECISION,

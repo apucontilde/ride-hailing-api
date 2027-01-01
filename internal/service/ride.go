@@ -1286,6 +1286,56 @@ func (s *RideService) ConfirmCashReceived(ctx context.Context, rideID, driverID 
 	return s.payments.ConfirmCashReceived(ctx, rideID, driverID, expectedVersion)
 }
 
+// ReportCashPayment delegates the owning rider's advisory "I paid cash"
+// report to the payment domain (migration 055). Only the first successful
+// transition emits the canonical ride.updated frame and best-effort offline
+// push to the assigned driver; repeats emit nothing.
+func (s *RideService) ReportCashPayment(ctx context.Context, rideID, riderID string, expectedVersion *int64) (*model.Ride, error) {
+	ride, firstReport, err := s.payments.ReportCashPayment(ctx, rideID, riderID, expectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if firstReport {
+		s.notifyDriverCashPaymentReported(ride)
+	}
+	return ride, nil
+}
+
+// notifyDriverCashPaymentReported tells the assigned driver that the rider
+// reported paying the Cash fare. It emits the canonical WS ride.updated frame
+// (additive cash_payment_reported_at) and a best-effort push when the driver
+// has no live socket. The report is advisory and never implies payment_status
+// moved off pending.
+func (s *RideService) notifyDriverCashPaymentReported(ride *model.Ride) {
+	if s == nil || ride == nil || ride.DriverID == nil || *ride.DriverID == "" {
+		return
+	}
+	driverID := *ride.DriverID
+	if s.hub != nil {
+		s.hub.SendToUser(driverID, websocket.OutgoingMessage{
+			Type: "ride.updated",
+			Data: websocket.RideUpdateData{
+				RideID:                ride.ID,
+				Version:               ride.Version,
+				Status:                ride.Status,
+				Timestamp:             time.Now(),
+				PaymentStatus:         ride.PaymentStatus,
+				CashPaymentReportedAt: ride.CashPaymentReportedAt,
+			},
+		})
+	}
+	s.notifyOffline(driverID, push.Message{
+		Title: "Rider reported cash payment",
+		Body:  "The rider reported paying the cash fare. Confirm receipt in the app.",
+		Data: map[string]string{
+			"type":           "ride.updated",
+			"status":         ride.Status,
+			"ride_id":        ride.ID,
+			"payment_status": ride.PaymentStatus,
+		},
+	})
+}
+
 // RetryPayment delegates to the payment domain's attempt/charge path.
 func (s *RideService) RetryPayment(rideID, riderID string) (*model.Ride, error) {
 	return s.payments.RetryPayment(rideID, riderID)

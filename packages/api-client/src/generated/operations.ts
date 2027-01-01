@@ -112,6 +112,7 @@ export const API_PATHS = {
   postRidesByIdCancel: "/api/v1/rides/:id/cancel",
   postRidesByIdCancellationFeeAttempts: "/api/v1/rides/:id/cancellation-fee/attempts",
   postRidesByIdPaymentAttempts: "/api/v1/rides/:id/payment/attempts",
+  postRidesByIdPaymentCashReport: "/api/v1/rides/:id/payment/cash-report",
   postRidesByIdRate: "/api/v1/rides/:id/rate",
   postRidesByIdTip: "/api/v1/rides/:id/tip",
   postSos: "/api/v1/sos",
@@ -1314,6 +1315,19 @@ export const OPERATIONS = {
     idempotencyKeyRequired: true,
     response: schemas.HandlerPaymentAttemptResponseSchema,
   }),
+  /** POST /api/v1/rides/{id}/payment/cash-report — spec operationId: postRides-ByID-payment-cash-report */
+  postRidesByIdPaymentCashReport: defineOperation({
+    id: "postRidesByIdPaymentCashReport",
+    specOperationId: "postRides-ByID-payment-cash-report",
+    method: "POST",
+    path: "/api/v1/rides/:id/payment/cash-report",
+    successStatuses: [200],
+    errorStatuses: [400, 401, 403, 404, 409, 422, 500],
+    auth: true,
+    idempotencyKeyRequired: true,
+    requestBodySchema: schemas.HandlerConfirmCashReceivedRequestSchema,
+    response: schemas.HandlerRideWithStopsResponseSchema,
+  }),
   /** POST /api/v1/rides/{id}/rate — spec operationId: postRides-ByID-rate */
   postRidesByIdRate: defineOperation({
     id: "postRidesByIdRate",
@@ -2333,6 +2347,16 @@ export class ApiClient {
     headers?: Record<string, string>,
   }, init?: RequestInit): Promise<types.HandlerPaymentAttemptResponse> {
     return this.call(OPERATIONS.postRidesByIdPaymentAttempts, { path: { "id": String(args.id) }, headers: args.headers }, init);
+  }
+
+  /** POST /api/v1/rides/{id}/payment/cash-report */
+  postRidesByIdPaymentCashReport(args: {
+    "id": string,
+    "expected_version"?: string,
+    body: types.HandlerConfirmCashReceivedRequest,
+    headers?: Record<string, string>,
+  }, init?: RequestInit): Promise<types.HandlerRideWithStopsResponse> {
+    return this.call(OPERATIONS.postRidesByIdPaymentCashReport, { body: args.body, path: { "id": String(args.id) }, query: { "expected_version": args.expected_version }, headers: args.headers }, init);
   }
 
   /** POST /api/v1/rides/{id}/rate */

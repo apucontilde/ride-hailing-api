@@ -87,6 +87,7 @@ const ridesFullColumnsDDL = `
 			payment_failed_at       TIMESTAMPTZ,
 			payment_failure_reason  TEXT          NOT NULL DEFAULT ''
 				CHECK (payment_failure_reason IN ('', 'card_declined', 'expired_card', 'insufficient_funds', 'processing_error', 'payment_failed')),
+			cash_payment_reported_at TIMESTAMPTZ,
 			quoted_base_fare        DOUBLE PRECISION,
 			quoted_distance_fare    DOUBLE PRECISION,
 			quoted_time_fare        DOUBLE PRECISION,

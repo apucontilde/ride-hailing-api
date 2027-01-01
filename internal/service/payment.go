@@ -236,6 +236,61 @@ const MsgCashPaymentAttemptNotAllowed = "Cash rides are paid directly to the dri
 // transaction (migration 051).
 const CashReceiptAuditAction = "payment.cash_received"
 
+// CashReportAuditAction is the audit action recorded inside the rider cash
+// payment report transaction (migration 055).
+const CashReportAuditAction = "payment.cash_reported"
+
+// ReportCashPayment records the owning rider's advisory report that a completed
+// Cash ride was paid directly. It never transitions payment_status or mutates
+// ledger/earning rows; firstReport is true only on the transition that set
+// cash_payment_reported_at and bumped the ride version. The repository owns the
+// single transaction; this method supplies the transactional audit hook.
+func (s *PaymentService) ReportCashPayment(ctx context.Context, rideID, riderID string, expectedVersion *int64) (*model.Ride, bool, error) {
+	if s == nil || s.domain == nil {
+		return nil, false, errors.New("payment domain repository is not configured")
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	hooks := repository.ReportCashPaymentHooks{
+		RecordAudit: func(ctx context.Context, tx *sqlx.Tx, info repository.ReportCashPaymentInfo) error {
+			if s.audit == nil {
+				return nil
+			}
+			entry := AuditEntry{
+				ActorID:      info.RiderID,
+				ActorRole:    "rider",
+				Action:       CashReportAuditAction,
+				ResourceType: "ride",
+				ResourceID:   info.RideID,
+				Outcome:      "success",
+				Metadata: map[string]any{
+					"ride_id":          info.RideID,
+					"rider_id":         info.RiderID,
+					"driver_id":        info.DriverID,
+					"method_type":      model.PaymentMethodTypeCash,
+					"payment_reported": true,
+				},
+			}
+			if tx == nil {
+				return s.audit.Record(ctx, entry)
+			}
+			return s.audit.RecordTx(ctx, tx, entry)
+		},
+	}
+	result, err := s.domain.ReportCashPayment(ctx, repository.ReportCashPaymentRequest{
+		RideID:          rideID,
+		RiderID:         riderID,
+		ExpectedVersion: expectedVersion,
+		Now:             time.Now().UTC(),
+		Hooks:           hooks,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return result.Ride, result.FirstReport, nil
+}
+
 // UpdatePaymentMethod replaces the ride's payment selection inside the
 // repository's ride-row-locked transaction and returns the updated ride. The
 // selection is explicit Cash (paymentMethodType == "cash", paymentMethodID

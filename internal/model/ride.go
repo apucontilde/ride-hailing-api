@@ -87,6 +87,11 @@ type Ride struct {
 	PaymentPaidAt        *time.Time `db:"payment_paid_at" json:"payment_paid_at"`
 	PaymentFailedAt      *time.Time `db:"payment_failed_at" json:"payment_failed_at"`
 	PaymentFailureReason string     `db:"payment_failure_reason" json:"payment_failure_reason"`
+	// CashPaymentReportedAt is the additive nullable advisory timestamp when
+	// the owning rider reported paying the Cash fare directly (migration 055).
+	// It is never settlement evidence: payment_status remains accounting truth
+	// until the assigned driver confirms receipt.
+	CashPaymentReportedAt *time.Time `db:"cash_payment_reported_at" json:"cash_payment_reported_at"`
 
 	// Quote-vs-final split (migration 022,
 	// api_plans/STATUS.md [fare]). On completion the

@@ -124,6 +124,11 @@ type PaymentDomainRepository interface {
 	// rides, ride_fare payment, capture ledger, cash earning confirmation,
 	// outbox and audit, with lock order ride -> payment -> driver earning.
 	ConfirmCashReceived(ctx context.Context, req ConfirmCashReceivedRequest) (*ConfirmCashReceivedResult, error)
+	// ReportCashPayment records the owning rider's advisory report that a
+	// completed Cash ride's fare was paid directly (migration 055). It never
+	// mutates payment_status, ledger or earnings; a repeat on an already
+	// reported or paid ride is an idempotent no-op.
+	ReportCashPayment(ctx context.Context, req ReportCashPaymentRequest) (*ReportCashPaymentResult, error)
 	FindPaymentByID(ctx context.Context, id string) (*model.Payment, error)
 	FindPaymentByRide(ctx context.Context, rideID, kind string) (*model.Payment, error)
 	ListLedgerEntries(ctx context.Context, paymentID string) ([]model.PaymentLedgerEntry, error)

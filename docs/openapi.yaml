@@ -2300,6 +2300,13 @@ components:
                         is the authoritative integer-minor fee; legacy float mirrors are no
                         longer read or written (migration 048/049).
                     type: string
+                cash_payment_reported_at:
+                    description: |-
+                        CashPaymentReportedAt is the additive nullable advisory timestamp when
+                        the owning rider reported paying the Cash fare directly (migration 055).
+                        It is never settlement evidence: payment_status remains accounting truth
+                        until the assigned driver confirms receipt.
+                    type: string
                 completed_at:
                     type: string
                 created_at:
@@ -8673,6 +8680,105 @@ paths:
                 - rides
             x-idempotency-category: payments
             x-idempotency-required: true
+    /api/v1/rides/{id}/payment/cash-report:
+        post:
+            description: 'The owning rider reports that a completed Cash ride''s fare was paid directly to the driver. Advisory only: never changes payment_status, ledger or driver earnings (only the assigned driver''s confirm-received endpoint settles Cash). Allowed only for a completed Cash ride whose payment_status is pending; repeating on an already-reported or already-paid ride is an idempotent no-op returning the current ride without a version bump. Foreign rides are hidden as 404; non-cash or non-completed rides answer 409 CONFLICT. The first successful report sets cash_payment_reported_at, bumps version (X-Entity-Version), notifies the assigned driver via WS ride.updated plus best-effort push, and records an audit event. Requires Idempotency-Key.'
+            operationId: postRides-ByID-payment-cash-report
+            parameters:
+                - description: Ride ID
+                  in: path
+                  name: id
+                  required: true
+                  schema:
+                    type: string
+                - description: Required idempotency key (1-255 visible ASCII characters). Missing/malformed -> 422 VALIDATION_ERROR.
+                  in: header
+                  name: Idempotency-Key
+                  required: true
+                  schema:
+                    type: string
+                - description: Optimistic-concurrency version; alternative to expected_version
+                  in: header
+                  name: X-Expected-Version
+                  schema:
+                    type: string
+                - description: Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version
+                  in: header
+                  name: If-Match
+                  schema:
+                    type: string
+                - description: Optimistic-concurrency version; alternative to expected_version in the body/header
+                  in: query
+                  name: expected_version
+                  schema:
+                    type: string
+            requestBody:
+                content:
+                    application/json:
+                        schema:
+                            $ref: '#/components/schemas/HandlerConfirmCashReceivedRequest'
+                description: Optional expected_version (body field; header/query alternatives also accepted)
+            responses:
+                "200":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerRideWithStopsResponse'
+                    description: OK
+                    headers:
+                        X-Entity-Version:
+                            description: Current optimistic-concurrency version of the ride
+                            schema:
+                                type: string
+                "400":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerErrorResponse'
+                    description: Malformed request body
+                "401":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerErrorResponse'
+                    description: Authentication required
+                "403":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerErrorResponse'
+                    description: Rider access required
+                "404":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerErrorResponse'
+                    description: Ride not found
+                "409":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerErrorResponse'
+                    description: Ride is not a completed Cash ride or the expected version is stale
+                "422":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerErrorResponse'
+                    description: Validation error or missing/invalid Idempotency-Key
+                "500":
+                    content:
+                        application/json:
+                            schema:
+                                $ref: '#/components/schemas/HandlerErrorResponse'
+                    description: Failed to report cash payment
+            security:
+                - BearerAuth: []
+            summary: Report a Cash ride payment (rider advisory)
+            tags:
+                - rides
+            x-idempotency-category: payments
+            x-idempotency-required: true
     /api/v1/rides/{id}/rate:
         post:
             description: Submits a 1-5 rating for the other party on a completed ride.
@@ -9184,6 +9290,11 @@ x-idempotency-registry:
           category: payments
           note: payment charge attempt
         - method: POST
+          path: /api/v1/rides/{id}/payment/cash-report
+          required: true
+          category: payments
+          note: rider-reported Cash payment advisory
+        - method: POST
           path: /api/v1/rides/{id}/cancellation-fee/attempts
           required: true
           category: payments
@@ -9328,4 +9439,4 @@ x-idempotency-registry:
           required: false
           category: admin-cancellations
           note: admin fee policy archive requires reason + header/body idempotency_key
-    version: "1.3"
+    version: "1.4"

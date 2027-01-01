@@ -1406,6 +1406,95 @@ func (h *RideHandler) ConfirmCashReceived(c *gin.Context) {
 	c.JSON(http.StatusOK, RideWithStopsResponse{Ride: driverSafeRide(ride), Stops: stops})
 }
 
+// ReportCashPayment godoc
+//
+//	@Summary		Report a Cash ride payment (rider advisory)
+//	@Description	The owning rider reports that a completed Cash ride's fare was paid directly to the driver. Advisory only: never changes payment_status, ledger or driver earnings (only the assigned driver's confirm-received endpoint settles Cash). Allowed only for a completed Cash ride whose payment_status is pending; repeating on an already-reported or already-paid ride is an idempotent no-op returning the current ride without a version bump. Foreign rides are hidden as 404; non-cash or non-completed rides answer 409 CONFLICT. The first successful report sets cash_payment_reported_at, bumps version (X-Entity-Version), notifies the assigned driver via WS ride.updated plus best-effort push, and records an audit event. Requires Idempotency-Key.
+//	@Tags			rides
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			id					path		string						true	"Ride ID"
+//	@Param			Idempotency-Key		header		string						true	"Idempotency key"
+//	@Param			body				body		confirmCashReceivedRequest	false	"Optional expected_version (body field; header/query alternatives also accepted)"
+//	@Param			X-Expected-Version	header		string						false	"Optimistic-concurrency version; alternative to expected_version"
+//	@Param			If-Match			header		string						false	"Optimistic-concurrency version (weak/version= forms accepted); alternative to expected_version"
+//	@Param			expected_version	query		string						false	"Optimistic-concurrency version; alternative to expected_version in the body/header"
+//	@Success		200					{object}	RideWithStopsResponse
+//	@Header			200					{string}	X-Entity-Version	"Current optimistic-concurrency version of the ride"
+//	@Failure		400					{object}	ErrorResponse		"Malformed request body"
+//	@Failure		401					{object}	ErrorResponse		"Authentication required"
+//	@Failure		403					{object}	ErrorResponse		"Rider access required"
+//	@Failure		404					{object}	ErrorResponse		"Ride not found"
+//	@Failure		409					{object}	ErrorResponse		"Ride is not a completed Cash ride or the expected version is stale"
+//	@Failure		422					{object}	ErrorResponse		"Validation error or missing/invalid Idempotency-Key"
+//	@Failure		500					{object}	ErrorResponse		"Failed to report cash payment"
+//	@Router			/api/v1/rides/{id}/payment/cash-report [post]
+func (h *RideHandler) ReportCashPayment(c *gin.Context) {
+	id := c.Param("id")
+	if !uuidRE.MatchString(id) {
+		fail(c, http.StatusUnprocessableEntity, "VALIDATION_ERROR", "invalid ride id",
+			fmt.Errorf("[rides] report cash payment: invalid ride_id value=%q", id))
+		return
+	}
+	req, ok := decodeOptionalConfirmCashBody(c)
+	if !ok {
+		return
+	}
+	expectedVersion, ok := parseExpectedVersion(c, req.ExpectedVersion)
+	if !ok {
+		return
+	}
+	current, err := h.rideRepo.FindByID(id)
+	if err != nil {
+		respondRepo(c, err, "ride not found", "", "failed to report cash payment")
+		return
+	}
+	actor := actorFromContext(c)
+	if failAuthz(c, authz.CanModifyRide(actor, *current, authz.RideActionReportCashPayment), authzErrorMessages{
+		hidden:          "ride not found",
+		forbidden:       "forbidden",
+		unauthenticated: "authentication required",
+	}, nil) {
+		return
+	}
+	if h.rideService == nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to report cash payment",
+			errors.New("ride service is not configured"))
+		return
+	}
+	// Load the itinerary before committing the report (same rationale as
+	// ConfirmCashReceived: a completed ride's stops are immutable, and a
+	// stop-read failure answers 500 before any audit/mutation).
+	stops, serr := h.rideRepo.FindStopsByRideID(id)
+	if serr != nil {
+		fail(c, http.StatusInternalServerError, "INTERNAL", "failed to load ride stops", serr)
+		return
+	}
+	ride, err := h.rideService.ReportCashPayment(c.Request.Context(), id, actor.UserID, expectedVersion)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrNotRideRider), errors.Is(err, repository.ErrNotFound):
+			fail(c, http.StatusNotFound, "NOT_FOUND", "ride not found", err)
+		case errors.Is(err, repository.ErrCashPaymentNotSupported):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment reporting is only available for cash rides", err)
+		case errors.Is(err, repository.ErrCashPaymentNotCompleted):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment can only be reported after the ride is completed", err)
+		case errors.Is(err, repository.ErrCashPaymentNotConfirmable):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment cannot be reported in its current state", err)
+		case errors.Is(err, repository.ErrStaleVersion):
+			fail(c, http.StatusConflict, "CONFLICT", "ride state changed, please retry", err)
+		case errors.Is(err, repository.ErrConflict):
+			fail(c, http.StatusConflict, "CONFLICT", "cash payment cannot be reported in its current state", err)
+		default:
+			fail(c, http.StatusInternalServerError, "INTERNAL", "failed to report cash payment", err)
+		}
+		return
+	}
+	setEntityVersionHeader(c, ride.Version)
+	c.JSON(http.StatusOK, RideWithStopsResponse{Ride: ride, Stops: stops})
+}
+
 // AdvanceStatus godoc
 //
 //	@Summary	Advance a ride to the next status

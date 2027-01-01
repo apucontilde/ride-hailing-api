@@ -657,6 +657,7 @@ debiting twice (the ledger also enforces dedup even if replay middleware is bypa
 | PUT | `/api/v1/rides/:id/destination` | Yes, role rider | Changes the destination of a ride that is still open |
 | PUT | `/api/v1/rides/:id/payment` | Yes, role rider | Explicitly selects one saved method (`payment_method_id` UUID) or Cash (`payment_method_type: "cash"`) while the ride is open; omitted/null/both/empty/unknown → `422 VALIDATION_ERROR`; no unlink, no switch after completion, `409 CONFLICT` when locked |
 | POST | `/api/v1/rides/:id/payment/attempts` | Yes, role rider | Creates/claims a card/wallet payment attempt for a completed non-paid non-Cash ride; `200` ride outcome; `409 CONFLICT` (Cash is rejected with the fixed 409 message) or `503 PAYMENT_UNAVAILABLE` |
+| POST | `/api/v1/rides/:id/payment/cash-report` | Yes, role rider (owner only; foreign hidden 404) | Advisory "I paid the driver directly" report for a completed Cash pending ride (`200 {ride, stops}`; requires `Idempotency-Key`; optional `expected_version`; idempotent repeat; never changes `payment_status`/ledger/earnings; first report bumps `ride.version` and notifies the assigned driver) |
 
 Payment-domain read routes: `GET /api/v1/rides/:id/payment` (rider owner additive payment summary with public attempts, ledger totals, refunds and disputes; assigned drivers get `403`, foreign/unknown hidden `404`) and `GET /api/v1/payments/:id`. An open (not-yet-completed) ride has no payment obligation, so `GET /api/v1/rides/:id/payment` is `404 NOT_FOUND` until completion; the ride JSON itself always exposes `payment_method_type` and `payment_status`.
 
@@ -699,7 +700,8 @@ history; selecting Cash never carries a `payment_method_id`.
 
 Rides carry additive `payment_method_id` (nullable; always `null` for Cash),
 `payment_method_type` (`cash`/`card`/`wallet`), `payment_status` (`pending`/`paid`/`failed`),
-`payment_paid_at`, `payment_failed_at`, and `payment_failure_reason` fields.
+`payment_paid_at`, `payment_failed_at`, `payment_failure_reason`, and the additively nullable
+`cash_payment_reported_at` (set when the rider reports paying Cash directly; advisory only) fields.
 `payment_failure_reason` is a public-safe code (e.g. `card_declined` or `payment_failed`), never raw
 provider text. A nil payment-provider adapter leaves completed card/wallet rides honestly
 `pending`; completed Cash rides also stay `pending` until the assigned driver confirms receipt.
@@ -797,6 +799,22 @@ never substitutes it for an omitted field.
   `payment_failure_reason` code (including pending Cash so the confirmation UI works) but never
   `payment_method_id`, brand/last4, provider data or failure detail; every driver ride path
   (current/detail/history/cancel/status/pass-stop/confirm) uses this projection.
+- **Rider Cash payment report (advisory):** `POST /api/v1/rides/:id/payment/cash-report` — rider only,
+  owning rider only (foreign rides hidden as `404 NOT_FOUND` via authz), `Idempotency-Key` required
+  and optional `expected_version` (body/`X-Expected-Version`/`If-Match`/query). Allowed only for a
+  completed Cash ride whose `payment_status` is `pending`; non-Cash (checked first) answers `409
+  CONFLICT` `"cash payment reporting is only available for cash rides"`, non-completed answers `409
+  CONFLICT` `"cash payment can only be reported after the ride is completed"`, stale
+  `expected_version` answers `409 CONFLICT` `"ride state changed, please retry"`. The first
+  successful report sets the additive nullable `ride.cash_payment_reported_at`, bumps `ride.version`
+  once and echoes `X-Entity-Version`, returns the `{ride, stops}` envelope, records the rider audit
+  event `payment.cash_reported`, emits the canonical WS `ride.updated` frame with additive
+  `cash_payment_reported_at` to the assigned driver, and sends a best-effort push if the driver is
+  backgrounded. Repeat calls on an already-reported or already-paid ride are idempotent `200` no-ops
+  returning the current state with the original timestamp (no version bump, no extra audit/push/WS
+  frame). **The report is advisory only:** it never transitions `payment_status` to `paid`, never
+  creates capture ledger entries, and never changes the pending Cash obligation or earning — only
+  the driver's `POST /api/v1/driver/rides/:id/payment/received` settles Cash.
 - **Rider receipt:** `receipt.payment` gains additive `payment_method_type` (`cash`/`card`/`wallet`)
   so rider labels/status derive from the receipt payload. Before driver confirmation a completed
   **non-zero-fare** Cash receipt's `payment` stays `status: "pending"` with `captured_cents: 0` and
@@ -828,10 +846,12 @@ never substitutes it for an omitted field.
   drop/recreate or reset the local/dev database and rerun migrations. Every new create/update
   writes an explicit `cash`/`card`/`wallet` snapshot.
 
-No new WebSocket events are emitted for payment-method changes, payment attempts or Cash
-confirmation — the HTTP response is authoritative. Completion `ride.updated` events carry
-additive `payment_status` and the authoritative `version` at broadcast time, so a delayed or
-out-of-order frame cannot overwrite newer payment state (see `## WebSocket`).
+No new WebSocket events are emitted for payment-method changes, payment attempts or driver Cash
+confirmation — the HTTP response is authoritative. The rider's first Cash payment report emits the
+existing `ride.updated` frame (additive `cash_payment_reported_at`) to the assigned driver only.
+Completion `ride.updated` events carry additive `payment_status` and the authoritative `version` at
+broadcast time, so a delayed or out-of-order frame cannot overwrite newer payment state (see
+`## WebSocket`).
 
 ### Tips
 
@@ -1929,7 +1949,7 @@ Auth: Bearer token required before upgrade.
 | Type | Notes |
 |---|---|
 | `ride.offer` | Sent to connected drivers during dispatch; carries the privacy-safe offer snapshot under `data` (see below) |
-| `ride.updated` | Sent on ride create, accept, cancel, status changes (including the automatic proximity `accepted -> driver_arrived` when `features.arrival_geofence.enabled` is on), completion, and a destination change. Carries additive optional integer `version` (authoritative `rides.version` at broadcast time; omitted when zero/legacy — see **`ride.updated` version field** below). Completion carries additive `payment_status` (`pending`/`paid`/`failed`); the pickup/dropoff `PlaceInfo` objects also carry additive optional `snapped_lat`/`snapped_lng` (including the destination-change `dropoff`), omitted when no valid snap exists. Payment-method changes, payment attempts, Cash receipt confirmation and stop progress do **not** emit `ride.updated` |
+| `ride.updated` | Sent on ride create, accept, cancel, status changes (including the automatic proximity `accepted -> driver_arrived` when `features.arrival_geofence.enabled` is on), completion, and a destination change. Carries additive optional integer `version` (authoritative `rides.version` at broadcast time; omitted when zero/legacy — see **`ride.updated` version field** below). Completion carries additive `payment_status` (`pending`/`paid`/`failed`); the pickup/dropoff `PlaceInfo` objects also carry additive optional `snapped_lat`/`snapped_lng` (including the destination-change `dropoff`), omitted when no valid snap exists. The first rider Cash payment report emits `ride.updated` (to the assigned driver) with additive optional `cash_payment_reported_at`. Payment-method changes, payment attempts, driver Cash receipt confirmation and stop progress do **not** emit `ride.updated` |
 | `ride.stop_progress` | Broadcast to the rider and assigned driver when an intermediate stop transitions to `passed` (manual pass endpoint or fresh-fix geofence assist). Frame: `{ "type": "ride.stop_progress", "ride_id", "stop_id", "sequence", "status": "passed", "passed_at": "RFC3339" }` (same fields also under `data` for the shared `{type, data}` envelope). Carries **no coordinates** — clients preserve existing stop snapped fields from REST/merge. Never bumps `ride.version`; reconnect restores from `GET /rides/current` |
 | `driver.location` | Sent to the rider during an active ride; carries the additive proximity fields below while the ride is `accepted` and `features.arrival_geofence.enabled` is on; with the flag off it keeps the legacy shape (no proximity fields) |
 | `pong` | Reply to `ping` |
