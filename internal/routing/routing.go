@@ -2,7 +2,9 @@
 // graph. pgRouting is not available in the dev Postgres image, so the API
 // loads the graph once from PostGIS tables and runs A* with a plain
 // straight-line (haversine) heuristic. Edge costs are road lengths in
-// meters, so the accumulated cost is the route distance in meters.
+// meters, so the accumulated meters are the route distance in meters; search
+// weights (elevation and soft road-class preference) only affect which legal
+// directed path A* chooses.
 package routing
 
 import (
@@ -24,9 +26,11 @@ type Node struct {
 	EleM float64
 }
 
-// Edge is a directed traverse of a road segment. Cost is the segment length
-// in meters. The graph is built undirected, so each stored edge is added in
-// both directions.
+// Edge is a stored road segment. Cost is the segment length in meters (never a
+// weighted/penalized value). Oneway and Class are additive right-of-way
+// attributes: their zero values mean bidirectional traversal and no class
+// penalty, so every existing keyed literal and pre-migration/pre-reimport row
+// behaves exactly like the historical undirected graph.
 //
 // ID is the per-region road-network edge key (road_network_edges_pgr.id). It
 // travels with the edge through adjacency and partial-edge routing and is the
@@ -46,6 +50,13 @@ type Edge struct {
 	Target   int64
 	Cost     float64
 	Geometry []Point
+	// Oneway is the stored-orientation traversal permission:
+	// 0 = both directions, 1 = Source->Target only, -1 = Target->Source only.
+	// Any other value is treated as 0 (both ways).
+	Oneway int8
+	// Class is the road-class bucket (RoadClass* constants, 0 = default).
+	// It only affects search weight via CostWeights.ClassFactors.
+	Class uint8
 }
 
 type adjEdge struct {
@@ -55,11 +66,13 @@ type adjEdge struct {
 	// this adjacency entry follows the stored Source->Target orientation.
 	edgeIndex int
 	forward   bool
+	class     uint8
 }
 
 // edgeGeom and geomVertex live in geometry.go: each routable edge carries its
-// normalized stored-geometry polyline, local planar projection frame and
-// cumulative arc lengths (see buildEdgeGeometry).
+// normalized stored-geometry polyline (or the programmatic chord fallback),
+// local planar projection frame, cumulative arc lengths, and its right-of-way
+// attributes (oneway/class) for adjacency and partial-edge direction rules.
 
 // edgeLookupKey is the identity of a snap target: a snap carries (edge_id,
 // source, target), and partial-edge routing must resolve exactly that stored
@@ -100,11 +113,32 @@ type Graph struct {
 	edgeCells                        [][]int
 }
 
-// IsRoutableEdge reports whether an edge participates in the undirected road
-// graph: non-self-loop, positive cost. Callers must still verify both
-// endpoints exist in the node set.
+// IsRoutableEdge reports whether an edge participates in the road graph:
+// non-self-loop, positive cost. It intentionally keeps its geometric/length
+// semantics (shared by snapping/coverage and RoutableNodeIDs): a one-way edge
+// is still a valid snap/coverage edge. Traversal direction is a SEPARATE
+// predicate (EdgeAllowsDirection) applied when building adjacency.
+// Callers must still verify both endpoints exist in the node set.
 func IsRoutableEdge(e Edge) bool {
 	return e.Source != e.Target && e.Cost > 0
+}
+
+// allowsDirection reports whether oneway permits traversal in the stored
+// orientation (forward=true: Source->Target; false: Target->Source). Only the
+// locked values -1/1 restrict a direction; 0 and any unexpected value are
+// bidirectional. Hard one-way constraints are structural: the forbidden
+// adjacency entry is omitted, never encoded as a numeric penalty.
+func allowsDirection(oneway int8, forward bool) bool {
+	if forward {
+		return oneway != -1
+	}
+	return oneway != 1
+}
+
+// EdgeAllowsDirection is the exported traversal predicate used by graph build
+// and partial-edge routing roots/goals.
+func EdgeAllowsDirection(e Edge, forward bool) bool {
+	return allowsDirection(e.Oneway, forward)
 }
 
 // minRoutableComponentFraction drops tiny disconnected fragments (OSM footway
@@ -180,7 +214,9 @@ func RoutableNodeIDs(nodes []Node, edges []Edge) map[int64]bool {
 // with non-positive cost, edges whose endpoints are not in the node set, and
 // vertices with no usable incident edge are dropped: an isolated vertex can
 // never be a routing endpoint, so keeping it in the spatial index would make a
-// nearby pin snap to an unroutable node.
+// nearby pin snap to an unroutable node. Every routable edge stays in the snap
+// grid/coverage set regardless of direction; adjacency entries are added only
+// for permitted directions (Edge.Oneway).
 func NewGraph(nodes []Node, edges []Edge) *Graph {
 	routable := RoutableNodeIDs(nodes, edges)
 	g := &Graph{
@@ -217,8 +253,12 @@ func NewGraph(nodes []Node, edges []Edge) *Graph {
 		if _, exists := g.edgeByKey[key]; !exists {
 			g.edgeByKey[key] = idx
 		}
-		g.adj[e.Source] = append(g.adj[e.Source], adjEdge{to: e.Target, cost: e.Cost, edgeIndex: idx, forward: true})
-		g.adj[e.Target] = append(g.adj[e.Target], adjEdge{to: e.Source, cost: e.Cost, edgeIndex: idx, forward: false})
+		if EdgeAllowsDirection(e, true) {
+			g.adj[e.Source] = append(g.adj[e.Source], adjEdge{to: e.Target, cost: e.Cost, edgeIndex: idx, forward: true, class: e.Class})
+		}
+		if EdgeAllowsDirection(e, false) {
+			g.adj[e.Target] = append(g.adj[e.Target], adjEdge{to: e.Source, cost: e.Cost, edgeIndex: idx, forward: false, class: e.Class})
+		}
 	}
 	g.buildGrid()
 	g.buildEdgeGrid()
@@ -478,7 +518,7 @@ func (g *Graph) routeBetween(start, goal Node, w CostWeights) (*Path, error) {
 			}
 			to := g.nodes[e.to]
 			dz := to.EleM - from.EleM
-			c := weightedEdgeCost(e.cost, dz, w)
+			c := weightedEdgeCostForClass(e.cost, dz, e.class, w)
 			tent := gScore[cur.node] + c
 			if prev, ok := gScore[e.to]; !ok || tent < prev {
 				cameFrom[e.to] = cur.node

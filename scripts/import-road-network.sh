@@ -660,27 +660,134 @@ SQL
 SQL
 
   echo "==> Copying data into road_network_vertices_pgr / road_network_edges_pgr (migration 011)..."
+
+  # Right-of-way direction source. osm2pgrouting 2.3.8 `ways` has one_way int
+  # (1 = YES forward-only, 2 = NO, 3 = REVERSIBLE, -1 = REVERSED reverse-only,
+  # 0 = UNKNOWN) plus cost/reverse_cost (±length). Prefer one_way, then the
+  # oneway TEXT column, else derive from cost/reverse_cost (< 0 closes that
+  # direction). Normalized to road_network_edges_pgr.oneway ∈ {-1, 0, 1}.
+  WAYS_COLS=$(psql_data -Atq -c "SELECT COALESCE(string_agg(column_name, ','), '') FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'ways'")
+  has_ways_col() {
+    case ",$WAYS_COLS," in
+      *",$1,"*) return 0 ;;
+      *) return 1 ;;
+    esac
+  }
+  if has_ways_col one_way; then
+    ONEWAY_EXPR="CASE WHEN w.one_way = 1 THEN 1 WHEN w.one_way = -1 THEN -1 ELSE 0 END"
+  elif has_ways_col oneway; then
+    ONEWAY_EXPR="CASE WHEN lower(COALESCE(w.oneway, '')) IN ('yes', 'true', '1') THEN 1 WHEN lower(COALESCE(w.oneway, '')) IN ('reversed', '-1') THEN -1 ELSE 0 END"
+  elif has_ways_col cost && has_ways_col reverse_cost; then
+    ONEWAY_EXPR="CASE WHEN w.cost < 0 AND (w.reverse_cost IS NULL OR w.reverse_cost >= 0) THEN -1 WHEN w.reverse_cost < 0 AND (w.cost IS NULL OR w.cost >= 0) THEN 1 ELSE 0 END"
+  else
+    die "ways table has no one_way/oneway/cost+reverse_cost columns; cannot derive edge direction for region '$REGION'"
+  fi
+
   # Region-scoped replacement for the old global TRUNCATE: only this region's
   # rows go, so a co-resident region survives the import.
   wipe_region_pgr
-  psql_data -q -v region="$REGION" <<'SQL'
+  psql_data -q -v region="$REGION" -v oneway_expr="$ONEWAY_EXPR" <<'SQL'
     INSERT INTO road_network_vertices_pgr (region_id, id, the_geom, lat, lng)
     SELECT :'region', id, the_geom, ST_Y(the_geom), ST_X(the_geom)
     FROM ways_vertices_pgr
     ON CONFLICT (region_id, id) DO NOTHING;
 
     -- Edge cost is the road length in meters (ways.length_m), so the
-    -- accumulated routing cost == route distance in meters.
-    INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost)
-    SELECT :'region', gid, source, target, length_m
-    FROM ways
-    WHERE source IS NOT NULL
-      AND target IS NOT NULL
-      AND source <> target
-      AND length_m IS NOT NULL
-      AND length_m > 0
+    -- accumulated routing cost == route distance in meters. cost stays pure
+    -- metres: directionality and road-class preference are separate additive
+    -- columns computed by the native engine, never folded into cost.
+    --
+    -- road_class buckets (mirrored in routing.RoadClass* constants and
+    -- api_plans/STATUS.md; 0 = default/unknown identity):
+    --   1 motorway/trunk (+links)      2 primary (+link)
+    --   3 secondary (+link)            4 tertiary (+link)
+    --   5 unclassified/residential/road 6 service/living_street
+    --   7 track/path/footway/cycleway/pedestrian/steps/bridleway/other
+    INSERT INTO road_network_edges_pgr (
+      region_id, id, source, target, cost,
+      oneway, highway_type, road_class, osm_way_id, max_speed_kmh
+    )
+    SELECT
+      :'region',
+      w.gid,
+      w.source,
+      w.target,
+      w.length_m,
+      :oneway_expr,
+      c.tag_value,
+      CASE lower(btrim(COALESCE(c.tag_value, '')))
+        WHEN 'motorway'      THEN 1
+        WHEN 'motorway_link' THEN 1
+        WHEN 'trunk'         THEN 1
+        WHEN 'trunk_link'    THEN 1
+        WHEN 'primary'       THEN 2
+        WHEN 'primary_link'  THEN 2
+        WHEN 'secondary'     THEN 3
+        WHEN 'secondary_link' THEN 3
+        WHEN 'tertiary'      THEN 4
+        WHEN 'tertiary_link' THEN 4
+        WHEN 'unclassified'  THEN 5
+        WHEN 'residential'   THEN 5
+        WHEN 'road'          THEN 5
+        WHEN 'service'       THEN 6
+        WHEN 'living_street' THEN 6
+        WHEN 'track'         THEN 7
+        WHEN 'path'          THEN 7
+        WHEN 'footway'       THEN 7
+        WHEN 'cycleway'      THEN 7
+        WHEN 'pedestrian'    THEN 7
+        WHEN 'steps'         THEN 7
+        WHEN 'bridleway'     THEN 7
+        WHEN 'construction'  THEN 7
+        ELSE 0
+      END,
+      w.osm_id,
+      CASE
+        WHEN w.maxspeed_forward > 0 THEN w.maxspeed_forward::integer
+        WHEN c.maxspeed > 0 THEN c.maxspeed::integer
+        ELSE NULL
+      END
+    FROM ways w
+    LEFT JOIN configuration c ON w.tag_id = c.tag_id
+    WHERE w.source IS NOT NULL
+      AND w.target IS NOT NULL
+      AND w.source <> w.target
+      AND w.length_m IS NOT NULL
+      AND w.length_m > 0
     ON CONFLICT (region_id, id) DO NOTHING;
 SQL
+
+  # Right-of-way integrity report + gate. Every imported edge must have a
+  # valid oneway ∈ {-1,0,1} and a non-NULL road_class (the NOT NULL DEFAULT 0
+  # schema makes NULL impossible; the gate proves it and catches unapplied
+  # migration 053). Counts are reported by oneway/road_class for operators.
+  if ! RO_REPORT=$(psql_data -Atq -v region="$REGION" <<'SQL'
+    SELECT
+      count(*) FILTER (WHERE oneway = -1)
+      || '|' || count(*) FILTER (WHERE oneway = 0)
+      || '|' || count(*) FILTER (WHERE oneway = 1)
+      || '|' || count(*) FILTER (WHERE oneway IS NULL OR oneway NOT IN (-1, 0, 1))
+      || '|' || count(*) FILTER (WHERE road_class IS NULL)
+      || '|' || count(*) FILTER (WHERE road_class = 0)
+      || '|' || count(*) FILTER (WHERE road_class = 1)
+      || '|' || count(*) FILTER (WHERE road_class = 2)
+      || '|' || count(*) FILTER (WHERE road_class = 3)
+      || '|' || count(*) FILTER (WHERE road_class = 4)
+      || '|' || count(*) FILTER (WHERE road_class = 5)
+      || '|' || count(*) FILTER (WHERE road_class = 6)
+      || '|' || count(*) FILTER (WHERE road_class = 7)
+      || '|' || count(*) FILTER (WHERE highway_type IS NULL OR btrim(highway_type) = '')
+    FROM road_network_edges_pgr
+    WHERE region_id = :'region';
+SQL
+  ); then
+    die "right-of-way integrity report failed for region '$REGION' (are migration 053 columns present?)"
+  fi
+  IFS='|' read -r OW_NEG OW_ZERO OW_POS OW_BAD CLASS_NULL C0 C1 C2 C3 C4 C5 C6 C7 HW_UNKNOWN <<< "$RO_REPORT"
+  if [ "${OW_BAD:-0}" -gt 0 ] || [ "${CLASS_NULL:-0}" -gt 0 ]; then
+    die "right-of-way integrity gate FAILED for region '$REGION': oneway outside {-1,0,1}=${OW_BAD:-?}, NULL road_class=${CLASS_NULL:-?}. Fix the source/import before enabling FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED."
+  fi
+  echo "==> Right-of-way report for region '$REGION': oneway[-1=$OW_NEG,0=$OW_ZERO,1=$OW_POS] road_class[0=$C0,1=$C1,2=$C2,3=$C3,4=$C4,5=$C5,6=$C6,7=$C7] highway_type_null_or_empty=$HW_UNKNOWN"
 
   # Integrity report: self-loop ways are dropped (they become isolated vertices
   # in the native graph and are not valid routing edges) and vertices with no

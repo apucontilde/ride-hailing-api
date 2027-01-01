@@ -32,6 +32,11 @@ type edgeGeom struct {
 	source, target int64
 	cost           float64
 
+	// Right-of-way attributes carried from routing.Edge for partial-edge
+	// direction rules and class-weighted search. Zero = bidirectional/default.
+	oneway int8
+	class  uint8
+
 	geometry []geomVertex
 	geomLen  float64
 
@@ -139,6 +144,8 @@ func buildEdgeGeometry(e Edge, src, tgt Node) edgeGeom {
 		source:     e.Source,
 		target:     e.Target,
 		cost:       e.Cost,
+		oneway:     e.Oneway,
+		class:      e.Class,
 		geometry:   verts,
 		geomLen:    cum,
 		originLat:  originLat,

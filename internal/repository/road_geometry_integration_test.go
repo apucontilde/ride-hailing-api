@@ -42,7 +42,7 @@ func seedCurvedGeometryRegion(t *testing.T) *sqlx.DB {
 func TestLoadRegionEdgesJoinsStoredGeometryAndRoutesCurvedPolyline(t *testing.T) {
 	db := seedCurvedGeometryRegion(t)
 
-	edges, err := loadRegionEdges(db, "cr-sj")
+	edges, err := loadRegionEdges(db, "cr-sj", false)
 	if err != nil {
 		t.Fatalf("loadRegionEdges: %v", err)
 	}

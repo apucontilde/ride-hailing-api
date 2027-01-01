@@ -363,7 +363,7 @@ func (g *Graph) edgeSegmentMetrics(e edgeGeom, fromS, toS float64, w CostWeights
 	grade := edgeGrade(e.cost, dirDz, w)
 	m := segMetrics{
 		meters:   frac * e.cost,
-		cost:     frac * weightedEdgeCost(e.cost, dirDz, w),
+		cost:     frac * weightedEdgeCostForClass(e.cost, dirDz, e.class, w),
 		duration: frac * edgeDurationSeconds(e.cost, grade, defaultGradeDurationModel),
 	}
 	// Raw telemetry is the interpolation delta over the USED segment only,
@@ -395,17 +395,34 @@ func addSeg(total *segMetrics, s segMetrics) {
 	total.descent += s.descent
 }
 
+// edgeAllowsTravel reports whether moving along e from arc fraction fromS to
+// toS respects e's stored direction constraint. A zero-length move (same S)
+// traverses no road segment and is always allowed.
+func edgeAllowsTravel(e edgeGeom, fromS, toS float64) bool {
+	if toS > fromS {
+		return allowsDirection(e.oneway, true)
+	}
+	if toS < fromS {
+		return allowsDirection(e.oneway, false)
+	}
+	return true
+}
+
 // RouteEdgeSnapped runs partial-edge A* between two edge snap projections.
 // The virtual start sits on from's geometry polyline at arc fraction S; it may
-// traverse the partial start edge along the stored geometry to either endpoint.
-// The virtual goal sits on to's geometry polyline at S and is reachable from
-// either endpoint. When start and goal are on the same stored edge, the direct
-// partial geometry slice between the two S values is admitted in both
-// directions and compared by weighted cost against the network detour. The
-// polyline starts at the snapped start point, follows the stored geometry of
-// every partial/full edge traversed, and ends at the snapped goal point;
-// consecutive exact duplicates are removed. Invalid snaps or a disconnected
-// graph return ErrNoRoute.
+// traverse the partial start edge along the stored geometry toward an endpoint
+// ONLY when that travel direction is legal on the edge's stored orientation (a
+// forward-only edge seeds only its target endpoint, a reverse-only edge only
+// its source endpoint). The virtual goal sits on to's geometry polyline at S
+// and is reachable from an endpoint only when the approach direction can
+// legally reach the snap along to's orientation. When start and goal are on the
+// same stored edge, the direct partial geometry slice between the two S values
+// is admitted only when that direction is allowed and is compared by weighted
+// cost against the network detour. Snapping and coverage stay
+// direction-agnostic. The polyline starts at the snapped start point, follows
+// the stored geometry of every partial/full edge traversed, and ends at the
+// snapped goal point; consecutive exact duplicates are removed. Invalid snaps
+// or a disconnected/unreachable graph return ErrNoRoute.
 func (g *Graph) RouteEdgeSnapped(from, to EdgeSnapResult, w CostWeights) (*Path, error) {
 	if err := w.Validate(); err != nil {
 		w = CostWeights{}
@@ -422,26 +439,31 @@ func (g *Graph) RouteEdgeSnapped(from, to EdgeSnapResult, w CostWeights) (*Path,
 	var direct *Path
 	if fromIdx == toIdx {
 		m := g.edgeSegmentMetrics(fromEdge, from.S, to.S, w)
-		slice := fromEdge.slice(from.S, to.S)
-		if len(slice) == 0 {
-			slice = []Point{{Lat: from.Lat, Lng: from.Lng}}
-		}
-		slice[0] = Point{Lat: from.Lat, Lng: from.Lng}
-		slice[len(slice)-1] = Point{Lat: to.Lat, Lng: to.Lng}
-		var poly []Point
-		for _, p := range slice {
-			poly = appendPolyPoint(poly, p)
-		}
-		direct = &Path{
-			Meters:    m.meters,
-			Cost:      m.cost,
-			DurationS: m.duration,
-			AscentM:   m.ascent,
-			DescentM:  m.descent,
-			Polyline:  poly,
-		}
 		if m.cost == 0 && m.meters == 0 {
-			return direct, nil
+			// Same projection point: no edge traversal, always allowed.
+			poly := appendPolyPoint(nil, Point{Lat: from.Lat, Lng: from.Lng})
+			poly = appendPolyPoint(poly, Point{Lat: to.Lat, Lng: to.Lng})
+			return &Path{Polyline: poly}, nil
+		}
+		if edgeAllowsTravel(fromEdge, from.S, to.S) {
+			slice := fromEdge.slice(from.S, to.S)
+			if len(slice) == 0 {
+				slice = []Point{{Lat: from.Lat, Lng: from.Lng}}
+			}
+			slice[0] = Point{Lat: from.Lat, Lng: from.Lng}
+			slice[len(slice)-1] = Point{Lat: to.Lat, Lng: to.Lng}
+			var poly []Point
+			for _, p := range slice {
+				poly = appendPolyPoint(poly, p)
+			}
+			direct = &Path{
+				Meters:    m.meters,
+				Cost:      m.cost,
+				DurationS: m.duration,
+				AscentM:   m.ascent,
+				DescentM:  m.descent,
+				Polyline:  poly,
+			}
 		}
 	}
 
@@ -474,14 +496,24 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 	cameFrom := map[int64]snapLink{}
 	closed := map[int64]bool{}
 
-	// Multi-source A* seeded with the two virtual-start edges (partial start
-	// geometry slice to either endpoint of fromEdge).
+	// Multi-source A* seeded with the legal virtual-start endpoints (partial
+	// start geometry slice from from.S to an endpoint only in a direction the
+	// edge allows).
 	roots := []struct {
 		node  int64
 		bound float64
-	}{
-		{node: fromEdge.source, bound: 0},
-		{node: fromEdge.target, bound: 1},
+	}{}
+	if edgeAllowsTravel(fromEdge, from.S, 0) {
+		roots = append(roots, struct {
+			node  int64
+			bound float64
+		}{node: fromEdge.source, bound: 0})
+	}
+	if edgeAllowsTravel(fromEdge, from.S, 1) {
+		roots = append(roots, struct {
+			node  int64
+			bound float64
+		}{node: fromEdge.target, bound: 1})
 	}
 	for _, root := range roots {
 		m := g.edgeSegmentMetrics(fromEdge, from.S, root.bound, w)
@@ -496,8 +528,14 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 	partialGoal := func(node int64) (segMetrics, bool) {
 		switch node {
 		case toEdge.source:
+			if !edgeAllowsTravel(toEdge, 0, to.S) {
+				return segMetrics{}, false
+			}
 			return g.edgeSegmentMetrics(toEdge, 0, to.S, w), true
 		case toEdge.target:
+			if !edgeAllowsTravel(toEdge, 1, to.S) {
+				return segMetrics{}, false
+			}
 			return g.edgeSegmentMetrics(toEdge, 1, to.S, w), true
 		default:
 			return segMetrics{}, false
@@ -535,7 +573,7 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 			}
 			toNode := g.nodes[e.to]
 			dz := toNode.EleM - fromNode.EleM
-			c := weightedEdgeCost(e.cost, dz, w)
+			c := weightedEdgeCostForClass(e.cost, dz, e.class, w)
 			tent := gScore[cur.node] + c
 			if prev, ok := gScore[e.to]; !ok || tent < prev {
 				gScore[e.to] = tent

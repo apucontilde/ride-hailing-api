@@ -1450,6 +1450,14 @@ Response shape:
   fallback warning; pgRouting does not claim partial-edge geometry (`pgr_with_points` parity is
   deferred). `/version` flag semantics are unchanged and the native engine remains the permanent
   default.
+- **Right-of-way (optional, default off):** `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` makes the
+  native engine respect one-way directionality and prefer higher road classes via a search-only
+  penalty (never written into edge metres). The wire contract and response shape are unchanged;
+  once enabled, a ready route may simply follow different legal/preferred roads. Snapping and
+  coverage stay direction-agnostic (a one-way street remains a valid snap target), and a covered
+  trip with no legal directed path is a genuine routing failure (`500 INTERNAL`), never
+  `is_estimate`. Toggling requires an API restart (graphs are cached); enabling requires every
+  region to be re-imported after migration `053`.
 
 The three elevation fields are **additive and always present** (the apps ignore unknown keys):
 `total_ascent_m` and `total_descent_m` are raw metres of climb/descent along the route, and
@@ -1730,7 +1738,7 @@ Receipts expose `receipt.breakdown.minor_unit_exponent` for exact rendering:
 | DELETE | `/api/v1/device-tokens/:token` | Yes | Deactivates the caller's own token; idempotent |
 | GET | `/api/v1/heatmap` | Yes | Stub |
 | GET | `/api/v1/drivers/:id/location` | Yes | Returns current driver location |
-| GET | `/api/v1/version` | No | App version metadata plus global `features` capabilities (`tips`, `pgrouting`, `promotions`, `arrival_geofence`; each `{enabled}`; `arrival_geofence` defaults on) |
+| GET | `/api/v1/version` | No | App version metadata plus global `features` capabilities (`tips`, `pgrouting`, `promotions`, `arrival_geofence`, `routing_right_of_way`; each `{enabled}`; `arrival_geofence` defaults on, the others off) |
 
 ### Feedback body
 
@@ -1882,7 +1890,8 @@ endpoints are bounded and cursor-paginated (`limit`, opaque `cursor`, `next_curs
 - **Audits:** `GET /admin/audit-logs` and `GET /admin/audit-logs/export` (CSV, `X-Next-Cursor`;
   `audit:read`).
 - **Features:** `GET /admin/features` (`features:read`, admin/support) lists all global feature-flag
-  defaults (`features.<name>.enabled`, including `arrival_geofence`, which ships default on). Flags
+  defaults (`features.<name>.enabled`, including `arrival_geofence`, which ships default on, and
+  `routing_right_of_way`, default off). Flags
   are global-only; per-region override routes are removed (will be revisited later).
 - **Catalog:** `GET/POST/PUT/archive` under `/admin/promotions`, `/admin/cancellation-reasons`
   (including `/versions`), and `/admin/cancellation-fee-policies`
@@ -1988,7 +1997,7 @@ are produced; use `PUT /api/v1/driver/rides/:id/status` to mark arrival.
 - Remaining stub endpoints: `GET /api/v1/geo/isochrone`, `GET/POST /api/v1/driver/me/documents`, `GET /api/v1/heatmap`, and the placeholder driver queue/rider-info responses (`/api/v1/driver/rides/queue`, `/api/v1/driver/rides/:id/rider`).
 - `POST /api/v1/rides` calculates fare using the current fare service, including distance, time, and surge heuristics. Payment selection is explicit (`payment_method_id` UUID or `payment_method_type: "cash"`; no server default lookup, no unlink); `payment_status` is an accounting state (`pending`/`paid`/`failed`). With no provider adapter configured, completed card/wallet rides stay honestly `pending` and `POST /api/v1/rides/:id/payment/attempts` answers `503 PAYMENT_UNAVAILABLE` (non-retryable). Completed **Cash** rides stay `pending` until the assigned driver confirms receipt via `POST /api/v1/driver/rides/:id/payment/received`; Cash attempts are rejected `409 CONFLICT` with the fixed message.
 - Road-snapped routing: all route/ETA/dispatch/pricing/ride endpoints use road-edge-projected waypoints (`snapped_waypoints` additive on route responses; persisted optional `pickup_snapped_*`/`dropoff_snapped_*` and stop `snapped_*` fields; WS `PlaceInfo.snapped_lat/lng`); estimates remain raw-pin straight lines, snap persistence is all-or-nothing, and arrival geofence uses snapped pickup when valid. Apps never compute road snaps client-side.
-- Feature flags are **global-only** for now (on or off for every region together; per-region overrides are not supported and will be revisited later). Tips/pgRouting/promotions are opt-in and default off (`FEATURE_TIPS_ENABLED=false`, `FEATURE_PGROUTING_ENABLED=false`, `FEATURE_PROMOTIONS_ENABLED=false`); the arrival geofence is the default-on exception (`FEATURE_ARRIVAL_GEOFENCE_ENABLED=true`; unset/empty = on, explicit booleans/`on`/`off` accepted, malformed fails closed to off; the legacy `GEOFENCE_ENABLED` toggle is retired). Check `GET /api/v1/version` `features.<name>.enabled` before showing capability UI. Disabled tips and promotions (`GET/POST /api/v1/promotions*`, `/api/v1/admin/promotions*`) answer `404 NOT_FOUND`.
+- Feature flags are **global-only** for now (on or off for every region together; per-region overrides are not supported and will be revisited later). Tips/pgRouting/promotions/right-of-way are opt-in and default off (`FEATURE_TIPS_ENABLED=false`, `FEATURE_PGROUTING_ENABLED=false`, `FEATURE_PROMOTIONS_ENABLED=false`, `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=false`); the arrival geofence is the default-on exception (`FEATURE_ARRIVAL_GEOFENCE_ENABLED=true`; unset/empty = on, explicit booleans/`on`/`off` accepted, malformed fails closed to off; the legacy `GEOFENCE_ENABLED` toggle is retired). Check `GET /api/v1/version` `features.<name>.enabled` before showing capability UI. Disabled tips and promotions (`GET/POST /api/v1/promotions*`, `/api/v1/admin/promotions*`) answer `404 NOT_FOUND`.
 - `POST /api/v1/driver/rides/:id/accept` and websocket `ride.accept` share one accept funnel: only the currently offered driver with an active parked offer may accept (no force-assign); no active offer → `404`, non-pending/already accepted → `409`, malformed ride id → `422`. Declines/expiries/cancellations close the offer with `ride.offer_closed`; failed accept emits `ride.accept_failed` with a public code.
 - If dispatch finds no driver, the ride can move to `no_driver_available`.
 - Driver arrival is automatic and server-owned when global `features.arrival_geofence.enabled` (`FEATURE_ARRIVAL_GEOFENCE_ENABLED`, default on) is enabled: the `PUT /api/v1/geo/driver/location` hot path advances an `accepted` ride to `driver_arrived` when the driver is inside the arrive radius (`GEOFENCE_ARRIVE_RADIUS_M`, default 80 m; nearby/hysteresis/min-move tuning via `GEOFENCE_NEARBY_RADIUS_M`/`GEOFENCE_HYSTERESIS_M`/`GEOFENCE_MIN_MOVE_M`) measured to the ride's snapped pickup when valid (raw pickup fallback otherwise), and emits the nearby fields on `driver.location`. Acceptance also evaluates proximity once from the last `driver_positions` fix when it is SQL-side fresh (`GEOFENCE_ACCEPT_FIX_MAX_AGE_S`, default `60`; unset/empty → `60`, garbage/non-finite/`<=0` disables accept-time evaluation); arrive-only, no nearby-state mutation, and lost races never fail the accept. When the feature flag is off, neither the location hot path nor accept-time evaluation auto-advances or emits proximity fields (legacy `driver.location` shape), and manual `PUT /api/v1/driver/rides/:id/status` remains the arrival path. `POST /api/v1/driver/rides/:id/notify-arrival` was removed.

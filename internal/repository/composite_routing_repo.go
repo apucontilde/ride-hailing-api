@@ -148,6 +148,14 @@ func NewRoutingRepositoryWithFlags(db *sqlx.DB, pools *DatasourcePools, cfg *con
 			DeadbandM: e.DeadbandM,
 		}, e.Enabled, e.MinCoverage)
 	}
+	var rightOfWay bool
+	if cfg != nil {
+		rightOfWay = cfg.Features.RoutingRightOfWayEnabled
+	}
+	if flags != nil {
+		rightOfWay = flags.IsEnabled(features.FeatureRoutingRightOfWay)
+	}
+	native = native.configureRightOfWay(rightOfWay)
 	pgrouting := NewPGRoutingRepoWithDatasources(db, pools, snapRadiusM)
 	return NewCompositeNavigationRepo(native, pgrouting, flags)
 }

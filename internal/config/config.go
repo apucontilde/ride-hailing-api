@@ -312,6 +312,12 @@ type FeatureFlags struct {
 	// Unset/empty means true; explicit booleans plus on/off are accepted;
 	// malformed values fail closed to false.
 	ArrivalGeofenceEnabled bool
+	// RoutingRightOfWayEnabled is FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED's value
+	// (default false, fail-closed): enables the native engine's right-of-way
+	// stage 01 (one-way directionality + road-class preference) and the loader
+	// path that reads oneway/road_class. Read at boot/graph construction only:
+	// toggling it requires an API restart because region graphs are cached.
+	RoutingRightOfWayEnabled bool
 }
 
 // Fare defaults (api_plans/STATUS.md [fare]). USD is the
@@ -506,10 +512,11 @@ func Load() *Config {
 		PlacesDefaultLimit: getInt("PLACES_DEFAULT_LIMIT", 10),
 
 		Features: FeatureFlags{
-			TipsEnabled:            featureFlagFromEnv("FEATURE_TIPS_ENABLED"),
-			PGRoutingEnabled:       featureFlagFromEnv("FEATURE_PGROUTING_ENABLED"),
-			PromotionsEnabled:      featureFlagFromEnv("FEATURE_PROMOTIONS_ENABLED"),
-			ArrivalGeofenceEnabled: featureFlagDefaultOnFromEnv("FEATURE_ARRIVAL_GEOFENCE_ENABLED"),
+			TipsEnabled:              featureFlagFromEnv("FEATURE_TIPS_ENABLED"),
+			PGRoutingEnabled:         featureFlagFromEnv("FEATURE_PGROUTING_ENABLED"),
+			PromotionsEnabled:        featureFlagFromEnv("FEATURE_PROMOTIONS_ENABLED"),
+			ArrivalGeofenceEnabled:   featureFlagDefaultOnFromEnv("FEATURE_ARRIVAL_GEOFENCE_ENABLED"),
+			RoutingRightOfWayEnabled: featureFlagFromEnv("FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED"),
 		},
 		RoutingSnapRadiusM:        snapRadiusM,
 		RoutingSnapRadiusError:    snapRadiusErr,

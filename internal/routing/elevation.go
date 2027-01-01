@@ -5,9 +5,50 @@ import (
 	"math"
 )
 
-// CostWeights parameterizes the elevation cost model. The ZERO VALUE is
-// distance-only routing — bit-for-bit the pre-elevation engine — so callers
-// that never touch elevation cannot change behaviour by accident.
+// Road-class buckets carried on routing.Edge.Class (derived by
+// scripts/import-road-network.sh from the OSM highway_type into
+// road_network_edges_pgr.road_class). Zero is default/unknown and ALWAYS
+// identity, so a row without class data routes like the flat pre-right-of-way
+// engine; real classes occupy 1..7.
+const (
+	RoadClassDefault     uint8 = 0 // unknown/unclassified: identity
+	RoadClassMotorway    uint8 = 1 // motorway, trunk (+ links)
+	RoadClassPrimary     uint8 = 2 // primary (+ link)
+	RoadClassSecondary   uint8 = 3 // secondary (+ link)
+	RoadClassTertiary    uint8 = 4 // tertiary (+ link)
+	RoadClassResidential uint8 = 5 // residential, unclassified, road
+	RoadClassService     uint8 = 6 // service, living_street
+	RoadClassMinor       uint8 = 7 // track, path, footway, cycleway, pedestrian, steps, other
+	NumRoadClasses             = 8
+)
+
+// DefaultRoadClassFactors is the first-implementation right-of-way preference
+// profile (api_plans/01_[routing]_right_of_way.md): a multiplicative search
+// weight >= 1 per road class. Arterials keep the physical length (1.0), lower
+// classes are penalized so the search prefers the main road unless the minor
+// detour is meaningfully shorter. Class 0 is identity. These are named Go
+// constants/defaults (no new env knobs): a later slice may add validated env
+// tuning if ops needs it.
+//
+// Every factor is >= 1, so a class penalty can only raise an edge's search
+// cost above its physical length/base elevation cost; the haversine heuristic
+// (scale * HaversineMeters) stays admissible and no class can make a route
+// cheaper than its metres.
+var DefaultRoadClassFactors = [NumRoadClasses]float64{
+	1.0, // RoadClassDefault (forced identity in classFactor)
+	1.0, // RoadClassMotorway
+	1.0, // RoadClassPrimary
+	1.0, // RoadClassSecondary
+	1.0, // RoadClassTertiary
+	1.4, // RoadClassResidential
+	2.0, // RoadClassService
+	2.5, // RoadClassMinor
+}
+
+// CostWeights parameterizes the elevation and right-of-way cost model. The
+// ZERO VALUE is distance-only routing — bit-for-bit the pre-elevation /
+// pre-right-of-way engine — so callers that never touch these knobs cannot
+// change behaviour by accident.
 type CostWeights struct {
 	// AscentW is the search-cost surcharge, in pseudo-meters, charged per
 	// meter of climb. MUST be >= 0. 0 = climbing is free.
@@ -32,6 +73,40 @@ type CostWeights struct {
 	// internal/config/config.go and gate G6 of
 	// api_plans/[elevation]_calibration_and_rollout_gate.md.
 	DeadbandM float64
+	// ClassFactors multiplies the edge cost by road-class bucket
+	// (Edge.Class). The zero value (all zeros) is identity for every class.
+	// Any configured value MUST be 0 (identity) or >= 1 (penalty only);
+	// index 0 (RoadClassDefault) is always identity. Ascending values keep
+	// the heuristics admissible because no class factor can lower cost.
+	ClassFactors [NumRoadClasses]float64
+}
+
+// classFactor returns the multiplicative road-class factor for class. Class 0,
+// out-of-range buckets and the zero-value profile are all identity (1).
+func (w CostWeights) classFactor(class uint8) float64 {
+	if class == RoadClassDefault || int(class) >= len(w.ClassFactors) {
+		return 1
+	}
+	f := w.ClassFactors[class]
+	if !(f >= 1) {
+		return 1
+	}
+	return f
+}
+
+// WithClassFactors returns w with the given road-class factor profile applied.
+// The caller is responsible for passing a validated profile; an invalid one is
+// still rejected at the public routing boundary (Validate -> flat fallback).
+func (w CostWeights) WithClassFactors(factors [NumRoadClasses]float64) CostWeights {
+	w.ClassFactors = factors
+	return w
+}
+
+// HasElevation reports whether w carries any non-zero elevation model. It
+// replaces the pre-right-of-way `weights != CostWeights{}` checks in response
+// shaping: class-only weights must not claim ElevationAware.
+func (w CostWeights) HasElevation() bool {
+	return w.AscentW != 0 || w.DescentW != 0 || w.MaxGrade != 0 || w.DeadbandM != 0
 }
 
 // Path is a weighted-search result. Meters is the true road length (what the
@@ -77,6 +152,14 @@ func weightedEdgeCost(meters, dz float64, w CostWeights) float64 {
 	return meters * (1 + w.DescentW*g)
 }
 
+// weightedEdgeCostForClass composes the elevation model with the soft
+// road-class preference multiplicatively on the same base cost. Only the
+// search weight changes: meters, duration and grade keep reading the physical
+// edge length/cost.
+func weightedEdgeCostForClass(meters, dz float64, class uint8, w CostWeights) float64 {
+	return weightedEdgeCost(meters, dz, w) * w.classFactor(class)
+}
+
 // deadband zeroes dz when its magnitude is <= m.
 func deadband(dz, m float64) float64 {
 	if math.Abs(dz) <= m {
@@ -115,7 +198,9 @@ func clamp(x, lo, hi float64) float64 {
 //
 // Consistent: haversine(u,goal) <= meters(u,v) + haversine(v,goal) by the
 // triangle inequality, so h(u) = D·haversine(u,goal) <= D·meters(u,v) + h(v)
-// <= cost(u,v) + h(v).
+// <= cost(u,v) + h(v). The right-of-way road-class factor is >= 1, so it can
+// only raise cost(u,v) above the elevation base cost and never invalidates
+// this lower bound.
 //
 // Non-negative costs: D > 0 ⟹ every cost >= D·meters > 0, so A* terminates and
 // each node expands at most once. Therefore validate requires D > 0.
@@ -157,6 +242,20 @@ func (w CostWeights) Validate() error {
 	if w.heuristicScale() <= 0 {
 		return fmt.Errorf("DescentW*MaxGrade must be < 1 (got DescentW=%v, MaxGrade=%v)",
 			w.DescentW, w.MaxGrade)
+	}
+	for i, f := range w.ClassFactors {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return fmt.Errorf("ClassFactors[%d] is not finite: %v", i, f)
+		}
+		if i == int(RoadClassDefault) {
+			if f != 0 && f != 1 {
+				return fmt.Errorf("ClassFactors[0] must be 0 or 1 (identity), got %v", f)
+			}
+			continue
+		}
+		if f != 0 && f < 1 {
+			return fmt.Errorf("ClassFactors[%d] must be 0 (identity) or >= 1, got %v", i, f)
+		}
 	}
 	return nil
 }

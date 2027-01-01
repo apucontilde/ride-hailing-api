@@ -68,6 +68,10 @@ localhost:5432), `DEBUG_LOGGING`. `REDIS_HOST/REDIS_PORT` exist as config fields
 There is no `.env` loader — set the variables in the shell.
 Routing/region: `FEATURE_PGROUTING_ENABLED` (default **false**, global-only; native A* is the
 permanent default/fallback, see facts 3 and `[features]`),
+`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` (default **false**, global-only, malformed fails closed off;
+read at boot/graph construction — toggling requires an API restart because region graphs are cached,
+and enabling it requires every region to be re-imported after migration 053; flag off keeps the
+legacy 4-column loader and undirected graph),
 `ROUTING_SNAP_RADIUS_M` (**50000** m default: a pin farther than that from any road is not covered
 and gets a 200 `is_estimate`; must be positive/finite — there is no always-snap opt-in, and
 non-positive/invalid values fail `cfg.Validate` startup validation),
@@ -85,7 +89,8 @@ flat-invariance is uncertified on this import. Served edge-snapped routes run on
 engine (including when pgRouting is selected, via the native edge-snap fallback), so elevation
 applies wherever the native elevation gate is active; the legacy pgRouting engine switch is never
 an edge-snap authority. Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED`,
-`FEATURE_PGROUTING_ENABLED`, and `FEATURE_PROMOTIONS_ENABLED` default false;
+`FEATURE_PGROUTING_ENABLED`, `FEATURE_PROMOTIONS_ENABLED`, and
+`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` default false;
 `FEATURE_ARRIVAL_GEOFENCE_ENABLED` defaults **true** (unset/empty = on, explicit booleans/`on`/`off`
 accepted, malformed fails closed to off) and gates the server proximity arrival geofence and its
 additive `driver.location` fields (disabled = no auto `accepted -> driver_arrived`, legacy location
@@ -163,7 +168,10 @@ required per-region deploy step. Money is cents internally, major units on the r
    canonical `promotions` shape, 025 uses `ride_tips.amount_cents`, 033 creates canonical
    `rider_favorites`). Add new schema changes as new numbered `.up.sql` files; keep the fresh-schema
    path working. Do not add legacy data backfill/audit migrations unless a deployed database exists
-   and the owner explicitly approves an upgrade path. Current migration head: `052` ride/stop
+   and the owner explicitly approves an upgrade path. Current migration head: `053` right-of-way
+   edge attributes on `road_network_edges_pgr` (`oneway SMALLINT NOT NULL DEFAULT 0 CHECK (-1,0,1)`,
+   `highway_type TEXT`, `road_class SMALLINT NOT NULL DEFAULT 0 CHECK 0..7`, `osm_way_id BIGINT`,
+   `max_speed_kmh INTEGER`; `cost` stays pure metres), after `052` ride/stop
    road-snap coordinates (nullable `rides.pickup_snapped_*`/`dropoff_snapped_*`,
    `ride_stops.snapped_*`), after `051` Cash direct payment/earnings split (it adds
    `rides.payment_method_type NOT NULL DEFAULT 'cash'` and **fails fast with an explicit reset
@@ -261,6 +269,26 @@ telemetry stays the used-segment delta `(toS-fromS) * (zTarget-zSource)`). When 
 off/missing or on a straight-line estimate, it falls back to `distance / 11 m/s`. Distance stays true
 meters. No route / disconnected covered graph → 500.
 
+**Right-of-way stage 01 (flag-gated, flag off = today's behavior):** with
+`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=true`, the native loader reads
+`road_network_edges_pgr.oneway` (`0` both ways, `1` source→target, `-1` target→source) and
+`road_class` (`0` default/unknown identity, `1` motorway/trunk, `2` primary, `3` secondary,
+`4` tertiary, `5` residential/unclassified, `6` service/living_street, `7` minor/track/path)
+into additive `routing.Edge` fields. `cost` stays pure road metres (never penalized); hard
+one-way constraints are structural (the forbidden adjacency entry is omitted in `NewGraph`, and
+partial-edge roots/goals/same-edge direct obey edge orientation), while soft road-class
+preference is a search-only multiplicative factor `>= 1` from
+`routing.DefaultRoadClassFactors` (`{1,1,1,1,1,1.4,2.0,2.5}`; class 0 always identity, zero
+`CostWeights` profile = flat identity). Meters/duration/grade snap math still read the unmodified
+length, and the haversine heuristic remains admissible. Snapping/coverage stay direction-agnostic
+(one-way edges remain snap targets/coverage edges); `pruneUnroutableNodes`/`RoutableNodeIDs` stay
+undirected. On flag-on, missing `oneway`/`road_class` columns fail closed as a graph-load error
+(`500`, message names the region, `scripts/import-road-network.sh --region <id> --force`, restart)
+— never an undirected fallback; flag off issues the old 4-column SELECT so pre-migration DBs keep
+routing undirected. A covered but directed-unreachable trip is `routing.ErrNoRoute` → `500`, never
+`is_estimate`. Re-import after migration 053 (`make import-osm-force` / script `--region <id>
+--force`) then backfill elevation and restart; wire contract/route response shape is unchanged.
+
 **Required capability, fail closed:** production native/composite repos implement
 `EdgeSnapRepository` + `EdgeSnapRouteRepository`; a repo missing either fails closed `500` (never
 vertex/raw fallback inside a covered route). The production graph loader joins `road_edges` on
@@ -348,7 +376,8 @@ return.
   no app-local duplicate/shim); preserve/review selector contracts in `design/specs/e2e-contract.md`
   before changes; update Storybook compositions and visual baselines intentionally.
 - **Feature flags:** opt-in features are default-off global env flags (`FEATURE_TIPS_ENABLED`/
-  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`); `FEATURE_ARRIVAL_GEOFENCE_ENABLED`
+  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`/`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`);
+  `FEATURE_ARRIVAL_GEOFENCE_ENABLED`
   is global-only and default-on, gating the server arrival geofence, proximity fields, `/version`
   and admin features (disabled keeps the legacy location shape and no auto arrival, while manual
   `PUT /driver/rides/:id/status` stays available). Per-region overrides are not supported for now,

@@ -219,6 +219,48 @@ func TestFreshSchemaMigrationsAreCanonical(t *testing.T) {
 		t.Fatalf("destination snap mirror triggers = %d, want 2", mirrorTriggers)
 	}
 
+	// Migration 053: right-of-way edge attributes (oneway/highway_type/
+	// road_class/osm_way_id/max_speed_kmh) + oneway/road_class CHECKs. cost
+	// stays pure metres and existing rows default to undirected/default class.
+	var rightOfWayColumns int
+	if err := db.Get(&rightOfWayColumns, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = $1 AND table_name = 'road_network_edges_pgr'
+		  AND column_name IN ('oneway', 'highway_type', 'road_class', 'osm_way_id', 'max_speed_kmh')`,
+		schema); err != nil {
+		t.Fatalf("check migration 053 columns: %v", err)
+	}
+	if rightOfWayColumns != 5 {
+		t.Fatalf("migration 053 columns = %d, want 5", rightOfWayColumns)
+	}
+	var rightOfWayChecks int
+	if err := db.Get(&rightOfWayChecks, `SELECT COUNT(*) FROM pg_constraint
+		WHERE conrelid = $1::regclass
+		  AND conname IN ('road_network_edges_pgr_oneway_check', 'road_network_edges_pgr_road_class_check')`,
+		schema+".road_network_edges_pgr"); err != nil {
+		t.Fatalf("check migration 053 constraints: %v", err)
+	}
+	if rightOfWayChecks != 2 {
+		t.Fatalf("road_network_edges_pgr right-of-way check constraints = %d, want 2", rightOfWayChecks)
+	}
+	mustExecDB(t, db, `INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost)
+		VALUES ('cr-sj', 1, 1, 2, 42.5)`)
+	var defaultOneway, defaultClass int
+	if err := db.Get(&defaultOneway, `SELECT oneway FROM road_network_edges_pgr WHERE region_id = 'cr-sj' AND id = 1`); err != nil {
+		t.Fatalf("read default oneway: %v", err)
+	}
+	if err := db.Get(&defaultClass, `SELECT road_class FROM road_network_edges_pgr WHERE region_id = 'cr-sj' AND id = 1`); err != nil {
+		t.Fatalf("read default road_class: %v", err)
+	}
+	if defaultOneway != 0 || defaultClass != 0 {
+		t.Fatalf("migration 053 defaults = oneway %d / road_class %d, want 0/0", defaultOneway, defaultClass)
+	}
+	if _, err := db.Exec(`UPDATE road_network_edges_pgr SET oneway = 2 WHERE region_id = 'cr-sj' AND id = 1`); err == nil {
+		t.Fatal("road_network_edges_pgr accepted oneway outside {-1,0,1}")
+	}
+	if _, err := db.Exec(`UPDATE road_network_edges_pgr SET road_class = 8 WHERE region_id = 'cr-sj' AND id = 1`); err == nil {
+		t.Fatal("road_network_edges_pgr accepted road_class outside 0..7")
+	}
+
 	// Exercise the pair/range constraints and the deferred destination sentinel
 	// mirror rule against the real migrated schema.
 	mustExecDB(t, db, `INSERT INTO users (id, email, phone, password_hash)

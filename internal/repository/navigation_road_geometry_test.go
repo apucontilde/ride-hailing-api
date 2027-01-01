@@ -32,7 +32,7 @@ func loadGeometryFixture(t *testing.T, rows ...[]driver.Value) []routing.Edge {
 	db := newScriptedDB(func(string, []driver.NamedValue) ([]string, [][]driver.Value, error) {
 		return roadGeometryColumns, rows, nil
 	})
-	edges, err := loadRegionEdges(db.open(t), "cr-sj")
+	edges, err := loadRegionEdges(db.open(t), "cr-sj", false)
 	if err != nil {
 		t.Fatalf("loadRegionEdges: %v", err)
 	}
@@ -185,7 +185,7 @@ func TestLoadRegionEdgesFailsClosedOnInvalidGeometry(t *testing.T) {
 			db := newScriptedDB(func(string, []driver.NamedValue) ([]string, [][]driver.Value, error) {
 				return roadGeometryColumns, [][]driver.Value{tc.row}, nil
 			})
-			_, err := loadRegionEdges(db.open(t), "cr-sj")
+			_, err := loadRegionEdges(db.open(t), "cr-sj", false)
 			if err == nil {
 				t.Fatalf("loadRegionEdges accepted invalid geometry (%s)", tc.name)
 			}

@@ -98,6 +98,12 @@ var errRoadGeometryInvalid = errors.New("road network geometry invalid")
 // (either orientation) within this small degree tolerance.
 const roadGeometryEndpointToleranceDeg = 1e-6
 
+// errRightOfWaySchemaMissing specifically classifies a flag-on graph load that
+// could not read oneway/road_class (missing column or unreadable schema).
+// It is a routing-layer failure (500), never a silently-undirected fallback or
+// an estimate, and carries actionable re-import/restart guidance.
+var errRightOfWaySchemaMissing = errors.New("right-of-way edge attributes unavailable")
+
 var (
 	_ NavigationRepository    = (*NativeNavigationRepo)(nil)
 	_ EdgeSnapRepository      = (*NativeNavigationRepo)(nil)
@@ -152,6 +158,9 @@ type roadEdge struct {
 	SrcLng      *float64 `db:"src_lng"`
 	TgtLat      *float64 `db:"tgt_lat"`
 	TgtLng      *float64 `db:"tgt_lng"`
+	// Oneway/RoadClass are only selected by the flag-on right-of-way query.
+	Oneway    int16 `db:"oneway"`
+	RoadClass int16 `db:"road_class"`
 }
 
 type regionRow struct {
@@ -349,6 +358,14 @@ type NativeNavigationRepo struct {
 	elevOn   bool
 	minCover float64
 
+	// rightOfWay is the boot-time FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED value.
+	// It selects the flag-on 6-column edge query (oneway/road_class), directed
+	// adjacency and the default road-class profile. Read when a region graph is
+	// built, never per request: toggling the env flag requires a restart because
+	// graphs are cached in-process. Off keeps the legacy 4-column query and
+	// undirected graph.
+	rightOfWay bool
+
 	// regionCache holds the operator-owned routing_regions registry snapshot
 	// (api_plans/api_plans/STATUS.md [cache]). It is invalidated by
 	// max-age or process restart; the PostGIS snap and live fleet state stay
@@ -392,6 +409,17 @@ func newNativeRepo(db *sqlx.DB, pools *DatasourcePools, maxRegions int) *NativeN
 		loading:     make(map[string]*graphLoad),
 		regionCache: newRegionRegistryCache(),
 	}
+}
+
+// configureRightOfWay turns the boot-time global
+// FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED into the native loader/graph mode. It is
+// called by the engine factory (the only production wiring), like
+// configureElevation. Enabled makes a missing oneway/road_class column or table
+// a fail-closed graph load error (500 with re-import + restart guidance), never
+// an undirected fallback; disabled keeps the old SQL and today's behaviour.
+func (r *NativeNavigationRepo) configureRightOfWay(enabled bool) *NativeNavigationRepo {
+	r.rightOfWay = enabled
+	return r
 }
 
 // configureElevation sets the elevation cost model for the native engine. It is
@@ -548,12 +576,12 @@ func (r *NativeNavigationRepo) loadRegionGraph(regionID, datasource string) (*ro
 	if len(nodes) == 0 {
 		return nil, routing.CostWeights{}, fmt.Errorf("%w for region %q: run scripts/import-road-network.sh --region %s", errRoadNetworkMissing, regionID, regionID)
 	}
-	edges, err := loadRegionEdges(db, regionID)
+	edges, err := loadRegionEdges(db, regionID, r.rightOfWay)
 	if err != nil {
-		if errors.Is(err, errRoadGeometryInvalid) {
-			// Geometry integrity is an internal data fault, never a datasource
-			// data gap: fail closed (500) even when the region lives on a
-			// remote datasource pool.
+		if errors.Is(err, errRoadGeometryInvalid) || errors.Is(err, errRightOfWaySchemaMissing) {
+			// Geometry integrity and missing right-of-way schema are internal
+			// data faults, never a datasource data gap: fail closed (500) even
+			// when the region lives on a remote datasource pool.
 			return nil, routing.CostWeights{}, err
 		}
 		return nil, routing.CostWeights{}, datasourceErr(datasource, err)
@@ -569,6 +597,10 @@ func (r *NativeNavigationRepo) loadRegionGraph(regionID, datasource string) (*ro
 	}
 
 	weights := r.resolveElevation(nodes, edges, known)
+	if r.rightOfWay {
+		weights = weights.WithClassFactors(routing.DefaultRoadClassFactors)
+		log.Printf("[routing] region %q right-of-way on: directed adjacency + road-class preference profile", regionID)
+	}
 
 	return routing.NewGraph(nodes, edges), weights, nil
 }
@@ -683,12 +715,22 @@ func toRoutingNodes(rows []roadNode) ([]routing.Node, map[int64]bool) {
 // Non-routable rows (self-loops, non-positive cost, or a missing endpoint
 // vertex) are excluded by the query just as the graph's routable predicate
 // excludes them.
-func loadRegionEdges(db *sqlx.DB, regionID string) ([]routing.Edge, error) {
+//
+// The right-of-way flag only gates reading oneway/road_class: flag-off still
+// loads stored geometry (fail-closed) but leaves direction/class at their
+// zero values (undirected, flat weights); flag-on selects those columns and
+// turns a missing oneway/road_class column into errRightOfWaySchemaMissing
+// (actionable re-import/restart message), never a silently-undirected graph.
+func loadRegionEdges(db *sqlx.DB, regionID string, rightOfWay bool) ([]routing.Edge, error) {
 	// Deterministic edge order + stable per-region edge ID so snap tie-breaks
 	// and graph adjacency are reproducible. ORDER BY e.id preserves the exact
 	// pgr edge key through partial-edge routing.
+	rightOfWayColumns := ""
+	if rightOfWay {
+		rightOfWayColumns = ",\n\t\t       e.oneway, e.road_class"
+	}
 	query := `
-		SELECT e.id, e.source, e.target, e.cost,
+		SELECT e.id, e.source, e.target, e.cost` + rightOfWayColumns + `,
 		       r.id AS geometry_id,
 		       ST_AsGeoJSON(r.geom) AS geom_geojson,
 		       GeometryType(r.geom) AS geom_type,
@@ -713,13 +755,41 @@ func loadRegionEdges(db *sqlx.DB, regionID string) ([]routing.Edge, error) {
 	`
 	var rows []roadEdge
 	if err := db.Select(&rows, query, regionID); err != nil {
+		if rightOfWay && isRightOfWaySchemaError(err) {
+			return nil, fmt.Errorf("%w for region %q: run scripts/import-road-network.sh --region %s --force and restart the API: %w",
+				errRightOfWaySchemaMissing, regionID, regionID, err)
+		}
 		return nil, wrapDB("load road network edges with geometry for region: "+regionID, err)
 	}
+	return toRoutingEdges(rows, regionID, rightOfWay)
+}
+
+// isRightOfWaySchemaError classifies a query failure as the flag-on missing
+// oneway/road_class schema (undefined column on those names) rather than a
+// geometry/road_edges fault, so the two fail-closed errors keep their distinct
+// actionable guidance.
+func isRightOfWaySchemaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "oneway") || strings.Contains(msg, "road_class")
+}
+
+// toRoutingEdges validates/maps scanned rows into engine edges. Flag-off never
+// copies oneway/road_class (the query does not select them), preserving the
+// exact pre-right-of-way edge semantics; flag-on maps both additive fields
+// after the geometry validation succeeds.
+func toRoutingEdges(rows []roadEdge, regionID string, rightOfWay bool) ([]routing.Edge, error) {
 	edges := make([]routing.Edge, 0, len(rows))
 	for _, row := range rows {
 		edge, err := roadEdgeToRoutingEdge(regionID, row)
 		if err != nil {
 			return nil, err
+		}
+		if rightOfWay {
+			edge.Oneway = int8(row.Oneway)
+			edge.Class = uint8(row.RoadClass)
 		}
 		edges = append(edges, edge)
 	}
@@ -1017,7 +1087,7 @@ func shapeEdgeRouteResults(p *routing.Path, weights routing.CostWeights) ([]Rout
 func applyPathTotals(last *RouteResult, p *routing.Path, weights routing.CostWeights) {
 	last.AggCost = p.Meters
 	last.DurationS = p.DurationS
-	last.ElevationAware = weights != (routing.CostWeights{})
+	last.ElevationAware = weights.HasElevation()
 	if last.ElevationAware {
 		last.AscentM = p.AscentM
 		last.DescentM = p.DescentM
@@ -1052,8 +1122,10 @@ func shapeRouteResults(g *routing.Graph, p *routing.Path, weights routing.CostWe
 		// (coverage is per-region, so it is not a server-wide setting). When
 		// elevation is off the graph still carries Node.EleM, so Path would
 		// report raw deltas — report 0 instead, because the contract is
-		// "false/0 when elevation routing is off".
-		last.ElevationAware = weights != (routing.CostWeights{})
+		// "false/0 when elevation routing is off". HasElevation (not a whole
+		// CostWeights comparison) keeps a class-only right-of-way profile from
+		// falsely claiming ElevationAware.
+		last.ElevationAware = weights.HasElevation()
 		if last.ElevationAware {
 			last.AscentM = p.AscentM
 			last.DescentM = p.DescentM

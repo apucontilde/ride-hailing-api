@@ -20,10 +20,14 @@ const (
 	// on the geo hot path (automatic accepted -> driver_arrived and the additive
 	// driver.location proximity fields). It ships default ON.
 	FeatureArrivalGeofence = "arrival_geofence"
+	// FeatureRoutingRightOfWay gates the native engine's right-of-way stage 01
+	// (one-way directionality + road-class preference) and the flag-on loader
+	// path. It is default OFF and read at boot/graph construction only.
+	FeatureRoutingRightOfWay = "routing_right_of_way"
 )
 
 // All lists the feature keys exposed on GET /api/v1/version.
-var All = []string{FeatureTips, FeaturePGRouting, FeaturePromotions, FeatureArrivalGeofence}
+var All = []string{FeatureTips, FeaturePGRouting, FeaturePromotions, FeatureArrivalGeofence, FeatureRoutingRightOfWay}
 
 // Resolver resolves whether a global feature flag is enabled. A nil resolver
 // is safe and resolves every feature to disabled (fail-closed).
@@ -61,6 +65,8 @@ func (f *Flags) DefaultEnabled(feature string) bool {
 		return f.defaults.PromotionsEnabled
 	case FeatureArrivalGeofence:
 		return f.defaults.ArrivalGeofenceEnabled
+	case FeatureRoutingRightOfWay:
+		return f.defaults.RoutingRightOfWayEnabled
 	default:
 		return false
 	}

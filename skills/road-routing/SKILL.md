@@ -8,11 +8,24 @@ description: Use when working on API routing or the road network — the /api/v1
 ## Where routing lives
 
 - **Engine**: `internal/routing/routing.go` + `internal/routing/geometry.go` — A* with a
-  haversine heuristic. Edge `cost` must be **meters** (that is what `total_distance_m` uses).
-  Each edge carries its stored source→target geometry polyline (`Edge.Geometry`, normalized by
-  `NewGraph`); snapping, coverage, partial-edge arc-length fraction `S` and route polylines use
-  that geometry. An `Edge` with omitted `Geometry` is the programmatic/test two-point chord
-  fallback; the production loader never omits it.
+  haversine heuristic. Edge `cost` must be **meters** (that is what `total_distance_m` uses);
+  search weights never rewrite it. Each edge carries its stored source→target geometry polyline
+  (`Edge.Geometry`, normalized by `NewGraph`); snapping, coverage, partial-edge arc-length
+  fraction `S` and route polylines use that geometry. An `Edge` with omitted `Geometry` is the
+  programmatic/test two-point chord fallback; the production loader never omits it.
+- **Right-of-way stage 01 (`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`, default off):** `Edge`
+  carries additive `Oneway int8` (`0` bidirectional, `1` source→target, `-1` target→source) and
+  `Class uint8` (`0` default/unknown identity; 1 motorway/trunk, 2 primary, 3 secondary,
+  4 tertiary, 5 residential/unclassified, 6 service/living_street, 7 track/path/footway/
+  cycleway/other). Hard one-way rules are structural (forbidden adjacency omitted in `NewGraph`;
+  partial-edge roots/goals/same-edge direct obey orientation — snap/coverage stay
+  direction-agnostic). Soft class preference is a search-only multiplicative factor `>= 1`
+  (`routing.DefaultRoadClassFactors = {1,1,1,1,1,1.4,2.0,2.5}`; class 0 always identity) carried
+  in `CostWeights.ClassFactors`; meters/duration/grade use the raw edge length. Zero-value
+  weights/fields = undirected flat router. Flag-off still loads stored geometry and ignores
+  direction/class; flag-on selects `oneway`/`road_class` and fails closed (500 + re-import/
+  restart message) when those columns are missing. Flag is read at boot/graph build: restart
+  after toggling.
 - **Repo**: `internal/repository/navigation_repo.go` — routing is region-scoped and the
   `NavigationRepository` contract is `RegisteredRegions` + `Snap` + `RouteInRegion` (no unscoped
   `GetShortestPath` path). `loadRegionEdges` joins `road_edges` on
@@ -37,8 +50,12 @@ description: Use when working on API routing or the road network — the /api/v1
 
 - `road_network_vertices_pgr(id, the_geom, lat, lng)` — WGS84 point; `id` is the osm2pgrouting
   vertex id.
-- `road_network_edges_pgr(id, source, target, cost)` — undirected graph; `cost` = segment
-  length in meters (`ways.length_m`).
+- `road_network_edges_pgr(id, source, target, cost, region_id, oneway, highway_type,
+  road_class, osm_way_id, max_speed_kmh)` — adjacency is directed per `oneway` when the
+  right-of-way flag is on, undirected when off; `cost` = segment length in meters
+  (`ways.length_m`), never a penalty/multiplier. Migration `053` adds the right-of-way columns
+  (optional `max_speed_kmh`, reserved `osm_way_id` for stage 02); existing rows default to
+  `oneway=0`, `road_class=0`, so pre-reimport regions route exactly like today with flag off.
 - The **Go engine in `internal/routing` is the source of truth for routing** and
   `FEATURE_PGROUTING_ENABLED` defaults to `false` (global-only; per-region overrides are not
   supported for now) and native remains the default/fallback. Migration 011 created a *stub*
@@ -93,8 +110,16 @@ The script (`scripts/import-road-network.sh`), in order:
 4. Runs `osm2pgrouting --clean` → `ways`, `ways_vertices_pgr`, `configuration`.
 5. Copies `ways_vertices_pgr` → `road_network_vertices_pgr` (id, the_geom, lat, lng).
 6. Copies `ways` → `road_network_edges_pgr` with `id=gid`, `source`, `target`,
-   `cost=length_m` (skips null/zero-length rows), and to `road_edges` with explicit
-   `id=w.gid` (same geometry, length, cost), then syncs the 008 BIGSERIAL sequences.
+6. Copies `ways` → `road_network_edges_pgr` with `id=gid`, `source`, `target`,
+   `cost=length_m` (skips null/zero-length rows), plus right-of-way attributes: `oneway`
+   normalized from osm2pgrouting's `ways.one_way` (2.3.8: 1 forward-only, -1 reverse-only,
+   2/3/0 both ways; falls back to `oneway` text or `cost`/`reverse_cost` sign), `highway_type`
+   + `road_class` from the `configuration` join (`w.tag_id = c.tag_id`), and
+   `osm_way_id = ways.osm_id`. Prints a per-region integrity report (counts by `oneway`/
+   `road_class`, NULL/empty `highway_type`) and **fails the import** if any edge has a `oneway`
+   outside `{-1,0,1}` or NULL `road_class`. Both `--force` and `--skip-osm2pgrouting` go
+   through this same `copy_data` path. Also copies to `road_edges` with explicit `id=w.gid`
+   (same geometry, length, cost), then syncs the 008 BIGSERIAL sequences.
 7. Runs the geometry integrity gate over the region: every pgr edge must have a unique matching
    `road_edges` row on `(region_id,id,source,target)` with a non-empty `LineString(…,4326)`,
    ≥2 distinct in-range points and endpoints matching the source/target vertices (either
@@ -134,7 +159,19 @@ HTTP 200; a missing param → HTTP 422.
 ## Gotchas
 
 - NO pgRouting in the Alpine image — never rely on `pgr_dijkstra`/`pgr_*` in SQL.
-- Route cost must stay in meters or `total_distance_m`/duration break.
+- Route cost must stay in meters or `total_distance_m`/duration break. Right-of-way weights are
+  search-only and never written into `road_network_edges_pgr.cost`.
+- Enabling `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` requires migration 053 + re-import of each
+  region (`./scripts/import-road-network.sh --region <id> --force`, then
+  `./scripts/import-elevation.sh --region <id>`) + API restart (graphs are cached at boot):
+  ```bash
+  ./scripts/import-road-network.sh --region cr-sj --force
+  ./scripts/import-elevation.sh --region cr-sj
+  FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=true make run
+  ```
+  Flag off needs no re-import and keeps the legacy 4-column loader/undirected routes.
+- Covered-but-directed-unreachable trips return `routing.ErrNoRoute` → `500 INTERNAL` (never
+  `is_estimate`; estimates are only for uncovered geometry/cross-region/down datasource).
 - Change `MockNavigationRepo` only if the interface changes; the mocked route is 5000 m / 454 s
   and several tests assert those exact values.
 - `internal/routing/routing_test.go` covers multi-hop, unreachable, same-node, empty-graph,

@@ -635,7 +635,7 @@ func bruteForceWeighted(g *Graph, src, dst int64, w CostWeights) (cost, meters f
 			if visited[e.to] {
 				continue
 			}
-			c := weightedEdgeCost(e.cost, g.nodes[e.to].EleM-g.nodes[cur].EleM, w)
+			c := weightedEdgeCostForClass(e.cost, g.nodes[e.to].EleM-g.nodes[cur].EleM, e.class, w)
 			nd := curD + c
 			if prev, ok := dist[e.to]; !ok || nd < prev {
 				dist[e.to] = nd
