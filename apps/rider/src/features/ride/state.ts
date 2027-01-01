@@ -60,6 +60,77 @@ export type RideStatus =
 
 const UNKNOWN_ETA_LABEL = 'ETA unavailable';
 
+/** Rider-facing driver-cancellation notice copy (actor + server reason label only). */
+export const DRIVER_CANCELLED_ACTOR_LINE = 'Cancelled by driver';
+export const DRIVER_CANCELLED_GENERIC_LINE = 'Driver cancelled the ride';
+export const DRIVER_CANCELLED_NOTICE_RECOVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+function noticeText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+export function normalizeCancelledBy(value: unknown): string {
+  return noticeText(value).toLowerCase();
+}
+
+/** A driver-cancelled notice stores only the ride id and server catalog reason label. */
+export interface RiderDriverCancelledNotice {
+  readonly rideId: string;
+  readonly reasonLabel?: string;
+}
+
+export function driverCancelledNoticeReasonLabel(ride: {
+  readonly cancellation_reason_label?: unknown;
+}): string | undefined {
+  const label = noticeText(ride.cancellation_reason_label);
+  return label.length > 0 ? label : undefined;
+}
+
+/** Build the notice from an authoritative cancelled ride snapshot (never note/fee fields). */
+export function driverCancelledNoticeFromRide(
+  ride: (ModelRide & { readonly cancelled_by?: unknown }) | null | undefined,
+): RiderDriverCancelledNotice | undefined {
+  if (!ride) return undefined;
+  const rideId = noticeText(ride.id);
+  if (rideId.length === 0 || ride.status !== 'cancelled') return undefined;
+  if (normalizeCancelledBy(ride.cancelled_by) !== 'driver') return undefined;
+  const reasonLabel = driverCancelledNoticeReasonLabel(ride);
+  return { rideId, ...(reasonLabel !== undefined ? { reasonLabel } : {}) };
+}
+
+/**
+ * Build the immediate notice from a WS/REST cancelled frame. The actor is
+ * enough to paint the card; the reason label is filled in from GET /rides/:id.
+ */
+export function driverCancelledNoticeFromMessage(
+  message: RideUpdatedMessage,
+  fallbackRideId?: string,
+): RiderDriverCancelledNotice | undefined {
+  if (message.status !== 'cancelled') return undefined;
+  const raw = message as { readonly cancelled_by?: unknown; readonly cancellation_reason_label?: unknown };
+  if (normalizeCancelledBy(raw.cancelled_by) !== 'driver') return undefined;
+  const rideId = noticeText(message.ride_id) || noticeText(fallbackRideId);
+  if (rideId.length === 0) return undefined;
+  const reasonLabel = noticeText(raw.cancellation_reason_label);
+  return { rideId, ...(reasonLabel.length > 0 ? { reasonLabel } : {}) };
+}
+
+/** A recent terminal driver-cancelled ride is eligible for reopen/reconnect recovery. */
+export function isRecentDriverCancelledRide(
+  ride: (ModelRide & { readonly cancelled_by?: unknown }) | null | undefined,
+  nowMs: number = Date.now(),
+  windowMs: number = DRIVER_CANCELLED_NOTICE_RECOVERY_WINDOW_MS,
+): boolean {
+  if (!ride || ride.status !== 'cancelled') return false;
+  if (normalizeCancelledBy(ride.cancelled_by) !== 'driver') return false;
+  const stamp = noticeText(ride.cancelled_at) || noticeText(ride.updated_at) || noticeText(ride.created_at);
+  if (stamp.length === 0) return true;
+  const parsed = Date.parse(stamp);
+  if (!Number.isFinite(parsed) || !Number.isFinite(nowMs) || !Number.isFinite(windowMs)) return false;
+  const age = nowMs - parsed;
+  return age >= -60_000 && age <= windowMs;
+}
+
 /** Pure transition table: WS/REST status -> the screen the rider should see. */
 export function stageForStatus(status: string | undefined, current: RiderStage): RiderStage {
   switch (status) {
@@ -318,6 +389,7 @@ export interface RiderLifecycleState {
   readonly paymentRetryChange: RidePaymentChangeTarget | undefined;
   readonly terminalRideId: string | undefined;
   readonly terminalStatus: RiderTerminalStatus | undefined;
+  readonly driverCancelledNotice: RiderDriverCancelledNotice | undefined;
 }
 
 export function initialRiderLifecycleState(
@@ -351,6 +423,7 @@ export function initialRiderLifecycleState(
     paymentRetryChange: undefined,
     terminalRideId: undefined,
     terminalStatus: undefined,
+    driverCancelledNotice: undefined,
   };
 }
 
@@ -426,6 +499,20 @@ export type RiderLifecycleAction =
         readonly requestId: number;
         readonly retryChange: RidePaymentChangeTarget;
       };
+    }
+  | {
+      readonly type: 'driverCancelledNoticeReasonLoaded';
+      readonly rideId: string;
+      readonly reasonLabel?: string;
+    }
+  | {
+      readonly type: 'driverCancelledNoticeRecovered';
+      readonly rideId: string;
+      readonly reasonLabel?: string;
+    }
+  | {
+      readonly type: 'driverCancelledNoticeDismissed';
+      readonly rideId?: string;
     }
   | { readonly type: 'rideDone' }
   | { readonly type: 'signOut' };
@@ -536,12 +623,30 @@ function reduceRideSynced(
   }
 
   if (incomingStatus === 'cancelled' || incomingStatus === 'no_driver_available') {
+    const incomingNotice = incomingStatus === 'cancelled'
+      ? driverCancelledNoticeFromRide(incoming)
+      : undefined;
+    const priorNotice = state.driverCancelledNotice;
+    const keptReason = incomingNotice !== undefined
+      && incomingNotice.reasonLabel === undefined
+      && priorNotice !== undefined
+      && priorNotice.rideId === incoming.id
+      && priorNotice.reasonLabel !== undefined
+      ? priorNotice.reasonLabel
+      : undefined;
+    const notice = incomingNotice !== undefined
+      ? {
+          ...incomingNotice,
+          ...(keptReason !== undefined ? { reasonLabel: keptReason } : {}),
+        }
+      : undefined;
     return {
       ...clearRideLocalFields(state),
       stage: 'home',
       menuSection: null,
       terminalRideId: incoming.id,
       terminalStatus: incomingStatus,
+      driverCancelledNotice: notice,
       ...(incomingStatus === 'no_driver_available'
         ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
         : {}),
@@ -665,12 +770,30 @@ function reduceRideRestored(
     return state;
   }
   if (incomingStatus === 'cancelled' || incomingStatus === 'no_driver_available') {
+    const incomingNotice = incomingStatus === 'cancelled'
+      ? driverCancelledNoticeFromRide(action.ride)
+      : undefined;
+    const priorNotice = state.driverCancelledNotice;
+    const keptReason = incomingNotice !== undefined
+      && incomingNotice.reasonLabel === undefined
+      && priorNotice !== undefined
+      && priorNotice.rideId === action.ride.id
+      && priorNotice.reasonLabel !== undefined
+      ? priorNotice.reasonLabel
+      : undefined;
+    const notice = incomingNotice !== undefined
+      ? {
+          ...incomingNotice,
+          ...(keptReason !== undefined ? { reasonLabel: keptReason } : {}),
+        }
+      : undefined;
     return {
       ...clearRideLocalFields(state),
       stage: state.stage === 'login' ? 'login' : 'home',
       menuSection: null,
       terminalRideId: action.ride.id,
       terminalStatus: incomingStatus,
+      driverCancelledNotice: notice,
       ...(incomingStatus === 'no_driver_available'
         ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
         : {}),
@@ -685,6 +808,7 @@ function reduceRideRestored(
       menuSection: null,
       terminalRideId: action.ride.id,
       terminalStatus: undefined,
+      driverCancelledNotice: undefined,
     };
   }
   const cleared = clearRideLocalFields(state);
@@ -702,6 +826,7 @@ function reduceRideRestored(
     stage: nextStage,
     menuSection: activeMenuSection(state.menuSection, nextStage),
     cancelError: action.cancelError,
+    driverCancelledNotice: undefined,
     // A same-status restore fills in authoritative ride/stops data without
     // erasing live WS driver/ETA values already painted for this ride.
     ...(sameRide && existingStatus === incomingStatus
@@ -721,6 +846,7 @@ function reduceRideCreated(
       ...clearRideLocalFields(state),
       stage: state.stage === 'login' ? 'login' : 'home',
       menuSection: null,
+      driverCancelledNotice: undefined,
     };
   }
   const status = action.ride.status ?? 'pending';
@@ -749,6 +875,9 @@ function reduceRideCreated(
       menuSection: null,
       terminalRideId: action.ride.id,
       terminalStatus: isTerminalRideStatus(status) ? status : undefined,
+      driverCancelledNotice: status === 'cancelled'
+        ? driverCancelledNoticeFromRide(action.ride)
+        : undefined,
       ...(status === 'no_driver_available'
         ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
         : {}),
@@ -771,6 +900,7 @@ function reduceRideCreated(
     ...(sameStatus ? { driver: state.driver, rideEta: state.rideEta } : {}),
     terminalRideId: undefined,
     terminalStatus: undefined,
+    driverCancelledNotice: undefined,
   };
 }
 
@@ -856,12 +986,16 @@ function reduceRideUpdated(
     if (status === 'cancelled' || status === 'no_driver_available') {
       const rideId = state.ride.id;
       if (state.terminalStatus === status && state.terminalRideId === rideId) return state;
+      const notice = status === 'cancelled'
+        ? driverCancelledNoticeFromMessage(message, rideId)
+        : undefined;
       return {
         ...clearRideLocalFields(state),
         stage: 'home',
         menuSection: null,
         terminalRideId: rideId,
         terminalStatus: status,
+        driverCancelledNotice: notice,
         ...(status === 'no_driver_available'
           ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
           : {}),
@@ -935,16 +1069,22 @@ function reduceRideUpdated(
   // Recover only with an authoritative ride id; never reopen a rubbed-out or
   // dismissed terminal ride, and never mutate the login screen.
   if (messageRideId === undefined || state.stage === 'login') return state;
-  if (state.terminalRideId === messageRideId) return state;
+  // Any newer terminal tombstone (dismissed notice, completed receipt, prior
+  // cancellation) blocks late frames for unrelated/older rides.
+  if (state.terminalRideId !== undefined) return state;
   if (status === undefined) return state;
 
   if (status === 'cancelled' || status === 'no_driver_available') {
+    const notice = status === 'cancelled'
+      ? driverCancelledNoticeFromMessage(message, messageRideId)
+      : undefined;
     return {
       ...clearRideLocalFields(state),
       stage: 'home',
       menuSection: null,
       terminalRideId: messageRideId,
       terminalStatus: status,
+      driverCancelledNotice: notice,
       ...(status === 'no_driver_available'
         ? { requestError: NO_DRIVER_AVAILABLE_MESSAGE }
         : {}),
@@ -971,6 +1111,7 @@ function reduceRideUpdated(
       menuSection: null,
       terminalRideId: messageRideId,
       terminalStatus: 'completed',
+      driverCancelledNotice: undefined,
     };
   }
 
@@ -990,6 +1131,7 @@ function reduceRideUpdated(
     ...(nextDriver !== undefined ? { driver: nextDriver } : {}),
     terminalRideId: undefined,
     terminalStatus: undefined,
+    driverCancelledNotice: undefined,
   };
 }
 
@@ -1078,6 +1220,7 @@ export function riderLifecycleReducer(
         menuSection: null,
         terminalRideId: action.rideId,
         terminalStatus: 'cancelled',
+        driverCancelledNotice: undefined,
       };
     }
     case 'cancelFailed':
@@ -1155,7 +1298,55 @@ export function riderLifecycleReducer(
         menuSection: null,
         terminalRideId: state.terminalRideId ?? state.ride?.id,
         terminalStatus: state.terminalStatus ?? 'completed',
+        driverCancelledNotice: undefined,
       };
+    case 'driverCancelledNoticeReasonLoaded': {
+      const notice = state.driverCancelledNotice;
+      if (!notice || notice.rideId !== action.rideId) return state;
+      const reasonLabel = noticeText(action.reasonLabel);
+      if (reasonLabel.length === 0 || reasonLabel === notice.reasonLabel) return state;
+      return {
+        ...state,
+        driverCancelledNotice: { rideId: notice.rideId, reasonLabel },
+      };
+    }
+    case 'driverCancelledNoticeRecovered': {
+      const rideId = noticeText(action.rideId);
+      if (rideId.length === 0) return state;
+      const existing = state.driverCancelledNotice;
+      const reasonLabel = noticeText(action.reasonLabel) || undefined;
+      if (existing !== undefined) {
+        if (existing.rideId !== rideId) return state;
+        if (reasonLabel === undefined || reasonLabel === existing.reasonLabel) return state;
+        return {
+          ...state,
+          driverCancelledNotice: { rideId, reasonLabel },
+        };
+      }
+      if (state.ride !== null) return state;
+      if (state.stage === 'matching' || state.stage === 'trip' || state.stage === 'receipt') return state;
+      if (state.terminalRideId !== undefined) {
+        const sameRide = state.terminalRideId === rideId;
+        if (!sameRide || state.terminalStatus !== undefined) return state;
+      }
+      return {
+        ...state,
+        stage: state.stage === 'login' ? 'login' : 'home',
+        menuSection: null,
+        terminalRideId: rideId,
+        terminalStatus: 'cancelled',
+        driverCancelledNotice: {
+          rideId,
+          ...(reasonLabel !== undefined ? { reasonLabel } : {}),
+        },
+      };
+    }
+    case 'driverCancelledNoticeDismissed': {
+      const notice = state.driverCancelledNotice;
+      if (notice === undefined) return state;
+      if (action.rideId !== undefined && notice.rideId !== action.rideId) return state;
+      return { ...state, driverCancelledNotice: undefined };
+    }
     case 'signOut':
       return initialRiderLifecycleState('login');
   }

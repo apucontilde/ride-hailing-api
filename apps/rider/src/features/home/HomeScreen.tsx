@@ -98,6 +98,7 @@ export interface HomeScreenProps {
   readonly onRetryPaymentMethods?: (() => void) | undefined;
   readonly promo?: ReactNode;
   readonly cancelSuccess?: ReactNode;
+  readonly driverCancelledNotice?: ReactNode;
   readonly confirmation?: ReactNode;
   readonly itineraryEditorOpen?: boolean;
   readonly itineraryEditor?: ReactNode;
@@ -152,6 +153,7 @@ export default function HomeScreen({
   onRetryPaymentMethods,
   promo,
   cancelSuccess,
+  driverCancelledNotice,
   confirmation,
   itineraryEditorOpen = false,
   itineraryEditor,
@@ -315,6 +317,7 @@ export default function HomeScreen({
       >
         <SectionHeader title="Where to?" eyebrow="LIVE QUOTE" textScale={textScale} />
         <ScrollView style={{ flex: 1 }} contentContainerStyle={{ gap: theme.space[2], paddingBottom: theme.space[2] }}>
+          {driverCancelledNotice}
           <Pressable
             testID="rider-pickup"
             accessibilityRole="button"

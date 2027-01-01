@@ -175,7 +175,12 @@ Feedback.
    auto-retry; stale/dismissed snapshots never submit; body carries exactly one explicit payment
    field — Cash `{payment_method_type:'cash'}` with no `payment_method_id`, or saved
    `{payment_method_id}` only); rider location ping; WS `ride.updated` `{pending}` → `{accepted}`;
-   `eta_seconds=300` shows "ETA unavailable"; matching map markers use snapped-or-raw ride
+   `eta_seconds=300` shows "ETA unavailable"; a `cancelled` frame with `cancelled_by: driver`
+   converges Home and shows the inline polite `rider-driver-cancelled-notice` card with
+   `Cancelled by driver` + the reason label fetched from `GET /api/v1/rides/:id` (generic
+   `Driver cancelled the ride` on missing/failed reason; no driver note or fee), dismissed by
+   `rider-driver-cancelled-continue` and recovered on reopen/reconnect until dismissed;
+   matching map markers use snapped-or-raw ride
    endpoints while estimate routes force raw for the whole itinerary, with raw labels/addresses.
 5. **Active trip** — `rider-05-active-trip`. `GET /api/v1/rides/current`, WS `driver.location`,
    WS `ride.updated` (`driver_arrived`, `in_progress`); destination change = confirm →
@@ -317,7 +322,7 @@ Feedback.
 | `rider-02-home-quote.excalidraw` | Home map + live quote | `POST /navigation/route` (raw waypoint body, snapped response + `snapped_waypoints`), `POST /estimates/price` (raw), `GET /rider/payment-methods`, `PUT /geo/rider/location` | none (REST-driven); `is_estimate` from route/price |
 | `rider-03-place-search.excalidraw` | Place search | `GET /places/autocomplete` | none |
 | `rider-04-matching.excalidraw` | Matching | `POST /rides` (explicit Cash/saved payment field, `Idempotency-Key`), `PUT /geo/rider/location` | `ride.updated {pending,accepted}` (additive raw+snapped `PlaceInfo`) |
-| `rider-05-active-trip.excalidraw` | Active trip, stops, driver marker | `GET /rides/current`, `PUT /rides/:id/destination` (raw), `POST /navigation/route` (raw pending waypoints, snapped response), `PUT /rides/:id/payment` (explicit Cash/saved + `expected_version`), `GET /rides/:id` (refresh) | `driver.location`, `ride.updated {driver_arrived,in_progress}` (raw+snapped `PlaceInfo`), `ride.stop_progress` |
+| `rider-05-active-trip.excalidraw` | Active trip, stops, driver marker | `GET /rides/current`, `PUT /rides/:id/destination` (raw), `POST /navigation/route` (raw pending waypoints, snapped response), `PUT /rides/:id/payment` (explicit Cash/saved + `expected_version`), `GET /rides/:id` (refresh + driver-cancel snapshot), `GET /rides/history` (reopen notice recovery) | `driver.location`, `ride.updated {driver_arrived,in_progress}` (raw+snapped `PlaceInfo`), `ride.stop_progress`, `ride.updated {cancelled, cancelled_by:driver}` |
 | `rider-06-completion-receipt.excalidraw` | Completion + receipt | `GET /rides/:id/receipt`, `GET /rides/:id` (payment refresh), `POST /rides/:id/rate` | `ride.updated {completed}` (fare + actuals/payment fields) |
 | — | Rider history + payment refresh | `GET /rides/history`, `GET /rides/:id`, `GET /rides/:id/receipt` | ride/receipt/history responses only (conditional 304 revalidation; no stale pending regression) |
 | `driver-01-login.excalidraw` | Driver login | `POST /auth/login`, `GET /driver/me` | `GET /ws` after token |

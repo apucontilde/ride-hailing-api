@@ -36,6 +36,8 @@ import MatchingScreen from './src/features/ride/MatchingScreen';
 import ReceiptScreen from './src/features/ride/ReceiptScreen';
 import TripScreen from './src/features/ride/TripScreen';
 import { CancelRideSuccess } from './src/features/ride/CancelRideSuccess';
+import { DriverCancelledNotice } from './src/features/ride/DriverCancelledNotice';
+import { createDriverCancelledNoticeStore } from './src/features/ride/driverCancelledNoticeStore';
 import type { CancelRideConfirmInput } from './src/features/ride/CancelRideControl';
 import {
   cancellationResultFromRide,
@@ -69,10 +71,13 @@ import {
   type PlaceDetailState,
 } from './src/features/search/placeDetails';
 import {
+  driverCancelledNoticeReasonLabel,
   initialRiderLifecycleState,
+  isRecentDriverCancelledRide,
   isRiderLocationLive,
   isTerminalRideStatus,
   latestRiderDestination,
+  normalizeCancelledBy,
   riderLifecycleReducer,
   riderRouteRetryReset,
   riderEtaForStage,
@@ -194,6 +199,7 @@ function RiderApp() {
     tripRouteError,
     requestError,
     pendingDestination,
+    driverCancelledNotice,
   } = lifecycle;
   const [booting, setBooting] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -269,6 +275,14 @@ function RiderApp() {
   const locationGeocodeRef = useRef(0);
   const [receiptVersion, setReceiptVersion] = useState(0);
   const [cancelResult, setCancelResult] = useState<CancellationResultView | undefined>(undefined);
+  const driverCancelledNoticeStoreRef = useRef<ReturnType<typeof createDriverCancelledNoticeStore> | undefined>(undefined);
+  if (driverCancelledNoticeStoreRef.current === undefined) {
+    driverCancelledNoticeStoreRef.current = createDriverCancelledNoticeStore(getDefaultStorage());
+  }
+  const driverCancelledNoticeStore = driverCancelledNoticeStoreRef.current;
+  const noticeFetchRef = useRef(0);
+  const noticeRecoveryRef = useRef(0);
+  const accountKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -285,6 +299,24 @@ function RiderApp() {
       dispatch({ type: 'setRequestError', message: undefined });
     }
   }, [dispatch]);
+
+  /**
+   * Clear the visible notice and persist the per-account dismissal marker so
+   * reload never resurrects the same cancelled ride.
+   */
+  const clearDriverCancelledNotice = useCallback((): void => {
+    const notice = lifecycleRef.current.driverCancelledNotice;
+    if (notice === undefined) return;
+    noticeFetchRef.current += 1;
+    noticeRecoveryRef.current += 1;
+    dispatch({ type: 'driverCancelledNoticeDismissed', rideId: notice.rideId });
+    const accountKey = session.accountKey?.() ?? null;
+    if (accountKey) {
+      void driverCancelledNoticeStore.dismiss(accountKey, notice.rideId).catch(() => undefined);
+    }
+  }, [dispatch, driverCancelledNoticeStore]);
+  const clearDriverCancelledNoticeRef = useRef(clearDriverCancelledNotice);
+  clearDriverCancelledNoticeRef.current = clearDriverCancelledNotice;
 
   const quote = useLiveQuote(
     pickup,
@@ -491,6 +523,7 @@ function RiderApp() {
   };
 
   const locateCurrentLocation = useCallback(async (): Promise<void> => {
+    clearDriverCancelledNotice();
     const requestId = locationRequestRef.current + 1;
     locationRequestRef.current = requestId;
     locationGeocodeRef.current += 1;
@@ -538,7 +571,7 @@ function RiderApp() {
       setLocationAddressStatus('error');
       setLocationAddressError(outcome.message);
     }
-  }, []);
+  }, [clearDriverCancelledNotice]);
 
   const retryLocationAddress = useCallback(async (): Promise<void> => {
     const point = pickupRef.current;
@@ -646,6 +679,122 @@ function RiderApp() {
   }, []);
 
   /**
+   * Apply the authoritative server catalog reason label to an already-shown
+   * driver-cancelled notice. Any failure leaves the generic actor fallback.
+   */
+  const fetchDriverCancelledNoticeReason = useCallback(async (
+    rideId: string,
+    authEpoch: number,
+  ): Promise<void> => {
+    if (session.current() === null) return;
+    const requestId = noticeFetchRef.current + 1;
+    noticeFetchRef.current = requestId;
+    try {
+      const detail = await riderApi.getRide(rideId);
+      if (requestId !== noticeFetchRef.current) return;
+      if (authEpoch !== authEpochRef.current || session.current() === null) return;
+      const current = lifecycleRef.current;
+      if (current.driverCancelledNotice?.rideId !== rideId) return;
+      const ride = detail?.ride;
+      if (!ride || ride.id !== rideId || ride.status !== 'cancelled') return;
+      if (normalizeCancelledBy(ride.cancelled_by) !== 'driver') return;
+      const reasonLabel = driverCancelledNoticeReasonLabel(ride);
+      if (reasonLabel === undefined) return;
+      dispatch({ type: 'driverCancelledNoticeReasonLoaded', rideId, reasonLabel });
+    } catch {
+      // Generic actor line remains; no raw error is surfaced in the notice.
+    }
+  }, [dispatch]);
+
+  /**
+   * Recover a recent, undismissed driver-cancelled notice on boot/login/
+   * reconnect/current-ride restore from the authoritative ride read.
+   */
+  const recoverDriverCancelledNotice = useCallback(async (options?: {
+    readonly authEpoch?: number;
+  }): Promise<void> => {
+    const accountKey = session.accountKey?.() ?? null;
+    if (!accountKey || session.current() === null) return;
+    const startState = lifecycleRef.current;
+    if (
+      startState.ride !== null
+      || startState.driverCancelledNotice !== undefined
+      || startState.stage === 'matching'
+      || startState.stage === 'trip'
+      || startState.stage === 'receipt'
+    ) {
+      return;
+    }
+    const authEpoch = options?.authEpoch ?? authEpochRef.current;
+    const requestId = noticeRecoveryRef.current + 1;
+    noticeRecoveryRef.current = requestId;
+    const alive = (): boolean =>
+      requestId === noticeRecoveryRef.current
+      && authEpoch === authEpochRef.current
+      && session.current() !== null;
+    let dismissed: readonly string[] = [];
+    let candidateRideId: string | undefined;
+    try {
+      const record = await driverCancelledNoticeStore.load(accountKey);
+      if (!alive()) return;
+      dismissed = record.dismissedRideIds;
+      if (
+        record.pendingRideId !== undefined
+        && !dismissed.includes(record.pendingRideId)
+      ) {
+        candidateRideId = record.pendingRideId;
+      }
+    } catch {
+      // Fall through to the history lookup.
+    }
+    if (candidateRideId === undefined) {
+      try {
+        const history = await riderApi.rideHistoryResult({ limit: 5 });
+        if (!alive()) return;
+        const rides = Array.isArray(history.data?.rides) ? history.data.rides : [];
+        const current = lifecycleRef.current;
+        const nowMs = Date.now();
+        const match = rides.find((ride) => {
+          const id = typeof ride.id === 'string' ? ride.id.trim() : '';
+          if (id.length === 0 || dismissed.includes(id)) return false;
+          if (id === current.terminalRideId || id === current.ride?.id) return false;
+          return isRecentDriverCancelledRide(ride, nowMs);
+        });
+        candidateRideId = match?.id?.trim();
+      } catch {
+        return;
+      }
+    }
+    if (candidateRideId === undefined || candidateRideId.length === 0) return;
+    try {
+      const detail = await riderApi.getRide(candidateRideId);
+      if (!alive()) return;
+      const ride = detail?.ride;
+      if (!ride || ride.id !== candidateRideId || ride.status !== 'cancelled') return;
+      if (normalizeCancelledBy(ride.cancelled_by) !== 'driver') return;
+      const latest = await driverCancelledNoticeStore.load(accountKey).catch(() => undefined);
+      if (latest?.dismissedRideIds.includes(candidateRideId) === true) return;
+      if (!alive()) return;
+      const current = lifecycleRef.current;
+      if (current.ride !== null) return;
+      if (current.driverCancelledNotice !== undefined) return;
+      if (current.terminalRideId !== undefined) {
+        const sameRide = current.terminalRideId === candidateRideId;
+        if (!sameRide || current.terminalStatus !== undefined) return;
+      }
+      const reasonLabel = driverCancelledNoticeReasonLabel(ride);
+      dispatch({
+        type: 'driverCancelledNoticeRecovered',
+        rideId: candidateRideId,
+        ...(reasonLabel !== undefined ? { reasonLabel } : {}),
+      });
+      await driverCancelledNoticeStore.setPendingRide(accountKey, candidateRideId).catch(() => undefined);
+    } catch {
+      // No notice for a failed/unrelated recovery read.
+    }
+  }, [dispatch, driverCancelledNoticeStore]);
+
+  /**
    * Authoritative restore: `null` clears every active ride-local field and
    * returns Home (a completed receipt is preserved). Quote/pickup/dropoff state
    * is intentionally preserved because it is owned by the request composer, not
@@ -690,9 +839,16 @@ function RiderApp() {
       if (restoredStage === 'matching' || restoredStage === 'trip') {
         setRestoreRouteTick((tick) => tick + 1);
       }
+    } else {
+      void recoverDriverCancelledNotice({ authEpoch: authEpochRef.current });
     }
     return true;
-  }, [applyRideEndpoints, closeRequestConfirmation, dispatch]);
+  }, [
+    applyRideEndpoints,
+    closeRequestConfirmation,
+    dispatch,
+    recoverDriverCancelledNotice,
+  ]);
 
   const registerPushNotifications = useCallback(async (): Promise<void> => {
     const generation = pushGenerationRef.current + 1;
@@ -713,6 +869,7 @@ function RiderApp() {
         setBooting(false);
         return;
       }
+      accountKeyRef.current = session.accountKey?.() ?? null;
       try {
         const profile = await riderApi.me();
         if (profile.user?.role && profile.user.role !== 'rider') {
@@ -774,6 +931,30 @@ function RiderApp() {
         lastTerminalRideEventRef.current = { rideId: messageRideId, status };
       }
       dispatch({ type: 'rideUpdated', message });
+      if (
+        status === 'cancelled'
+        && normalizeCancelledBy(
+          (message as { readonly cancelled_by?: unknown }).cancelled_by,
+        ) === 'driver'
+      ) {
+        const cancelledRideId = messageRideId ?? before.ride?.id;
+        const staleForCurrentRide = before.ride !== null
+          ? cancelledRideId !== before.ride.id
+          : before.terminalRideId !== undefined || before.stage === 'login';
+        if (cancelledRideId !== undefined && !staleForCurrentRide) {
+          noticeRecoveryRef.current += 1;
+          const accountKey = session.accountKey?.() ?? null;
+          if (accountKey) {
+            void driverCancelledNoticeStore
+              .setPendingRide(accountKey, cancelledRideId)
+              .catch(() => undefined);
+          }
+          void fetchDriverCancelledNoticeReason(
+            cancelledRideId,
+            authEpochRef.current,
+          );
+        }
+      }
       if (!preserveRequestConfirmation) closeRequestConfirmation();
       if (needsRestore) {
         void restoreCurrentRide({ preserveRequestConfirmation });
@@ -814,7 +995,14 @@ function RiderApp() {
       offDriver();
       offStatus();
     };
-  }, [restoreCurrentRide, dispatch, closeRequestConfirmation, refreshTripRouteForStops]);
+  }, [
+    restoreCurrentRide,
+    dispatch,
+    closeRequestConfirmation,
+    refreshTripRouteForStops,
+    fetchDriverCancelledNoticeReason,
+    driverCancelledNoticeStore,
+  ]);
 
   useEffect(() => {
     if (stage !== 'receipt' || !ride?.id) return;
@@ -984,6 +1172,7 @@ function RiderApp() {
       accessToken: tokens.access_token,
       refreshToken: tokens.refresh_token,
     });
+    accountKeyRef.current = session.accountKey?.() ?? null;
     const profile = await riderApi.me();
     if (profile.user?.role && profile.user.role !== 'rider') {
       await session.clear();
@@ -1118,6 +1307,7 @@ function RiderApp() {
     requestBusyRef.current = true;
     setRequestBusy(true);
     setCancelResult(undefined);
+    clearDriverCancelledNotice();
     dispatch({ type: 'setRequestError', message: undefined });
     const authEpoch = authEpochRef.current;
     const confirmToken = requestConfirmTokenRef.current;
@@ -1191,6 +1381,7 @@ function RiderApp() {
   };
 
   const handleSelectPlace = (place: PlaceResult): void => {
+    clearDriverCancelledNotice();
     locationGeocodeRef.current += 1;
     setPlaceDetail(initialPlaceDetailState());
     setPlaceDetailTarget(undefined);
@@ -1246,6 +1437,7 @@ function RiderApp() {
   };
 
   const handleClearDropoff = useCallback((): void => {
+    clearDriverCancelledNoticeRef.current();
     dropoffRef.current = null;
     setDropoff(null);
     setSelectedTier(undefined);
@@ -1255,6 +1447,7 @@ function RiderApp() {
 
   const handleSwapEndpoints = useCallback((): void => {
     if (pickup === null || dropoff === null) return;
+    clearDriverCancelledNotice();
     locationGeocodeRef.current += 1;
     pickupRef.current = dropoff;
     dropoffRef.current = pickup;
@@ -1264,19 +1457,21 @@ function RiderApp() {
     setLocationStatus('ready');
     setLocationAddressStatus('ready');
     setLocationAddressError(undefined);
-  }, [pickup, dropoff]);
+  }, [pickup, dropoff, clearDriverCancelledNotice]);
 
   const handleRemoveStop = useCallback((index: number): void => {
+    clearDriverCancelledNotice();
     setIntermediateStops((current) => removeStop(current, index));
     setSelectedTier(undefined);
-  }, []);
+  }, [clearDriverCancelledNotice]);
 
   const handleMoveStop = useCallback(
     (index: number, direction: StopMoveDirection): void => {
+      clearDriverCancelledNotice();
       setIntermediateStops((current) => moveStop(current, index, direction));
       setSelectedTier(undefined);
     },
-    [],
+    [clearDriverCancelledNotice],
   );
 
   const openSearch = useCallback((mode: PlaceSearchMode, origin: SearchOrigin = 'home'): void => {
@@ -1603,9 +1798,18 @@ function RiderApp() {
       });
       if (outcome.kind === 'stale') return outcome;
       if (outcome.kind === 'cancelled') {
+        const priorNotice = lifecycleRef.current.driverCancelledNotice;
         setCancelResult(outcome.result);
         dispatch({ type: 'rideSynced', ride: outcome.ride });
         dispatch({ type: 'cancelSucceeded', rideId });
+        if (priorNotice !== undefined) {
+          const accountKey = session.accountKey?.() ?? null;
+          if (accountKey) {
+            void driverCancelledNoticeStore
+              .dismiss(accountKey, priorNotice.rideId)
+              .catch(() => undefined);
+          }
+        }
         return outcome;
       }
       dispatch({ type: 'cancelFailed', rideId, message: outcome.message });
@@ -1941,6 +2145,8 @@ function RiderApp() {
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
     cancelBusyRef.current = false;
+    noticeFetchRef.current += 1;
+    noticeRecoveryRef.current += 1;
     dispatch({ type: 'signOut' });
     resetRequestDraft();
     setAuthScreen('login');
@@ -1969,6 +2175,13 @@ function RiderApp() {
     if (lifecycleRef.current.stage === 'login') return;
     sessionExpiryRef.current = true;
     try {
+      const noticeAccountKey = accountKeyRef.current;
+      accountKeyRef.current = null;
+      if (noticeAccountKey) {
+        void driverCancelledNoticeStore
+          .clearAccount(noticeAccountKey)
+          .catch(() => undefined);
+      }
       setMenuOpen(false);
       dispatch({ type: 'setMenuSection', section: null });
       authEpochRef.current += 1;
@@ -1985,7 +2198,7 @@ function RiderApp() {
     } finally {
       sessionExpiryRef.current = false;
     }
-  }, [clearRiderAuthenticatedState, dispatch]);
+  }, [clearRiderAuthenticatedState, dispatch, driverCancelledNoticeStore]);
 
   useEffect(() => {
     if (!session.subscribe) return undefined;
@@ -1996,6 +2209,8 @@ function RiderApp() {
 
   const handleSignOut = async (): Promise<void> => {
     signOutInProgressRef.current = true;
+    const noticeAccountKey = accountKeyRef.current ?? session.accountKey?.() ?? null;
+    accountKeyRef.current = null;
     setMenuOpen(false);
     dispatch({ type: 'setMenuSection', section: null });
     authEpochRef.current += 1;
@@ -2030,6 +2245,13 @@ function RiderApp() {
         await session.clear();
       } catch (cause) {
         console.error('Rider session clear failed', cause);
+      }
+      if (noticeAccountKey) {
+        try {
+          await driverCancelledNoticeStore.clearAccount(noticeAccountKey);
+        } catch (cause) {
+          console.error('Rider driver-cancelled notice clear failed', cause);
+        }
       }
       clearRiderAuthenticatedState(undefined);
       signOutInProgressRef.current = false;
@@ -2195,6 +2417,12 @@ function RiderApp() {
                   <CancelRideSuccess
                     result={cancelResult}
                     onDismiss={handleCancelContinue}
+                  />
+                ) : undefined}
+                driverCancelledNotice={driverCancelledNotice && cancelResult === undefined ? (
+                  <DriverCancelledNotice
+                    notice={driverCancelledNotice}
+                    onDismiss={clearDriverCancelledNotice}
                   />
                 ) : undefined}
                 paymentMethods={paymentMethodList.methods}

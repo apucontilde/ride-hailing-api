@@ -983,6 +983,67 @@ test.describe('rider core loop — Expo web', () => {
     }
   });
 
+  test('driver cancellation shows a Home notice with the server reason, recovers on reload, and dismisses', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newRiderContext(browser);
+    let companion: SocketCompanion | undefined;
+    try {
+      companion = await prepareDriverCompanion(request, driver);
+      const page = await context.newPage();
+      await openApp(page, RIDER_URL, PICKUP);
+      await login(page, 'rider', rider);
+
+      await requestRideThroughUi(page);
+      await expect(tid(page, 'rider-matching')).toBeVisible({ timeout: 45_000 });
+      const { id: rideId } = await waitForRideStatus(request, rider, ['pending']);
+      await acceptRideAsDriver(request, driver, rideId);
+      await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
+      await waitForRideStatus(request, driver, ['accepted', 'driver_arrived'], 45_000, rideId);
+
+      const { token } = await apiLogin(request, driver);
+      const cancelled = await request.post(`${API_BASE_URL}/api/v1/rides/${rideId}/cancel`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': `e2e-driver-cancel-${rideId}-${Date.now()}`,
+        },
+        data: { reason_code: 'driver_unavailable', note: 'Private driver note' },
+      });
+      if (!cancelled.ok()) {
+        throw new Error(`driver cancel failed: ${cancelled.status()} ${await cancelled.text()}`);
+      }
+
+      await expect(tid(page, 'rider-home')).toBeVisible({ timeout: 30_000 });
+      const notice = tid(page, 'rider-driver-cancelled-notice');
+      await expect(notice).toBeVisible({ timeout: 30_000 });
+      await expect(notice).toContainText('Cancelled by driver');
+      await expect(tid(page, 'rider-driver-cancelled-reason')).toContainText('Driver unavailable');
+      await expect(notice).not.toContainText('Private driver note');
+      await expect(tid(page, 'rider-cancel-success')).toHaveCount(0);
+      await expect(tid(page, 'rider-matching')).toHaveCount(0);
+
+      // Reopen restores the notice from the authoritative cancelled ride.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(tid(page, 'rider-home')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'rider-driver-cancelled-notice')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'rider-driver-cancelled-reason')).toContainText('Driver unavailable');
+
+      await tid(page, 'rider-driver-cancelled-continue').click();
+      await expect(tid(page, 'rider-driver-cancelled-notice')).toHaveCount(0);
+      await expect(tid(page, 'rider-request')).toBeVisible();
+
+      // The per-account dismissal marker survives reload.
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(tid(page, 'rider-home')).toBeVisible({ timeout: 45_000 });
+      await page.waitForTimeout(1_000);
+      await expect(tid(page, 'rider-driver-cancelled-notice')).toHaveCount(0);
+    } finally {
+      companion?.close();
+      await context.close();
+    }
+  });
+
   test('a status change while the cancel sheet is open closes it and converges on the trip', async ({ browser, request }) => {
     test.slow();
     const rider = await createAccount(request, uniqueCredentials('rider'));
