@@ -8,11 +8,15 @@ func TestTurnRestrictionsFeatureFlagConfigFromEnv(t *testing.T) {
 		env  string
 		want bool
 	}{
-		{name: "unset_defaults_off", want: false},
-		{name: "empty_is_off", env: "", want: false},
+		{name: "unset_defaults_on", want: true},
+		{name: "empty_is_on", env: "", want: true},
+		{name: "whitespace_is_on", env: "   ", want: true},
 		{name: "explicit_true", env: "true", want: true},
 		{name: "explicit_one", env: "1", want: true},
+		{name: "explicit_on", env: "on", want: true},
 		{name: "explicit_false", env: "false", want: false},
+		{name: "explicit_zero", env: "0", want: false},
+		{name: "explicit_off", env: "off", want: false},
 		{name: "garbage_fails_closed", env: "enabled", want: false},
 	}
 	for _, tc := range cases {

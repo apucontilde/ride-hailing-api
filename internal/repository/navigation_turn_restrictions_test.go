@@ -219,6 +219,17 @@ func TestRegionGraphFlagOnInvalidRowFailsClosedWithRowID(t *testing.T) {
 }
 
 func TestRoutingRepositoryFactoryWiresTurnRestrictionFlag(t *testing.T) {
+	t.Setenv("FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED", "")
+	defaultCfg := config.Load()
+	defaultRepo := NewRoutingRepositoryWithFlags(nil, nil, defaultCfg, features.NewFlags(defaultCfg.Features)).(*CompositeNavigationRepo)
+	nativeDefault, ok := defaultRepo.native.(*NativeNavigationRepo)
+	if !ok {
+		t.Fatalf("factory native backend type = %T, want *NativeNavigationRepo", defaultRepo.native)
+	}
+	if !nativeDefault.turnRestrictions {
+		t.Fatal("factory did not enable turn restrictions by default; want on (owner decision)")
+	}
+
 	enabledCfg := &config.Config{Features: config.FeatureFlags{TurnRestrictionsEnabled: true}}
 	enabled := NewRoutingRepositoryWithFlags(nil, nil, enabledCfg, features.NewFlags(enabledCfg.Features)).(*CompositeNavigationRepo)
 	nativeEnabled, ok := enabled.native.(*NativeNavigationRepo)
@@ -236,6 +247,6 @@ func TestRoutingRepositoryFactoryWiresTurnRestrictionFlag(t *testing.T) {
 		t.Fatalf("factory native backend type = %T, want *NativeNavigationRepo", disabled.native)
 	}
 	if nativeDisabled.turnRestrictions {
-		t.Fatal("factory enabled turn restrictions by default; want off")
+		t.Fatal("factory ignored disabled turn-restriction config; want off")
 	}
 }

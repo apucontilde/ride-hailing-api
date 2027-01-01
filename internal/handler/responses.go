@@ -448,9 +448,9 @@ type DriverRiderInfoResponse struct {
 }
 
 // VersionResponse is returned by GET /api/v1/version. Features is additive:
-// each global feature reports its env default (enabled; arrival_geofence ships
-// default on, the other opt-in flags default off); per-region overrides are not
-// supported for now.
+// each global feature reports its env default (enabled; arrival_geofence,
+// routing_right_of_way and turn_restrictions ship default on, the other opt-in
+// flags default off); per-region overrides are not supported for now.
 type VersionResponse struct {
 	Version  string                           `json:"version"`
 	Commit   string                           `json:"commit"`

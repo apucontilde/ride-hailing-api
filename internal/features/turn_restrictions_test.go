@@ -6,10 +6,10 @@ import (
 	"ride-hailing-api/internal/config"
 )
 
-func TestTurnRestrictionsFeatureFlagResolvesDefaultOff(t *testing.T) {
-	off := NewFlags(config.FeatureFlags{})
-	if off.IsEnabled(FeatureTurnRestrictions) || off.DefaultEnabled(FeatureTurnRestrictions) {
-		t.Fatal("turn_restrictions must default off")
+func TestTurnRestrictionsFeatureFlagResolvesFromConfig(t *testing.T) {
+	disabled := NewFlags(config.FeatureFlags{})
+	if disabled.IsEnabled(FeatureTurnRestrictions) || disabled.DefaultEnabled(FeatureTurnRestrictions) {
+		t.Fatal("zero FeatureFlags must resolve turn_restrictions disabled")
 	}
 	on := NewFlags(config.FeatureFlags{TurnRestrictionsEnabled: true})
 	if !on.IsEnabled(FeatureTurnRestrictions) || !on.DefaultEnabled(FeatureTurnRestrictions) {

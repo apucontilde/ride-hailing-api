@@ -50,9 +50,10 @@ type Config struct {
 	// Features holds the global capability flags (api_plans/STATUS.md
 	// [features]). Flags are global-only (on or off for every region together);
 	// per-region overrides are not supported for now and will be revisited
-	// later. Opt-in flags default off; FEATURE_ARRIVAL_GEOFENCE_ENABLED defaults
-	// on to preserve the shipped behavior. Malformed explicit values fail closed
-	// to off for every flag.
+	// later. Opt-in flags default off; FEATURE_ARRIVAL_GEOFENCE_ENABLED,
+	// FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED and
+	// FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED default on (owner decision).
+	// Malformed explicit values fail closed to off for every flag.
 	Features FeatureFlags
 	// RoutingSnapRadiusM is the max distance (meters) a pin may snap to a road
 	// vertex to count as covered; beyond it the route endpoints answer 200 +
@@ -313,17 +314,19 @@ type FeatureFlags struct {
 	// malformed values fail closed to false.
 	ArrivalGeofenceEnabled bool
 	// RoutingRightOfWayEnabled is FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED's value
-	// (default false, fail-closed): enables the native engine's right-of-way
-	// stage 01 (one-way directionality + road-class preference) and the loader
-	// path that reads oneway/road_class. Read at boot/graph construction only:
-	// toggling it requires an API restart because region graphs are cached.
+	// (default true, unset/empty = on, malformed fails closed off): enables the
+	// native engine's right-of-way stage 01 (one-way directionality + road-class
+	// preference) and the loader path that reads oneway/road_class. Read at
+	// boot/graph construction only: toggling it requires an API restart because
+	// region graphs are cached.
 	RoutingRightOfWayEnabled bool
 	// TurnRestrictionsEnabled is FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED's
-	// value (default false): right-of-way stage 02. When true the native graph
-	// loader reads road_turn_restrictions (fail-closed on invalid rows or a
-	// missing table) and the native A* enforces via-node no_*/only_* turn
-	// restrictions with a state-expanded search. When false the loader never
-	// touches the table and routing is the pre-turn-restriction behaviour.
+	// value (default true, unset/empty = on, malformed fails closed off):
+	// right-of-way stage 02. When true the native graph loader reads
+	// road_turn_restrictions (fail-closed on invalid rows or a missing table)
+	// and the native A* enforces via-node no_*/only_* turn restrictions with a
+	// state-expanded search. When false the loader never touches the table and
+	// routing is the pre-turn-restriction behaviour.
 	TurnRestrictionsEnabled bool
 }
 
@@ -981,10 +984,11 @@ func routingElevationEnabledFromEnv() bool {
 }
 
 // featureFlagDefaultOnFromEnv parses a default-on FEATURE_*_ENABLED boolean
-// (FEATURE_ARRIVAL_GEOFENCE_ENABLED): unset or empty means true (the shipped
-// default); explicit values accept the strconv.ParseBool spellings plus on/off
-// (case-insensitive, trimmed); any malformed value fails CLOSED to false. The
-// retired GEOFENCE_ENABLED env var is intentionally ignored.
+// (FEATURE_ARRIVAL_GEOFENCE_ENABLED, FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED,
+// FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED): unset or empty means true (the
+// shipped/owner-decided default); explicit values accept the strconv.ParseBool
+// spellings plus on/off (case-insensitive, trimmed); any malformed value fails
+// CLOSED to false. The retired GEOFENCE_ENABLED env var is intentionally ignored.
 func featureFlagDefaultOnFromEnv(key string) bool {
 	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
 	if v == "" {

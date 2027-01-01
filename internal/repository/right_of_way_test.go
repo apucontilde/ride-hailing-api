@@ -11,6 +11,8 @@ import (
 
 // The engine factory must pass the boot-time global right-of-way flag into the
 // native repo (graph construction reads it once; toggling needs a restart).
+// Owner decision: the flag defaults ON; explicit false or malformed values
+// disable it (malformed fails closed off).
 func TestRightOfWayFlagWiringAtFactoryBoundary(t *testing.T) {
 	for _, k := range []string{
 		"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED", "FEATURE_PGROUTING_ENABLED",
@@ -19,20 +21,6 @@ func TestRightOfWayFlagWiringAtFactoryBoundary(t *testing.T) {
 		t.Setenv(k, "")
 	}
 
-	offCfg := config.Load()
-	offRepo, ok := NewRoutingRepository(nil, offCfg).(*CompositeNavigationRepo)
-	if !ok {
-		t.Fatal("factory did not return composite router")
-	}
-	offNative, ok := offRepo.native.(*NativeNavigationRepo)
-	if !ok {
-		t.Fatal("composite did not wrap native repo")
-	}
-	if offNative.rightOfWay {
-		t.Error("rightOfWay = true with default-off flag, want false (old 4-column undirected path)")
-	}
-
-	t.Setenv("FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED", "true")
 	onCfg := config.Load()
 	onRepo, ok := NewRoutingRepository(nil, onCfg).(*CompositeNavigationRepo)
 	if !ok {
@@ -43,10 +31,37 @@ func TestRightOfWayFlagWiringAtFactoryBoundary(t *testing.T) {
 		t.Fatal("composite did not wrap native repo")
 	}
 	if !onNative.rightOfWay {
-		t.Error("rightOfWay = false with FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=true, want true")
+		t.Error("rightOfWay = false with default-on flag, want true")
 	}
+
+	for _, tc := range []struct {
+		name string
+		env  string
+		want bool
+	}{
+		{name: "explicit_false", env: "false", want: false},
+		{name: "malformed_fails_closed", env: "enabled", want: false},
+		{name: "explicit_true", env: "true", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED", tc.env)
+			cfg := config.Load()
+			repo, repoOK := NewRoutingRepository(nil, cfg).(*CompositeNavigationRepo)
+			if !repoOK {
+				t.Fatal("factory did not return composite router")
+			}
+			native, nativeOK := repo.native.(*NativeNavigationRepo)
+			if !nativeOK {
+				t.Fatal("composite did not wrap native repo")
+			}
+			if native.rightOfWay != tc.want {
+				t.Errorf("rightOfWay = %v with FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=%q, want %v", native.rightOfWay, tc.env, tc.want)
+			}
+		})
+	}
+
 	// The flag resolver path (used by router.Setup) must drive the same switch.
-	flagRepo, ok := NewRoutingRepositoryWithFlags(nil, nil, offCfg,
+	flagRepo, ok := NewRoutingRepositoryWithFlags(nil, nil, onCfg,
 		features.NewFlags(config.FeatureFlags{RoutingRightOfWayEnabled: true})).(*CompositeNavigationRepo)
 	if !ok {
 		t.Fatal("factory did not return composite router")

@@ -242,12 +242,13 @@
   `internal/repository/{navigation_road_geometry_test.go,road_geometry_integration_test.go,road_geometry_importer_integration_test.go}`,
   `internal/service/navigation_road_geometry_test.go`; landed `cfde2f0`.
 - **Right-of-way stage 01 — directionality + road-class preference (landed 2027-01-01,
-  default-off):** migration `053` adds `oneway`/`highway_type`/`road_class`/`osm_way_id`/
+  default-on per owner decision):** migration `053` adds `oneway`/`highway_type`/`road_class`/`osm_way_id`/
   `max_speed_kmh` with `cost` kept pure metres; importer copies direction+class with integrity
   gate; `NewGraph` omits forbidden adjacency, partial-edge roots/same-edge obey direction, and
   class factors `>=1` only weight search (`DefaultRoadClassFactors`, zero-value flat identity);
-  `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` global default-off, flag-off keeps old 4-column
-  undirected path, flag-on missing schema fails closed `500` —
+  `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` global default-on (unset/empty = on, malformed fails
+  closed off); explicit flag-off keeps old 4-column undirected path, flag-on missing schema fails
+  closed `500` —
   `internal/database/migrations/053_routing_edge_right_of_way.up.sql:25`,
   `scripts/import-road-network.sh:723-849`, `internal/routing/routing.go:47,135,229`,
   `internal/routing/elevation.go:25,37,155`, `internal/routing/edgesnap.go:401`,
@@ -255,13 +256,14 @@
   `internal/config/config.go:526`, `internal/features/features.go:23,34`;
   tests `internal/routing/right_of_way_test.go`, `internal/repository/right_of_way_test.go`,
   `internal/config/right_of_way_flag_test.go`; landed `4979c5a`.
-- **Right-of-way stage 02 — OSM turn restrictions (landed 2027-01-01, default-off):** migration
+- **Right-of-way stage 02 — OSM turn restrictions (landed 2027-01-01, default-on per owner decision):** migration
   `054` `road_turn_restrictions` (via-node `no`/`only`, region FKs); importer keeps
   `r/type=restriction` and `cmd/osmtool` resolves from-way/via-node/to-way while skipping
   way-via/conditional/except/unknown with a count report; loader validates fail-closed (row
   id/region/re-import hint); state-expanded edge-based A* enforces `no_*`/`only_*` on vertex and
   partial-edge junctions, `ErrNoRoute` → `500`; `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED`
-  global default-off, flag-off never touches the table — `internal/database/migrations/054_turn_restrictions.up.sql:17`,
+  global default-on (unset/empty = on, malformed fails closed off); explicit flag-off never
+  touches the table — `internal/database/migrations/054_turn_restrictions.up.sql:17`,
   `scripts/import-road-network.sh:312-343,547-570,851-854`, `cmd/osmtool/{main.go:38,restrictions.go:66,106,231,373}`,
   `internal/repository/navigation_repo.go:953,972`, `internal/routing/turnrestrictions.go:26,57,157,258`,
   `internal/config/config.go:527`, `internal/features/features.go:30,34`;
@@ -445,8 +447,9 @@
   for now (admin region-override routes removed; no `region_features` table exists in the
   fresh-start schema; to be revisited later). `GET /api/v1/version` exposes
   `features.<name>.enabled` only;
-  `FEATURE_ARRIVAL_GEOFENCE_ENABLED` is global-only and defaults **on** (unset/empty = on;
-  malformed fails closed to off), gating the server proximity arrival geofence and proximity
+  `FEATURE_ARRIVAL_GEOFENCE_ENABLED`, `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` and
+  `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` are global-only and default **on** (owner decision;
+  unset/empty = on; malformed fails closed to off), gating the server proximity arrival geofence and proximity
   `driver.location` fields while manual `PUT /driver/rides/:id/status` stays available (legacy
   `GEOFENCE_ENABLED` retired) — `internal/config/config.go`,
   `internal/features/features.go`, `internal/service/arrival.go`, `internal/handler/geo.go`.
@@ -1280,6 +1283,12 @@ not an active chain; the rider file intentionally stays unnumbered until the pai
   values fail `Config.Validate` at startup.
 - Route cost stays **meters** (`AggCost == distance`); never "fix"
   `road_network_edges_pgr.cost` into a weighted value.
+- **Right-of-way/turn-restriction flags default ON (owner decision, 2027-01-01):**
+  `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` and `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` use the
+  default-on parse (`unset/empty = on`, explicit booleans/`on`/`off`, malformed fails closed off).
+  Relying on the default therefore requires the region to be re-imported with migrations 053/054 +
+  elevation backfill; set the flag explicitly false to run the legacy undirected/pre-restriction
+  path. Do not re-litigate to default-off.
 
 ## Decisions already taken — [errors] (do not re-litigate)
 

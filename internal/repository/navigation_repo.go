@@ -376,7 +376,7 @@ type NativeNavigationRepo struct {
 	rightOfWay bool
 
 	// turnRestrictions is FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED (global,
-	// default off). When true loadRegionGraph reads road_turn_restrictions and
+	// default on). When true loadRegionGraph reads road_turn_restrictions and
 	// builds a state-expanded graph; when false the table is never queried and
 	// routing is pre-turn-restriction behaviour.
 	turnRestrictions bool
@@ -455,9 +455,9 @@ func (r *NativeNavigationRepo) configureElevation(elev routing.CostWeights, enab
 }
 
 // configureTurnRestrictions sets the global right-of-way stage 02 flag. It is
-// called by the engine factory with the shared feature resolver. Disabled (the
-// default) reproduces the pre-turn-restriction loader/search exactly and never
-// queries road_turn_restrictions.
+// called by the engine factory with the shared feature resolver. Disabled
+// (explicit opt-out; the flag defaults on) reproduces the pre-turn-restriction
+// loader/search exactly and never queries road_turn_restrictions.
 func (r *NativeNavigationRepo) configureTurnRestrictions(enabled bool) *NativeNavigationRepo {
 	r.turnRestrictions = enabled
 	return r

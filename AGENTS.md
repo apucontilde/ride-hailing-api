@@ -68,10 +68,11 @@ localhost:5432), `DEBUG_LOGGING`. `REDIS_HOST/REDIS_PORT` exist as config fields
 There is no `.env` loader — set the variables in the shell.
 Routing/region: `FEATURE_PGROUTING_ENABLED` (default **false**, global-only; native A* is the
 permanent default/fallback, see facts 3 and `[features]`),
-`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` (default **false**, global-only, malformed fails closed off;
-read at boot/graph construction — toggling requires an API restart because region graphs are cached,
-and enabling it requires every region to be re-imported after migration 053; flag off keeps the
-legacy 4-column loader and undirected graph),
+`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` (default **true**, owner decision; unset/empty = on,
+explicit booleans/`on`/`off` accepted, malformed fails closed off; global-only; read at
+boot/graph construction — toggling requires an API restart because region graphs are cached, and
+the default-on path requires every region to be re-imported after migration 053; explicit flag
+off keeps the legacy 4-column loader and undirected graph),
 `ROUTING_SNAP_RADIUS_M` (**50000** m default: a pin farther than that from any road is not covered
 and gets a 200 `is_estimate`; must be positive/finite — there is no always-snap opt-in, and
 non-positive/invalid values fail `cfg.Validate` startup validation),
@@ -89,10 +90,11 @@ flat-invariance is uncertified on this import. Served edge-snapped routes run on
 engine (including when pgRouting is selected, via the native edge-snap fallback), so elevation
 applies wherever the native elevation gate is active; the legacy pgRouting engine switch is never
 an edge-snap authority. Feature flags (api_plans `[features]`): `FEATURE_TIPS_ENABLED`,
-`FEATURE_PGROUTING_ENABLED`, `FEATURE_PROMOTIONS_ENABLED`, and
-`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` and `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` default false;
-`FEATURE_ARRIVAL_GEOFENCE_ENABLED` defaults **true** (unset/empty = on, explicit booleans/`on`/`off`
-accepted, malformed fails closed to off) and gates the server proximity arrival geofence and its
+`FEATURE_PGROUTING_ENABLED`, and `FEATURE_PROMOTIONS_ENABLED` default false;
+`FEATURE_ARRIVAL_GEOFENCE_ENABLED`, `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` and
+`FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` default **true** (owner decision; unset/empty = on,
+explicit booleans/`on`/`off` accepted, malformed fails closed to off). The arrival flag gates the
+server proximity arrival geofence and its
 additive `driver.location` fields (disabled = no auto `accepted -> driver_arrived`, legacy location
 shape, manual `PUT /driver/rides/:id/status` remains). All are **global-only** (on or off for all
 regions together; per-region overrides are not supported for now and will be revisited later), and
@@ -278,8 +280,8 @@ telemetry stays the used-segment delta `(toS-fromS) * (zTarget-zSource)`). When 
 off/missing or on a straight-line estimate, it falls back to `distance / 11 m/s`. Distance stays true
 meters. No route / disconnected covered graph → 500.
 
-**Right-of-way stage 01 (flag-gated, flag off = today's behavior):** with
-`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=true`, the native loader reads
+**Right-of-way stage 01 (flag-gated, default ON per owner decision; explicit flag off = legacy
+behavior):** with `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` enabled (the default), the native loader reads
 `road_network_edges_pgr.oneway` (`0` both ways, `1` source→target, `-1` target→source) and
 `road_class` (`0` default/unknown identity, `1` motorway/trunk, `2` primary, `3` secondary,
 `4` tertiary, `5` residential/unclassified, `6` service/living_street, `7` minor/track/path)
@@ -298,8 +300,8 @@ routing undirected. A covered but directed-unreachable trip is `routing.ErrNoRou
 `is_estimate`. Re-import after migration 053 (`make import-osm-force` / script `--region <id>
 --force`) then backfill elevation and restart; wire contract/route response shape is unchanged.
 
-**Turn restrictions (right-of-way stage 02, opt-in):** behind global default-off
-`FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` (`features.turn_restrictions` on `/version`), the
+**Turn restrictions (right-of-way stage 02, default ON per owner decision):** behind global
+default-on `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` (`features.turn_restrictions` on `/version`), the
 native loader reads `road_turn_restrictions` (via-node `no_*`/`only_*` only; way-via,
 `restriction:conditional`, car-exempt `except` incl. `psv`, and unknown manoeuvres are skipped and
 reported by `cmd/osmtool`). Loader validation is fail-closed: a row referencing a missing/non-routable
@@ -396,11 +398,13 @@ return.
 - **Shared UI/design:** one role-agnostic primitive in `packages/` for shared flows (no role checks,
   no app-local duplicate/shim); preserve/review selector contracts in `design/specs/e2e-contract.md`
   before changes; update Storybook compositions and visual baselines intentionally.
-- **Feature flags:** opt-in features are default-off global env flags (`FEATURE_TIPS_ENABLED`/
-  `FEATURE_PGROUTING_ENABLED`/`FEATURE_PROMOTIONS_ENABLED`/`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`/
-  `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED`); `FEATURE_ARRIVAL_GEOFENCE_ENABLED`
-  is global-only and default-on, gating the server arrival geofence, proximity fields, `/version`
-  and admin features (disabled keeps the legacy location shape and no auto arrival, while manual
+- **Feature flags:** `FEATURE_TIPS_ENABLED`/`FEATURE_PGROUTING_ENABLED`/
+  `FEATURE_PROMOTIONS_ENABLED` are default-off global env flags;
+  `FEATURE_ARRIVAL_GEOFENCE_ENABLED`, `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` and
+  `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` are global-only and default-on (owner decision;
+  unset/empty = on, explicit booleans/`on`/`off` accepted, malformed fails closed off). The
+  arrival flag gates the server arrival geofence, proximity fields, `/version` and admin features
+  (disabled keeps the legacy location shape and no auto arrival, while manual
   `PUT /driver/rides/:id/status` stays available). Per-region overrides are not supported for now,
   `GET /api/v1/version` is the app capability source, and pgRouting requires both the global flag
   and extension availability, with native A* permanent default/fallback.

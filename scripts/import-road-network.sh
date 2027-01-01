@@ -844,7 +844,7 @@ SQL
   fi
   IFS='|' read -r OW_NEG OW_ZERO OW_POS OW_BAD CLASS_NULL C0 C1 C2 C3 C4 C5 C6 C7 HW_UNKNOWN <<< "$RO_REPORT"
   if [ "${OW_BAD:-0}" -gt 0 ] || [ "${CLASS_NULL:-0}" -gt 0 ]; then
-    die "right-of-way integrity gate FAILED for region '$REGION': oneway outside {-1,0,1}=${OW_BAD:-?}, NULL road_class=${CLASS_NULL:-?}. Fix the source/import before enabling FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED."
+    die "right-of-way integrity gate FAILED for region '$REGION': oneway outside {-1,0,1}=${OW_BAD:-?}, NULL road_class=${CLASS_NULL:-?}. Fix the source/import (FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED defaults on; set it false only to use the legacy undirected path)."
   fi
   echo "==> Right-of-way report for region '$REGION': oneway[-1=$OW_NEG,0=$OW_ZERO,1=$OW_POS] road_class[0=$C0,1=$C1,2=$C2,3=$C3,4=$C4,5=$C5,6=$C6,7=$C7] highway_type_null_or_empty=$HW_UNKNOWN"
 

@@ -1,8 +1,9 @@
 // Package features resolves global feature flags from deployment environment
 // defaults. Flags are global-only (on or off for every region together);
 // per-region overrides are intentionally not supported for now and will be
-// revisited later. Opt-in flags default off; FeatureArrivalGeofence ships ON and
-// can be disabled explicitly.
+// revisited later. Opt-in flags default off; FeatureArrivalGeofence,
+// FeatureRoutingRightOfWay and FeatureTurnRestrictions ship ON (owner decision)
+// and can be disabled explicitly.
 package features
 
 import "ride-hailing-api/internal/config"
@@ -22,11 +23,13 @@ const (
 	FeatureArrivalGeofence = "arrival_geofence"
 	// FeatureRoutingRightOfWay gates the native engine's right-of-way stage 01
 	// (one-way directionality + road-class preference) and the flag-on loader
-	// path. It is default OFF and read at boot/graph construction only.
+	// path. It is default ON (owner decision) and read at boot/graph
+	// construction only.
 	FeatureRoutingRightOfWay = "routing_right_of_way"
 	// FeatureTurnRestrictions gates the native engine's OSM turn-restriction
 	// enforcement (right-of-way stage 02): loading road_turn_restrictions and
-	// the state-expanded A* that enforces no_*/only_* rules. Default off.
+	// the state-expanded A* that enforces no_*/only_* rules. Default ON (owner
+	// decision).
 	FeatureTurnRestrictions = "turn_restrictions"
 )
 

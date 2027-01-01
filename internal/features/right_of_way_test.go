@@ -7,9 +7,9 @@ import (
 )
 
 func TestRoutingRightOfWayFlagResolvedAndExposed(t *testing.T) {
-	off := NewFlags(config.FeatureFlags{})
-	if off.IsEnabled(FeatureRoutingRightOfWay) || off.DefaultEnabled(FeatureRoutingRightOfWay) {
-		t.Fatal("routing_right_of_way must default off")
+	disabled := NewFlags(config.FeatureFlags{})
+	if disabled.IsEnabled(FeatureRoutingRightOfWay) || disabled.DefaultEnabled(FeatureRoutingRightOfWay) {
+		t.Fatal("zero FeatureFlags must resolve routing_right_of_way disabled")
 	}
 	on := NewFlags(config.FeatureFlags{RoutingRightOfWayEnabled: true})
 	if !on.IsEnabled(FeatureRoutingRightOfWay) || !on.DefaultEnabled(FeatureRoutingRightOfWay) {
@@ -23,7 +23,7 @@ func TestRoutingRightOfWayFlagResolvedAndExposed(t *testing.T) {
 	if !state.Enabled {
 		t.Errorf("version payload %q = %+v, want enabled", FeatureRoutingRightOfWay, state)
 	}
-	if _, ok := VersionPayload(off)[FeatureRoutingRightOfWay]; !ok {
+	if _, ok := VersionPayload(disabled)[FeatureRoutingRightOfWay]; !ok {
 		t.Fatalf("version payload missing disabled %q", FeatureRoutingRightOfWay)
 	}
 	if payload[FeatureArrivalGeofence].Enabled {

@@ -2,24 +2,25 @@ package config
 
 import "testing"
 
-// FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED (right-of-way stage 01): default OFF,
-// fail-closed parse, global-only. Malformed/garbage values never enable it.
+// FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED (right-of-way stage 01): owner decision
+// is default ON (unset/empty = on); malformed/garbage values fail closed off.
 func TestRoutingRightOfWayFeatureFlagConfigFromEnv(t *testing.T) {
 	cases := []struct {
 		name string
 		env  map[string]string
 		want bool
 	}{
-		{name: "unset_defaults_off"},
-		{name: "empty_is_off", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": ""}},
-		{name: "whitespace_is_off", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "   "}},
+		{name: "unset_defaults_on", want: true},
+		{name: "empty_is_on", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": ""}, want: true},
+		{name: "whitespace_is_on", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "   "}, want: true},
 		{name: "explicit_false", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "false"}, want: false},
 		{name: "explicit_zero", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "0"}, want: false},
+		{name: "explicit_off", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "off"}, want: false},
 		{name: "explicit_true", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "true"}, want: true},
 		{name: "explicit_one", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "1"}, want: true},
 		{name: "explicit_t_uppercase", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": " TRUE "}, want: true},
+		{name: "explicit_on", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "on"}, want: true},
 		{name: "garbage_fails_closed", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "enabled"}, want: false},
-		{name: "on_is_not_parsebool_fails_closed", env: map[string]string{"FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED": "on"}, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

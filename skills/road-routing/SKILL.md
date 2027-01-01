@@ -13,7 +13,7 @@ description: Use when working on API routing or the road network — the /api/v1
   (`Edge.Geometry`, normalized by `NewGraph`); snapping, coverage, partial-edge arc-length
   fraction `S` and route polylines use that geometry. An `Edge` with omitted `Geometry` is the
   programmatic/test two-point chord fallback; the production loader never omits it.
-- **Right-of-way stage 01 (`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`, default off):** `Edge`
+- **Right-of-way stage 01 (`FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`, default on per owner decision):** `Edge`
   carries additive `Oneway int8` (`0` bidirectional, `1` source→target, `-1` target→source) and
   `Class uint8` (`0` default/unknown identity; 1 motorway/trunk, 2 primary, 3 secondary,
   4 tertiary, 5 residential/unclassified, 6 service/living_street, 7 track/path/footway/
@@ -86,9 +86,10 @@ description: Use when working on API routing or the road network — the /api/v1
   ('no','only')`, and via/from indexes. Only OSM via-node restrictions are stored (`from` way +
   `via` node + `to` way); way-via, `restriction:conditional`, car-exempt `except`
   (`motorcar`/`motor_vehicle`/`psv`), unknown manoeuvres and unresolved/ambiguous rows are
-  skipped and counted by the importer, never mis-applied. Enforcement is behind global default-off
-  `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` (`/version` exposes `features.turn_restrictions`);
-  flag off never queries the table and is the pre-restriction engine exactly. Flag on loads and
+  skipped and counted by the importer, never mis-applied. Enforcement is behind global default-on
+  `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED` (owner decision; unset/empty = on, malformed fails
+  closed off; `/version` exposes `features.turn_restrictions`);
+  explicit flag off never queries the table and is the pre-restriction engine exactly. Flag on loads and
   validates fail-closed (dangling edge, missing vertex, via not incident to both edges, missing
   table → graph-load error with row id/region + re-import hint). The native A* switches to a
   state-expanded (incoming-edge) search that forbids `no_*` transitions and permits only the
@@ -148,8 +149,8 @@ The script (`scripts/import-road-network.sh`), in order:
 
 The importer's region wipe deletes `road_turn_restrictions` first, then edges, then vertices
 (composite FK order). Existing regions need `--force` re-import (or special handling) plus a
-following `make import-elevation`, then an API restart with
-`FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED=true` to gain restriction-aware routing.
+following `make import-elevation`, then an API restart to gain restriction-aware routing (the
+flag defaults on; set `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED=false` explicitly to disable).
 
 **After any import, restart the API** (`make run`) — the graph is cached in the process.
 
@@ -187,16 +188,16 @@ HTTP 200; a missing param → HTTP 422.
 - NO pgRouting in the Alpine image — never rely on `pgr_dijkstra`/`pgr_*` in SQL.
 - Route cost must stay in meters or `total_distance_m`/duration break. Right-of-way weights are
   search-only and never written into `road_network_edges_pgr.cost`.
-- Enabling `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` requires migration 053 + re-import of each
-  region (`./scripts/import-road-network.sh --region <id> --force`, then
+- `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` defaults on (owner decision) and requires migration 053
+  + re-import of each region (`./scripts/import-road-network.sh --region <id> --force`, then
   `./scripts/import-elevation.sh --region <id>`) + API restart (graphs are cached at boot):
   ```bash
   ./scripts/import-road-network.sh --region cr-sj --force
   ./scripts/import-elevation.sh --region cr-sj
-  FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED=true make run
+  make run
   ```
-  Flag off needs no right-of-way data re-import and ignores direction/class (stored geometry is
-  still required by the fail-closed geometry loader).
+  Explicit flag off ignores direction/class and needs no right-of-way data re-import (stored
+  geometry is still required by the fail-closed geometry loader).
 - Covered-but-directed-unreachable trips return `routing.ErrNoRoute` → `500 INTERNAL` (never
   `is_estimate`; estimates are only for uncovered geometry/cross-region/down datasource).
 - Turn restrictions are transitions, not weights: keep `cost` pure metres and never encode a
