@@ -63,8 +63,10 @@ file fails `npm run design:parity`.
 
 ## Route honesty (visual contract)
 
-- `ready` → solid `color.route`, width 3.5px.
-- `is_estimate` → same geometry, dashed, behind an explicit “Estimated · not fully road-routed” label.
+- `ready` → solid `color.route`, width 3.5px, round line joins/caps; render the API road-following
+  polyline verbatim with no client simplification or smoothing.
+- `is_estimate` → same geometry, dashed, round joins with butt caps (visible dash gaps), behind an
+  explicit “Estimated · not fully road-routed” label.
 - Any error / failed leg → **no polyline**, API message + Retry. Never a client straight line.
 - `eta_seconds = 300` renders “ETA unavailable”, never a number.
 

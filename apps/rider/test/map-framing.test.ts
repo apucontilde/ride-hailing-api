@@ -237,6 +237,57 @@ describe('rider map framing', () => {
     });
   });
 
+  it('frames every bend of a dense curved route plus pending stops', () => {
+    const pendingStops = [
+      { lat: 40.73, lng: -73.99, label: 'Stop 1' },
+      { lat: 40.9, lng: -73.8, label: 'Stop 2' },
+    ];
+    const routeBends = [
+      { lat: 40.701, lng: -74.021 },
+      { lat: 40.695, lng: -74.034 },
+      { lat: 40.703, lng: -74.048 },
+      { lat: 40.718, lng: -74.05 },
+      { lat: 40.741, lng: -73.962 },
+      { lat: 40.726, lng: -73.938 },
+      { lat: 40.738, lng: -73.91 },
+      { lat: 40.752, lng: -73.945 },
+    ];
+    const curvedRoute = {
+      status: 'ready' as const,
+      coordinates: [
+        pickup,
+        ...routeBends.slice(0, 4),
+        pendingStops[0]!,
+        ...routeBends.slice(4),
+        dropoff,
+      ],
+    };
+    expect(riderFramingPoints({
+      pickup,
+      stops: pendingStops,
+      dropoff,
+      route: curvedRoute,
+    })).toEqual([
+      { lat: pickup.lat, lng: pickup.lng },
+      ...pendingStops.map((stop) => ({ lat: stop.lat, lng: stop.lng })),
+      { lat: dropoff.lat, lng: dropoff.lng },
+      ...routeBends,
+    ]);
+    expect(riderMapFraming({
+      pickup,
+      stops: pendingStops,
+      dropoff,
+      route: curvedRoute,
+    })).toEqual({
+      kind: 'bounds',
+      bounds: { west: -74.05, south: 40.695, east: -73.8, north: 40.9 },
+    });
+    // The curved route geometry contributes to framing even without endpoints.
+    expect(riderFramingPoints({
+      route: { status: 'estimate', coordinates: curvedRoute.coordinates },
+    })).toEqual(curvedRoute.coordinates.map(({ lat, lng }) => ({ lat, lng })));
+  });
+
   it('keys the itinerary on resolved display points and refits once on snapped hydration', () => {
     const rawKey = riderItineraryKey({ pickup, stops: [stop], dropoff });
     const readyRouteWithGeometry = {

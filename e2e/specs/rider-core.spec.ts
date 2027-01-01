@@ -155,9 +155,43 @@ function routeRawPoints(body: WaypointRouteBody): RoutePoint[] {
   ];
 }
 
-/** Ready road route: snapped endpoints/geometry + ordered raw+snapped waypoints. */
+/**
+ * Deterministic multi-bend road geometry between two snapped waypoints. The
+ * orthogonal curve offsets are derived from the leg length so every leg has
+ * real bends without ever coinciding with a raw request pin or snapped stop.
+ */
+function riderRoadBends(
+  from: RoutePoint,
+  to: RoutePoint,
+  forbidden: ReadonlySet<string>,
+): RoutePoint[] {
+  const dLat = to.lat - from.lat;
+  const dLng = to.lng - from.lng;
+  const length = Math.hypot(dLat, dLng);
+  if (length === 0) return [];
+  const perpLat = -dLng / length;
+  const perpLng = dLat / length;
+  const bends: RoutePoint[] = [];
+  for (const [t, factor] of [
+    [0.18, 0.08],
+    [0.42, -0.07],
+    [0.68, 0.09],
+    [0.86, -0.05],
+  ] as const) {
+    const offset = length * factor;
+    const point = {
+      lat: from.lat + dLat * t + perpLat * offset,
+      lng: from.lng + dLng * t + perpLng * offset,
+    };
+    if (!forbidden.has(`${point.lat}:${point.lng}`)) bends.push(point);
+  }
+  return bends;
+}
+
+/** Ready road route: snapped endpoints/dense curved geometry + raw+snapped waypoints. */
 function buildRiderReadyRoute(body: WaypointRouteBody): SnappedRouteResponse {
-  const waypoints: SnappedWaypoint[] = routeRawPoints(body).map((raw) => {
+  const rawWaypoints = routeRawPoints(body);
+  const waypoints: SnappedWaypoint[] = rawWaypoints.map((raw) => {
     const snapped = riderSnappedPoint(raw);
     return {
       raw_lat: raw.lat,
@@ -166,14 +200,29 @@ function buildRiderReadyRoute(body: WaypointRouteBody): SnappedRouteResponse {
       snapped_lng: snapped.lng,
     };
   });
-  const polyline: RoutePoint[] = [];
+  const forbidden = new Set<string>();
+  for (const point of rawWaypoints) forbidden.add(`${point.lat}:${point.lng}`);
   for (const waypoint of waypoints) {
-    const point = { lat: waypoint.snapped_lat, lng: waypoint.snapped_lng };
+    forbidden.add(`${waypoint.snapped_lat}:${waypoint.snapped_lng}`);
+  }
+  const polyline: RoutePoint[] = [];
+  const pushUnique = (point: RoutePoint): void => {
     const previous = polyline[polyline.length - 1];
     if (!previous || previous.lat !== point.lat || previous.lng !== point.lng) {
       polyline.push(point);
     }
-  }
+  };
+  waypoints.forEach((waypoint, index) => {
+    const snapped = { lat: waypoint.snapped_lat, lng: waypoint.snapped_lng };
+    if (index === 0) {
+      pushUnique(snapped);
+      return;
+    }
+    const previous = waypoints[index - 1]!;
+    const from = { lat: previous.snapped_lat, lng: previous.snapped_lng };
+    for (const bend of riderRoadBends(from, snapped, forbidden)) pushUnique(bend);
+    pushUnique(snapped);
+  });
   return {
     polyline,
     snapped_waypoints: waypoints,
@@ -235,16 +284,28 @@ function expectReadyRouteResponse(
   expect(routePointIndex(polyline, dropoffRaw)).toBe(-1);
 
   let previousStopIndex = 0;
+  const orderedWaypointIndices = [0];
   for (let index = 1; index < rawWaypoints.length - 1; index += 1) {
     const raw = rawWaypoints[index];
     const snapped = riderSnappedPoint(raw);
     const stopIndex = routePointIndex(polyline, snapped);
     expect(stopIndex).toBeGreaterThan(previousStopIndex);
     previousStopIndex = stopIndex;
+    orderedWaypointIndices.push(stopIndex);
     expect(routePointIndex(polyline, raw)).toBe(-1);
   }
-  expect(polyline.filter((point) => point.lat === dropoffSnap.lat && point.lng === dropoffSnap.lng))
-    .toHaveLength(1);
+  const dropoffIndex = routePointIndex(polyline, dropoffSnap);
+  expect(dropoffIndex).toBe(polyline.length - 1);
+  orderedWaypointIndices.push(dropoffIndex);
+  expect(
+    polyline.filter((point) => point.lat === dropoffSnap.lat && point.lng === dropoffSnap.lng),
+  ).toHaveLength(1);
+  // Realistic road geometry is denser than the waypoints: every leg between
+  // ordered pickup/stops/dropoff carries at least one intermediate bend.
+  expect(polyline.length).toBeGreaterThan(rawWaypoints.length);
+  for (let index = 1; index < orderedWaypointIndices.length; index += 1) {
+    expect(orderedWaypointIndices[index]! - orderedWaypointIndices[index - 1]!).toBeGreaterThan(1);
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

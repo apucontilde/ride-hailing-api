@@ -8,11 +8,39 @@ import {
   type LatLng,
 } from '../src/contract.js';
 import * as routeModule from '../src/route.js';
-import { polylineProps, routeStateFromResponse, type RouteResponseLike } from '../src/route.js';
-import { webRouteLine } from '../src/adapters/web.js';
-import { nativePolylineProps } from '../src/adapters/react-native.js';
+import {
+  ROUTE_LINE_CAP_ESTIMATE,
+  ROUTE_LINE_CAP_SOLID,
+  ROUTE_LINE_JOIN,
+  polylineProps,
+  routeLinePaint,
+  routeStateFromResponse,
+  toGeoJsonLine,
+  type RouteResponseLike,
+} from '../src/route.js';
+import { webPolylineLayer, webRouteLine } from '../src/adapters/web.js';
+import { nativePolylinePaint, nativePolylineProps, nativeRouteLine } from '../src/adapters/react-native.js';
 
 const geometry = [{ lat: 9.9333, lng: -84.0833 }, { lat: 9.94, lng: -84.1 }];
+
+// Realistic dense, multi-bend road-following geometry (hairpin + sideways bends).
+const denseRoadGeometry: LatLng[] = [
+  { lat: 9.93, lng: -84.08 },
+  { lat: 9.9305, lng: -84.0794 },
+  { lat: 9.9312, lng: -84.0787 },
+  { lat: 9.9324, lng: -84.0783 },
+  { lat: 9.9338, lng: -84.0786 },
+  { lat: 9.9351, lng: -84.0794 },
+  { lat: 9.936, lng: -84.0806 },
+  { lat: 9.9364, lng: -84.0821 },
+  { lat: 9.9359, lng: -84.0835 },
+  { lat: 9.9348, lng: -84.0846 },
+  { lat: 9.9352, lng: -84.0862 },
+  { lat: 9.9368, lng: -84.0871 },
+  { lat: 9.9382, lng: -84.0878 },
+  { lat: 9.9394, lng: -84.0889 },
+  { lat: 9.94, lng: -84.09 },
+];
 
 describe('shared map contract', () => {
   it('uses the hosted road-detail style with visible attribution and token colors', () => {
@@ -49,6 +77,111 @@ describe('shared map contract', () => {
     expect(estimate?.dashArray?.length).toBe(2);
     expect(webRouteLine(routeStateFromResponse({ polyline: geometry }), riderTokens)?.layer.type)
       .toBe('line');
+    expect(ready?.dashArray).toBeUndefined();
+    expect(estimate?.dashArray).toEqual([
+      Number.parseFloat(riderTokens.size.routeWidth) * 2,
+      Number.parseFloat(riderTokens.size.routeWidth),
+    ]);
+  });
+
+  it('applies shared round joins and solid-round vs dashed-butt caps on web and native paint', () => {
+    expect(ROUTE_LINE_JOIN).toBe('round');
+    expect(ROUTE_LINE_CAP_SOLID).toBe('round');
+    expect(ROUTE_LINE_CAP_ESTIMATE).toBe('butt');
+
+    const readyState = routeStateFromResponse({ polyline: geometry, is_estimate: false });
+    const estimateState = routeStateFromResponse({ polyline: geometry, is_estimate: true });
+    const ready = polylineProps(readyState, riderTokens);
+    const estimate = polylineProps(estimateState, riderTokens);
+    if (!ready || !estimate) throw new Error('expected route props');
+
+    expect(ready).toMatchObject({ lineJoin: 'round', lineCap: 'round' });
+    expect(estimate).toMatchObject({ lineJoin: 'round', lineCap: 'butt' });
+
+    const width = Number.parseFloat(riderTokens.size.routeWidth);
+    const readyLayer = webPolylineLayer(ready);
+    expect(readyLayer.paint).toEqual({
+      'line-color': riderTokens.color.route,
+      'line-width': width,
+      'line-join': 'round',
+      'line-cap': 'round',
+    });
+    expect(routeLinePaint(ready)).toEqual(readyLayer.paint);
+
+    const estimateLayer = webPolylineLayer(estimate);
+    expect(estimateLayer.paint).toEqual({
+      'line-color': riderTokens.color.route,
+      'line-width': width,
+      'line-join': 'round',
+      'line-cap': 'butt',
+      'line-dasharray': [width * 2, width],
+    });
+    expect(routeLinePaint(estimate)).toEqual(estimateLayer.paint);
+
+    const nativeReady = nativePolylineProps(readyState, riderTokens);
+    expect(nativeReady).toMatchObject({
+      lineJoin: 'round',
+      lineCap: 'round',
+      lineColor: riderTokens.color.route,
+      lineWidth: width,
+      dashed: false,
+    });
+    if (!nativeReady) throw new Error('expected native props');
+    expect(nativePolylinePaint(nativeReady)).toEqual(readyLayer.paint);
+
+    const nativeEstimate = nativePolylineProps(estimateState, riderTokens);
+    expect(nativeEstimate).toMatchObject({ lineJoin: 'round', lineCap: 'butt', dashed: true });
+    if (!nativeEstimate) throw new Error('expected native estimate props');
+    expect(nativePolylinePaint(nativeEstimate)).toEqual(estimateLayer.paint);
+
+    const nativeLine = nativeRouteLine(readyState, riderTokens);
+    expect(nativeLine?.paint).toEqual(readyLayer.paint);
+    expect(nativeLine?.feature.properties).toMatchObject({
+      color: riderTokens.color.route,
+      width,
+      dashed: false,
+      lineJoin: 'round',
+      lineCap: 'round',
+    });
+    expect(nativeRouteLine(estimateState, riderTokens)?.paint['line-cap']).toBe('butt');
+    expect(nativeRouteLine({ status: 'error' }, riderTokens)).toBeNull();
+  });
+
+  it('preserves dense curved road geometry verbatim in order for all adapters', () => {
+    const state = routeStateFromResponse({
+      polyline: denseRoadGeometry,
+      is_estimate: false,
+    });
+    expect(state).toEqual({ status: 'ready', coordinates: denseRoadGeometry });
+    if (state.status !== 'ready') return;
+    expect(state.coordinates).toHaveLength(denseRoadGeometry.length);
+    expect(state.coordinates).toEqual(denseRoadGeometry);
+
+    const props = polylineProps(state, riderTokens);
+    expect(props?.coordinates).toEqual(denseRoadGeometry);
+
+    const expectedLngLat = denseRoadGeometry.map((point) => [point.lng, point.lat]);
+    const feature = toGeoJsonLine(props!);
+    expect(feature.geometry.coordinates).toEqual(expectedLngLat);
+    expect(feature.geometry.coordinates).toHaveLength(denseRoadGeometry.length);
+    expect(webRouteLine(state, riderTokens)?.feature.geometry.coordinates).toEqual(expectedLngLat);
+
+    const native = nativeRouteLine(state, riderTokens);
+    expect(native?.props.coordinates).toEqual(denseRoadGeometry);
+    expect(native?.feature.geometry.coordinates).toEqual(expectedLngLat);
+    expect(native?.feature.geometry.coordinates).toHaveLength(denseRoadGeometry.length);
+  });
+
+  it('rejects a dense response with one malformed bend instead of filtering a partial line', () => {
+    const malformed = [
+      ...denseRoadGeometry.slice(0, 6),
+      { lat: Number.NaN, lng: -84.0806 },
+      ...denseRoadGeometry.slice(7),
+    ];
+    expect(routeStateFromResponse({ polyline: malformed, is_estimate: false }))
+      .toEqual({ status: 'error' });
+    expect(routeStateFromResponse({ polyline: malformed, is_estimate: true }))
+      .toEqual({ status: 'error' });
   });
 
   it('rejects malformed, short, non-finite, and out-of-range route responses', () => {

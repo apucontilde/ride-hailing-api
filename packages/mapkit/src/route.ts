@@ -1,5 +1,13 @@
 import type { LatLng, MapKitTokenSource } from './contract.js';
 
+export type RouteLineJoin = 'bevel' | 'miter' | 'round';
+export type RouteLineCap = 'butt' | 'round' | 'square';
+
+/** Shared line-join/cap contract: round joins everywhere, round solid caps, butt estimate caps. */
+export const ROUTE_LINE_JOIN: RouteLineJoin = 'round';
+export const ROUTE_LINE_CAP_SOLID: RouteLineCap = 'round';
+export const ROUTE_LINE_CAP_ESTIMATE: RouteLineCap = 'butt';
+
 export type RouteRenderState =
   | { readonly status: 'error' }
   | { readonly status: 'ready'; readonly coordinates: readonly LatLng[] }
@@ -10,9 +18,29 @@ export interface PolylineProps {
   readonly color: string;
   readonly width: number;
   readonly dashed: boolean;
+  readonly lineJoin: RouteLineJoin;
+  readonly lineCap: RouteLineCap;
   readonly dashArray?: readonly number[];
   readonly revealDurationMs: number;
   readonly easing: string;
+}
+
+export interface GeoJsonLineFeature {
+  readonly type: 'Feature';
+  readonly geometry: {
+    readonly type: 'LineString';
+    readonly coordinates: readonly (readonly [number, number])[];
+  };
+  readonly properties: Readonly<Record<string, string | number | boolean | readonly number[]>>;
+}
+
+/** MapLibre line paint contract shared by the web layer and native <Layer>. */
+export interface RouteLinePaint {
+  readonly 'line-color': string;
+  readonly 'line-width': number;
+  readonly 'line-join': RouteLineJoin;
+  readonly 'line-cap': RouteLineCap;
+  readonly 'line-dasharray'?: number[];
 }
 
 function parsePx(value: string): number {
@@ -97,9 +125,51 @@ export function polylineProps(
     color: routeColor(tokens),
     width,
     dashed,
+    lineJoin: ROUTE_LINE_JOIN,
+    lineCap: dashed ? ROUTE_LINE_CAP_ESTIMATE : ROUTE_LINE_CAP_SOLID,
     // Derived from the width token so no dash metric is hardcoded either.
     dashArray: dashed ? [width * 2, width] : undefined,
     revealDurationMs: parseMs(tokens.duration.normal),
     easing: tokens.motion.ease,
   };
+}
+
+/** MapLibre GL JS expects [lng, lat] pairs; coordinates are preserved verbatim. */
+export function toGeoJsonLine(props: PolylineProps): GeoJsonLineFeature {
+  return {
+    type: 'Feature',
+    geometry: {
+      type: 'LineString',
+      coordinates: props.coordinates.map((point): readonly [number, number] => [point.lng, point.lat]),
+    },
+    properties: {
+      color: props.color,
+      width: props.width,
+      dashed: props.dashed,
+      lineJoin: props.lineJoin,
+      lineCap: props.lineCap,
+      revealDurationMs: props.revealDurationMs,
+      easing: props.easing,
+    },
+  };
+}
+
+/** Shared MapLibre line paint: token color/width/dash plus explicit join/cap semantics. */
+export function routeLinePaint(
+  props: Pick<PolylineProps, 'color' | 'width' | 'dashed' | 'dashArray' | 'lineJoin' | 'lineCap'>,
+): RouteLinePaint {
+  const paint: {
+    'line-color': string;
+    'line-width': number;
+    'line-join': RouteLineJoin;
+    'line-cap': RouteLineCap;
+    'line-dasharray'?: number[];
+  } = {
+    'line-color': props.color,
+    'line-width': props.width,
+    'line-join': props.lineJoin,
+    'line-cap': props.lineCap,
+  };
+  if (props.dashed && props.dashArray) paint['line-dasharray'] = [...props.dashArray];
+  return paint;
 }

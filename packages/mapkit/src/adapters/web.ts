@@ -6,7 +6,17 @@ import {
   type MarkerLayoutTokens,
   type MarkerSpec,
 } from '../markers.js';
-import { polylineProps, type PolylineProps, type RouteRenderState } from '../route.js';
+import {
+  polylineProps,
+  routeLinePaint,
+  toGeoJsonLine,
+  type GeoJsonLineFeature,
+  type PolylineProps,
+  type RouteLinePaint,
+  type RouteRenderState,
+} from '../route.js';
+
+export { toGeoJsonLine, type GeoJsonLineFeature };
 
 export interface WebMapOptions {
   readonly style: string;
@@ -26,56 +36,24 @@ export function webMapOptions(tokens: MapKitTokenSource): WebMapOptions {
   };
 }
 
-export interface GeoJsonLineFeature {
-  readonly type: 'Feature';
-  readonly geometry: {
-    readonly type: 'LineString';
-    readonly coordinates: readonly (readonly [number, number])[];
-  };
-  readonly properties: Readonly<Record<string, string | number | boolean | readonly number[]>>;
-}
-
-/** MapLibre GL JS expects [lng, lat] pairs. */
-export function toGeoJsonLine(props: PolylineProps): GeoJsonLineFeature {
-  return {
-    type: 'Feature',
-    geometry: {
-      type: 'LineString',
-      coordinates: props.coordinates.map((point): readonly [number, number] => [point.lng, point.lat]),
-    },
-    properties: {
-      color: props.color,
-      width: props.width,
-      dashed: props.dashed,
-      revealDurationMs: props.revealDurationMs,
-      easing: props.easing,
-    },
-  };
-}
-
 export interface WebLineLayer {
   readonly id: string;
   readonly type: 'line';
   /** MapLibre rejects addLayer without a source that was added first. */
   readonly source: string;
-  readonly paint: {
-    readonly 'line-color': string;
-    readonly 'line-width': number;
-    readonly 'line-dasharray'?: readonly number[];
-  };
+  readonly paint: RouteLinePaint;
 }
 
 export const ROUTE_LAYER_ID = 'poc-route-line';
 export const ROUTE_SOURCE_ID = 'poc-route-source';
 
 export function webPolylineLayer(props: PolylineProps): WebLineLayer {
-  const paint: {
-    'line-color': string;
-    'line-width': number;
-    'line-dasharray'?: readonly number[];
-  } = { 'line-color': props.color, 'line-width': props.width };
-  if (props.dashed && props.dashArray) paint['line-dasharray'] = props.dashArray;
-  return { id: ROUTE_LAYER_ID, type: 'line', source: ROUTE_SOURCE_ID, paint };
+  return {
+    id: ROUTE_LAYER_ID,
+    type: 'line',
+    source: ROUTE_SOURCE_ID,
+    paint: routeLinePaint(props),
+  };
 }
 
 /** Single entry point for web screens: null means "draw nothing, show Retry". */

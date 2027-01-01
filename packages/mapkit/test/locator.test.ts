@@ -253,6 +253,102 @@ describe('shared map locator copy and itinerary bounds', () => {
     })).toEqual([]);
   });
 
+  it('frames every bend of a dense curved route plus pending stops outside endpoint bounds', () => {
+    const pickup = { lat: 40.7128, lng: -74.006 };
+    const stops = [
+      { lat: 40.73, lng: -73.99 },
+      { lat: 40.9, lng: -73.8 },
+    ];
+    const dropoff = { lat: 40.758, lng: -73.9855 };
+    // Dense curved road geometry with hairpin bends outside the endpoint/stop box.
+    const routeBends = [
+      { lat: 40.701, lng: -74.021 },
+      { lat: 40.695, lng: -74.034 },
+      { lat: 40.703, lng: -74.048 },
+      { lat: 40.718, lng: -74.05 },
+      { lat: 40.741, lng: -73.962 },
+      { lat: 40.726, lng: -73.938 },
+      { lat: 40.738, lng: -73.91 },
+      { lat: 40.752, lng: -73.945 },
+    ];
+    const curvedRoute = [
+      pickup,
+      ...routeBends.slice(0, 4),
+      stops[0]!,
+      ...routeBends.slice(4),
+      dropoff,
+    ];
+    // Endpoint duplicates are collapsed; every unique curve bend stays in order.
+    expect(itineraryFramingPoints({
+      pickup,
+      stops,
+      dropoff,
+      route: curvedRoute,
+    })).toEqual([
+      pickup,
+      ...stops,
+      dropoff,
+      ...routeBends,
+    ]);
+    expect(locatorBounds(itineraryFramingPoints({
+      pickup,
+      stops,
+      dropoff,
+      route: curvedRoute,
+    }))).toEqual({
+      west: -74.05,
+      south: 40.695,
+      east: -73.8,
+      north: 40.9,
+    });
+    expect(mapFraming(itineraryFramingPoints({
+      pickup,
+      stops,
+      dropoff,
+      route: curvedRoute,
+    }))).toEqual({
+      kind: 'bounds',
+      bounds: { west: -74.05, south: 40.695, east: -73.8, north: 40.9 },
+    });
+
+    const snappedPickup = { ...pickup, snappedLat: 40.713, snappedLng: -74.0065 };
+    const snappedDropoff = { ...dropoff, snappedLat: 40.7585, snappedLng: -73.986 };
+    const snappedCurvedRoute = [
+      { lat: 40.713, lng: -74.0065 },
+      ...routeBends.slice(0, 4),
+      stops[0]!,
+      ...routeBends.slice(4),
+      { lat: 40.7585, lng: -73.986 },
+    ];
+    expect(displayItineraryFramingPoints({
+      pickup: snappedPickup,
+      stops,
+      dropoff: snappedDropoff,
+      route: snappedCurvedRoute,
+    })).toEqual([
+      { lat: 40.713, lng: -74.0065 },
+      ...stops,
+      { lat: 40.7585, lng: -73.986 },
+      ...routeBends,
+    ]);
+    const points = displayLocatorItineraryPoints({
+      pickup: snappedPickup,
+      stops,
+      dropoff: snappedDropoff,
+      route: snappedCurvedRoute,
+      driver: { lat: 40.7, lng: -74.02 },
+      rider: { lat: 40.715, lng: -74.01 },
+    });
+    expect(points).toEqual([
+      { lat: 40.713, lng: -74.0065 },
+      ...stops,
+      { lat: 40.7585, lng: -73.986 },
+      ...snappedCurvedRoute,
+      { lat: 40.7, lng: -74.02 },
+      { lat: 40.715, lng: -74.01 },
+    ]);
+  });
+
   it('resolves snapped framing/locator points and excludes raw off-road coords', () => {
     expect(displayFramingFromBarrel).toBe(displayItineraryFramingPoints);
     expect(displayLocatorFromBarrel).toBe(displayLocatorItineraryPoints);

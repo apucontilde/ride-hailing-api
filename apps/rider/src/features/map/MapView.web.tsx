@@ -30,7 +30,6 @@ import {
 import { LocatorControl, useTheme } from '@poc/ui';
 import { useTextScale } from '../a11y/textScale';
 import { mapKitTokens } from './tokens';
-import { routeLineFeature } from './routeGeoJson';
 import { mapPointsCoordinateKey } from './markerKeys';
 import {
   hasRiderFramingItinerary,
@@ -108,6 +107,9 @@ export default function MapView({
   const coordinateKey = route.status === 'error'
     ? 'error'
     : route.coordinates.map((point) => `${point.lat},${point.lng}`).join(';');
+  const paintKey = routeLine
+    ? `${routeLine.props.dashed}|${routeLine.props.lineJoin}|${routeLine.props.lineCap}|${routeLine.props.dashArray?.join(',') ?? ''}`
+    : 'none';
   const revealDurationRef = useRef(0);
   revealDurationRef.current = routeLine?.props.revealDurationMs ?? 0;
 
@@ -227,7 +229,10 @@ export default function MapView({
     if (map.getSource(ROUTE_SOURCE_ID)) map.removeSource(ROUTE_SOURCE_ID);
     if (!routeLine) return;
 
-    map.addSource(ROUTE_SOURCE_ID, { type: 'geojson', data: routeLineFeature(routeLine.props) });
+    map.addSource(ROUTE_SOURCE_ID, {
+      type: 'geojson',
+      data: routeLine.feature as unknown as GeoJSON.Feature,
+    });
     const layer = {
       ...routeLine.layer,
       paint: {
@@ -244,7 +249,15 @@ export default function MapView({
       if (map.getLayer(ROUTE_LAYER_ID)) map.setPaintProperty(ROUTE_LAYER_ID, 'line-opacity', 1);
     });
     return () => globalThis.cancelAnimationFrame(frame);
-  }, [ready, coordinateKey, tokens.color.route, tokens.size.routeWidth, tokens.duration.normal, tokens.motion.ease]);
+  }, [
+    ready,
+    coordinateKey,
+    paintKey,
+    tokens.color.route,
+    tokens.size.routeWidth,
+    tokens.duration.normal,
+    tokens.motion.ease,
+  ]);
 
   useEffect(() => {
     const map = mapRef.current;

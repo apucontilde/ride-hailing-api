@@ -21,11 +21,10 @@ import {
   type MarkerKind,
   type MarkerSpecOptions,
 } from '@poc/mapkit';
-import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
+import { nativeMapOptions, nativeRouteLine } from '@poc/mapkit/react-native';
 import { Icon, LocatorControl, useTheme } from '@poc/ui';
 import { useTextScale } from '../a11y/textScale';
 import { mapKitTokens } from './tokens';
-import { routeLineFeature, routeLinePaint } from './routeGeoJson';
 import {
   hasRiderFramingItinerary,
   riderItineraryKey,
@@ -54,16 +53,7 @@ export default function MapView({
   const textScale = useTextScale();
   const tokens = mapKitTokens(theme);
   const nativeOptions = nativeMapOptions(tokens);
-  const nativeLine = nativePolylineProps(route, tokens);
-  const line = nativeLine
-    ? {
-        coordinates: nativeLine.coordinates,
-        color: nativeLine.lineColor,
-        width: nativeLine.lineWidth,
-        dashed: nativeLine.dashed,
-        dashArray: nativeLine.dashArray,
-      }
-    : null;
+  const routeLine = nativeRouteLine(route, tokens);
   const [cameraVersion, setCameraVersion] = useState(0);
   const cameraRef = useRef<CameraRef | null>(null);
   const riderLocation = useRiderLocation(currentLocation);
@@ -319,13 +309,13 @@ export default function MapView({
             zoom={cameraFraming === null ? DEFAULT_ZOOM : LOCATOR_ZOOM}
           />
         )}
-        {line ? (
-          <GeoJSONSource id="rider-route-source" data={routeLineFeature(line)}>
+        {routeLine ? (
+          <GeoJSONSource id="rider-route-source" data={routeLine.feature as unknown as GeoJSON.GeoJSON}>
             <Layer
               id="rider-route-line"
               source="rider-route-source"
               type="line"
-              paint={routeLinePaint(line)}
+              paint={routeLine.paint}
             />
           </GeoJSONSource>
         ) : null}

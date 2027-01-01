@@ -136,6 +136,11 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
     padding?: Record<string, number>;
     lngLat?: [number, number];
     zoom?: number;
+    id?: string;
+    source?: string;
+    type?: string;
+    data?: unknown;
+    paint?: Record<string, unknown>;
   }
   const Container = ({ children }: MockProps) =>
     React.createElement('div', { 'data-maplibre': 'true' }, children);
@@ -165,9 +170,22 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
     Map: Container,
     Camera,
     Marker,
-    GeoJSONSource: ({ children }: MockProps) =>
-      React.createElement('div', null, children),
-    Layer: () => null,
+    GeoJSONSource: ({ id, data, children }: MockProps) =>
+      React.createElement(
+        'div',
+        {
+          'data-testid': 'mock-geojson-source',
+          ...(id === undefined ? {} : { 'data-source-id': id }),
+          ...(data === undefined ? {} : { 'data-data': JSON.stringify(data) }),
+        },
+        children,
+      ),
+    Layer: ({ id, paint }: MockProps) =>
+      React.createElement('div', {
+        'data-testid': 'mock-layer',
+        ...(id === undefined ? {} : { 'data-layer-id': id }),
+        ...(paint === undefined ? {} : { 'data-paint': JSON.stringify(paint) }),
+      }),
     LocationManager: {
       requestPermissions: async () => false,
       getCurrentPosition: async () => null,
@@ -186,6 +204,12 @@ function decodeAttr(value: string): string {
     .replaceAll('&quot;', '"')
     .replaceAll('&#x27;', "'")
     .replaceAll('&amp;', '&');
+}
+
+function jsonAttribute(html: string, attribute: string): unknown {
+  const raw = new RegExp(`${attribute}="([^"]*)"`).exec(html)?.[1];
+  expect(raw, `missing ${attribute}`).toBeDefined();
+  return JSON.parse(decodeAttr(raw ?? 'null')) as unknown;
 }
 
 function mapProps(html: string): Record<string, unknown> {
@@ -702,6 +726,61 @@ describe('native MapView rider marker camera and rendering', () => {
     expect(html).toContain('aria-label="You"');
     expect(html).toContain('data-testid="rider-driver-marker"');
     expect(html).toContain('data-testid="rider-home-marker"');
+  });
+
+  it('renders dense curved API geometry verbatim with shared join/cap paint natively', () => {
+    const coordinates = [
+      { lat: 40.7128, lng: -74.006 },
+      { lat: 40.7082, lng: -74.01 },
+      { lat: 40.7044, lng: -74.004 },
+      { lat: 40.711, lng: -73.997 },
+      { lat: 40.73, lng: -73.99 },
+      { lat: 40.742, lng: -73.976 },
+      { lat: 40.751, lng: -73.98 },
+      { lat: 40.758, lng: -73.9855 },
+    ];
+    const readyHtml = render(
+      createElement(MapViewNative, {
+        route: { status: 'ready', coordinates },
+        pickup: { lat: 40.7128, lng: -74.006, label: 'Pickup' },
+        dropoff: { lat: 40.758, lng: -73.9855, label: 'Destination' },
+      }),
+    );
+    const decodedReady = decodeAttr(readyHtml);
+    expect(decodedReady).toContain('data-source-id="rider-route-source"');
+    expect(decodedReady).toContain('data-layer-id="rider-route-line"');
+    const sourceData = jsonAttribute(readyHtml, 'data-data') as {
+      geometry: { coordinates: number[][] };
+    };
+    expect(sourceData.geometry.coordinates).toEqual(
+      coordinates.map((point) => [point.lng, point.lat]),
+    );
+    expect(sourceData.geometry.coordinates).toHaveLength(coordinates.length);
+    const readyPaint = jsonAttribute(readyHtml, 'data-paint') as Record<string, unknown>;
+    expect(readyPaint['line-join']).toBe('round');
+    expect(readyPaint['line-cap']).toBe('round');
+    expect(readyPaint['line-dasharray']).toBeUndefined();
+
+    const estimateHtml = render(
+      createElement(MapViewNative, {
+        route: { status: 'estimate', coordinates },
+      }),
+    );
+    const estimatePaint = jsonAttribute(estimateHtml, 'data-paint') as Record<string, unknown>;
+    expect(estimatePaint['line-join']).toBe('round');
+    expect(estimatePaint['line-cap']).toBe('butt');
+    expect(Array.isArray(estimatePaint['line-dasharray'])).toBe(true);
+    const estimateData = jsonAttribute(estimateHtml, 'data-data') as {
+      geometry: { coordinates: number[][] };
+    };
+    expect(estimateData.geometry.coordinates).toEqual(
+      coordinates.map((point) => [point.lng, point.lat]),
+    );
+
+    const errorHtml = render(
+      createElement(MapViewNative, { route: { status: 'error' } }),
+    );
+    expect(errorHtml).not.toContain('rider-route-source');
   });
 
   it('frames pickup, pending stops, dropoff and route geometry together natively', () => {
