@@ -463,6 +463,19 @@
   `tests/feature_flags_test.go`, `internal/repository/composite_routing_repo_test.go`.
 
 ### [payments]
+- **Rider-reported Cash payment (advisory report + driver notification) (landed `6d004ca`/`29b8d6c`):**
+  migration `055` adds nullable `rides.cash_payment_reported_at`; rider-only idempotent
+  `POST /api/v1/rides/:id/payment/cash-report` accepts optional `expected_version`, locks/CAS-sets
+  the timestamp once for an owned completed Cash pending ride, bumps version, writes an audit event,
+  emits one canonical WS `ride.updated` frame with additive `cash_payment_reported_at` and a
+  best-effort offline driver push, and replays idempotently without mutation or duplicate
+  notification; it never changes `payment_status`, ledger, or earnings (driver confirmation remains
+  the only settlement truth). Additive field is exposed on ride detail/driver-safe projections and
+  generated client (`packages/api-client/src/generation/overlays.mjs` nullable) —
+  `internal/repository/report_cash_payment.go`, `internal/service/{payment.go,ride.go}`,
+  `internal/handler/ride.go`, `internal/router/router.go`, `internal/authz/policy.go`,
+  `internal/database/migrations/055_cash_payment_report.up.sql`, `tests/cash_report_test.go`,
+  `RIDER_API_GUIDE.md`; `npm run api:check` green (121 ops / 20 required-idempotency).
 - **Cash ("pay the driver directly") + driver payment-received confirmation (landed):** migration
   `051` adds `rides.payment_method_type` (`NOT NULL DEFAULT 'cash'`, `cash|card|wallet`, Cash
   never carries `payment_method_id`, reset guard for non-fresh local DBs) and

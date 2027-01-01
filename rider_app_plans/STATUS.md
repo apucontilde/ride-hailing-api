@@ -565,6 +565,20 @@
 
 ### [payments]
 
+- **Rider Cash payment confirmation window ("Did you already pay?") (landed `8942fea`):** completed
+  receipt auto-prompts once per session for an authoritative completed + strict Cash + pending +
+  unreported ride with receipt-resolved total/loading/error/retry and `Yes, I paid`/`Not now`;
+  `Yes, I paid` calls the idempotent rider cash-report endpoint single-flight with one key per
+  attempt (reused only for inline retry), applies authoritative `cash_payment_reported_at`/version,
+  shows verbatim retryable error/Retry, closes and blocks reopen, and never marks paid (receipt
+  stays `Payment pending` + `Refresh` with honest "You reported paying the driver — waiting for
+  driver confirmation." line); `Not now` suppresses session auto-prompt while receipt keeps manual
+  `Did you pay the driver?` (`rider-cash-payment-confirm`) reopen, paid/reported states close/block,
+  per-account+ride state clears on sign-out, and card/wallet/active/cancelled/paid/unknown rides
+  never show it — `apps/rider/src/features/payments/{cashPaymentConfirmation.ts,CashPaymentConfirmationWindow.tsx,RidePaymentSection.tsx,payments.ts}`,
+  `apps/rider/src/features/ride/ReceiptScreen.tsx`, `apps/rider/App.tsx`,
+  `apps/rider/src/services/api.ts`, `apps/rider/test/{cash-payment-confirmation.test.ts,cash-payment-confirmation-window.test.tsx}`,
+  `design/specs/{e2e-contract.md,flows.md}`.
 - **Rider Cash payment picker + explicit request selection:** request payment control is a
   collapsed selected-option button (`rider-request-payment-selected`, accessible expanded/disabled,
   visible/accessible `Default` marker) that opens a token-only scrollable dropdown
