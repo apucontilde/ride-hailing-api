@@ -42,7 +42,9 @@ if (-not $apiBaseUrl) {
 }
 
 function Start-ExpoWindow([string]$Title, [string]$Workspace, [int]$Port) {
-    $command = "title $Title && cd /d `"$repoRoot`" && set `"EXPO_PUBLIC_API_BASE_URL=$apiBaseUrl`" && npm run web --workspace $Workspace -- --port $Port"
+    # Skip Expo CLI remote dependency version validation: on Node 26 its cached
+    # fetch reads the response body twice and aborts Metro startup.
+    $command = "title $Title && cd /d `"$repoRoot`" && set `"EXPO_PUBLIC_API_BASE_URL=$apiBaseUrl`" && set `"EXPO_NO_DEPENDENCY_VALIDATION=1`" && npm run web --workspace $Workspace -- --port $Port"
     Start-Process -FilePath $env:ComSpec -ArgumentList @('/k', $command) -WorkingDirectory $repoRoot | Out-Null
 }
 

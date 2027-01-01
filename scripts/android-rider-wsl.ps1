@@ -263,7 +263,7 @@ if ($LaunchMode -eq 'installed') {
 
 $riderDir = Join-Path $repoRoot 'apps\rider'
 if ($DryRun) {
-    Write-Host "[DryRun] cd `"$riderDir`"; `$env:EXPO_PUBLIC_API_BASE_URL='$apiBase'; `$env:ANDROID_SERIAL='$serial'; npx.cmd expo run:android"
+    Write-Host "[DryRun] cd `"$riderDir`"; `$env:EXPO_PUBLIC_API_BASE_URL='$apiBase'; `$env:ANDROID_SERIAL='$serial'; `$env:EXPO_NO_DEPENDENCY_VALIDATION='1'; npx.cmd expo run:android"
     return
 }
 
@@ -271,6 +271,9 @@ Push-Location $riderDir
 try {
     $env:EXPO_PUBLIC_API_BASE_URL = $apiBase
     $env:ANDROID_SERIAL = $serial
+    # Avoid Expo CLI's remote dependency-validation fetch, which can fail on
+    # Node 26 with "Body has already been read" before Metro starts.
+    $env:EXPO_NO_DEPENDENCY_VALIDATION = '1'
     if ($PSCmdlet.ShouldProcess('Rider app', "expo run:android against $apiBase")) {
         $expo = Get-Command 'npx.cmd' -ErrorAction SilentlyContinue
         if (-not $expo) { $expo = Get-Command 'npx' -ErrorAction Stop }
