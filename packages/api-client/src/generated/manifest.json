@@ -2,7 +2,7 @@
   "generator": "packages/api-client/scripts/generate.mjs",
   "source": "docs/openapi.json",
   "sourceSha256": "c15658c89a6253afc84b8981aad0cd4d1ca5cacaf20905048995e26e5fa774ca",
-  "overlaysSha256": "d33178c98b7bd3cb8eac8d778a3fb84be98e33c22f1473ee677e3b3b0489a63e",
+  "overlaysSha256": "5aed9ae504f98e5d3aa45bfe5dd2a1b92cf2ab17afa0ff6fd70664c779e8d8d4",
   "specVersion": "3.1.0",
   "definitionCount": 158,
   "operationCount": 121,

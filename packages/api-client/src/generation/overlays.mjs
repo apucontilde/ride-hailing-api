@@ -171,6 +171,7 @@ export const definitionPatches = {
       payment_status: { enum: ['pending', 'paid', 'failed'] },
       payment_paid_at: { nullable: true },
       payment_failed_at: { nullable: true },
+      cash_payment_reported_at: { nullable: true },
       requested_at: { nullable: true },
       accepted_at: { nullable: true },
       driver_arrived_at: { nullable: true },

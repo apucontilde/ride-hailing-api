@@ -859,7 +859,7 @@ export const ModelRideSchema = z.object({
   "cancellation_reason_label": z.string().optional(),
   "cancelled_at": z.string().nullable().optional(),
   "cancelled_by": z.string().optional(),
-  "cash_payment_reported_at": z.string().optional(),
+  "cash_payment_reported_at": z.string().nullable().optional(),
   "completed_at": z.string().nullable().optional(),
   "created_at": z.string().optional(),
   "distance_fare": z.number().optional(),
