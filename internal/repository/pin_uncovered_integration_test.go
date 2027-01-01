@@ -37,7 +37,7 @@ func seedBandRegion(t *testing.T) *sqlx.DB {
 	t.Helper()
 	db := connectPG(t)
 	db.SetMaxOpenConns(1)
-	dropRegionTables(t, db, "road_network_edges_pgr", "road_network_vertices_pgr", "routing_regions")
+	dropRegionTables(t, db, "road_network_edges_pgr", "road_network_vertices_pgr", "routing_regions", "road_edges")
 
 	createRoutingRegionsTable(t, db)
 	mustExec(t, db, "INSERT INTO routing_regions (region_id, level, name, parent_region, "+
@@ -52,6 +52,7 @@ func seedBandRegion(t *testing.T) *sqlx.DB {
 	}
 	mustExec(t, db, "INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) "+
 		"VALUES ($1, 1, 1, 2, 1112)", bandRegion)
+	insertStraightGeometryForRegion(t, db, bandRegion)
 	return db
 }
 

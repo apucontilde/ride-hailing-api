@@ -2,10 +2,12 @@ package repository
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"math"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,10 +60,11 @@ type VertexNavigationRepository interface {
 }
 
 // EdgeSnapRepository is the REQUIRED edge-snap capability: it resolves a pin to
-// the nearest road-edge projection (perpendicular projection onto the straight
-// source->target chord), with the snap DB error exposed instead of flattening
-// it into "not covered". A navigation repository without this capability fails
-// closed (500) in the route service; there is no vertex/raw fallback.
+// the nearest road-edge projection (perpendicular projection onto the stored
+// road geometry polyline from road_edges.geom), with the snap DB error exposed
+// instead of flattening it into "not covered". A navigation repository without
+// this capability fails closed (500) in the route service; there is no
+// vertex/raw fallback.
 type EdgeSnapRepository interface {
 	SnapEdgeWithError(lat, lng float64, datasource, regionID string) (model.SnapResult, bool, error)
 }
@@ -83,6 +86,17 @@ type SnapWithErrorRepository interface {
 }
 
 var errRoadNetworkMissing = errors.New("road network not imported")
+
+// errRoadGeometryInvalid marks a fail-closed production geometry-load error:
+// a routable pgr edge has no usable matching road_edges geometry row. Covered
+// routes answer 500 INTERNAL; the loader never degrades to chords or an
+// estimate for this internal data fault.
+var errRoadGeometryInvalid = errors.New("road network geometry invalid")
+
+// roadGeometryEndpointToleranceDeg matches the importer geometry integrity
+// gate: stored LineString endpoints must match their source/target vertices
+// (either orientation) within this small degree tolerance.
+const roadGeometryEndpointToleranceDeg = 1e-6
 
 var (
 	_ NavigationRepository    = (*NativeNavigationRepo)(nil)
@@ -126,6 +140,18 @@ type roadEdge struct {
 	Source int64   `db:"source"`
 	Target int64   `db:"target"`
 	Cost   float64 `db:"cost"`
+	// Geometry fields are populated by the region graph loader's single
+	// pgr->road_edges join. Pointers distinguish SQL NULL from value so the
+	// loader can fail closed with the offending edge id.
+	GeometryID  *int64   `db:"geometry_id"`
+	GeomJSON    *string  `db:"geom_geojson"`
+	GeomType    *string  `db:"geom_type"`
+	GeomSRID    *int64   `db:"geom_srid"`
+	GeomNPoints *int64   `db:"geom_npoints"`
+	SrcLat      *float64 `db:"src_lat"`
+	SrcLng      *float64 `db:"src_lng"`
+	TgtLat      *float64 `db:"tgt_lat"`
+	TgtLng      *float64 `db:"tgt_lng"`
 }
 
 type regionRow struct {
@@ -524,6 +550,12 @@ func (r *NativeNavigationRepo) loadRegionGraph(regionID, datasource string) (*ro
 	}
 	edges, err := loadRegionEdges(db, regionID)
 	if err != nil {
+		if errors.Is(err, errRoadGeometryInvalid) {
+			// Geometry integrity is an internal data fault, never a datasource
+			// data gap: fail closed (500) even when the region lives on a
+			// remote datasource pool.
+			return nil, routing.CostWeights{}, err
+		}
 		return nil, routing.CostWeights{}, datasourceErr(datasource, err)
 	}
 
@@ -638,25 +670,170 @@ func toRoutingNodes(rows []roadNode) ([]routing.Node, map[int64]bool) {
 	return nodes, known
 }
 
+// loadRegionEdges loads one region's routable edges together with their stored
+// road geometry (road_edges.geom) in ONE query (no per-edge N+1). The join key
+// is the canonical (region_id, id, source, target) identity that the importer
+// preserves from ways.gid.
+//
+// Fail-closed contract: any routable pgr edge whose road_edges row is missing,
+// NULL/empty, not a LineString in SRID 4326, has fewer than two distinct
+// points, or whose endpoints do not match the source/target vertices (either
+// orientation) returns an error naming the offending edge id with an
+// actionable re-import hint. No chord fallback is ever produced in production.
+// Non-routable rows (self-loops, non-positive cost, or a missing endpoint
+// vertex) are excluded by the query just as the graph's routable predicate
+// excludes them.
 func loadRegionEdges(db *sqlx.DB, regionID string) ([]routing.Edge, error) {
 	// Deterministic edge order + stable per-region edge ID so snap tie-breaks
-	// and graph adjacency are reproducible. ORDER BY id preserves the exact
+	// and graph adjacency are reproducible. ORDER BY e.id preserves the exact
 	// pgr edge key through partial-edge routing.
 	query := `
-		SELECT id, source, target, cost
-		FROM road_network_edges_pgr
-		WHERE region_id = $1
-		ORDER BY id
+		SELECT e.id, e.source, e.target, e.cost,
+		       r.id AS geometry_id,
+		       ST_AsGeoJSON(r.geom) AS geom_geojson,
+		       GeometryType(r.geom) AS geom_type,
+		       ST_SRID(r.geom) AS geom_srid,
+		       ST_NPoints(r.geom) AS geom_npoints,
+		       ST_Y(vs.the_geom) AS src_lat,
+		       ST_X(vs.the_geom) AS src_lng,
+		       ST_Y(vt.the_geom) AS tgt_lat,
+		       ST_X(vt.the_geom) AS tgt_lng
+		FROM road_network_edges_pgr e
+		JOIN road_network_vertices_pgr vs
+		  ON vs.region_id = e.region_id AND vs.id = e.source
+		JOIN road_network_vertices_pgr vt
+		  ON vt.region_id = e.region_id AND vt.id = e.target
+		LEFT JOIN road_edges r
+		  ON r.region_id = e.region_id AND r.id = e.id
+		 AND r.source = e.source AND r.target = e.target
+		WHERE e.region_id = $1
+		  AND e.source <> e.target
+		  AND e.cost > 0
+		ORDER BY e.id
 	`
 	var rows []roadEdge
 	if err := db.Select(&rows, query, regionID); err != nil {
-		return nil, wrapDB("load road network edges for region: "+regionID, err)
+		return nil, wrapDB("load road network edges with geometry for region: "+regionID, err)
 	}
 	edges := make([]routing.Edge, 0, len(rows))
 	for _, row := range rows {
-		edges = append(edges, routing.Edge{ID: row.ID, Source: row.Source, Target: row.Target, Cost: row.Cost})
+		edge, err := roadEdgeToRoutingEdge(regionID, row)
+		if err != nil {
+			return nil, err
+		}
+		edges = append(edges, edge)
 	}
 	return edges, nil
+}
+
+// roadEdgeToRoutingEdge validates one joined pgr+geometry row and converts it
+// to a routing.Edge carrying the stored polyline in normalized source->target
+// orientation. Every failure wraps errRoadGeometryInvalid and includes the
+// region/edge id and re-import hint.
+func roadEdgeToRoutingEdge(regionID string, row roadEdge) (routing.Edge, error) {
+	hint := fmt.Sprintf(
+		"re-import the region with scripts/import-road-network.sh --region %s --force, then re-run scripts/import-elevation.sh --region %s and restart the API (the in-process graph cache is only rebuilt on restart)",
+		regionID, regionID,
+	)
+	fail := func(format string, args ...any) error {
+		return fmt.Errorf("%w: region %q road edge id %d (source %d -> target %d): %s; %s",
+			errRoadGeometryInvalid, regionID, row.ID, row.Source, row.Target,
+			fmt.Sprintf(format, args...), hint)
+	}
+	if math.IsNaN(row.Cost) || math.IsInf(row.Cost, 0) || row.Cost <= 0 {
+		return routing.Edge{}, fail("edge cost %v is not a positive finite meter length", row.Cost)
+	}
+	if row.GeometryID == nil {
+		return routing.Edge{}, fail("no matching road_edges row on (region_id,id,source,target)")
+	}
+	if row.GeomJSON == nil || strings.TrimSpace(*row.GeomJSON) == "" {
+		return routing.Edge{}, fail("road_edges.geom is NULL or empty")
+	}
+	if row.GeomType == nil || !strings.EqualFold(*row.GeomType, "LINESTRING") {
+		typeName := "<null>"
+		if row.GeomType != nil {
+			typeName = *row.GeomType
+		}
+		return routing.Edge{}, fail("geometry type is %q, want LineString in SRID 4326", typeName)
+	}
+	if row.GeomSRID == nil || *row.GeomSRID != 4326 {
+		srid := "<null>"
+		if row.GeomSRID != nil {
+			srid = fmt.Sprint(*row.GeomSRID)
+		}
+		return routing.Edge{}, fail("geometry SRID is %s, want 4326", srid)
+	}
+	if row.GeomNPoints == nil || *row.GeomNPoints < 2 {
+		return routing.Edge{}, fail("geometry has fewer than 2 points")
+	}
+	if row.SrcLat == nil || row.SrcLng == nil || row.TgtLat == nil || row.TgtLng == nil {
+		return routing.Edge{}, fail("source/target vertex coordinates are missing")
+	}
+
+	var line struct {
+		Type        string      `json:"type"`
+		Coordinates [][]float64 `json:"coordinates"`
+	}
+	if err := json.Unmarshal([]byte(*row.GeomJSON), &line); err != nil {
+		return routing.Edge{}, fail("invalid GeoJSON geometry: %v", err)
+	}
+	if !strings.EqualFold(line.Type, "LineString") {
+		return routing.Edge{}, fail("GeoJSON geometry type is %q, want LineString", line.Type)
+	}
+	if len(line.Coordinates) < 2 {
+		return routing.Edge{}, fail("geometry has %d coordinate(s), want at least 2", len(line.Coordinates))
+	}
+	pts := make([]routing.Point, 0, len(line.Coordinates))
+	for i, pair := range line.Coordinates {
+		if len(pair) != 2 {
+			return routing.Edge{}, fail("geometry coordinate %d has %d ordinate(s), want [lng,lat]", i, len(pair))
+		}
+		lng, lat := pair[0], pair[1]
+		if math.IsNaN(lat) || math.IsInf(lat, 0) || math.IsNaN(lng) || math.IsInf(lng, 0) ||
+			lat < -90 || lat > 90 || lng < -180 || lng > 180 {
+			return routing.Edge{}, fail("geometry coordinate %d (%v,%v) is non-finite or out of range", i, lat, lng)
+		}
+		p := routing.Point{Lat: lat, Lng: lng}
+		if len(pts) > 0 && pts[len(pts)-1] == p {
+			continue
+		}
+		pts = append(pts, p)
+	}
+	if len(pts) < 2 {
+		return routing.Edge{}, fail("zero-length geometry (fewer than 2 distinct points)")
+	}
+
+	src := routing.Point{Lat: *row.SrcLat, Lng: *row.SrcLng}
+	tgt := routing.Point{Lat: *row.TgtLat, Lng: *row.TgtLng}
+	near := func(a, b routing.Point) bool {
+		return math.Abs(a.Lat-b.Lat) <= roadGeometryEndpointToleranceDeg &&
+			math.Abs(a.Lng-b.Lng) <= roadGeometryEndpointToleranceDeg
+	}
+	first, last := pts[0], pts[len(pts)-1]
+	forwardMatch := near(first, src) && near(last, tgt)
+	reverseMatch := near(first, tgt) && near(last, src)
+	switch {
+	case reverseMatch && !forwardMatch:
+		for i, j := 0, len(pts)-1; i < j; i, j = i+1, j-1 {
+			pts[i], pts[j] = pts[j], pts[i]
+		}
+	case !forwardMatch:
+		return routing.Edge{}, fail(
+			"geometry endpoints (%.6f,%.6f)->(%.6f,%.6f) do not match source (%.6f,%.6f) / target (%.6f,%.6f) vertices",
+			first.Lat, first.Lng, last.Lat, last.Lng, src.Lat, src.Lng, tgt.Lat, tgt.Lng)
+	}
+	// Anchor the validated endpoints to the exact graph vertex coordinates so
+	// adjacent edges stitch without sub-tolerance gaps.
+	pts[0] = src
+	pts[len(pts)-1] = tgt
+
+	return routing.Edge{
+		ID:       row.ID,
+		Source:   row.Source,
+		Target:   row.Target,
+		Cost:     row.Cost,
+		Geometry: pts,
+	}, nil
 }
 
 // RegisteredRegions satisfies the region-scoped NavigationRepository contract

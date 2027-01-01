@@ -90,6 +90,7 @@ func seedPGRTestGraph(t *testing.T) *sqlx.DB {
 		mustExec(t, db, "INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) "+
 			"VALUES ($1, $2, $3, $4, $5)", pgrRegion, e.id, e.s, e.t, e.cost)
 	}
+	insertStraightGeometryForRegion(t, db, pgrRegion)
 	return db
 }
 

@@ -32,11 +32,20 @@ type Node struct {
 // travels with the edge through adjacency and partial-edge routing and is the
 // deterministic secondary key of nearest-edge snapping: ties on distance break
 // on (distance, ID). Test graphs that predate edge IDs may leave it 0.
+//
+// Geometry is the optional stored OSM road polyline in source->target order
+// (road_edges.geom). When present it is the authoritative geometry for
+// snapping, coverage distance, partial-edge arc-length fractions and route
+// polylines. An omitted/empty Geometry is a PROGRAMMATIC/TEST fallback only:
+// NewGraph then uses the legacy two-point source->target chord so synthetic
+// graphs, mocks and lattice benchmarks stay valid. The production repository
+// loader never omits geometry; it fails closed on missing/invalid rows.
 type Edge struct {
-	ID     int64
-	Source int64
-	Target int64
-	Cost   float64
+	ID       int64
+	Source   int64
+	Target   int64
+	Cost     float64
+	Geometry []Point
 }
 
 type adjEdge struct {
@@ -48,16 +57,9 @@ type adjEdge struct {
 	forward   bool
 }
 
-// edgeGeom is one routable input edge with its straight Source->Target chord
-// and cached endpoint coordinates. Edge geometry is intentionally the chord
-// (not road_edges.geom full curves): resolved owner decision 2026-12-30.
-type edgeGeom struct {
-	id             int64
-	source, target int64
-	srcLat, srcLng float64
-	tgtLat, tgtLng float64
-	cost           float64
-}
+// edgeGeom and geomVertex live in geometry.go: each routable edge carries its
+// normalized stored-geometry polyline, local planar projection frame and
+// cumulative arc lengths (see buildEdgeGeometry).
 
 // edgeLookupKey is the identity of a snap target: a snap carries (edge_id,
 // source, target), and partial-edge routing must resolve exactly that stored
@@ -210,16 +212,7 @@ func NewGraph(nodes []Node, edges []Edge) *Graph {
 			continue
 		}
 		idx := len(g.edges)
-		g.edges = append(g.edges, edgeGeom{
-			id:     e.ID,
-			source: e.Source,
-			target: e.Target,
-			srcLat: src.Lat,
-			srcLng: src.Lng,
-			tgtLat: tgt.Lat,
-			tgtLng: tgt.Lng,
-			cost:   e.Cost,
-		})
+		g.edges = append(g.edges, buildEdgeGeometry(e, src, tgt))
 		key := edgeLookupKey{id: e.ID, source: e.Source, target: e.Target}
 		if _, exists := g.edgeByKey[key]; !exists {
 			g.edgeByKey[key] = idx

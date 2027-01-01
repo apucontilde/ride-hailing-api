@@ -241,6 +241,125 @@ func BenchmarkGraphMemory(b *testing.B) {
 	b.ReportMetric(float64(indexBytes), "edge-index-bytes")
 }
 
+// benchmarkCurvedGrid is the same lattice as benchmarkGrid, but every edge
+// carries a deterministic 5-point stored geometry polyline (interior points
+// offset perpendicular to the chord) so curved-geometry costs can be compared
+// against the legacy 2-point chord-fallback baseline.
+func benchmarkCurvedGrid(n int) ([]Node, []Edge) {
+	nodes, edges := benchmarkGrid(n)
+	const bend = 0.00008
+	for i := range edges {
+		e := &edges[i]
+		u := nodes[e.Source]
+		v := nodes[e.Target]
+		pts := make([]Point, 5)
+		for k := 0; k < 5; k++ {
+			t := float64(k) / 4
+			lat := u.Lat + t*(v.Lat-u.Lat)
+			lng := u.Lng + t*(v.Lng-u.Lng)
+			if k > 0 && k < 4 {
+				amp := bend * float64(k*(4-k)) / 4
+				if u.Lat == v.Lat {
+					lat += amp
+				} else {
+					lng += amp
+				}
+			}
+			pts[k] = Point{Lat: lat, Lng: lng}
+		}
+		e.Geometry = pts
+	}
+	return nodes, edges
+}
+
+func benchmarkCurvedGraph(n int) *Graph {
+	nodes, edges := benchmarkCurvedGrid(n)
+	for i := range edges {
+		edges[i].ID = int64(i + 1)
+	}
+	return NewGraph(nodes, edges)
+}
+
+func BenchmarkNearestEdgeLinearCurved(b *testing.B) {
+	g := benchmarkCurvedGraph(benchGridN)
+	lat, lng := benchQuery()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok := g.scanNearestEdge(lat, lng); !ok {
+			b.Fatal("no nearest edge")
+		}
+	}
+}
+
+func BenchmarkNearestEdgeGridCurved(b *testing.B) {
+	g := benchmarkCurvedGraph(benchGridN)
+	lat, lng := benchQuery()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, ok := g.gridNearestEdge(lat, lng); !ok {
+			b.Fatal("no nearest edge")
+		}
+	}
+}
+
+func BenchmarkRouteEdgeSnappedCurved(b *testing.B) {
+	g := benchmarkCurvedGraph(benchGridN)
+	fromLat, fromLng := benchQuery()
+	toLat, toLng := fromLat+benchStep, fromLng
+	from, ok := g.NearestEdge(fromLat, fromLng)
+	if !ok {
+		b.Fatal("no from edge")
+	}
+	to, ok := g.NearestEdge(toLat, toLng)
+	if !ok {
+		b.Fatal("no to edge")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := g.RouteEdgeSnapped(from, to, CostWeights{}); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkNewGraphCurved(b *testing.B) {
+	nodes, edges := benchmarkCurvedGrid(benchGridN)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		_ = NewGraph(nodes, edges)
+	}
+}
+
+// BenchmarkGraphMemoryCurved is the curved-geometry counterpart of
+// BenchmarkGraphMemory (5 points per edge instead of the 2-point chord
+// fallback), using the same one-shot HeapAlloc delta technique.
+func BenchmarkGraphMemoryCurved(b *testing.B) {
+	nodes, edges := benchmarkCurvedGrid(benchGridN)
+	for i := range edges {
+		edges[i].ID = int64(i + 1)
+	}
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	g := NewGraph(nodes, edges)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(g)
+	graphBytes := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		runtime.KeepAlive(g)
+	}
+	b.ReportMetric(float64(len(g.edges)), "edges")
+	b.ReportMetric(float64(graphBytes), "graph-bytes")
+}
+
 // benchmarkGridElevated is the same lattice as benchmarkGrid but with a
 // deterministic synthetic elevation field, so every edge carries a non-zero,
 // non-degenerate climb/descent: EleM = 120·sin(i·step) + 60·cos(j·step).

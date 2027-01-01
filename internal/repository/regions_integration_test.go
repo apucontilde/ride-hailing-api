@@ -66,9 +66,10 @@ func dropRegionTables(t *testing.T, db *sqlx.DB, tables ...string) {
 	})
 }
 
-// createRegionTables creates the TEMP road-network pair, shaped like plan 04:
-// composite (region_id, id) PKs (ids collide across regions by design) and a
-// GIST on the vertex geometry for the region-scoped KNN.
+// createRegionTables creates the TEMP routing/geometry pair, shaped like the
+// migrations: composite (region_id, id) PKs (ids collide across regions by
+// design), a GIST on the vertex geometry for the region-scoped KNN, and the
+// 008 road_edges geometry table the production loader joins fail-closed.
 func createRegionTables(t testing.TB, db *sqlx.DB) {
 	t.Helper()
 	mustExec(t, db, "CREATE TEMP TABLE road_network_vertices_pgr ("+
@@ -79,7 +80,27 @@ func createRegionTables(t testing.TB, db *sqlx.DB) {
 	mustExec(t, db, "CREATE TEMP TABLE road_network_edges_pgr ("+
 		"region_id TEXT NOT NULL, id BIGINT NOT NULL, source BIGINT, target BIGINT, "+
 		"cost DOUBLE PRECISION, PRIMARY KEY (region_id, id))")
+	mustExec(t, db, "CREATE TEMP TABLE road_edges ("+
+		"region_id TEXT NOT NULL, id BIGINT NOT NULL, source BIGINT, target BIGINT, "+
+		"geom GEOMETRY(LineString,4326), length_m DOUBLE PRECISION, cost DOUBLE PRECISION, "+
+		"PRIMARY KEY (region_id, id))")
 	mustExec(t, db, "CREATE INDEX ON road_network_vertices_pgr USING GIST (the_geom)")
+}
+
+// insertStraightGeometryForRegion populates TEMP road_edges.geom for every
+// routable pgr edge of the region with a straight two-point LineString between
+// its source/target vertices (test fixtures only; production imports carry the
+// stored OSM geometry).
+func insertStraightGeometryForRegion(t testing.TB, db *sqlx.DB, regionID string) {
+	t.Helper()
+	mustExec(t, db, `INSERT INTO road_edges (region_id, id, source, target, geom, length_m, cost)
+		SELECT e.region_id, e.id, e.source, e.target,
+		       ST_SetSRID(ST_MakeLine(s.the_geom, t.the_geom), 4326), e.cost, e.cost
+		FROM road_network_edges_pgr e
+		JOIN road_network_vertices_pgr s ON s.region_id = e.region_id AND s.id = e.source
+		JOIN road_network_vertices_pgr t ON t.region_id = e.region_id AND t.id = e.target
+		WHERE e.region_id = $1 AND e.source <> e.target AND e.cost > 0
+		ON CONFLICT (region_id, id) DO NOTHING`, regionID)
 }
 
 // createDatasourceRegistry creates the TEMP routing_datasources that the
@@ -102,20 +123,23 @@ func insertRegionVertices(t *testing.T, db *sqlx.DB, regionID string, pin pinFn,
 }
 
 // insertChain writes a one-directional hop chain (from -> from+1 -> ... -> to),
-// numbering edges the way a per-extract import does.
+// numbering edges the way a per-extract import does, together with the matching
+// TEMP road_edges geometry row on the canonical (region_id,id,source,target)
+// identity.
 func insertChain(t *testing.T, db *sqlx.DB, regionID string, from, to int64, hopCost float64) {
 	t.Helper()
 	for id, edge := from, from; edge < to; id, edge = id+1, edge+1 {
 		mustExec(t, db, "INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) "+
 			"VALUES ($1, $2, $2, $3, $4)", regionID, id, edge+1, hopCost)
 	}
+	insertStraightGeometryForRegion(t, db, regionID)
 }
 
 func seedRegionTables(t *testing.T) *sqlx.DB {
 	t.Helper()
 	db := connectPG(t)
 	db.SetMaxOpenConns(1) // temp tables must stay visible to every repo query
-	dropRegionTables(t, db, "road_network_edges_pgr", "road_network_vertices_pgr", "routing_regions")
+	dropRegionTables(t, db, "road_network_edges_pgr", "road_network_vertices_pgr", "routing_regions", "road_edges")
 
 	// Registry, shaped like plan 04's routing_regions. cr-sj is the default
 	// region; parent_region/datasource are NULL on one row each so the COALESCE

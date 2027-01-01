@@ -171,9 +171,12 @@ required per-region deploy step. Money is cents internally, major units on the r
    local/dev DBs and rerun migrations).
 5. **Road graph + immutable routing/fare reads are cached in-process.** After `make import-osm`
    (or any change to `road_network_*_pgr`) restart the API or the route endpoint serves the old
-   graph (the cached native graph includes edge IDs/straight-chord geometry and the edge spatial
-   grid used for nearest-edge snapping). Persisted ride/stop snapped coordinates are booking-time
-   values and do not follow later graph/elevation changes. Same after any elevation backfill: the graph holds `EleM` values loaded at boot, and
+   graph (the cached native graph includes edge IDs/stored `road_edges.geom` geometry and the edge
+   spatial grid used for nearest-edge snapping). Persisted ride/stop snapped coordinates are
+   booking-time values and do not follow later graph/elevation changes. Existing databases imported
+   before the `road_edges.id = ways.gid` geometry-identity fix must be re-imported for the
+   fail-closed geometry loader (`./scripts/import-road-network.sh --region <id> --force`, then
+   `./scripts/import-elevation.sh --region <id>`) and the API restarted. Same after any elevation backfill: the graph holds `EleM` values loaded at boot, and
    `make import-osm` never writes `elevation_m`, so a re-import yields zero elevation coverage by
    construction. Since the elevation flip this is no longer a no-op: a re-import without a
    following `make import-elevation` silently yields **flat routing on the default path**
@@ -233,56 +236,73 @@ Success (200) keeps the existing fields plus additive `snapped_waypoints`:
 {"polyline":[{"lat":9.9336,"lng":-84.0831},"...road-following..."],"total_distance_m":2094,"total_duration_s":190,"total_ascent_m":85,"total_descent_m":40,"elevation_aware":true,"is_estimate":false,"snapped_waypoints":[{"raw_lat":9.9333,"raw_lng":-84.0833,"snapped_lat":9.9336,"snapped_lng":-84.0831},{"raw_lat":9.94,"raw_lng":-84.1,"snapped_lat":9.9398,"snapped_lng":-84.1002}]}
 ```
 
-**Road-edge snapped endpoints (landed; `api_plans/STATUS.md` `[routing]`/`[rides]`):** every endpoint
+**Road-edge snapped endpoints with stored road geometry (prior landed capability; stored-geometry
+slice owned by open `api_plans/[routing]_road_geometry.md`):** every endpoint
 (pickup, dropoff, ordered stops, and driver current-location origin) is projected onto the nearest
-routable road **edge** (perpendicular projection onto the straight source→target chord, tie-break
-`(distance, edge_id)`), not merely the nearest vertex. Ready road-route polylines **start and end at
-the snapped road projections** with no raw-pin connector; raw request pins remain inputs only.
+routable road **edge** along its stored OSM geometry polyline (`road_edges.geom`, canonical identity
+`(region_id,id,source,target)` with the importer preserving `road_edges.id = ways.gid`; local
+equirectangular metric per edge, deterministic `(distance, edge_id)` tie-break), not merely the
+nearest vertex and never the retired straight source→target chord. The snap fraction is the
+normalized **arc-length fraction** `S` along the stored polyline (`OffsetM = S * cost`); the chord
+parameter is gone from routing math. Ready road-route polylines **start and end at the snapped road
+projections** with no raw-pin connector and follow every selected road's stored geometry (the full
+edge `0→1` slice is the stored polyline); raw request pins remain inputs only.
 `snapped_waypoints` carries ordered raw+snapped records (`raw_lat`,`raw_lng`,`snapped_lat`,`snapped_lng`;
 snapped fields omitted on estimates). Distance = prorated partial-edge A* costs (edge `cost` = road
-length in meters). On the native elevation-aware path, duration is grade-aware from the
-externally fitted shape-only model (`internal/routing/duration.go`: fixed `v0=11 m/s`,
-`kUp=2.328526650445`, `kDown=0` boundary — the documented `1−kDown·|g|` downhill branch cannot
-represent the source's >1 downhill ratios, so downhill is currently flat at `v0` pending owner
-reconciliation — uncalibrated `vFloor=2.5 m/s`, valid `|g|<=0.04`; beyond is parametric
-extrapolation up to `MaxGrade=0.15`; partial edges evaluate the full-edge directional profile
-grade/deadband/`MaxGrade` once, then prorate cost/duration by the used fraction; raw
-ascent/descent telemetry stays the used-segment delta). When elevation is off/missing or on a straight-line estimate, it falls back to
-`distance / 11 m/s`. Distance stays true meters. No route / disconnected covered graph → 500.
+length in meters; partial meters/cost/duration prorate by the used arc-length fraction `|toS-fromS|`,
+and the full edge `0→1` is bit-for-bit the prior full-edge model). On the native elevation-aware
+path, duration is grade-aware from the externally fitted shape-only model (`internal/routing/duration.go`:
+fixed `v0=11 m/s`, `kUp=2.328526650445`, `kDown=0` boundary — the documented `1−kDown·|g|` downhill
+branch cannot represent the source's >1 downhill ratios, so downhill is currently flat at `v0`
+pending owner reconciliation — uncalibrated `vFloor=2.5 m/s`, valid `|g|<=0.04`; beyond is
+parametric extrapolation up to `MaxGrade=0.15`; the full-edge directional profile grade/deadband/
+`MaxGrade` is evaluated once, then cost/duration prorated by arc-length fraction; raw ascent/descent
+telemetry stays the used-segment delta `(toS-fromS) * (zTarget-zSource)`). When elevation is
+off/missing or on a straight-line estimate, it falls back to `distance / 11 m/s`. Distance stays true
+meters. No route / disconnected covered graph → 500.
 
 **Required capability, fail closed:** production native/composite repos implement
 `EdgeSnapRepository` + `EdgeSnapRouteRepository`; a repo missing either fails closed `500` (never
-vertex/raw fallback inside a covered route). When pgRouting is selected, edge-snapped routes are
-served by the native A* fallback with a one-time warning/cached extension probe (`pgr_with_points`
-deferred); `/version` flag semantics are unchanged.
+vertex/raw fallback inside a covered route). The production graph loader joins `road_edges` on
+`(region_id,id,source,target)` in one query and **fails closed** on any missing row, NULL/empty,
+non-LineString, non-4326, zero-length, or endpoint-mismatched geometry (offending edge id + re-import
+hint in the error; an internal data fault, never a chord fallback or `is_estimate`). Programmatic/test
+graphs that omit `Edge.Geometry` keep the legacy two-point source→target chord fallback. Existing
+databases imported before the `ways.gid` identity fix must be re-imported
+(`./scripts/import-road-network.sh --region <id> --force`), then elevation backfilled
+(`./scripts/import-elevation.sh --region <id>`) and the API restarted (in-process graph cache).
+When pgRouting is selected, edge-snapped routes are served by the native A* fallback with a one-time
+warning/cached extension probe (`pgr_with_points` deferred); `/version` flag semantics are unchanged.
 
-**Estimates and error split:** coverage is the perpendicular edge-projection distance against the
-positive `ROUTING_SNAP_RADIUS_M` (default 50000 m; 0/negative/invalid fail `cfg.Validate`; no
-always-snap opt-in). Any uncovered required endpoint, mixed/cross-region itinerary, or unavailable
-routing datasource answers `200` with `is_estimate:true`, the **raw-pin straight line** (through raw
-waypoints), `snapped_waypoints` with omitted snaps, `elevation_aware:false`, and duration
-`total_distance_m / 11` — never 4xx and never a fabricated snap. A routing-layer failure (no road
-network, disconnected covered graph, unreadable registry/snap DB error, missing edge-snap
-capability) answers `500 INTERNAL`. Routing stays **region-scoped / multi-city**: all endpoints
-must resolve through `routing_regions` to the SAME region (snap-first over candidates ordered by
-bbox-center distance, defaulting to `ROUTING_DEFAULT_REGION` or the `default_region=TRUE` row);
-each region may name a `datasource` (one pool per datasource, one lazily built/evictable native
-graph per region; a down datasource degrades to an estimate for its own regions only). Same-DB
-regions (`datasource` NULL) behave as before. There is no unscoped/pre-region fallback.
+**Estimates and error split:** coverage is the perpendicular edge-projection distance to the stored
+geometry polyline against the positive `ROUTING_SNAP_RADIUS_M` (default 50000 m; 0/negative/invalid
+fail `cfg.Validate`; no always-snap opt-in). Any uncovered required endpoint, mixed/cross-region
+itinerary, or unavailable routing datasource answers `200` with `is_estimate:true`, the **raw-pin
+straight line** (through raw waypoints), `snapped_waypoints` with omitted snaps,
+`elevation_aware:false`, and duration `total_distance_m / 11` — never 4xx and never a fabricated
+snap. A routing-layer failure (no road network, invalid/missing geometry, disconnected covered graph,
+unreadable registry/snap DB error, missing edge-snap capability) answers `500 INTERNAL`. Routing
+stays **region-scoped / multi-city**: all endpoints must resolve through `routing_regions` to the
+SAME region (snap-first over candidates ordered by bbox-center distance, defaulting to
+`ROUTING_DEFAULT_REGION` or the `default_region=TRUE` row); each region may name a `datasource` (one
+pool per datasource, one lazily built/evictable native graph per region; a down datasource degrades
+to an estimate for its own regions only). Same-DB regions (`datasource` NULL) behave as before.
+There is no unscoped/pre-region fallback.
 
 **Persisted ride/stop snaps + geofence + WS:** rides persist booking-time optional
 `pickup_snapped_lat/lng` and `dropoff_snapped_lat/lng`; stops (including the destination sentinel
 and pass-stop response `stop`) persist optional `snapped_lat/lng` (migration `052`, all-or-nothing
-when the whole itinerary is covered/non-estimate/single-region, otherwise all `NULL`). Destination
-change atomically re-snaps the whole itinerary from stored raw coords (or clears all snaps if the
-new destination is uncovered/mixed). Arrival/near-pickup geofence/dispatch ETA/route origin use the
-**snapped pickup/origin when valid**, falling back to raw only when no snapped pickup exists.
-`ride.updated` `PlaceInfo` pickup/dropoff gains additive optional `snapped_lat`/`snapped_lng`
-(including destination-change dropoff); `ride.stop_progress` carries no coordinates (clients
-preserve stop snaps from REST/merge). Admin rides stay **coordinate-free** (no raw or snapped
-coords; additive `payment_method_type` only). Clients do **no client-side road-snap math**: they
-render persisted/route snapped coordinates when valid, keep raw labels/addresses/request bodies,
-and fall back raw on missing/null/malformed snaps or `is_estimate`.
+when the whole itinerary is covered/non-estimate/single-region, otherwise all `NULL`). Existing
+persisted snaps are booking-time values and are not backfilled after a geometry re-import.
+Destination change atomically re-snaps the whole itinerary from stored raw coordinates (or clears
+all snaps if the new destination is uncovered/mixed). Arrival/near-pickup geofence/dispatch ETA/route
+origin use the **snapped pickup/origin when valid**, falling back to raw only when no snapped pickup
+exists. `ride.updated` `PlaceInfo` pickup/dropoff gains additive optional `snapped_lat`/`snapped_lng`
+(including destination-change dropoff); `ride.stop_progress` carries no coordinates (clients preserve
+stop snaps from REST/merge). Admin rides stay **coordinate-free** (no raw or snapped coords; additive
+`payment_method_type` only). Clients do **no client-side road-snap math**: they render
+persisted/route snapped coordinates when valid, keep raw labels/addresses/request bodies, and fall
+back raw on missing/null/malformed snaps or `is_estimate`.
 
 ⚠️ The Expo rider never draws its own fallback line: `apps/rider/src/features/map/route.ts`
 (`routeStateFromApi`) maps a failed request to `{status:'error'}` and **no** line; `is_estimate` keeps the

@@ -34,6 +34,7 @@ func seedElevationTestGraph(t *testing.T) *sqlx.DB {
 		"($1, 3, ST_SetSRID(ST_MakePoint(0, 0.003), 4326), 0.003, 0, NULL,  NULL)", regionID)
 	mustExec(t, db, "INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) VALUES "+
 		"($1, 1, 1, 2, 100), ($1, 2, 2, 3, 100)", regionID)
+	insertStraightGeometryForRegion(t, db, regionID)
 	return db
 }
 

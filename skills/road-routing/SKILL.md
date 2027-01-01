@@ -7,19 +7,27 @@ description: Use when working on API routing or the road network — the /api/v1
 
 ## Where routing lives
 
-- **Engine**: `internal/routing/routing.go` — A* with a haversine heuristic. Edge `cost` must
-  be **meters** (that is what `total_distance_m` uses).
+- **Engine**: `internal/routing/routing.go` + `internal/routing/geometry.go` — A* with a
+  haversine heuristic. Edge `cost` must be **meters** (that is what `total_distance_m` uses).
+  Each edge carries its stored source→target geometry polyline (`Edge.Geometry`, normalized by
+  `NewGraph`); snapping, coverage, partial-edge arc-length fraction `S` and route polylines use
+  that geometry. An `Edge` with omitted `Geometry` is the programmatic/test two-point chord
+  fallback; the production loader never omits it.
 - **Repo**: `internal/repository/navigation_repo.go` — routing is region-scoped and the
   `NavigationRepository` contract is `RegisteredRegions` + `Snap` + `RouteInRegion` (no unscoped
-  `GetShortestPath` path). The native engine lazily loads and caches one graph per region
-  (`regionGraph`, guarded by a mutex; lazily evictable), and `tests/testutil/mock_navigation_repo.go`
-  implements the same region-scoped contract.
-- **Service**: `internal/service/navigation.go` — `GetRoute` prepends the exact pickup point
-  and appends the exact dropoff point to the polyline (deduped by `appendPoint`), so the drawn
-  line connects to the map pins; distance = last `AggCost`. Duration = last `DurationS` when
-  the native repo supplies the grade-aware value (`internal/routing/duration.go`; shape-only
-  external fit, uphill slows, downhill currently flat at `kDown=0` boundary), else flat
-  `distance / 11 m/s` (elevation off/missing, estimate, pgRouting, legacy doubles).
+  `GetShortestPath` path). `loadRegionEdges` joins `road_edges` on
+  `(region_id,id,source,target)` and reads `ST_AsGeoJSON(geom)` in one query, failing closed on
+  missing/invalid geometry (offending edge id + re-import hint). The native engine lazily loads
+  and caches one graph per region (`regionGraph`, guarded by a mutex; lazily evictable), and
+  `tests/testutil/mock_navigation_repo.go` implements the same region-scoped contract.
+- **Service**: `internal/service/navigation.go` — `GetRoute`/`GetItineraryRouteContext` route
+  between the snapped edge projections (the repository returns the stored-geometry polyline
+  starting/ending at the exact snapped points; no raw-pin connector), summing distance = last
+  `AggCost`. Duration = last `DurationS` when the native repo supplies the grade-aware value
+  (`internal/routing/duration.go`; shape-only external fit, uphill slows, downhill currently flat
+  at `kDown=0` boundary), else flat `distance / 11 m/s` (elevation off/missing, estimate,
+  pgRouting, legacy doubles). Itinerary legs concatenate with consecutive-point dedup and
+  `ensureTwoPointPolyline` keeps zero-length routes as `[p,p]`.
 - **Handler**: `internal/handler/platform.go` `NavigationRoute` — validates `from_lat/from_lng/
   to_lat/to_lng` via `parseCoordinates` (422 on missing/invalid), returns `{polyline,
   total_distance_m, total_duration_s}`.
@@ -39,13 +47,18 @@ description: Use when working on API routing or the road network — the /api/v1
   pgRouting. The optional extension must be provisioned separately. `internal/repository/
   pgrouting_repo.go` reaches it only on the explicit `pgrouting` engine path. Do not assume
   `pgr_dijkstra` is called just because the extension is installed.
-- `road_edges`/`road_vertices` (migration 008) are **not** used for routing and are not reliable
-  for analysis either: `road_edges` is **empty** on the dev DB, because
-  `scripts/import-road-network.sh` inserts it before `road_vertices` (FK violation) inside a
-  heredoc with no `ON_ERROR_STOP`. Migration 009 ("elevation costs") is **dead code** — its
-  `sample_elevation()` returns `0` and its `UPDATE`s ran at migration time against empty
-  tables. Any real elevation work belongs on the 011 vertex table; the elevation cost model,
-  DEM ingest and default-on flip are landed in `api_plans/STATUS.md` `[elevation]`.
+- `road_edges`/`road_vertices` (migration 008) are the stored-geometry source used by the
+  production graph loader: `road_edges.id` is `ways.gid` (canonical identity
+  `(region_id,id,source,target)`) and `road_edges.geom` is the full `LINESTRING(…,4326)` per
+  edge. `scripts/import-road-network.sh` copies both schemas and runs a geometry integrity gate
+  (fails non-zero with sample ids on identity mismatch or invalid/zero-length/endpoint-mismatched
+  geometry). The old import bug that inserted `road_edges` without an explicit id (leaving
+  sequential ids unrelated to `ways.gid`, only 936/182,903 matches) is fixed; an existing DB
+  imported before the fix must be rebuilt with `--force` + elevation backfill + API restart.
+  `road_edges`/`road_vertices` elevation columns from migration 009 remain dead; the elevation
+  cost model, DEM ingest and default-on flip are landed in `api_plans/STATUS.md` `[elevation]`.
+  `tests`/`cmd/calibtool` analysis helpers that still describe chord geometry are separate from
+  the API routing path.
 - Elevation columns: migration **014** adds `elevation_m` + `elevation_source` to
   `road_network_vertices_pgr`; `make import-elevation` fills them from SRTM tiles and then
   restarts the API. The native graph caches vertex elevation in-process, so restart after any
@@ -80,10 +93,12 @@ The script (`scripts/import-road-network.sh`), in order:
 4. Runs `osm2pgrouting --clean` → `ways`, `ways_vertices_pgr`, `configuration`.
 5. Copies `ways_vertices_pgr` → `road_network_vertices_pgr` (id, the_geom, lat, lng).
 6. Copies `ways` → `road_network_edges_pgr` with `id=gid`, `source`, `target`,
-   `cost=length_m` (skips null/zero-length rows).
-7. Copies the same data into migration-008 `road_edges`/`road_vertices` (kept for the 009
-   elevation pipeline). Join on `configuration` uses `w.tag_id = c.tag_id` (2.3.8 schema) and
-   the highway type is `c.tag_value`, NOT `c.name`.
+   `cost=length_m` (skips null/zero-length rows), and to `road_edges` with explicit
+   `id=w.gid` (same geometry, length, cost), then syncs the 008 BIGSERIAL sequences.
+7. Runs the geometry integrity gate over the region: every pgr edge must have a unique matching
+   `road_edges` row on `(region_id,id,source,target)` with a non-empty `LineString(…,4326)`,
+   ≥2 distinct in-range points and endpoints matching the source/target vertices (either
+   orientation); failures exit non-zero with sample ids.
 
 **After any import, restart the API** (`make run`) — the graph is cached in the process.
 

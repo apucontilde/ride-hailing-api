@@ -1405,23 +1405,42 @@ Response shape:
 **Road-edge snapped endpoints (resolved contract):**
 
 - Every routing endpoint — pickup, dropoff, ordered intermediate stops, and the driver's current
-  location origin on driver routes — is projected onto the **nearest routable road edge**
-  (perpendicular projection onto the straight source→target road chord, deterministic
-  `(distance, edge_id)` tie-break), not merely the nearest vertex. A ready road-route polyline
-  **starts and ends at the snapped road projections** and follows road geometry (a ready route
-  polyline always has at least two points, never a single-point geometry); there is no raw-pin
-  connector or off-road stub. Raw request pins remain inputs only. `total_distance_m`
-  uses prorated partial-edge costs, and route/price/create share one snapped `RouteInfo` outcome.
+  location origin on driver routes — is projected onto the **nearest routable road edge** along its
+  stored OSM geometry polyline (`road_edges.geom`, canonical identity
+  `(region_id,id,source,target)` with `road_edges.id = ways.gid`; perpendicular projection over
+  every polyline segment in a local equirectangular metric, deterministic `(distance, edge_id)`
+  tie-break), not merely the nearest vertex and never a straight source→target chord. The snap
+  fraction is the normalized **arc-length fraction** `S` along the stored polyline
+  (`OffsetM = S * edge.Cost`); the retired chord parameter is gone from all routing math and the
+  wire shape is unchanged. A ready road-route polyline **starts and ends at the snapped road
+  projections**, follows every selected road's stored geometry (more than two points where the road
+  bends; a full edge `0→1` is the stored polyline), and always has at least two points; there is no
+  raw-pin connector or off-road stub. Raw request pins remain inputs only. `total_distance_m` stays
+  true road meters: partial-edge meters/cost/duration prorate by the used arc-length fraction
+  `|toS-fromS|` (the full edge's stored cost remains authoritative; elevation deadband/`MaxGrade`
+  are evaluated once on the full edge profile), and route/price/create share one snapped
+  `RouteInfo` outcome.
+- **Stored-geometry loading is fail-closed:** the production native graph loader joins
+  `road_network_edges_pgr` to `road_edges` on `(region_id,id,source,target)` in one query and
+  rejects any missing row, NULL/empty/non-LineString/non-4326/zero-length/endpoint-mismatched
+  geometry with the offending edge id and a re-import hint — covered routes answer `500 INTERNAL`,
+  never a chord fallback or an estimate. Programmatic/test edges with omitted geometry keep the
+  legacy two-point chord fallback. Existing databases imported before the identity fix must be
+  re-imported with `./scripts/import-road-network.sh --region <id> --force`, then
+  `./scripts/import-elevation.sh --region <id>`, and the API restarted (in-process graph cache).
+  Persisted ride/stop snapped coordinates are booking-time values and are not backfilled.
 - `snapped_waypoints` is an additive ordered array carrying each request waypoint's raw and
   snapped coordinates (`raw_lat`, `raw_lng`, optional `snapped_lat`, `snapped_lng`) in visit order
   (pickup, stops…, dropoff). Ready road routes carry the projected coordinates; estimate entries
   carry raw coordinates with snapped fields omitted (never fabricated). Clients render
   server-snapped markers/endpoints from these fields and never compute their own road snap/edge
   geometry; missing/null snapped pairs or `is_estimate: true` fall back to raw.
-- **Coverage** is defined by the perpendicular distance from the pin to the nearest road edge
-  against the positive `ROUTING_SNAP_RADIUS_M` gate (default 50000 m; no always-snap opt-in, and
-  non-positive/invalid values fail startup config validation). Region resolution, coverage,
-  routing and later persistence all use this same edge-projection distance.
+- **Coverage** is defined by the perpendicular distance from the pin to the nearest road edge's
+  stored geometry polyline against the positive `ROUTING_SNAP_RADIUS_M` gate (default 50000 m; no
+  always-snap opt-in, and non-positive/invalid values fail startup config validation). Region
+  resolution, coverage, routing and later persistence all use this same edge-projection distance.
+  Missing or invalid stored geometry is an internal routing fault (`500 INTERNAL`), never a
+  straight-line estimate.
 - **Required capability, fail closed:** production native/composite repositories must implement the
   edge-snap + edge-routed capabilities; a repository missing either fails closed with
   `500 INTERNAL` — there is no silent vertex-only or raw-pin fallback inside a covered route.
@@ -1556,6 +1575,9 @@ snapped coordinates (migration `052`; additive/optional nullable fields; snake_c
 - **Route/price/create share one snapped itinerary outcome:** ride creation snap-fails closed
   (`500 INTERNAL`) on a DB/snap failure; a covered route always contains road-projected endpoints
   with no raw-pin connector.
+- **Booking-time snaps are not backfilled:** persisted snapped coordinates move to the new stored
+  geometry-projected positions only for new bookings/requests. After a road network re-import or
+  geometry fix, existing persisted snaps remain the values recorded at booking time.
 - **Clients render snapped when valid else raw:** apps use the persisted snapped fields (or route
   `snapped_waypoints` for quote/Home markers) for map markers/route endpoints, keep raw labels/
   addresses, and fall back to raw whenever snapped fields are missing/null/malformed or the route

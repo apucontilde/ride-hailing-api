@@ -60,6 +60,10 @@ func seedServiceRegion(t *testing.T) *sqlx.DB {
 	exec("CREATE TEMP TABLE road_network_edges_pgr (" +
 		"region_id TEXT NOT NULL, id BIGINT NOT NULL, source BIGINT, target BIGINT, " +
 		"cost DOUBLE PRECISION, PRIMARY KEY (region_id, id))")
+	exec("CREATE TEMP TABLE road_edges (" +
+		"region_id TEXT NOT NULL, id BIGINT NOT NULL, source BIGINT, target BIGINT, " +
+		"geom GEOMETRY(LineString,4326), length_m DOUBLE PRECISION, cost DOUBLE PRECISION, " +
+		"PRIMARY KEY (region_id, id))")
 	exec("CREATE TEMP TABLE routing_regions (" +
 		"region_id TEXT PRIMARY KEY, level TEXT NOT NULL, name TEXT NOT NULL, " +
 		"parent_region TEXT, bbox_lon_min DOUBLE PRECISION, bbox_lat_min DOUBLE PRECISION, " +
@@ -76,6 +80,13 @@ func seedServiceRegion(t *testing.T) *sqlx.DB {
 	}
 	exec("INSERT INTO road_network_edges_pgr (region_id, id, source, target, cost) "+
 		"VALUES ($1, 1, 1, 2, 1112)", bandRegionID)
+	exec(`INSERT INTO road_edges (region_id, id, source, target, geom, length_m, cost)
+		SELECT e.region_id, e.id, e.source, e.target,
+		       ST_SetSRID(ST_MakeLine(s.the_geom, t.the_geom), 4326), e.cost, e.cost
+		FROM road_network_edges_pgr e
+		JOIN road_network_vertices_pgr s ON s.region_id = e.region_id AND s.id = e.source
+		JOIN road_network_vertices_pgr t ON t.region_id = e.region_id AND t.id = e.target
+		WHERE e.region_id = $1 AND e.source <> e.target AND e.cost > 0`, bandRegionID)
 	return db
 }
 

@@ -11,11 +11,17 @@ set -euo pipefail
 # rows. Every row written here lands with region_id = <region>.
 #
 # Populates BOTH schemas, for this region only:
-#   - road_edges / road_vertices                  (migration 008, full geom)
+#   - road_edges / road_vertices                  (migration 008, full geom;
+#     road_edges.id is ways.gid — the canonical geometry identity)
 #   - road_network_edges_pgr / road_network_*     (migration 011, the tables
 #     internal/repository/navigation_repo.go queries for routing)
 # The region is self-registered in `routing_regions` (migration 013)
 # before the import and its bbox is refreshed from ST_Extent afterwards.
+# After copying, the geometry integrity gate fails the import (non-zero with
+# sample ids) unless every pgr edge has exactly one matching
+# (region_id,id,source,target) road_edges row with a valid LineString(…,4326)
+# whose endpoints match its source/target vertices; existing databases must be
+# re-imported with --force before the API can load stored road geometry.
 #
 # Input: first positional arg, or OSM_INPUT env var. Any .osm XML or
 # .osm.pbf readable by osmconvert/osmium works. Defaults to
@@ -612,11 +618,15 @@ copy_data() {
 SQL
   psql_data -q -v region="$REGION" <<'SQL'
     INSERT INTO road_edges (
-      region_id, source, target, geom, length_m, cost, reverse_cost,
+      region_id, id, source, target, geom, length_m, cost, reverse_cost,
       name, highway_type, max_speed_kmh, x1, y1, x2, y2
     )
     SELECT
       :'region',
+      -- Canonical identity is ways.gid: the same key road_network_edges_pgr.id
+      -- preserves, so (region_id, id, source, target) matches across the 008
+      -- geometry table and the 011 routing table with no heuristic join.
+      w.gid,
       w.source,
       w.target,
       w.the_geom,
@@ -632,6 +642,21 @@ SQL
     WHERE w.source IS NOT NULL AND w.target IS NOT NULL
       AND w.source <> w.target
     ON CONFLICT (region_id, id) DO NOTHING;
+SQL
+  # Explicit-id copies do not advance the BIGSERIAL sequences. Sync both
+  # sequences to the current max id so a future default insert into a fresh
+  # region cannot collide with an imported row.
+  psql_data -Atq >/dev/null <<'SQL'
+    SELECT setval(
+      pg_get_serial_sequence('road_vertices', 'id'),
+      COALESCE((SELECT MAX(id) FROM road_vertices), 1),
+      EXISTS (SELECT 1 FROM road_vertices)
+    );
+    SELECT setval(
+      pg_get_serial_sequence('road_edges', 'id'),
+      COALESCE((SELECT MAX(id) FROM road_edges), 1),
+      EXISTS (SELECT 1 FROM road_edges)
+    );
 SQL
 
   echo "==> Copying data into road_network_vertices_pgr / road_network_edges_pgr (migration 011)..."
@@ -705,6 +730,93 @@ SQL
     echo "==> WARNING: region '$REGION' has $ORPHAN_VERTICES orphan vertices with no usable incident edge;"
     echo "    routing ignores them at snap/route time. Check the source extract if this is unexpected."
   fi
+
+  # ---- Geometry integrity gate -------------------------------------------
+  # Fail the import (non-zero, with sample ids) unless every region pgr edge
+  # has a matching road_edges row on the canonical (region_id,id,source,target)
+  # identity AND a non-empty LineString(…,4326) with >=2 distinct points,
+  # finite in-range coordinates, and endpoints matching its source/target
+  # vertices (either orientation — the Go loader normalizes orientation).
+  # Runs for every copy path, including --skip-osm2pgrouting.
+  echo "==> Verifying road geometry integrity for region '$REGION' (pgr edges <-> road_edges.geom)..."
+  INTEGRITY=$(psql_data -Atq -v region="$REGION" <<'SQL'
+WITH mismatched AS (
+  SELECT e.id
+  FROM road_network_edges_pgr e
+  LEFT JOIN road_edges r
+    ON r.region_id = e.region_id
+   AND r.id = e.id
+   AND r.source = e.source
+   AND r.target = e.target
+  WHERE e.region_id = :'region'
+    AND r.id IS NULL
+),
+invalid AS (
+  SELECT e.id
+  FROM road_network_edges_pgr e
+  JOIN road_edges r
+    ON r.region_id = e.region_id
+   AND r.id = e.id
+   AND r.source = e.source
+   AND r.target = e.target
+  LEFT JOIN road_network_vertices_pgr vs
+    ON vs.region_id = e.region_id AND vs.id = e.source
+  LEFT JOIN road_network_vertices_pgr vt
+    ON vt.region_id = e.region_id AND vt.id = e.target
+  WHERE e.region_id = :'region'
+    AND (
+      r.geom IS NULL
+      OR ST_IsEmpty(r.geom)
+      OR GeometryType(r.geom) <> 'LINESTRING'
+      OR ST_SRID(r.geom) <> 4326
+      OR ST_NPoints(r.geom) < 2
+      OR ST_NPoints(ST_RemoveRepeatedPoints(r.geom)) < 2
+      OR vs.the_geom IS NULL
+      OR vt.the_geom IS NULL
+      OR NOT (
+        (ST_DWithin(ST_StartPoint(r.geom), vs.the_geom, 1e-6)
+         AND ST_DWithin(ST_EndPoint(r.geom), vt.the_geom, 1e-6))
+        OR
+        (ST_DWithin(ST_StartPoint(r.geom), vt.the_geom, 1e-6)
+         AND ST_DWithin(ST_EndPoint(r.geom), vs.the_geom, 1e-6))
+      )
+      OR EXISTS (
+        SELECT 1
+        FROM ST_DumpPoints(r.geom) dp
+        WHERE NOT (
+          ST_X(dp.geom) >= -180 AND ST_X(dp.geom) <= 180
+          AND ST_Y(dp.geom) >= -90 AND ST_Y(dp.geom) <= 90
+        )
+      )
+    )
+)
+SELECT (SELECT count(*) FROM mismatched)::text
+  || '|' || COALESCE((
+    SELECT string_agg(id::text, ',' ORDER BY id)
+    FROM (SELECT id FROM mismatched ORDER BY id LIMIT 10) s
+  ), '')
+  || '|' || (SELECT count(*) FROM invalid)::text
+  || '|' || COALESCE((
+    SELECT string_agg(id::text, ',' ORDER BY id)
+    FROM (SELECT id FROM invalid ORDER BY id LIMIT 10) s
+  ), '');
+SQL
+) || die "geometry integrity gate query failed for region '$REGION'"
+
+  IFS='|' read -r MISMATCH_COUNT MISMATCH_SAMPLES INVALID_COUNT INVALID_SAMPLES <<< "$INTEGRITY"
+  MISMATCH_COUNT=$(echo "${MISMATCH_COUNT:-x}" | tr -dc '0-9')
+  INVALID_COUNT=$(echo "${INVALID_COUNT:-x}" | tr -dc '0-9')
+  if [ -z "$MISMATCH_COUNT" ] || [ -z "$INVALID_COUNT" ]; then
+    die "geometry integrity gate returned an unreadable result for region '$REGION' ('$INTEGRITY')."
+  fi
+  if [ "$MISMATCH_COUNT" -ne 0 ] || [ "$INVALID_COUNT" -ne 0 ]; then
+    echo "ERROR: road-network geometry integrity gate FAILED for region '$REGION':" >&2
+    echo "  pgr edges missing a matching road_edges (region_id,id,source,target) row: $MISMATCH_COUNT (sample ids: ${MISMATCH_SAMPLES:-none})" >&2
+    echo "  pgr edges with missing/NULL/non-LineString/invalid/zero-length/non-4326/mismatched-endpoint geometry: $INVALID_COUNT (sample ids: ${INVALID_SAMPLES:-none})" >&2
+    echo "  road_edges.id must equal ways.gid (the pgr edge id). Re-run with --force to rebuild this region." >&2
+    exit 1
+  fi
+  echo "==> Geometry integrity gate passed for region '$REGION': 0 identity mismatches, 0 invalid geometries."
 }
 
 drop_raw_tables() {

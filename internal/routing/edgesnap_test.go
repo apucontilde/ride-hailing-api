@@ -36,8 +36,8 @@ func TestNearestEdgeProjectsOntoChord(t *testing.T) {
 	if snap.EdgeID != 10 || snap.Source != 1 || snap.Target != 2 {
 		t.Fatalf("snap edge = id %d %d->%d, want id 10 1->2", snap.EdgeID, snap.Source, snap.Target)
 	}
-	if !approx(snap.T, 0.5, 1e-9) {
-		t.Errorf("T = %v, want 0.5", snap.T)
+	if !approx(snap.S, 0.5, 1e-9) {
+		t.Errorf("T = %v, want 0.5", snap.S)
 	}
 	if !approx(snap.Lat, 0, 1e-12) || !approx(snap.Lng, 0.005, 1e-12) {
 		t.Errorf("projected = (%v,%v), want (0,0.005)", snap.Lat, snap.Lng)
@@ -67,8 +67,8 @@ func TestNearestEdgeProjectsOntoChord(t *testing.T) {
 	if !ok {
 		t.Fatal("expected clamped snap")
 	}
-	if clamped.EdgeID != 20 || !approx(clamped.T, 1, 1e-12) || !approx(clamped.Lat, 0, 1e-12) || !approx(clamped.Lng, 0.02, 1e-12) {
-		t.Errorf("clamped snap = id %d t=%v (%v,%v), want id 20 t=1 at (0,0.02)", clamped.EdgeID, clamped.T, clamped.Lat, clamped.Lng)
+	if clamped.EdgeID != 20 || !approx(clamped.S, 1, 1e-12) || !approx(clamped.Lat, 0, 1e-12) || !approx(clamped.Lng, 0.02, 1e-12) {
+		t.Errorf("clamped snap = id %d t=%v (%v,%v), want id 20 t=1 at (0,0.02)", clamped.EdgeID, clamped.S, clamped.Lat, clamped.Lng)
 	}
 	if !approx(clamped.PerpendicularDistanceM, HaversineMeters(0, 0.021, 0, 0.02), 0.5) {
 		t.Errorf("clamped distance = %v, want ~%v", clamped.PerpendicularDistanceM, HaversineMeters(0, 0.021, 0, 0.02))
@@ -97,8 +97,8 @@ func TestNearestEdgeDeterministicTieBreakDistanceThenEdgeID(t *testing.T) {
 			t.Fatalf("lng=%v: snap = id %d %d->%d, want id 3 1->2 (distance, edge_id tie-break)",
 				lng, snap.EdgeID, snap.Source, snap.Target)
 		}
-		if !approx(snap.T, lng/0.01, 1e-6) {
-			t.Errorf("lng=%v: T=%v, want orientation from source 1", lng, snap.T)
+		if !approx(snap.S, lng/0.01, 1e-6) {
+			t.Errorf("lng=%v: T=%v, want orientation from source 1", lng, snap.S)
 		}
 	}
 }
@@ -128,7 +128,7 @@ func TestNearestEdgeGridMatchesLinearScan(t *testing.T) {
 				continue
 			}
 			if want.EdgeID != got.EdgeID || want.Source != got.Source || want.Target != got.Target ||
-				!approx(want.T, got.T, 1e-9) || !approx(want.PerpendicularDistanceM, got.PerpendicularDistanceM, 1e-6) ||
+				!approx(want.S, got.S, 1e-9) || !approx(want.PerpendicularDistanceM, got.PerpendicularDistanceM, 1e-6) ||
 				!approx(want.Lat, got.Lat, 1e-12) || !approx(want.Lng, got.Lng, 1e-12) {
 				t.Fatalf("%s (%v,%v):\n scan=%+v\n grid=%+v", name, p.lat, p.lng, want, got)
 			}
@@ -147,7 +147,7 @@ func TestFindSnapEdgeIndexMatchesTripleAndFirstDuplicate(t *testing.T) {
 			{ID: 7, Source: 1, Target: 2, Cost: 200},
 		},
 	)
-	snap := EdgeSnapResult{Valid: true, EdgeID: 7, Source: 1, Target: 2, T: 0.5}
+	snap := EdgeSnapResult{Valid: true, EdgeID: 7, Source: 1, Target: 2, S: 0.5}
 	e, idx, ok := g.findSnapEdge(snap)
 	if !ok || idx != 0 || e.cost != 100 {
 		t.Fatalf("findSnapEdge = (cost %v, idx %d, ok %v), want first duplicate (100, 0, true)", e.cost, idx, ok)
@@ -163,7 +163,7 @@ func TestFindSnapEdgeIndexMatchesTripleAndFirstDuplicate(t *testing.T) {
 	}
 	for i, stored := range g.edges {
 		got, gotIdx, ok := g.findSnapEdge(EdgeSnapResult{
-			Valid: true, EdgeID: stored.id, Source: stored.source, Target: stored.target, T: 0.5,
+			Valid: true, EdgeID: stored.id, Source: stored.source, Target: stored.target, S: 0.5,
 		})
 		wantIdx := firstIdx[edgeLookupKey{id: stored.id, source: stored.source, target: stored.target}]
 		if !ok || gotIdx != wantIdx || got.id != stored.id || got.cost != g.edges[wantIdx].cost {
@@ -179,7 +179,7 @@ func TestFindSnapEdgeIndexMatchesTripleAndFirstDuplicate(t *testing.T) {
 	}
 	// Invalid T values stay rejected before lookup.
 	badT := snap
-	badT.T = math.NaN()
+	badT.S = math.NaN()
 	if _, _, ok := g.findSnapEdge(badT); ok {
 		t.Fatal("findSnapEdge accepted NaN T")
 	}
@@ -314,11 +314,11 @@ func TestRouteEdgeSnappedFullEdgeMatchesVertexRoute(t *testing.T) {
 	for name, w := range weightsCases {
 		t.Run(name, func(t *testing.T) {
 			start, ok := g.NearestEdge(0, 0)
-			if !ok || !approx(start.T, 0, 1e-12) {
+			if !ok || !approx(start.S, 0, 1e-12) {
 				t.Fatalf("start snap = %+v", start)
 			}
 			end, ok := g.NearestEdge(0, 0.01)
-			if !ok || !approx(end.T, 1, 1e-12) {
+			if !ok || !approx(end.S, 1, 1e-12) {
 				t.Fatalf("end snap = %+v", end)
 			}
 			got, err := g.RouteEdgeSnapped(start, end, w)
@@ -580,7 +580,7 @@ func TestRouteEdgeSnappedNoRouteAndInvalidSnap(t *testing.T) {
 		t.Fatalf("invalid snap err=%v, want ErrNoRoute", err)
 	}
 	bad := from
-	bad.T = 1.5
+	bad.S = 1.5
 	if _, err := g.RouteEdgeSnapped(bad, to, CostWeights{}); !errors.Is(err, ErrNoRoute) {
 		t.Fatalf("out-of-range T err=%v, want ErrNoRoute", err)
 	}

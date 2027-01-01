@@ -75,7 +75,7 @@ func seedDatasourceFixture(t *testing.T) datasourceFixture {
 	local := connectPG(t)
 	local.SetMaxOpenConns(1) // temp tables must stay visible to every repo query
 	dropRegionTables(t, local, "road_network_edges_pgr", "road_network_vertices_pgr",
-		"routing_regions", "routing_datasources")
+		"routing_regions", "routing_datasources", "road_edges")
 
 	// The registry: one local city, one on a real second datasource, one on a
 	// datasource that cannot be reached. cr-sj is the default region.

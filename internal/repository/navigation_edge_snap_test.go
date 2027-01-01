@@ -57,8 +57,8 @@ func TestNativeSnapEdgeProjectsOntoEdgeAndUsesPerpendicularRadius(t *testing.T) 
 	if snap.DistanceM < 50 || snap.DistanceM > 60 {
 		t.Errorf("perpendicular distance = %v m, want ~55 m", snap.DistanceM)
 	}
-	if math.Abs(snap.Edge.T-0.5) > 1e-6 || math.Abs(snap.Edge.OffsetM-548) > 0.5 {
-		t.Errorf("T/Offset = %v/%v, want 0.5/548", snap.Edge.T, snap.Edge.OffsetM)
+	if math.Abs(snap.Edge.S-0.5) > 1e-6 || math.Abs(snap.Edge.OffsetM-548) > 0.5 {
+		t.Errorf("T/Offset = %v/%v, want 0.5/548", snap.Edge.S, snap.Edge.OffsetM)
 	}
 
 	// Beyond the perpendicular radius: even though the pin is close to the
@@ -114,7 +114,7 @@ func TestNativeRouteInRegionEdgesReturnsSnappedRoadPolyline(t *testing.T) {
 	}
 	// Partial start to shared vertex 2: (1-t)*1096. Partial goal from vertex 2
 	// along edge 102: t*1112. No intermediate full edge is needed.
-	wantMeters := (1-fromSnap.Edge.T)*1096 + toSnap.Edge.T*1112
+	wantMeters := (1-fromSnap.Edge.S)*1096 + toSnap.Edge.S*1112
 	if math.Abs(last.AggCost-wantMeters) > 1e-6 {
 		t.Errorf("AggCost=%v want %v (partial edges prorated)", last.AggCost, wantMeters)
 	}

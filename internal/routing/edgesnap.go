@@ -12,9 +12,15 @@ type Point struct {
 }
 
 // EdgeSnapResult is the outcome of projecting a pin onto the nearest routable
-// road edge. Geometry is the straight Source->Target chord (not road_edges.geom
-// full curves). Valid reports whether a snap was found; the zero value is
-// invalid.
+// road edge. The projection uses the edge's stored road geometry polyline
+// (road_edges.geom), not a straight source->target chord. Valid reports
+// whether a snap was found; the zero value is invalid.
+//
+// S is the normalized ARC-LENGTH fraction along the stored geometry polyline:
+// S = (arc length from geometry start to the projected foot) / (total geometry
+// length), clamped to [0,1]. It replaces the retired chord parameter T;
+// OffsetM = S * edge.Cost. The full edge cost stays authoritative in meters;
+// partial-edge distances/costs/durations use |toS - fromS|.
 type EdgeSnapResult struct {
 	Valid                  bool
 	Lat                    float64
@@ -27,71 +33,103 @@ type EdgeSnapResult struct {
 	TargetLat              float64
 	TargetLng              float64
 	Cost                   float64
-	T                      float64
+	S                      float64
 	OffsetM                float64
 	PerpendicularDistanceM float64
 }
 
 const earthRadiusM = 6371000.0
 
-// projectOntoEdge projects (lat, lng) onto the straight Source->Target chord
-// of e using a local equirectangular metric in meters (R=6371000, cos-scaled
-// longitude at the edge midpoint latitude). It returns the clamped chord
-// fraction t in [0,1], the projected coordinate (exact endpoints for clamped
-// t=0/1), and the point-to-segment distance in meters. Accuracy is well within
-// a few centimetres over urban-scale chords; antimeridian crossing is out of
-// scope. offset_m is defined as t * edge.Cost (Cost is the routed edge length
-// and need not equal the chord length).
+// projectOntoEdge projects (lat, lng) onto the stored geometry polyline of e
+// using the edge's precomputed local equirectangular metric frame (R=6371000,
+// cos-scaled longitude at the geometry's reference latitude). Every polyline
+// segment is projected with a clamped segment fraction; the nearest foot wins
+// (equal-distance ties pick the lower segment index, hence the lower arc
+// fraction). The projected coordinate is interpolated back onto that segment
+// (exact stored coordinates at segment endpoints), perpendicular distance is
+// the point-to-foot local metric distance, and S is the arc-length fraction.
+//
+// offset_m is defined as S * edge.Cost (Cost is the routed full-edge length
+// and need not equal the geometry length). Antimeridian crossing is out of
+// scope.
 func projectOntoEdge(e edgeGeom, lat, lng float64) EdgeSnapResult {
-	refLat := (e.srcLat + e.tgtLat) / 2
-	mPerDegLat := earthRadiusM * math.Pi / 180
-	mPerDegLng := mPerDegLat * math.Cos(refLat*math.Pi/180)
+	qx := (lng - e.originLng) * e.mPerDegLng
+	qy := (lat - e.originLat) * e.mPerDegLat
 
-	vx := (e.tgtLng - e.srcLng) * mPerDegLng
-	vy := (e.tgtLat - e.srcLat) * mPerDegLat
-	wx := (lng - e.srcLng) * mPerDegLng
-	wy := (lat - e.srcLat) * mPerDegLat
+	bestSeg := 0
+	bestT := 0.0
+	bestDist := math.MaxFloat64
+	bestLat, bestLng := e.sourcePoint().Lat, e.sourcePoint().Lng
+	found := false
 
-	len2 := vx*vx + vy*vy
-	var t float64
-	if len2 > 0 {
-		t = (wx*vx + wy*vy) / len2
-		if t < 0 {
-			t = 0
-		} else if t > 1 {
-			t = 1
+	for i := 0; i+1 < len(e.geometry); i++ {
+		a := e.geometry[i]
+		b := e.geometry[i+1]
+		vx := b.x - a.x
+		vy := b.y - a.y
+		wx := qx - a.x
+		wy := qy - a.y
+		len2 := vx*vx + vy*vy
+		var t float64
+		if len2 > 0 {
+			t = (wx*vx + wy*vy) / len2
+			if t < 0 {
+				t = 0
+			} else if t > 1 {
+				t = 1
+			}
 		}
+		dist := math.Hypot(wx-t*vx, wy-t*vy)
+		if found && dist >= bestDist {
+			continue
+		}
+		var projLat, projLng float64
+		switch t {
+		case 0:
+			projLat, projLng = a.lat, a.lng
+		case 1:
+			projLat, projLng = b.lat, b.lng
+		default:
+			projLat = a.lat + t*(b.lat-a.lat)
+			projLng = a.lng + t*(b.lng-a.lng)
+		}
+		found = true
+		bestSeg = i
+		bestT = t
+		bestDist = dist
+		bestLat, bestLng = projLat, projLng
+	}
+	if !found {
+		return EdgeSnapResult{}
 	}
 
-	var projLat, projLng, dist float64
-	switch t {
-	case 0:
-		projLat, projLng = e.srcLat, e.srcLng
-		dist = math.Hypot(wx, wy)
-	case 1:
-		projLat, projLng = e.tgtLat, e.tgtLng
-		dist = math.Hypot(wx-vx, wy-vy)
-	default:
-		projLat = e.srcLat + t*(e.tgtLat-e.srcLat)
-		projLng = e.srcLng + t*(e.tgtLng-e.srcLng)
-		dist = math.Hypot(wx-t*vx, wy-t*vy)
+	arc := 0.0
+	if bestSeg+1 < len(e.geometry) {
+		a := e.geometry[bestSeg]
+		b := e.geometry[bestSeg+1]
+		arc = a.cum + bestT*(b.cum-a.cum)
 	}
-
+	s := 0.0
+	if e.geomLen > 0 {
+		s = clamp01(arc / e.geomLen)
+	}
+	src := e.sourcePoint()
+	tgt := e.targetPoint()
 	return EdgeSnapResult{
 		Valid:                  true,
-		Lat:                    projLat,
-		Lng:                    projLng,
+		Lat:                    bestLat,
+		Lng:                    bestLng,
 		EdgeID:                 e.id,
 		Source:                 e.source,
 		Target:                 e.target,
-		SourceLat:              e.srcLat,
-		SourceLng:              e.srcLng,
-		TargetLat:              e.tgtLat,
-		TargetLng:              e.tgtLng,
+		SourceLat:              src.Lat,
+		SourceLng:              src.Lng,
+		TargetLat:              tgt.Lat,
+		TargetLng:              tgt.Lng,
 		Cost:                   e.cost,
-		T:                      t,
-		OffsetM:                t * e.cost,
-		PerpendicularDistanceM: dist,
+		S:                      s,
+		OffsetM:                s * e.cost,
+		PerpendicularDistanceM: bestDist,
 	}
 }
 
@@ -105,10 +143,10 @@ func (g *Graph) buildEdgeGrid() {
 	minLat, minLng := math.Inf(1), math.Inf(1)
 	maxLat, maxLng := math.Inf(-1), math.Inf(-1)
 	for _, e := range g.edges {
-		minLat = min(minLat, min(e.srcLat, e.tgtLat))
-		maxLat = max(maxLat, max(e.srcLat, e.tgtLat))
-		minLng = min(minLng, min(e.srcLng, e.tgtLng))
-		maxLng = max(maxLng, max(e.srcLng, e.tgtLng))
+		minLat = min(minLat, e.minLat)
+		maxLat = max(maxLat, e.maxLat)
+		minLng = min(minLng, e.minLng)
+		maxLng = max(maxLng, e.maxLng)
 	}
 	spanLat := max(maxLat-minLat, minGridSpan)
 	spanLng := max(maxLng-minLng, minGridSpan)
@@ -124,10 +162,10 @@ func (g *Graph) buildEdgeGrid() {
 	g.edgeCells = make([][]int, cols*cols)
 
 	for i, e := range g.edges {
-		rLo := g.edgeRowFor(min(e.srcLat, e.tgtLat))
-		rHi := g.edgeRowFor(max(e.srcLat, e.tgtLat))
-		cLo := g.edgeColFor(min(e.srcLng, e.tgtLng))
-		cHi := g.edgeColFor(max(e.srcLng, e.tgtLng))
+		rLo := g.edgeRowFor(e.minLat)
+		rHi := g.edgeRowFor(e.maxLat)
+		cLo := g.edgeColFor(e.minLng)
+		cHi := g.edgeColFor(e.maxLng)
 		for r := rLo; r <= rHi; r++ {
 			for c := cLo; c <= cHi; c++ {
 				idx := r*g.edgeGridCols + c
@@ -277,7 +315,7 @@ func (g *Graph) findSnapEdge(s EdgeSnapResult) (edgeGeom, int, bool) {
 	if !s.Valid {
 		return edgeGeom{}, -1, false
 	}
-	if math.IsNaN(s.T) || s.T < 0 || s.T > 1 {
+	if math.IsNaN(s.S) || s.S < 0 || s.S > 1 {
 		return edgeGeom{}, -1, false
 	}
 	idx, ok := g.edgeByKey[edgeLookupKey{id: s.EdgeID, source: s.Source, target: s.Target}]
@@ -295,30 +333,31 @@ type segMetrics struct {
 	descent  float64
 }
 
-// edgeSegmentMetrics evaluates metrics for traversing edge e from chord
-// fraction fromT to toT (any direction) with interpolated endpoint elevations.
+// edgeSegmentMetrics evaluates metrics for traversing edge e between
+// normalized geometry arc-length fractions fromS and toS (any direction) with
+// interpolated endpoint elevations.
 //
 // The deadband and MaxGrade clamp are evaluated ONCE on the full-edge profile
 // (e.cost and the directional full-edge dz), never re-evaluated on the used
 // sub-segment: splitting an edge into consecutive partial segments must not
 // change whether the deadband suppresses a climb or the clamp bounds a grade.
-// Cost and duration are the full-edge values prorated by the used geometric
-// fraction, while raw ascent/descent stay the used-segment elevation delta
-// (direction-aware, pre-deadband/pre-clamp telemetry; the unused portion of the
-// edge is never counted). A full edge (fromT=0, toT=1) is bit-for-bit the
-// pre-existing full-edge model.
-func (g *Graph) edgeSegmentMetrics(e edgeGeom, fromT, toT float64, w CostWeights) segMetrics {
-	frac := math.Abs(toT - fromT)
+// Cost and duration are the full-edge values prorated by the used arc-length
+// fraction |toS - fromS|, while raw ascent/descent stay the used-segment
+// elevation delta (direction-aware, pre-deadband/pre-clamp telemetry; the
+// unused portion of the edge is never counted). A full edge (0->1) is
+// bit-for-bit the pre-existing full-edge model.
+func (g *Graph) edgeSegmentMetrics(e edgeGeom, fromS, toS float64, w CostWeights) segMetrics {
+	frac := math.Abs(toS - fromS)
 	if frac <= 0 || e.cost <= 0 {
 		return segMetrics{}
 	}
 	zs := g.nodes[e.source].EleM
 	zt := g.nodes[e.target].EleM
 	fullDz := zt - zs
-	// Directional full-edge profile: traversing forward (increasing T) uses
+	// Directional full-edge profile: traversing forward (increasing S) uses
 	// fullDz; traversing backward uses its negation.
 	dirDz := fullDz
-	if toT < fromT {
+	if toS < fromS {
 		dirDz = -fullDz
 	}
 	grade := edgeGrade(e.cost, dirDz, w)
@@ -329,7 +368,7 @@ func (g *Graph) edgeSegmentMetrics(e edgeGeom, fromT, toT float64, w CostWeights
 	}
 	// Raw telemetry is the interpolation delta over the USED segment only,
 	// unaffected by deadband/clamp.
-	dzUsed := (toT - fromT) * fullDz
+	dzUsed := (toS - fromS) * fullDz
 	if dzUsed > 0 {
 		m.ascent = dzUsed
 	} else if dzUsed < 0 {
@@ -357,13 +396,15 @@ func addSeg(total *segMetrics, s segMetrics) {
 }
 
 // RouteEdgeSnapped runs partial-edge A* between two edge snap projections.
-// The virtual start sits on from's chord at T; it may traverse the partial
-// start edge to either endpoint. The virtual goal sits on to's chord at T and
-// is reachable from either endpoint. When start and goal are on the same
-// stored edge, the direct partial chord |to.T-from.T| is admitted in both
+// The virtual start sits on from's geometry polyline at arc fraction S; it may
+// traverse the partial start edge along the stored geometry to either endpoint.
+// The virtual goal sits on to's geometry polyline at S and is reachable from
+// either endpoint. When start and goal are on the same stored edge, the direct
+// partial geometry slice between the two S values is admitted in both
 // directions and compared by weighted cost against the network detour. The
-// polyline starts at the snapped start point and ends at the snapped goal
-// point; consecutive duplicates are removed. Invalid snaps or a disconnected
+// polyline starts at the snapped start point, follows the stored geometry of
+// every partial/full edge traversed, and ends at the snapped goal point;
+// consecutive exact duplicates are removed. Invalid snaps or a disconnected
 // graph return ErrNoRoute.
 func (g *Graph) RouteEdgeSnapped(from, to EdgeSnapResult, w CostWeights) (*Path, error) {
 	if err := w.Validate(); err != nil {
@@ -380,9 +421,17 @@ func (g *Graph) RouteEdgeSnapped(from, to EdgeSnapResult, w CostWeights) (*Path,
 
 	var direct *Path
 	if fromIdx == toIdx {
-		m := g.edgeSegmentMetrics(fromEdge, from.T, to.T, w)
-		poly := appendPolyPoint(nil, Point{Lat: from.Lat, Lng: from.Lng})
-		poly = appendPolyPoint(poly, Point{Lat: to.Lat, Lng: to.Lng})
+		m := g.edgeSegmentMetrics(fromEdge, from.S, to.S, w)
+		slice := fromEdge.slice(from.S, to.S)
+		if len(slice) == 0 {
+			slice = []Point{{Lat: from.Lat, Lng: from.Lng}}
+		}
+		slice[0] = Point{Lat: from.Lat, Lng: from.Lng}
+		slice[len(slice)-1] = Point{Lat: to.Lat, Lng: to.Lng}
+		var poly []Point
+		for _, p := range slice {
+			poly = appendPolyPoint(poly, p)
+		}
 		direct = &Path{
 			Meters:    m.meters,
 			Cost:      m.cost,
@@ -426,7 +475,7 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 	closed := map[int64]bool{}
 
 	// Multi-source A* seeded with the two virtual-start edges (partial start
-	// chord to either endpoint of fromEdge).
+	// geometry slice to either endpoint of fromEdge).
 	roots := []struct {
 		node  int64
 		bound float64
@@ -435,7 +484,7 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 		{node: fromEdge.target, bound: 1},
 	}
 	for _, root := range roots {
-		m := g.edgeSegmentMetrics(fromEdge, from.T, root.bound, w)
+		m := g.edgeSegmentMetrics(fromEdge, from.S, root.bound, w)
 		if prev, seen := gScore[root.node]; !seen || m.cost < prev {
 			gScore[root.node] = m.cost
 			n := g.nodes[root.node]
@@ -447,9 +496,9 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 	partialGoal := func(node int64) (segMetrics, bool) {
 		switch node {
 		case toEdge.source:
-			return g.edgeSegmentMetrics(toEdge, 0, to.T, w), true
+			return g.edgeSegmentMetrics(toEdge, 0, to.S, w), true
 		case toEdge.target:
-			return g.edgeSegmentMetrics(toEdge, 1, to.T, w), true
+			return g.edgeSegmentMetrics(toEdge, 1, to.S, w), true
 		default:
 			return segMetrics{}, false
 		}
@@ -524,7 +573,7 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 	if startRoot == fromEdge.target {
 		startBound = 1
 	}
-	addSeg(&total, g.edgeSegmentMetrics(fromEdge, from.T, startBound, w))
+	addSeg(&total, g.edgeSegmentMetrics(fromEdge, from.S, startBound, w))
 	for i := 1; i < len(chain); i++ {
 		link, ok := cameFrom[chain[i]]
 		if !ok || link.prev != chain[i-1] {
@@ -541,14 +590,44 @@ func (g *Graph) routeBetweenSnaps(fromEdge, toEdge edgeGeom, from, to EdgeSnapRe
 	if bestGoal == toEdge.target {
 		goalBound = 1
 	}
-	addSeg(&total, g.edgeSegmentMetrics(toEdge, goalBound, to.T, w))
+	addSeg(&total, g.edgeSegmentMetrics(toEdge, goalBound, to.S, w))
 
+	// Stitch the exact stored geometry: snapped start -> partial fromEdge
+	// slice to the chosen root endpoint -> every traversed full edge geometry
+	// in its actual adjacency orientation -> partial toEdge slice from the
+	// chosen goal endpoint -> snapped end. Consecutive exact duplicates are
+	// removed; the endpoints are the exact snapped coordinates.
 	poly := appendPolyPoint(nil, Point{Lat: from.Lat, Lng: from.Lng})
-	for _, id := range chain {
-		n := g.nodes[id]
-		poly = appendPolyPoint(poly, Point{Lat: n.Lat, Lng: n.Lng})
+	startSlice := fromEdge.slice(from.S, startBound)
+	if len(startSlice) > 0 {
+		startSlice[0] = Point{Lat: from.Lat, Lng: from.Lng}
 	}
-	poly = appendPolyPoint(poly, Point{Lat: to.Lat, Lng: to.Lng})
+	for _, p := range startSlice {
+		poly = appendPolyPoint(poly, p)
+	}
+	for i := 1; i < len(chain); i++ {
+		link, ok := cameFrom[chain[i]]
+		if !ok || link.prev != chain[i-1] {
+			return nil, ErrNoRoute
+		}
+		e := g.edges[link.edgeIndex]
+		var seg []Point
+		if link.forward {
+			seg = e.slice(0, 1)
+		} else {
+			seg = e.slice(1, 0)
+		}
+		for _, p := range seg {
+			poly = appendPolyPoint(poly, p)
+		}
+	}
+	goalSlice := toEdge.slice(goalBound, to.S)
+	if len(goalSlice) > 0 {
+		goalSlice[len(goalSlice)-1] = Point{Lat: to.Lat, Lng: to.Lng}
+	}
+	for _, p := range goalSlice {
+		poly = appendPolyPoint(poly, p)
+	}
 
 	return &Path{
 		Nodes:     chain,

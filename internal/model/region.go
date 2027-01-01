@@ -47,8 +47,8 @@ type SnapResult struct {
 	// Lat/Lng are the projected point on the snapped edge.
 	Lat float64
 	Lng float64
-	// Edge is the full edge-projection result (edge id, orientation, fraction
-	// t, offset, perpendicular distance, validity). Routing must fail closed
-	// if it is invalid.
+	// Edge is the full edge-projection result (edge id, orientation, arc-length
+	// fraction S, offset, perpendicular distance, validity). Routing must fail
+	// closed if it is invalid.
 	Edge routing.EdgeSnapResult
 }

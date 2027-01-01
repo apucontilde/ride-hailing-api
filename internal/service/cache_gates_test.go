@@ -150,6 +150,29 @@ func answerEstimateQuery(query string, args []driver.NamedValue, now time.Time, 
 		}
 		return []string{"id", "lat", "lng", "distance_m"},
 			[][]driver.Value{{id, lat, lng, float64(10)}}, nil
+	case strings.Contains(query, "road_network_vertices_pgr") && strings.Contains(query, "road_network_edges_pgr"):
+		// Graph geometry loader: two directed edges between the two vertices
+		// (1 at 9.93,-84.08 and 2 at 9.9433,-84.0733), each carrying its
+		// stored source->target LineString on the canonical
+		// (region_id,id,source,target) join.
+		return []string{
+				"id", "source", "target", "cost",
+				"geometry_id", "geom_geojson", "geom_type", "geom_srid", "geom_npoints",
+				"src_lat", "src_lng", "tgt_lat", "tgt_lng",
+			}, [][]driver.Value{
+				{
+					int64(1), int64(1), int64(2), float64(2000),
+					int64(1), `{"type":"LineString","coordinates":[[-84.08,9.93],[-84.0733,9.9433]]}`,
+					"LINESTRING", int64(4326), int64(2),
+					9.93, -84.08, 9.9433, -84.0733,
+				},
+				{
+					int64(2), int64(2), int64(1), float64(2000),
+					int64(2), `{"type":"LineString","coordinates":[[-84.0733,9.9433],[-84.08,9.93]]}`,
+					"LINESTRING", int64(4326), int64(2),
+					9.9433, -84.0733, 9.93, -84.08,
+				},
+			}, nil
 	case strings.Contains(query, "road_network_vertices_pgr"):
 		return []string{"id", "lat", "lng", "elevation_m"}, [][]driver.Value{
 			{int64(1), 9.93, -84.08, nil},
