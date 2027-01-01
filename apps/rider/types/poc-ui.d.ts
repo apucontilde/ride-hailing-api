@@ -275,6 +275,7 @@ declare module '@poc/ui' {
     density?: Density;
     mode?: TokenMode;
     testID?: string;
+    accessibilityLabel?: string;
     textScale?: number;
   }
   export function StatusChip(props: StatusChipProps): JSX.Element;
