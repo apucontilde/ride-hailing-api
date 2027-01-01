@@ -2,7 +2,7 @@ import { useCallback, useEffect, useReducer, useRef, useState, type ReactNode } 
 import { StatusBar } from 'expo-status-bar';
 import { AppState, SafeAreaView, useColorScheme, View } from 'react-native';
 import type { ModelRide, ModelRideStop } from '@ride-hailing/api-client';
-import { getDefaultStorage, loginFailureMessage, toApiFailure } from '@poc/core';
+import { getDefaultStorage, loginFailureMessage, sessionAccountKey, toApiFailure } from '@poc/core';
 import { ThemeProvider, useAppearance } from '@poc/theme';
 import { TokenProvider, canSubmitRating, ratingRequestBody, useTheme } from '@poc/ui';
 import ForgotPasswordScreen from './src/features/auth/ForgotPasswordScreen';
@@ -107,6 +107,16 @@ import {
   type RidePaymentChangeTarget,
 } from './src/features/payments/payments';
 import { runRidePaymentChange } from './src/features/payments/paymentFlow';
+import { CashPaymentConfirmationWindow } from './src/features/payments/CashPaymentConfirmationWindow';
+import {
+  cashConfirmationReceiptTotalLabel,
+  cashPaymentConfirmationEligibility,
+  createCashPaymentConfirmationController,
+  submitCashPaymentReport,
+  CASH_CONFIRM_TOTAL_UNAVAILABLE_MESSAGE,
+  type CashPaymentConfirmationController,
+  type CashReportIntent,
+} from './src/features/payments/cashPaymentConfirmation';
 import { usePaymentMethods } from './src/features/payments/usePaymentMethods';
 import PromotionsPanel from './src/features/promotions/PromotionsPanel';
 import {
@@ -124,6 +134,7 @@ import {
   type RiderRideStop,
 } from './src/features/ride/stops';
 import { useLocationPing } from './src/features/ride/useLocationPing';
+import { useTextScale } from './src/features/a11y/textScale';
 import { useNearbyDrivers } from './src/features/home/useNearbyDrivers';
 import { RiderAppMenu, RiderTopBar } from './src/features/menu/AppMenu';
 import PlaceSearchScreen from './src/features/search/PlaceSearchScreen';
@@ -153,6 +164,10 @@ const NOT_A_RIDER = 'This account is not a rider.';
 const SESSION_EXPIRED_NOTICE = 'Your session expired. Please sign in again.';
 const SOCIAL_PROVIDERS = parseSocialProviders(process.env.EXPO_PUBLIC_SOCIAL_PROVIDERS);
 
+function activeAccountKey(): string | null {
+  return session.accountKey?.() ?? sessionAccountKey(session.accessToken());
+}
+
 type AuthScreen = 'login' | 'register' | 'forgot' | 'reset';
 type SearchOrigin =
   | 'home'
@@ -163,6 +178,7 @@ type SearchOrigin =
 function RiderApp() {
   const theme = useTheme();
   const appearanceState = useAppearance();
+  const textScale = useTextScale();
   const [lifecycle, dispatchLifecycle] = useReducer(
     riderLifecycleReducer,
     'login' as RiderStage,
@@ -247,6 +263,9 @@ function RiderApp() {
   const paymentRefreshRequestRef = useRef(0);
   const [paymentRefreshing, setPaymentRefreshing] = useState(false);
   const [paymentRefreshError, setPaymentRefreshError] = useState<string | undefined>(undefined);
+  const [, refreshCashPaymentSurface] = useReducer((value: number) => value + 1, 0);
+  const cashPaymentControllerRef = useRef<CashPaymentConfirmationController | null>(null);
+  const cashPaymentTotalRequestRef = useRef(0);
   const restoreRequestRef = useRef(0);
   const destinationBusyRef = useRef(false);
   const destinationRequestRef = useRef(0);
@@ -256,6 +275,24 @@ function RiderApp() {
   const signOutInProgressRef = useRef(false);
   const [destinationError, setDestinationError] = useState<string | undefined>(undefined);
   const [restoreRouteTick, setRestoreRouteTick] = useState(0);
+
+  const getCashPaymentController = useCallback((): CashPaymentConfirmationController => {
+    if (!cashPaymentControllerRef.current) {
+      cashPaymentControllerRef.current = createCashPaymentConfirmationController();
+    }
+    return cashPaymentControllerRef.current;
+  }, []);
+
+  const bumpCashPaymentSurface = useCallback((): void => {
+    refreshCashPaymentSurface();
+  }, []);
+
+  const resetCashPaymentSession = useCallback((): void => {
+    cashPaymentControllerRef.current?.resetSession();
+    cashPaymentControllerRef.current = createCashPaymentConfirmationController();
+    cashPaymentTotalRequestRef.current += 1;
+    bumpCashPaymentSurface();
+  }, [bumpCashPaymentSurface]);
 
   const [searchMode, setSearchMode] = useState<PlaceSearchMode>('dropoff');
   const [searchOrigin, setSearchOrigin] = useState<SearchOrigin>('home');
@@ -2021,6 +2058,177 @@ function RiderApp() {
     };
   }, [refreshRidePayment]);
 
+  const submitCashReportIntent = useCallback(async (intent: CashReportIntent): Promise<void> => {
+    const controller = getCashPaymentController();
+    const generation = authEpochRef.current;
+    const accountKey = intent.accountKey;
+    const isCurrent = (): boolean =>
+      authEpochRef.current === generation && activeAccountKey() === accountKey;
+    const outcome = await submitCashPaymentReport({
+      reportCashPayment: (rideId, idempotencyKey, expectedVersion) =>
+        riderApi.reportRideCashPayment(rideId, idempotencyKey, expectedVersion),
+      isCurrent,
+    }, {
+      rideId: intent.rideId,
+      idempotencyKey: intent.idempotencyKey,
+      ...(intent.expectedVersion !== undefined ? { expectedVersion: intent.expectedVersion } : {}),
+    });
+    if (outcome.kind === 'ignored' || !isCurrent()) return;
+    if (outcome.kind === 'reported') {
+      const current = lifecycleRef.current;
+      if (current.ride?.id === outcome.ride.id) {
+        dispatch({
+          type: 'rideSynced',
+          ride: outcome.ride,
+          ...(outcome.stops !== undefined ? { stops: outcome.stops } : {}),
+        });
+      }
+      controller.reportSucceeded(accountKey, intent.rideId);
+      bumpCashPaymentSurface();
+      return;
+    }
+    if (outcome.kind === 'conflict' || outcome.kind === 'unavailable') {
+      if (outcome.kind === 'conflict') {
+        controller.reconcileConflict(accountKey, intent.rideId);
+      } else {
+        controller.reconcileUnavailable(accountKey, intent.rideId);
+      }
+      bumpCashPaymentSurface();
+      if (lifecycleRef.current.ride?.id === intent.rideId) {
+        void refreshRidePayment();
+      }
+      return;
+    }
+    controller.reportFailed(accountKey, intent.rideId, {
+      message: outcome.message,
+      retryable: outcome.retryable,
+    });
+    bumpCashPaymentSurface();
+  }, [
+    bumpCashPaymentSurface,
+    dispatch,
+    getCashPaymentController,
+    refreshRidePayment,
+  ]);
+
+  const confirmCashPaid = useCallback((): void => {
+    const controller = getCashPaymentController();
+    const window = controller.getActiveWindow();
+    if (!window) return;
+    const intent = controller.beginReport(window.accountKey, window.rideId);
+    if (!intent) return;
+    bumpCashPaymentSurface();
+    void submitCashReportIntent(intent);
+  }, [bumpCashPaymentSurface, getCashPaymentController, submitCashReportIntent]);
+
+  const retryCashPaid = useCallback((): void => {
+    const controller = getCashPaymentController();
+    const window = controller.getActiveWindow();
+    if (!window) return;
+    const intent = controller.retryReport(window.accountKey, window.rideId);
+    if (!intent) return;
+    bumpCashPaymentSurface();
+    void submitCashReportIntent(intent);
+  }, [bumpCashPaymentSurface, getCashPaymentController, submitCashReportIntent]);
+
+  const dismissCashConfirmation = useCallback((): void => {
+    const controller = getCashPaymentController();
+    const window = controller.getActiveWindow();
+    if (!window) return;
+    if (!controller.dismiss(window.accountKey, window.rideId)) return;
+    bumpCashPaymentSurface();
+  }, [bumpCashPaymentSurface, getCashPaymentController]);
+
+  const retryCashConfirmTotal = useCallback((): void => {
+    const controller = getCashPaymentController();
+    const window = controller.getActiveWindow();
+    if (!window || window.busy) return;
+    cashPaymentTotalRequestRef.current += 1;
+    controller.beginTotalLoad(window.accountKey, window.rideId);
+    bumpCashPaymentSurface();
+    setReceiptVersion((version) => version + 1);
+  }, [bumpCashPaymentSurface, getCashPaymentController]);
+
+  const openCashPaymentConfirmation = useCallback((): void => {
+    const current = lifecycleRef.current;
+    const rideSnapshot = current.ride;
+    if (!rideSnapshot?.id || current.stage !== 'receipt') return;
+    const status = current.rideStatus ?? rideSnapshot.status;
+    if (!cashPaymentConfirmationEligibility(rideSnapshot, status).eligible) return;
+    const accountKey = activeAccountKey();
+    if (!accountKey) return;
+    const controller = getCashPaymentController();
+    const total = cashConfirmationReceiptTotalLabel(current.receipt);
+    const expectedVersion = ridePaymentExpectedVersion(rideSnapshot);
+    const opened = controller.openManual({
+      accountKey,
+      rideId: rideSnapshot.id,
+      ...(total !== undefined ? { total } : {}),
+      ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+    });
+    if (!opened) return;
+    bumpCashPaymentSurface();
+  }, [bumpCashPaymentSurface, getCashPaymentController]);
+
+  // Authoritative ride/receipt re-evaluation: auto-prompt once per completed
+  // ride per session, close/block on paid/reported, and ignore stale snapshots.
+  useEffect(() => {
+    if (stage !== 'receipt' || !ride?.id) return;
+    const accountKey = activeAccountKey();
+    if (!accountKey) return;
+    const controller = getCashPaymentController();
+    const status = rideStatus ?? ride.status;
+    const eligibility = cashPaymentConfirmationEligibility(ride, status);
+    if (!eligibility.eligible) {
+      const changed = eligibility.reported
+        ? controller.markReported(accountKey, ride.id)
+        : eligibility.paid
+          ? controller.markPaid(accountKey, ride.id)
+          : controller.closeIneligible(accountKey, ride.id);
+      if (changed) bumpCashPaymentSurface();
+      return;
+    }
+    if (controller.getWindowFor(accountKey, ride.id)) return;
+    const total = cashConfirmationReceiptTotalLabel(receipt);
+    const expectedVersion = ridePaymentExpectedVersion(ride);
+    if (controller.autoPrompt({
+      accountKey,
+      rideId: ride.id,
+      eligible: true,
+      ...(total !== undefined ? { total } : {}),
+      ...(expectedVersion !== undefined ? { expectedVersion } : {}),
+    })) {
+      bumpCashPaymentSurface();
+    }
+  }, [bumpCashPaymentSurface, getCashPaymentController, receipt, ride, rideStatus, stage]);
+
+  // Resolve the prompt total from the already-loaded receipt without fabricating.
+  useEffect(() => {
+    if (stage !== 'receipt' || !ride?.id) return;
+    const accountKey = activeAccountKey();
+    if (!accountKey) return;
+    const controller = getCashPaymentController();
+    const window = controller.getWindowFor(accountKey, ride.id);
+    if (!window || window.total.status !== 'loading') return;
+    if (receipt?.receipt === undefined) {
+      if (receiptError !== undefined) {
+        if (controller.totalFailed(accountKey, ride.id, receiptError)) bumpCashPaymentSurface();
+      }
+      return;
+    }
+    const total = cashConfirmationReceiptTotalLabel(receipt);
+    const changed = total === undefined
+      ? controller.totalFailed(accountKey, ride.id, CASH_CONFIRM_TOTAL_UNAVAILABLE_MESSAGE)
+      : controller.totalResolved(accountKey, ride.id, total);
+    if (changed) bumpCashPaymentSurface();
+  }, [bumpCashPaymentSurface, getCashPaymentController, receipt, receiptError, ride?.id, stage]);
+
+  const cashPaymentAccountKey = activeAccountKey();
+  const cashPaymentWindow = cashPaymentAccountKey
+    ? getCashPaymentController().getActiveWindow()
+    : undefined;
+  const cashPaymentEligibility = cashPaymentConfirmationEligibility(ride, rideStatus ?? ride?.status);
+
   const ridePaymentProps: RidePaymentSectionProps = {
     ride,
     status: rideStatus ?? ride?.status,
@@ -2132,6 +2340,12 @@ function RiderApp() {
   }, []);
 
   const handleDone = (): void => {
+    const current = lifecycleRef.current;
+    const accountKey = activeAccountKey();
+    if (current.stage === 'receipt' && current.ride?.id && accountKey) {
+      getCashPaymentController().retireRide(accountKey, current.ride.id);
+      bumpCashPaymentSurface();
+    }
     ratingBusyRef.current = false;
     ratingSubmittedRef.current = false;
     paymentBusyRef.current = false;
@@ -2147,6 +2361,7 @@ function RiderApp() {
     cancelBusyRef.current = false;
     noticeFetchRef.current += 1;
     noticeRecoveryRef.current += 1;
+    resetCashPaymentSession();
     dispatch({ type: 'signOut' });
     resetRequestDraft();
     setAuthScreen('login');
@@ -2161,7 +2376,7 @@ function RiderApp() {
     setSocialBusy(false);
     socialBusyRef.current = false;
     setReceiptVersion(0);
-  }, [dispatch, resetRequestDraft]);
+  }, [dispatch, resetCashPaymentSession, resetRequestDraft]);
 
   /**
    * Session cleared by a failed token refresh, a persistent 401, or external
@@ -2550,6 +2765,8 @@ function RiderApp() {
                 onRefreshPayment={() => void refreshRidePayment()}
                 paymentRefreshing={paymentRefreshing}
                 payment={ridePaymentProps}
+                onOpenCashPaymentConfirmation={openCashPaymentConfirmation}
+                canOpenCashPaymentConfirmation={cashPaymentEligibility.manualAction}
               />
             ) : null}
               </>
@@ -2602,6 +2819,27 @@ function RiderApp() {
             onAppearanceChange={appearanceState.setAppearancePreference}
             onSignOut={() => void handleSignOut()}
           />
+          {cashPaymentWindow ? (
+            <CashPaymentConfirmationWindow
+              visible={cashPaymentWindow.open}
+              total={cashPaymentWindow.total.status === 'ready'
+                ? cashPaymentWindow.total.total
+                : undefined}
+              totalLoading={cashPaymentWindow.total.status === 'loading'}
+              totalError={cashPaymentWindow.total.status === 'error'
+                ? cashPaymentWindow.total.message
+                : undefined}
+              onRetryTotal={retryCashConfirmTotal}
+              busy={cashPaymentWindow.busy}
+              error={cashPaymentWindow.error}
+              errorRetryable={cashPaymentWindow.errorRetryable}
+              onConfirm={confirmCashPaid}
+              onRetryConfirm={retryCashPaid}
+              onDismiss={dismissCashConfirmation}
+              confirmDisabled={cashPaymentWindow.locked}
+              textScale={textScale}
+            />
+          ) : null}
         </>
       )}
 

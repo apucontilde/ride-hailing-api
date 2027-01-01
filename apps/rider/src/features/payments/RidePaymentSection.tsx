@@ -27,6 +27,7 @@ import {
   type RiderPaymentMethodView,
 } from './payments';
 import { PaymentMethodOptionRow } from './PaymentMethodOptionRow';
+import { CASH_CONFIRM_REPORTED_LINE, cashPaymentReportedAt } from './cashPaymentConfirmation';
 
 export interface RidePaymentSectionProps {
   readonly ride: ModelRide | null | undefined;
@@ -97,6 +98,9 @@ export function RidePaymentSection({
   const canChange = canChangeRidePayment(status, snapshot.status);
   const canRetry = canRetryRidePayment(status, snapshot);
   const completedNonPaid = status === 'completed' && snapshot.status !== 'paid';
+  const cashReportedPending = cashMethod
+    && snapshot.status === 'pending'
+    && cashPaymentReportedAt(ride) !== undefined;
 
   return (
     <View style={{ gap: theme.space[2] }}>
@@ -133,6 +137,16 @@ export function RidePaymentSection({
           style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}
         >
           {copy.detail}
+        </Text>
+      ) : null}
+
+      {cashReportedPending ? (
+        <Text
+          testID="rider-ride-payment-reported"
+          accessibilityLiveRegion="polite"
+          style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}
+        >
+          {CASH_CONFIRM_REPORTED_LINE}
         </Text>
       ) : null}
 

@@ -392,6 +392,21 @@ describe('rider ReceiptScreen', () => {
     expect(freeHtml).not.toContain('rider-cancel-fee-retry');
   });
 
+  it('renders the manual Did you pay the driver? action only when enabled', () => {
+    const enabled = renderReceipt(
+      <ReceiptScreen
+        {...baseProps}
+        receipt={receipt()}
+        onOpenCashPaymentConfirmation={() => undefined}
+        canOpenCashPaymentConfirmation
+      />,
+    );
+    expect(enabled).toContain('data-testid="rider-cash-payment-confirm"');
+    expect(enabled).toContain('Did you pay the driver?');
+    const disabled = renderReceipt(<ReceiptScreen {...baseProps} receipt={receipt()} />);
+    expect(disabled).not.toContain('data-testid="rider-cash-payment-confirm"');
+  });
+
   it('keeps error/retry, rating and done actions without claiming paid', () => {
     const failedHtml = renderReceipt(
       <ReceiptScreen

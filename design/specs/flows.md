@@ -214,7 +214,21 @@ Feedback.
    `rider-ride-payment-status` read `Payment received`, while ledger Captured/Net rows stay
    method-agnostic. Completed rides cannot switch payment method at all (no `Change payment
    method`/change action; API 409), and Cash has no card retry/`Attempt payment`/503 copy (card/
-   wallet retry keeps existing behavior). Done (`rider-receipt-done`) keeps the completed receipt
+   wallet retry keeps existing behavior). Entering the completed Cash pending receipt auto-prompts
+   once per ride per authenticated session with the `Did you already pay?` window
+   (`rider-cash-payment-window`): context `Cash · Pay the driver directly.`, trip total from the
+   already-loaded receipt with loading/error/retry (`Yes, I paid` disabled until the total
+   resolves), `Yes, I paid` and `Not now`. `Yes, I paid` posts one idempotent
+   `POST /api/v1/rides/:id/payment/cash-report` (`Idempotency-Key`, optional `expected_version`),
+   applies authoritative `cash_payment_reported_at`/version, closes and blocks reopen, and shows
+   `You reported paying the driver — waiting for driver confirmation.` while the ride stays
+   `Payment pending` until the driver confirms receipt; failures render the verbatim public
+   error with Retry only when retryable and never fake reported/paid. `Not now`/scrim dismisses
+   without recording payment, keeps `Payment pending` + `Refresh`, and leaves a manual
+   `Did you pay the driver?` action (`rider-cash-payment-confirm`) that reopens the window while
+   Cash pending/unreported; becoming paid or reported closes and blocks reopen, state is scoped
+   per account+ride and cleared on sign-out, and card/wallet/paid/active/cancelled/unknown rides
+   never show it. Done (`rider-receipt-done`) keeps the completed receipt
    intact until exited, then returns Home with a cleared request draft: fresh auto-location pickup,
    empty dropoff/stops, and no completed ride quote/tier/payment/error/cancellation-result state
    (normal missing-dropoff CTA rules apply). Cancellation Continue still keeps previous
@@ -323,7 +337,7 @@ Feedback.
 | `rider-03-place-search.excalidraw` | Place search | `GET /places/autocomplete` | none |
 | `rider-04-matching.excalidraw` | Matching | `POST /rides` (explicit Cash/saved payment field, `Idempotency-Key`), `PUT /geo/rider/location` | `ride.updated {pending,accepted}` (additive raw+snapped `PlaceInfo`) |
 | `rider-05-active-trip.excalidraw` | Active trip, stops, driver marker | `GET /rides/current`, `PUT /rides/:id/destination` (raw), `POST /navigation/route` (raw pending waypoints, snapped response), `PUT /rides/:id/payment` (explicit Cash/saved + `expected_version`), `GET /rides/:id` (refresh + driver-cancel snapshot), `GET /rides/history` (reopen notice recovery) | `driver.location`, `ride.updated {driver_arrived,in_progress}` (raw+snapped `PlaceInfo`), `ride.stop_progress`, `ride.updated {cancelled, cancelled_by:driver}` |
-| `rider-06-completion-receipt.excalidraw` | Completion + receipt | `GET /rides/:id/receipt`, `GET /rides/:id` (payment refresh), `POST /rides/:id/rate` | `ride.updated {completed}` (fare + actuals/payment fields) |
+| `rider-06-completion-receipt.excalidraw` | Completion + receipt | `GET /rides/:id/receipt`, `GET /rides/:id` (payment refresh), `POST /rides/:id/payment/cash-report` (rider advisory report), `POST /rides/:id/rate` | `ride.updated {completed}` (fare + actuals/payment fields) |
 | — | Rider history + payment refresh | `GET /rides/history`, `GET /rides/:id`, `GET /rides/:id/receipt` | ride/receipt/history responses only (conditional 304 revalidation; no stale pending regression) |
 | `driver-01-login.excalidraw` | Driver login | `POST /auth/login`, `GET /driver/me` | `GET /ws` after token |
 | `driver-02-online-offer.excalidraw` | Online home + offer sheet | `PUT /driver/me/status`, `PUT /geo/driver/location`, `GET /driver/rides/current`, `GET /driver/rides/:id`, `POST /driver/rides/:id/accept` | `ride.offer` (privacy-safe snapshot: expiry, areas, distances, ETAs, stops, payout), send `ride.accept`/`ride.decline`; `ride.updated {cancelled, cancelled_by=rider}` plus authoritative ride detail reason label drives the inline `driver-rider-cancelled-notice` |

@@ -1692,6 +1692,40 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-receipt')).not.toContainText('Attempt payment');
       await expect(tid(page, 'rider-receipt')).not.toContainText('No payment method');
 
+      // The rider Cash confirmation window auto-prompts once with the receipt total.
+      await expect(tid(page, 'rider-cash-payment-window')).toBeVisible({ timeout: 15_000 });
+      await expect(tid(page, 'rider-cash-payment-window')).toContainText('Did you already pay?');
+      await expect(tid(page, 'rider-cash-payment-window')).toContainText(
+        'Cash · Pay the driver directly.',
+      );
+      await expect(tid(page, 'rider-cash-payment-window-total')).toContainText('$');
+      await expect(tid(page, 'rider-cash-payment-window-confirm')).toContainText('Yes, I paid');
+      await tid(page, 'rider-cash-payment-window-not-now').click();
+      await expect(tid(page, 'rider-cash-payment-window')).toHaveCount(0);
+      await expect(tid(page, 'rider-receipt-payment-status')).toContainText('Payment pending');
+      await expect(tid(page, 'rider-cash-payment-confirm')).toBeVisible();
+
+      // Manual reopen stays available while completed Cash pending.
+      await tid(page, 'rider-cash-payment-confirm').click();
+      await expect(tid(page, 'rider-cash-payment-window')).toBeVisible();
+      const reportResponsePromise = page.waitForResponse((response) =>
+        response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `/api/v1/rides/${rideId}/payment/cash-report`,
+      );
+      await tid(page, 'rider-cash-payment-window-confirm').click();
+      const reportResponse = await reportResponsePromise;
+      expect(reportResponse.status()).toBe(200);
+      expect(reportResponse.request().headers()['idempotency-key']).toBeTruthy();
+      await expect(tid(page, 'rider-cash-payment-window')).toHaveCount(0);
+      // Advisory report never settles the ride: still pending until driver confirmation.
+      await expect(tid(page, 'rider-receipt-payment-status')).toContainText('Payment pending');
+      await expect(tid(page, 'rider-ride-payment-status')).toContainText('Payment pending');
+      await expect(tid(page, 'rider-ride-payment-reported')).toContainText(
+        'You reported paying the driver — waiting for driver confirmation.',
+      );
+      await expect(tid(page, 'rider-cash-payment-confirm')).toHaveCount(0);
+      await expect(tid(page, 'rider-receipt')).not.toContainText('Payment received');
+
       // Companion driver confirms receipt through the real API; the rider screen
       // stays honestly pending until the explicit Refresh.
       const { token: driverToken } = await apiLogin(request, driver);
@@ -1749,6 +1783,8 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-ride-payment-retry')).toHaveCount(0);
       await expect(tid(page, 'rider-receipt')).not.toContainText('Attempt payment');
       await expect(tid(page, 'rider-receipt-payment-refresh')).toBeEnabled();
+      await expect(tid(page, 'rider-cash-payment-confirm')).toHaveCount(0);
+      await expect(tid(page, 'rider-ride-payment-reported')).toHaveCount(0);
     } finally {
       companion?.close();
       await context.close();

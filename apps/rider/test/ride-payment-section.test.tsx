@@ -84,6 +84,27 @@ describe('rider RidePaymentSection Cash and completion states', () => {
     expect(html).not.toContain('No payment method');
   });
 
+  it('shows the honest reported line while completed Cash pending with cash_payment_reported_at', () => {
+    const html = renderSection({
+      ride: ride({ cash_payment_reported_at: '2027-01-01T10:00:00Z' }),
+      status: 'completed',
+      onRefresh: NOOP,
+    });
+    expect(html).toContain('Payment pending');
+    expect(html).toContain('data-testid="rider-ride-payment-reported"');
+    expect(html).toContain('You reported paying the driver — waiting for driver confirmation.');
+    expect(html).not.toContain('Payment received');
+    const paidHtml = renderSection({
+      ride: ride({
+        payment_status: 'paid',
+        cash_payment_reported_at: '2027-01-01T10:00:00Z',
+      }),
+      status: 'completed',
+    });
+    expect(paidHtml).toContain('Payment received');
+    expect(paidHtml).not.toContain('rider-ride-payment-reported');
+  });
+
   it('renders completed Cash paid as Payment received', () => {
     const html = renderSection({
       ride: ride({ payment_status: 'paid' }),

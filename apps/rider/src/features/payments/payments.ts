@@ -583,6 +583,8 @@ export interface RidePaymentSnapshot {
   readonly methodType?: PaymentMethodType;
   /** Only a fixed public failure code, never raw server/provider text. */
   readonly failureCode?: string;
+  /** Authoritative advisory rider cash-report timestamp when present. */
+  readonly cashPaymentReportedAt?: string;
 }
 
 export interface RidePaymentCopy {
@@ -634,6 +636,22 @@ export function parsePaymentFailedAt(value: unknown): string | null | undefined 
   return value.trim().length > 0 ? value : undefined;
 }
 
+/**
+ * Strict advisory rider cash-report timestamp parsing: only a non-empty
+ * string counts as reported (`null`/absent/malformed never report payment).
+ */
+export function parseCashPaymentReportedAt(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : undefined;
+}
+
+/** True when the authoritative ride carries a valid reported-at timestamp. */
+export function isCashPaymentReported(ride: unknown): boolean {
+  if (!isPlainRecord(ride)) return false;
+  return parseCashPaymentReportedAt(ride.cash_payment_reported_at) !== undefined;
+}
+
 /** Ride version from unknown API data: only non-negative safe integers. */
 export function parsePaymentVersion(value: unknown): number | undefined {
   return parseEntityVersion(value);
@@ -651,9 +669,11 @@ export function paymentStatusFromRide(ride: unknown): RidePaymentSnapshot {
   const methodType = typePresent
     ? parsePaymentMethodType(record.payment_method_type)
     : undefined;
+  const reportedAt = parseCashPaymentReportedAt(record.cash_payment_reported_at);
   const base = {
     ...(methodId !== undefined ? { methodId } : {}),
     ...(methodType !== undefined ? { methodType } : {}),
+    ...(reportedAt !== undefined ? { cashPaymentReportedAt: reportedAt } : {}),
   };
   if (!validPaymentStatus(raw)) return { status: 'unknown', ...base };
   const failureCode = raw === 'failed'
@@ -765,6 +785,7 @@ export type RidePaymentPatch = Partial<Pick<
   | 'payment_paid_at'
   | 'payment_failed_at'
   | 'payment_failure_reason'
+  | 'cash_payment_reported_at'
   | 'version'
 >> & {
   payment_method_type?: StoredPaymentMethodType | null;
@@ -809,6 +830,8 @@ function paymentPatchFromRecord(record: Record<string, unknown>): RidePaymentPat
     && record.payment_failure_reason.trim().length > 0) {
     patch.payment_failure_reason = record.payment_failure_reason;
   }
+  const reportedAt = parseCashPaymentReportedAt(record.cash_payment_reported_at);
+  if (reportedAt !== undefined) patch.cash_payment_reported_at = reportedAt;
   return patch;
 }
 
@@ -852,14 +875,23 @@ export function preserveConfirmedCashPaymentFields(
   current: ModelRide | null | undefined,
   next: ModelRide,
 ): ModelRide {
+  const reportedAt = current !== null && current !== undefined
+    ? parseCashPaymentReportedAt((current as Record<string, unknown>).cash_payment_reported_at)
+    : undefined;
+  const nextReportedAt = parseCashPaymentReportedAt(
+    (next as Record<string, unknown>).cash_payment_reported_at,
+  );
+  const withReported: ModelRide = reportedAt !== undefined && nextReportedAt === undefined
+    ? { ...next, cash_payment_reported_at: reportedAt }
+    : { ...next };
   if (!isConfirmedPaidCashPayment(current) || current === null || current === undefined) {
-    return next;
+    return withReported;
   }
   const currentRecord = current as Record<string, unknown>;
-  const nextRecord = next as Record<string, unknown>;
+  const nextRecord = withReported as Record<string, unknown>;
   const incomingPaidCash = nextRecord.payment_status === 'paid'
     && nextRecord.payment_method_type === 'cash';
-  const guarded: ModelRide = { ...next };
+  const guarded: ModelRide = withReported;
   const guardedRecord = guarded as Record<string, unknown>;
   guardedRecord.payment_status = 'paid';
   guardedRecord.payment_method_type = 'cash';
@@ -939,6 +971,8 @@ export function mergeRidePaymentFields(current: ModelRide, response: ModelRide):
     && responseRecord.payment_failure_reason.trim().length > 0) {
     next.payment_failure_reason = responseRecord.payment_failure_reason;
   }
+  const reportedAt = parseCashPaymentReportedAt(responseRecord.cash_payment_reported_at);
+  if (reportedAt !== undefined) nextRecord.cash_payment_reported_at = reportedAt;
   const version = parseEntityVersion(response.version);
   if (version !== undefined) next.version = version;
   return preserveConfirmedCashPaymentFields(current, next);

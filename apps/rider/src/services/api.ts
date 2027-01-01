@@ -16,6 +16,7 @@ import {
   type HandlerApplyPromotionResponse,
   type HandlerCancellationFeeAttemptResponse,
   type HandlerCancellationOptionsResponse,
+  type HandlerConfirmCashReceivedRequest,
   type HandlerDeviceResponse,
   type HandlerEstimatesPriceResponse,
   type HandlerFavoriteListResponse,
@@ -760,6 +761,22 @@ export class RiderApi {
   ): Promise<HandlerPaymentAttemptResponse> {
     return this.call(OPERATIONS.postRidesByIdPaymentAttempts, {
       path: { id: rideId },
+      headers: { 'Idempotency-Key': idempotencyKey },
+    });
+  }
+
+  reportRideCashPayment(
+    rideId: string,
+    idempotencyKey: string = newIdempotencyKey(),
+    expectedVersion?: number,
+  ): Promise<HandlerRideWithStopsResponse> {
+    const expected = expectationFromVersion(expectedVersion);
+    const body: HandlerConfirmCashReceivedRequest = expected !== undefined
+      ? { expected_version: expected }
+      : {};
+    return this.call(OPERATIONS.postRidesByIdPaymentCashReport, {
+      path: { id: rideId },
+      body,
       headers: { 'Idempotency-Key': idempotencyKey },
     });
   }

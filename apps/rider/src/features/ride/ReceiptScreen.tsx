@@ -17,6 +17,7 @@ import { CancellationReceiptSection } from './CancellationReceiptSection';
 import { receiptBreakdown } from './receiptBreakdown';
 import { riderStatusCopy } from './state';
 import { RidePaymentSection, type RidePaymentSectionProps } from '../payments/RidePaymentSection';
+import { CASH_CONFIRM_MANUAL_LABEL } from '../payments/cashPaymentConfirmation';
 import TipSection from '../tips/TipSection';
 
 export interface ReceiptScreenProps {
@@ -34,6 +35,9 @@ export interface ReceiptScreenProps {
   readonly onRefreshPayment?: (() => void) | undefined;
   readonly paymentRefreshing?: boolean | undefined;
   readonly payment?: RidePaymentSectionProps;
+  /** Manual `Did you pay the driver?` action, only while completed Cash pending. */
+  readonly onOpenCashPaymentConfirmation?: (() => void) | undefined;
+  readonly canOpenCashPaymentConfirmation?: boolean | undefined;
 }
 
 export default function ReceiptScreen({
@@ -51,6 +55,8 @@ export default function ReceiptScreen({
   onRefreshPayment,
   paymentRefreshing = false,
   payment,
+  onOpenCashPaymentConfirmation,
+  canOpenCashPaymentConfirmation = false,
 }: ReceiptScreenProps) {
   const theme = useTheme();
   const textScale = useTextScale();
@@ -180,6 +186,17 @@ export default function ReceiptScreen({
               </View>
             ) : null}
           </View>
+        ) : null}
+        {canOpenCashPaymentConfirmation && onOpenCashPaymentConfirmation ? (
+          <Button
+            testID="rider-cash-payment-confirm"
+            label={CASH_CONFIRM_MANUAL_LABEL}
+            icon="card"
+            variant="secondary"
+            density="compact"
+            onPress={onOpenCashPaymentConfirmation}
+            textScale={textScale}
+          />
         ) : null}
         {breakdown.cancellation ? (
           <CancellationReceiptSection
