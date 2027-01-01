@@ -668,8 +668,8 @@
   expiry matches timer, payout rounding/commission edges, stops count, route failure omission,
   area label fallback, trip computed once, withdrawal/accept-race privacy, stops failure),
   `tests/offer_snapshot_test.go` (privacy + REST authz boundary), `internal/service/dispatch_test.go`.
-  The driver offer-card UI landed in `driver_app_plans/STATUS.md` (`[offer]`); native Windows
-  Android Maestro verification remains open in `driver_app_plans/01_[offer]_ride_offer_snapshot.md`.
+  The driver offer-card UI and its Android Maestro flow landed in `driver_app_plans/STATUS.md`
+  (`[offer]`).
 
 ### [promotions]
 - **Rider promotions domain (landed foundation — pre-booking `promo_code` deferred):**
@@ -1042,7 +1042,7 @@
   coverage), `internal/database/fresh_schema_integration_test.go`; `go test -count=1 ./...` and
   `npm run api:check` green. Rider waypoint/pending-stop adoption landed in
   `rider_app_plans/STATUS.md` (`[routing]` stages 02–04); driver post-accept stop-route adoption
-  remains partial in `driver_app_plans/01_[routing]_driver_stop_route.md`.
+  landed in `driver_app_plans/STATUS.md` (`[routing]`).
 
 - **Persisted road-edge snapped ride/stop coordinates + WS/geofence (landed):** migration `052`
   adds nullable paired/range-checked `rides.pickup_snapped_lat/lng` /

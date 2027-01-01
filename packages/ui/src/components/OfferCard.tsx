@@ -58,6 +58,9 @@ export interface OfferCardProps {
   tripEtaTestID?: string;
   stopsTestID?: string;
   payoutTestID?: string;
+  passTestID?: string;
+  acceptTestID?: string;
+  dismissTestID?: string;
 }
 
 export function OfferCard({

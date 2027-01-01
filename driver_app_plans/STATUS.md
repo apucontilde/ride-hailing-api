@@ -329,8 +329,8 @@
 
 ### [routing]
 
-- **Post-accept stop route, pending-stop rows/markers, pass-stop and waypoint ETA (partial —
-  implementation + unit/Playwright landed; Android Maestro 2/2 current 2026-12-30):** driver ride parsing keeps
+- **Post-accept stop route, pending-stop rows/markers, pass-stop and waypoint ETA (landed
+  2027-01-01; Android Maestro 2/2 current 2026-12-30):** driver ride parsing keeps
   typed `kind`/`status` stops and a failed stops load surfaces an honest
   `driver-trip-stops-error` retry (`stopsUnavailable`) instead of a silent direct
   pickup→dropoff route; `routeTargetsForStage` sends driver fix → pickup only for
@@ -361,8 +361,6 @@
   tests `apps/driver/test/{driver-stop-route.test.ts,route-targets.test.ts,trip-stops.test.tsx}`,
   `e2e/specs/driver-core.spec.ts`; Storybook `DriverTripStates` story + `InProgressWithStops`
   baselines captured with matching manifest hashes. Android Maestro 2/2 current (2026-12-30).
-  Remaining: final adversarial landing review before deleting the plan file — plan is partial, see
-  Open plans.
 - **Driver road-snapped endpoints, PlaceInfo, geofence, markers/framing (stage 02, landed):**
   `RideSnapshot`/`RideStopSnapshot` preserve raw addresses/labels/kind/status/sequence/passed_at
   and normalized flat snapped pairs; malformed/one-sided/non-finite/out-of-range/`(0,0)` snapped
@@ -422,8 +420,9 @@
   SHA-256 hashes), and isolated-port driver-core Playwright (`offer-snapshot`, `offer-missing`,
   `unknown-eta`, pass targets, main loop) pass; Android Maestro 2/2 current (2026-12-30). The API
   WS snapshot landed (`api_plans/STATUS.md` `[offer]`) and `cmd/e2eserver` uses the same
-  router/dispatch wiring; remaining: final adversarial landing review before the plan file is
-  removed — plan is partial, see Open plans.
+  router/dispatch wiring. Re-verified 2027-01-01: `npm run test:unit` (126 files / 1138 tests),
+  `npm run lint`, `npm run design:parity`, `npm run design:check`, `npm run api:check`,
+  `npm run build:apps`; adversarially landed.
 
 ### [theme]
 
@@ -482,7 +481,7 @@
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
-| — | _No open driver-app bugs recorded._ Bug #1 (driver ignored ride stops for route/markers/stop rows) fixed by landed `[routing]` stop-route implementation; Android Maestro 2/2 current (2026-12-30), with the stop-route plan remaining partial pending final adversarial landing review. |
+| — | _No open driver-app bugs recorded._ Bug #1 (driver ignored ride stops for route/markers/stop rows) fixed by landed `[routing]` stop-route implementation; Android Maestro 2/2 current (2026-12-30); landed 2027-01-01. |
 
 > API-owned known bug #44 (Cash confirmation recomputes expected net from the current
 > `PAYOUT_COMMISSION_RATE`; a rate change before/after confirmation fails closed with retryable
@@ -510,12 +509,10 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | `03_[routing]_driver_enroute_pickup_route.md` | routing | open `02_[routing]_route_geometry_rendering.md`; landed driver post-accept stop route + shared mapkit contracts | **Open — On the way screen**: driver position marker + pickup-only road route while `enroute`/`driver_arrived`; full trip route (driver → pending stops → destination) requested/shown only after confirmed `in_progress`; stage-switch stale-route guards, web/native component tests, driver-core Playwright + Android Maestro verification; wire contract unchanged. |
 | `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; affected driver baselines (`components-icon/all-icons`, `compositions-drivertripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app, driver composition phase): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |
-| `01_[offer]_ride_offer_snapshot.md` | offer | landed API `[offer]` WS snapshot (`api_plans/STATUS.md`) | **Partial stage 01 (driver half landed + fixture-verified)** — API WS `ride.offer` snapshot landed and `cmd/e2eserver` uses the real dispatch wiring; offer-card visual baselines captured with matching manifest hashes; Android Maestro 2/2 current (2026-12-30). Remaining: final adversarial landing review before condensing/removing this plan. Owner-locked `01_` label retained after API prerequisite landed. |
-| `01_[routing]_driver_stop_route.md` | routing | landed API `[routing]` waypoint route + `[rides]` pending-stop progress (`api_plans/STATUS.md`), landed shared route/framing/stop helpers (`../rider_app_plans/STATUS.md`) | **Partial stage 01** — post-accept typed stops, `in_progress` ordered stop rows + map markers (passed removed, destination excluded, none before `in_progress`), `Pass next stop` with required idempotency key, single waypoint route + route-duration ETA honesty, framing, selectors/contract/E2E landed (`[routing]` above), `InProgressWithStops` baselines captured with matching manifest hashes; `Pass next stop` is hidden when the next stop is the last remaining stop (at most one pending intermediate stop); Android Maestro 2/2 current (2026-12-30). Remaining: final adversarial review before deleting this plan (manual on-device checks remain rollout gates). Owner-locked `01_` label retained after prerequisites landed. |
 
-**Numbering note:** `01_[routing]_driver_stop_route.md` is the owner-locked stop-route partial chain
-(above); `02_[routing]_route_geometry_rendering.md` is stage 02 of the separate cross-domain
-road-geometry chain (open API head → rider stage 01 → driver stage 02).
+**Numbering note:** `02_[routing]_route_geometry_rendering.md` is stage 02 of the separate
+cross-domain road-geometry chain (open API head → rider stage 01 → driver stage 02);
+`03_[routing]_driver_enroute_pickup_route.md` depends on it.
 
 ## Decisions & invariants
 
@@ -588,8 +585,9 @@ npx expo run:android --variant release
 npm run test:android
 ```
 
-Current verification (2026-12-30 current-tree evidence for the six landed plans): `npm run
-test:unit` 124 files / 1104 tests green; Go `go test -count=1 ./...`, `go vet ./...`,
+Current verification (2027-01-01 current-tree re-verification): `npm run test:unit` 126 files /
+1138 tests green; `npm run lint`, `npm run design:parity`, `npm run design:check`, `npm run
+api:check`, and `npm run build:apps` green; Go `go test -count=1 ./...`, `go vet ./...`,
 `golangci-lint` and `npm run api:check` green; visual gate 170 stories / 680 captures / 0 audit
 failures; Playwright rider-core 19/19, driver-core 18/18, web-two-apps 1/1 green; Android Maestro
 2/2 current on the native Windows `Pixel_6_API_33` host (rider-core + driver-core). No single full

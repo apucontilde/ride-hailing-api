@@ -2,7 +2,7 @@
 tag: tests
 depends_on:
   - "landed rider stages 02/03/04 + road-snapped endpoints waypoint route, pending-stop markers, active-trip route/framing and snapped display markers (rider_app_plans/STATUS.md)"
-  - "driver_app_plans/01_[routing]_driver_stop_route.md"
+  - "landed driver post-accept stop route + pending-stop rows/markers/pass-stop/waypoint ETA (driver_app_plans/STATUS.md)"
 status: open
 ---
 
@@ -10,14 +10,14 @@ status: open
 
 > **Cross-app `tests` gate stage 01** — the API waypoint-route and pending-stop
 > plans and rider stages 02/03/04 + road-snapped endpoints landed (`api_plans/STATUS.md`, `rider_app_plans/STATUS.md`);
-> the only open prerequisite is the driver `routing` stage 01 remainder. Owner plans own their
+> the driver `routing` stage 01 prerequisite has landed (`driver_app_plans/STATUS.md` `[routing]`). Owner plans own their
 > unit tests; this plan owns cross-app E2E/contract gates and immediate STATUS truth corrections.
 > Partial coverage already landed in `f29ea84` (driver multi-stop stop rows/markers/pass-stop
 > Playwright e2e, offer snapshot/missing fixtures, rider confirmation/waypoint
 > destination-retry), and the restored active-ride route retry/error spec plus the cross-app
 > route-through-stops/geometry/privacy/honesty Playwright assertions are in the tree (targeted
-> isolated-port runs green); Android Maestro 2/2 current (2026-12-30). Remaining: driver `routing`
-> stage 01 remainder and final-tree full verify.
+> isolated-port runs green); Android Maestro 2/2 current (2026-12-30). Remaining: final-tree full
+> verify.
 
 ## Cross-app gate scope (no duplication of owner unit matrices)
 - Playwright rider-core: Home quote with stops draws a polyline passing through
@@ -74,9 +74,8 @@ status: open
 
 - Full `npm run verify` / final-tree visual confirmation (current-tree visual gate is
   170 stories / 680 captures / 0 audit failures; no single full `npm run verify` log claimed).
-- Driver `routing` stage 01 remainder still tracked in
-  `driver_app_plans/01_[routing]_driver_stop_route.md` (Android Maestro 2/2 current
-  2026-12-30; final adversarial landing review still open).
+- Driver `routing` stage 01 landed in `driver_app_plans/STATUS.md` (`[routing]`; Android Maestro
+  2/2 current 2026-12-30); this cross-app gate's remaining item is the final-tree full verify.
 
 ## Verification
 
