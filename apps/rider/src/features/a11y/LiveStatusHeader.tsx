@@ -23,7 +23,11 @@ export function LiveStatusHeader({
   const status = useStableLiveStatus(copy);
   return (
     <View testID={testID} accessibilityRole="header" accessibilityLiveRegion="polite">
-      <SectionHeader title={status.primary} eyebrow={status.eyebrow} textScale={textScale} />
+      <SectionHeader
+        title={status.primary}
+        {...(status.eyebrow === undefined ? {} : { eyebrow: status.eyebrow })}
+        textScale={textScale}
+      />
       {status.supporting ? (
         <Text
           style={{

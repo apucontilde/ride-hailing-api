@@ -99,30 +99,41 @@ function RiderActiveTripState({
                 </Text>
               ) : null}
               <StoryCard>
-                <View testID="rider-ride-payment-method" style={{ gap: t.space[1] }}>
-                  <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment method</Text>
-                  <StoryLabel textScale={textScale}>
-                    {paymentMethod === 'cash' ? 'Cash' : 'Visa ···· 4242'}
-                  </StoryLabel>
+                <View testID="rider-ride-payment-summary" style={{ gap: t.space[1] }}>
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                      gap: t.space[2],
+                    }}
+                  >
+                    <View testID="rider-ride-payment-method">
+                      <StoryLabel textScale={textScale}>
+                        {paymentMethod === 'cash' ? 'Cash' : 'Visa ···· 4242'}
+                      </StoryLabel>
+                    </View>
+                    <Text
+                      accessibilityElementsHidden
+                      importantForAccessibility="no"
+                      style={{ color: t.color.muted, ...bodyText(t), fontSize: t.font.body * textScale }}
+                    >
+                      ·
+                    </Text>
+                    <StatusChip
+                      testID="rider-ride-payment-status"
+                      label={paymentError ? 'Payment failed' : 'Payment pending'}
+                      tone="neutral"
+                      density="compact"
+                      textScale={textScale}
+                    />
+                  </View>
                   {paymentMethod === 'cash' ? null : (
-                    <Text style={{ color: t.color.muted, ...metaText(t) }}>Expires 12/2030</Text>
+                    <Text style={{ color: t.color.muted, ...metaText(t), fontSize: t.font.meta * textScale }}>
+                      Expires 12/2030
+                    </Text>
                   )}
                 </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: t.space[2] }}>
-                  <Text style={{ color: t.color.muted, ...metaText(t) }}>Payment status</Text>
-                  <StatusChip
-                    testID="rider-ride-payment-status"
-                    label={paymentError ? 'Payment failed' : 'Payment pending'}
-                    tone="neutral"
-                    density="compact"
-                    textScale={textScale}
-                  />
-                </View>
-                {paymentMethod === 'cash' && !paymentError ? (
-                  <Text style={{ color: t.color.muted, ...metaText(t), fontSize: t.font.meta * textScale }}>
-                    Pay the driver directly. The app only records that payment was received.
-                  </Text>
-                ) : null}
                 {paymentError ? (
                   <ErrorRow
                     testID="rider-ride-payment-error"

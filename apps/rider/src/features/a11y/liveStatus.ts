@@ -2,19 +2,19 @@ import { useRef } from 'react';
 
 export interface LiveStatusCopy {
   readonly primary: string;
-  readonly eyebrow: string;
+  readonly eyebrow?: string | undefined;
   readonly supporting?: string | undefined;
 }
 
 export interface LiveStatusSnapshot {
   readonly key: string;
   readonly primary: string;
-  readonly eyebrow: string;
+  readonly eyebrow?: string | undefined;
   readonly supporting?: string | undefined;
 }
 
 function liveStatusKey(copy: LiveStatusCopy): string {
-  return `${copy.primary}\u0000${copy.eyebrow}\u0000${copy.supporting ?? ''}`;
+  return `${copy.primary}\u0000${copy.eyebrow ?? ''}\u0000${copy.supporting ?? ''}`;
 }
 
 /** One concise sentence for the status live region. */
@@ -37,7 +37,7 @@ export function nextLiveStatusSnapshot(
   return {
     key,
     primary: copy.primary,
-    eyebrow: copy.eyebrow,
+    ...(copy.eyebrow === undefined ? {} : { eyebrow: copy.eyebrow }),
     ...(copy.supporting === undefined ? {} : { supporting: copy.supporting }),
   };
 }

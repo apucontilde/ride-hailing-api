@@ -141,21 +141,17 @@ describe('ride data helpers', () => {
   });
 
   it('uses one concise copy hierarchy for rider trip states', () => {
-    expect(riderStatusCopy('pending')).toEqual({ primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' });
+    expect(riderStatusCopy('pending')).toEqual({ primary: 'Finding a driver' });
     expect(riderStatusCopy('accepted', { etaSeconds: 120 })).toEqual({
       primary: 'Driver on the way',
-      eyebrow: 'DRIVER ASSIGNED',
       supporting: 'ETA 2 min',
     });
     expect(riderStatusCopy('accepted', { etaSeconds: 300 }).supporting).toBeUndefined();
     expect(riderStatusCopy('driver_arrived')).toEqual({
       primary: 'Driver arrived',
-      eyebrow: 'PICKUP',
-      supporting: 'Waiting at pickup',
     });
     expect(riderStatusCopy('in_progress', { destinationLabel: 'Escazú' })).toEqual({
       primary: 'On the way',
-      eyebrow: 'LIVE TRIP',
       supporting: 'Destination · Escazú',
     });
     expect(riderStatusCopy('completed')).toEqual({ primary: 'Ride complete', eyebrow: 'RECEIPT' });
@@ -163,6 +159,10 @@ describe('ride data helpers', () => {
       primary: 'Route unavailable.',
       eyebrow: 'RIDE ERROR',
     });
+    for (const status of ['pending', 'accepted', 'driver_arrived', 'in_progress']) {
+      expect(riderStatusCopy(status, { etaSeconds: 120, destinationLabel: 'Escazú' }).eyebrow)
+        .toBeUndefined();
+    }
   });
 
   it('labels pending rides for the matching screen', () => {

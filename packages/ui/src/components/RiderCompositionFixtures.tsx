@@ -361,7 +361,7 @@ export function StoryMapCanvas({
 
 export interface StoryLiveStatusProps {
   readonly title: string;
-  readonly eyebrow: string;
+  readonly eyebrow?: string;
   readonly supporting?: string;
   readonly testID?: string;
   readonly textScale?: number;
@@ -434,7 +434,7 @@ export type StoryTripStage = 'matching' | 'accepted' | 'arrived' | 'in_progress'
 
 export interface StoryTripStatusCopy {
   readonly primary: string;
-  readonly eyebrow: string;
+  readonly eyebrow?: string;
   readonly supporting?: string;
 }
 
@@ -444,19 +444,17 @@ export function storyTripStatusCopy(
 ): StoryTripStatusCopy {
   switch (stage) {
     case 'matching':
-      return { primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' };
+      return { primary: 'Finding a driver' };
     case 'accepted':
       return {
         primary: 'Driver on the way',
-        eyebrow: 'DRIVER ASSIGNED',
         ...(options.etaLabel ? { supporting: `ETA ${options.etaLabel}` } : {}),
       };
     case 'arrived':
-      return { primary: 'Driver arrived', eyebrow: 'PICKUP', supporting: 'Waiting at pickup' };
+      return { primary: 'Driver arrived' };
     case 'in_progress':
       return {
         primary: 'On the way',
-        eyebrow: 'LIVE TRIP',
         supporting: `Destination · ${options.destination ?? 'Destination'}`,
       };
     case 'completed':

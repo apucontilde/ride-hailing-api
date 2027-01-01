@@ -9,7 +9,7 @@ import { StatusChip } from './StatusChip';
 
 interface RiderTripStateProps {
   title: string;
-  eyebrow: string;
+  eyebrow?: string;
   supporting?: string;
   etaUnknown?: boolean;
   estimate?: boolean;
@@ -76,23 +76,23 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Matching: Story = {
-  args: { title: 'Finding a driver', eyebrow: 'FINDING A DRIVER', etaUnknown: true },
+  args: { title: 'Finding a driver', etaUnknown: true },
 };
 
 export const EstimatedMatching: Story = {
-  args: { title: 'Finding a driver', eyebrow: 'FINDING A DRIVER', estimate: true, etaUnknown: true },
+  args: { title: 'Finding a driver', estimate: true, etaUnknown: true },
 };
 
 export const Accepted: Story = {
-  args: { title: 'Driver on the way', eyebrow: 'DRIVER ASSIGNED', supporting: 'ETA 4 min' },
+  args: { title: 'Driver on the way', supporting: 'ETA 4 min' },
 };
 
 export const Arrived: Story = {
-  args: { title: 'Driver arrived', eyebrow: 'PICKUP', supporting: 'Waiting at pickup' },
+  args: { title: 'Driver arrived' },
 };
 
 export const InProgress: Story = {
-  args: { title: 'On the way', eyebrow: 'LIVE TRIP', supporting: 'Destination · Escazú' },
+  args: { title: 'On the way', supporting: 'Destination · Escazú' },
 };
 
 export const CompletedReceipt: Story = {

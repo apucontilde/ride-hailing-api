@@ -200,6 +200,32 @@ describe('rider RidePaymentSection Cash and completion states', () => {
     expect(errorHtml).not.toContain('rider-ride-payment-option-none');
   });
 
+  it('renders active Cash payment as one compact row and hides the long supporting sentence', () => {
+    const html = renderSection({
+      ride: ride({ status: 'in_progress', payment_status: 'pending', payment_method_type: 'cash' }),
+      status: 'in_progress',
+      onRefresh: NOOP,
+    });
+    expect(html).toContain('data-testid="rider-ride-payment-summary"');
+    expect(html).toContain('data-testid="rider-ride-payment-method"');
+    expect(html).toContain('aria-label="Payment method: Cash"');
+    expect(html).toContain('data-testid="rider-ride-payment-status"');
+    expect(html).toContain('aria-label="Payment status: Payment pending"');
+    expect(html).toContain('Payment pending');
+    expect(html).toContain('data-testid="rider-ride-payment-refresh"');
+    expect(html).toContain('data-testid="rider-ride-payment-change"');
+    expect(html).not.toContain('Payment method</span>');
+    expect(html).not.toContain('Payment status</span>');
+    expect(html).not.toContain('Pay the driver directly. The app only records that payment was received.');
+  });
+
+  it('keeps the long Cash supporting sentence on the completed receipt section', () => {
+    const html = renderSection({ status: 'completed' });
+    expect(html).toContain('Pay the driver directly. The driver confirms receipt in their app.');
+    expect(html).toContain('Payment method');
+    expect(html).toContain('Payment status');
+  });
+
   it('uses unknown fallback for missing/malformed method type and never infers Cash', () => {
     const html = renderSection({
       ride: ride({ payment_status: 'paid', payment_method_type: 'CASH' }),

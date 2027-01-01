@@ -246,8 +246,18 @@ describe('ride status live region dedup', () => {
     expect(arrived).not.toBe(first);
     expect(arrived.primary).toBe('Driver arrived');
     expect(arrived.supporting).toBe('Waiting at pickup');
-    expect(liveStatusAnnouncement({ primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' }))
+    expect(liveStatusAnnouncement({ primary: 'Finding a driver' }))
       .toBe('Finding a driver');
+  });
+
+  it('announces active trip copy matching the visible primary and supporting lines', () => {
+    const active = riderStatusCopy('accepted', { etaSeconds: 240 });
+    expect(active).toEqual({ primary: 'Driver on the way', supporting: 'ETA 4 min' });
+    expect(liveStatusAnnouncement(active)).toBe('Driver on the way. ETA 4 min');
+    expect(liveStatusAnnouncement(riderStatusCopy('pending'))).toBe('Finding a driver');
+    expect(liveStatusAnnouncement(riderStatusCopy('driver_arrived'))).toBe('Driver arrived');
+    expect(liveStatusAnnouncement(riderStatusCopy('in_progress', { destinationLabel: 'Escazú' })))
+      .toBe('On the way. Destination · Escazú');
   });
 
   it('renders one polite header live region with stable testID and supporting text', () => {

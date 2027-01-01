@@ -175,12 +175,13 @@ Feedback.
    auto-retry; stale/dismissed snapshots never submit; body carries exactly one explicit payment
    field — Cash `{payment_method_type:'cash'}` with no `payment_method_id`, or saved
    `{payment_method_id}` only); rider location ping; WS `ride.updated` `{pending}` → `{accepted}`;
-   `eta_seconds=300` shows "ETA unavailable"; a `cancelled` frame with `cancelled_by: driver`
-   converges Home and shows the inline polite `rider-driver-cancelled-notice` card with
-   `Cancelled by driver` + the reason label fetched from `GET /api/v1/rides/:id` (generic
-   `Driver cancelled the ride` on missing/failed reason; no driver note or fee), dismissed by
-   `rider-driver-cancelled-continue` and recovered on reopen/reconnect until dismissed;
-   matching map markers use snapped-or-raw ride
+   `eta_seconds=300` shows "ETA unavailable"; matching status renders only its primary
+   `Finding a driver` line (no eyebrow micro-label) and the polite announcement matches the visible
+   text; a `cancelled` frame with `cancelled_by: driver` converges Home and shows the inline
+   polite `rider-driver-cancelled-notice` card with `Cancelled by driver` + the reason label
+   fetched from `GET /api/v1/rides/:id` (generic `Driver cancelled the ride` on missing/failed
+   reason; no driver note or fee), dismissed by `rider-driver-cancelled-continue` and recovered on
+   reopen/reconnect until dismissed; matching map markers use snapped-or-raw ride
    endpoints while estimate routes force raw for the whole itinerary, with raw labels/addresses.
 5. **Active trip** — `rider-05-active-trip`. `GET /api/v1/rides/current`, WS `driver.location`,
    WS `ride.updated` (`driver_arrived`, `in_progress`); destination change = confirm →
@@ -191,7 +192,12 @@ Feedback.
    `ride.updated` additive raw+snapped `PlaceInfo` pickup/dropoff fields merge under
    ride/version/generation/terminal guards (clearing a stale destination snap and mirroring the
    destination sentinel), while `ride.stop_progress` carries no coordinates and preserves existing
-   stop snaps. The active ride payment section reads authoritative ride method/status; its open-ride
+   stop snaps. The active ride status header has no eyebrow micro-label: `Driver on the way` keeps
+   its known `ETA N min` supporting line, `Driver arrived` shows only `Driver arrived` (no
+   `Waiting at pickup`), and `On the way` keeps the short `Destination · <address>` line. The active
+   ride payment section reads authoritative ride method/status and renders one compact method/status
+   row (`Cash · Payment pending`) with a long active Cash supporting sentence hidden while the ride
+   is active (still shown on the completed receipt/confirmation surfaces); its open-ride
    picker keeps `rider-ride-payment-option-cash` visible/enabled regardless of saved-method
    loading/error (loading/error rows beside it; no retired none option) and change submits explicit Cash
    `{payment_method_type:'cash', expected_version?}` with no `payment_method_id` or

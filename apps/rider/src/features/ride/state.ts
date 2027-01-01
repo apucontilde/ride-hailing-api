@@ -153,7 +153,8 @@ export function stageForStatus(status: string | undefined, current: RiderStage):
 
 export interface RiderStatusCopy {
   readonly primary: string;
-  readonly eyebrow: string;
+  /** Receipt/terminal states only; active matching/trip stages render no eyebrow. */
+  readonly eyebrow?: string;
   readonly supporting?: string;
 }
 
@@ -231,21 +232,19 @@ export function riderStatusCopy(
   }
   switch (status) {
     case 'pending':
-      return { primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' };
+      return { primary: 'Finding a driver' };
     case 'accepted':
       return {
         primary: 'Driver on the way',
-        eyebrow: 'DRIVER ASSIGNED',
-        supporting: isUnknownEta(options.etaSeconds) ? undefined : `ETA ${etaLabel(options.etaSeconds)}`,
+        ...(isUnknownEta(options.etaSeconds)
+          ? {}
+          : { supporting: `ETA ${etaLabel(options.etaSeconds)}` }),
       };
     case 'driver_arrived':
-      return options.arrivalGeofenceEnabled === false
-        ? { primary: 'Driver arrived', eyebrow: 'PICKUP' }
-        : { primary: 'Driver arrived', eyebrow: 'PICKUP', supporting: 'Waiting at pickup' };
+      return { primary: 'Driver arrived' };
     case 'in_progress':
       return {
         primary: 'On the way',
-        eyebrow: 'LIVE TRIP',
         supporting: options.destinationLabel ? `Destination · ${options.destinationLabel}` : 'Destination',
       };
     case 'completed':
@@ -255,7 +254,7 @@ export function riderStatusCopy(
     case 'no_driver_available':
       return { primary: 'No driver available', eyebrow: 'RIDE STATUS' };
     default:
-      return { primary: 'Finding a driver', eyebrow: 'RIDE REQUESTED' };
+      return { primary: 'Finding a driver' };
   }
 }
 

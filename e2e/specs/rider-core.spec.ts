@@ -687,6 +687,8 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-map-locator')).toBeVisible();
       await expect(tid(page, 'rider-matching-status')).toBeVisible();
       await expect(tid(page, 'rider-matching').getByText('Finding a driver', { exact: true })).toHaveCount(1);
+      await expect(tid(page, 'rider-matching-status')).not.toContainText('RIDE REQUESTED');
+      await expect(tid(page, 'rider-ride-payment-summary')).toBeVisible();
       await expect(tid(page, 'rider-eta-unavailable')).toBeVisible();
       await expect(page.getByText(/^ETA \d+ min$/)).toHaveCount(0);
 
@@ -696,6 +698,8 @@ test.describe('rider core loop — Expo web', () => {
       await expect(tid(page, 'rider-trip')).toBeVisible({ timeout: 45_000 });
       await expect(tid(page, 'rider-map-locator')).toBeVisible();
       await expect(tid(page, 'rider-trip-status')).toBeVisible();
+      await expect(tid(page, 'rider-trip-status')).not.toContainText('DRIVER ASSIGNED');
+      await expect(tid(page, 'rider-ride-payment-summary')).toBeVisible();
       await expect(tid(page, 'rider-driver-marker')).toBeVisible({ timeout: 45_000 });
 
       // Destination change is a confirm-then-PUT, not a silent move.
@@ -1663,7 +1667,12 @@ test.describe('rider core loop — Expo web', () => {
       }
       await expect(tid(page, 'rider-ride-payment-method')).toContainText('Cash');
       await expect(tid(page, 'rider-ride-payment-status')).toContainText('Payment pending');
-      await expect(tid(page, 'rider-trip')).toContainText(
+      await expect(tid(page, 'rider-ride-payment-summary')).toBeVisible();
+      await expect(tid(page, 'rider-ride-payment-method'))
+        .toHaveAttribute('aria-label', 'Payment method: Cash');
+      await expect(tid(page, 'rider-ride-payment-status'))
+        .toHaveAttribute('aria-label', 'Payment status: Payment pending');
+      await expect(tid(page, 'rider-trip')).not.toContainText(
         'Pay the driver directly. The app only records that payment was received.',
       );
 

@@ -1008,10 +1008,12 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
 
     const arrived = renderStory(tripMeta, Arrived);
     expect(arrived).toContain('Driver arrived');
-    expect(arrived).toContain('Waiting at pickup');
+    expect(arrived).not.toContain('Waiting at pickup');
+    expect(arrived).not.toContain('PICKUP');
 
     const tripCashPending = renderStory(tripMeta, TripCashPending);
     expectTestIDs(tripCashPending, [
+      'rider-ride-payment-summary',
       'rider-ride-payment-method',
       'rider-ride-payment-status',
       'rider-ride-payment-change',
@@ -1019,7 +1021,7 @@ describe('composed rider Storybook states cover the planned surfaces', () => {
     ]);
     expect(tripCashPending).toContain('Cash');
     expect(tripCashPending).toContain('Payment pending');
-    expect(tripCashPending).toContain(
+    expect(tripCashPending).not.toContain(
       'Pay the driver directly. The app only records that payment was received.',
     );
 

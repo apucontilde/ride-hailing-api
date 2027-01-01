@@ -101,37 +101,81 @@ export function RidePaymentSection({
   const cashReportedPending = cashMethod
     && snapshot.status === 'pending'
     && cashPaymentReportedAt(ride) !== undefined;
+  const activeRide = canChange;
 
   return (
     <View style={{ gap: theme.space[2] }}>
-      <View testID="rider-ride-payment-method" style={{ gap: theme.space[1] }}>
-        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-          Payment method
-        </Text>
-        <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
-          {methodLabel}
-        </Text>
-        {methodDetail ? (
-          <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-            {methodDetail}
-          </Text>
-        ) : null}
-      </View>
+      {activeRide ? (
+        <View testID="rider-ride-payment-summary" style={{ gap: theme.space[1] }}>
+          <View
+            style={{
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              gap: theme.space[2],
+            }}
+          >
+            <Text
+              testID="rider-ride-payment-method"
+              accessibilityLabel={`Payment method: ${methodLabel}`}
+              style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}
+            >
+              {methodLabel}
+            </Text>
+            <Text
+              accessibilityElementsHidden
+              importantForAccessibility="no"
+              style={{ color: theme.color.muted, ...bodyText(theme), fontSize: theme.font.body * textScale }}
+            >
+              ·
+            </Text>
+            <StatusChip
+              testID="rider-ride-payment-status"
+              accessibilityLabel={`Payment status: ${copy.statusLabel}`}
+              label={copy.statusLabel}
+              tone={snapshot.status === 'paid' ? 'accent' : 'neutral'}
+              density="compact"
+              textScale={textScale}
+            />
+          </View>
+          {methodDetail ? (
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+              {methodDetail}
+            </Text>
+          ) : null}
+        </View>
+      ) : (
+        <>
+          <View testID="rider-ride-payment-method" style={{ gap: theme.space[1] }}>
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+              Payment method
+            </Text>
+            <Text style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}>
+              {methodLabel}
+            </Text>
+            {methodDetail ? (
+              <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+                {methodDetail}
+              </Text>
+            ) : null}
+          </View>
 
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: theme.space[2] }}>
-        <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
-          Payment status
-        </Text>
-        <StatusChip
-          testID="rider-ride-payment-status"
-          label={copy.statusLabel}
-          tone={snapshot.status === 'paid' ? 'accent' : 'neutral'}
-          density="compact"
-          textScale={textScale}
-        />
-      </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: theme.space[2] }}>
+            <Text style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}>
+              Payment status
+            </Text>
+            <StatusChip
+              testID="rider-ride-payment-status"
+              label={copy.statusLabel}
+              tone={snapshot.status === 'paid' ? 'accent' : 'neutral'}
+              density="compact"
+              textScale={textScale}
+            />
+          </View>
+        </>
+      )}
 
-      {copy.detail ? (
+      {copy.detail && !activeRide ? (
         <Text
           accessibilityLiveRegion="polite"
           style={{ color: theme.color.muted, ...metaText(theme), fontSize: theme.font.meta * textScale }}

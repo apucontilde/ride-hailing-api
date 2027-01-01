@@ -58,19 +58,15 @@ describe('rider arrival-geofence capability gating', () => {
     expect(resolveArrivalGeofenceCapability(disabled)).toBe(false);
   });
 
-  it('keeps authoritative driver_arrived status while hiding proximity supporting copy when off', () => {
+  it('keeps authoritative driver_arrived status without extra proximity copy regardless of capability', () => {
     expect(riderStatusCopy('driver_arrived', { arrivalGeofenceEnabled: true })).toEqual({
       primary: 'Driver arrived',
-      eyebrow: 'PICKUP',
-      supporting: 'Waiting at pickup',
     });
     expect(riderStatusCopy('driver_arrived', { arrivalGeofenceEnabled: false })).toEqual({
       primary: 'Driver arrived',
-      eyebrow: 'PICKUP',
     });
     expect(riderStatusCopy('accepted', { arrivalGeofenceEnabled: false, etaSeconds: 120 })).toEqual({
       primary: 'Driver on the way',
-      eyebrow: 'DRIVER ASSIGNED',
       supporting: 'ETA 2 min',
     });
   });

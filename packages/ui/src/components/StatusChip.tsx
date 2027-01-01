@@ -11,6 +11,7 @@ export interface StatusChipProps {
   density?: Density;
   mode?: TokenMode;
   testID?: string;
+  accessibilityLabel?: string;
   textScale?: number;
 }
 
@@ -20,6 +21,7 @@ export function StatusChip({
   density = 'default',
   mode,
   testID,
+  accessibilityLabel,
   textScale = 1,
 }: StatusChipProps) {
   const t = useTheme(mode);
@@ -29,6 +31,7 @@ export function StatusChip({
   return (
     <View
       testID={testID}
+      accessibilityLabel={accessibilityLabel}
       accessibilityLiveRegion="polite"
       style={{
         backgroundColor: background,
