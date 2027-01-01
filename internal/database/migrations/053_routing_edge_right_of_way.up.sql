@@ -1,7 +1,7 @@
 -- 053_routing_edge_right_of_way.up.sql
 --
 -- Right-of-way edge attributes for the NATIVE routing engine
--- (api_plans/01_[routing]_right_of_way.md, stage 01).
+-- (api_plans/STATUS.md [routing], right-of-way stage 01).
 --
 -- road_network_edges_pgr.cost stays pure road metres: no penalty, multiplier
 -- or sentinel is ever written into cost. Search weight is computed in Go from

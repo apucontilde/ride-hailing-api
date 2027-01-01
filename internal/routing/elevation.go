@@ -23,7 +23,7 @@ const (
 )
 
 // DefaultRoadClassFactors is the first-implementation right-of-way preference
-// profile (api_plans/01_[routing]_right_of_way.md): a multiplicative search
+// profile (api_plans/STATUS.md [routing], right-of-way stage 01): a multiplicative search
 // weight >= 1 per road class. Arterials keep the physical length (1.0), lower
 // classes are penalized so the search prefers the main road unless the minor
 // detour is meaningfully shorter. Class 0 is identity. These are named Go

@@ -1,6 +1,6 @@
 // Command osmtool extracts OSM via-node turn restrictions and resolves them
 // against the osm2pgrouting raw `ways` / `ways_vertices_pgr` tables populated by
-// scripts/import-road-network.sh (api_plans/02_[routing]_turn_restrictions.md).
+// scripts/import-road-network.sh (api_plans/STATUS.md [routing], turn restrictions).
 //
 // It is run by the importer while the raw ways tables still exist: it reads the
 // filtered OSM XML extract (the only source of relations), normalizes

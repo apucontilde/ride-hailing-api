@@ -230,6 +230,43 @@
   (shared strict `routeStateFromResponse`, no client leg stitching, no partial line; price runs
   only after route success and never after a stale/unmounted effect; trip route stops select
   non-destination server stops by `kind`) — landed in `rider_app_plans/STATUS.md` `[routing]`.
+- **Geometry-accurate road routing/polylines (landed 2027-01-01):** stored OSM geometry drives
+  snapping, coverage, arc-length snap fraction `S` (`OffsetM = S*cost`), partial-edge metrics and
+  stitching; canonical importer identity `road_edges.id = ways.gid` plus fail-closed geometry
+  integrity gate; production loader joins `road_edges` in one query and rejects missing/invalid
+  geometry (actionable re-import hint, `500`, never chord/estimate fallback, programmatic chords
+  kept for synthetic graphs/tests) — `scripts/import-road-network.sh:688,905-990`,
+  `internal/repository/navigation_repo.go:761,840`, `internal/routing/geometry.go:30,70,116,255`,
+  `internal/routing/edgesnap.go:55,401,426,489`, `internal/routing/routing.go:47,229,236`;
+  tests `internal/routing/geometry_test.go`, `internal/routing/edgesnap_test.go`,
+  `internal/repository/{navigation_road_geometry_test.go,road_geometry_integration_test.go,road_geometry_importer_integration_test.go}`,
+  `internal/service/navigation_road_geometry_test.go`; landed `cfde2f0`.
+- **Right-of-way stage 01 — directionality + road-class preference (landed 2027-01-01,
+  default-off):** migration `053` adds `oneway`/`highway_type`/`road_class`/`osm_way_id`/
+  `max_speed_kmh` with `cost` kept pure metres; importer copies direction+class with integrity
+  gate; `NewGraph` omits forbidden adjacency, partial-edge roots/same-edge obey direction, and
+  class factors `>=1` only weight search (`DefaultRoadClassFactors`, zero-value flat identity);
+  `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED` global default-off, flag-off keeps old 4-column
+  undirected path, flag-on missing schema fails closed `500` —
+  `internal/database/migrations/053_routing_edge_right_of_way.up.sql:25`,
+  `scripts/import-road-network.sh:723-849`, `internal/routing/routing.go:47,135,229`,
+  `internal/routing/elevation.go:25,37,155`, `internal/routing/edgesnap.go:401`,
+  `internal/repository/navigation_repo.go:761,827`,
+  `internal/config/config.go:526`, `internal/features/features.go:23,34`;
+  tests `internal/routing/right_of_way_test.go`, `internal/repository/right_of_way_test.go`,
+  `internal/config/right_of_way_flag_test.go`; landed `4979c5a`.
+- **Right-of-way stage 02 — OSM turn restrictions (landed 2027-01-01, default-off):** migration
+  `054` `road_turn_restrictions` (via-node `no`/`only`, region FKs); importer keeps
+  `r/type=restriction` and `cmd/osmtool` resolves from-way/via-node/to-way while skipping
+  way-via/conditional/except/unknown with a count report; loader validates fail-closed (row
+  id/region/re-import hint); state-expanded edge-based A* enforces `no_*`/`only_*` on vertex and
+  partial-edge junctions, `ErrNoRoute` → `500`; `FEATURE_ROUTING_TURN_RESTRICTIONS_ENABLED`
+  global default-off, flag-off never touches the table — `internal/database/migrations/054_turn_restrictions.up.sql:17`,
+  `scripts/import-road-network.sh:312-343,547-570,851-854`, `cmd/osmtool/{main.go:38,restrictions.go:66,106,231,373}`,
+  `internal/repository/navigation_repo.go:953,972`, `internal/routing/turnrestrictions.go:26,57,157,258`,
+  `internal/config/config.go:527`, `internal/features/features.go:30,34`;
+  tests `internal/routing/turnrestrictions_test.go`, `cmd/osmtool/restrictions_test.go`,
+  `internal/repository/navigation_turn_restrictions_test.go`; landed `3d68590`/`c099a98`.
 
 ### [logging]
 - **Routing/fare failure diagnostics:** itinerary errors include `leg i/N` and
@@ -1203,9 +1240,6 @@ The index below keeps every used bug number resolvable for cross-file references
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[routing]_road_geometry.md` | routing | landed road-edge snapped routing endpoints (`STATUS.md` `[routing]`) | **Open — geometry-accurate road routing/polylines**: importer preserves `ways.gid` into `road_edges.id` + geometry integrity gate (current pgr/geometry ID match only 936/182,903); native graph loads stored `road_edges.geom` LineStrings, snaps/projects/coverage/partial-edge metrics/polylines along full geometry (arc-length `S`, full-edge cost preserved, deadband/clamp once), fail-closed missing/invalid geometry, tests/benchmarks/runbook/docs sync; cross-domain chain head for rider `routing` stage 01 + driver stage 02. |
-| `01_[routing]_right_of_way.md` | routing | `[routing]_road_geometry.md` (open chain head) | **Stage 01 — directionality + road-class preference**: migration adds `oneway`/`highway_type`/`road_class`/`osm_way_id` to `road_network_edges_pgr` (cost stays metres), importer copies direction+class, directed adjacency + direction-aware partial edges, Go class weights (penalty >= 1, flat identity default), boot-time default-off `FEATURE_ROUTING_RIGHT_OF_WAY_ENABLED`, fail-closed loader, tests/benchmarks/docs; wire contract unchanged |
-| `02_[routing]_turn_restrictions.md` | routing | `01_[routing]_right_of_way.md` (open) | **Stage 02 — turn restrictions**: `road_turn_restrictions` table, importer filter `r/type=restriction` + via-node resolution (skip way-via/conditional/except), loader fail-closed validation, state-expanded (edge-based) A* enforcing `no_*`/`only_*` at junctions and partial-edge boundaries, tests/benchmarks/docs; wire contract unchanged |
 | `[elevation]_duration_calibration_data.md` | elevation | landed elevation cost model + DEM ingest + default-on flip (`STATUS.md` `[routing]`); landed actual trip distance/duration capture (`STATUS.md` `[tracking]`) | **Chain head — local dataset partial/data-blocked; reconciled external reference landed (2026-12-29)** — `cmd/calibtool` + tracked artifact/schema/fit procedure/coverage report landed; local run has 0 qualifying rides/segments so `acceptance.met=false`. External shape-only reference (Chen et al. 2017, PLoS ONE, `doi:10.1371/journal.pone.0184142`) reconciled in `data/elevation_duration_calibration/external_reference_*` with citation/extraction/limitations/fit procedure and executed output `external_reference_fit_result.md`; supported for `kUp`/`kDown` only (fixed local `v0`, `vFloor` uncalibrated, `|g|<=0.04`). Remaining: collect real completed ride traces meeting the acceptance bar for a full local four-constant fit |
 | `01_[elevation]_duration_model.md` | elevation | `[elevation]_duration_calibration_data.md` (open chain head) | Grade-aware `total_duration_s`; **partial — external shape-only fallback implemented and verified (STATUS `[elevation]`); remaining: local full four-constant calibration (local `vFloor`/`v0`) and owner reconciliation of the documented downhill branch `1−kDown·|g|` whose constraint forces `kDown=0`**. Distance stays true meters; flat fallback preserved |
 | `[elevation]_pgrouting_parity.md` | elevation | landed pgRouting engine + `elevation_m`/cost model (`STATUS.md` `[routing]`) | **Deferred** — `reverse_cost`/`cost_ascent` migration + elevation-aware edges SQL, backfilled by a script referenced from `import-osm` |

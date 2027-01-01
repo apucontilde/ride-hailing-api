@@ -1,6 +1,6 @@
 -- 054_turn_restrictions.up.sql
 --
--- Right-of-way stage 02 (api_plans/02_[routing]_turn_restrictions.md):
+-- Right-of-way stage 02 (api_plans/STATUS.md [routing]):
 -- OSM via-node turn restrictions scoped to a routing region.
 --
 -- Fresh-start additive schema. Edge ids are road_network_edges_pgr.id

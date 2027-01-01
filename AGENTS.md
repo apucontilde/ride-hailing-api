@@ -253,8 +253,8 @@ Success (200) keeps the existing fields plus additive `snapped_waypoints`:
 {"polyline":[{"lat":9.9336,"lng":-84.0831},"...road-following..."],"total_distance_m":2094,"total_duration_s":190,"total_ascent_m":85,"total_descent_m":40,"elevation_aware":true,"is_estimate":false,"snapped_waypoints":[{"raw_lat":9.9333,"raw_lng":-84.0833,"snapped_lat":9.9336,"snapped_lng":-84.0831},{"raw_lat":9.94,"raw_lng":-84.1,"snapped_lat":9.9398,"snapped_lng":-84.1002}]}
 ```
 
-**Road-edge snapped endpoints with stored road geometry (prior landed capability; stored-geometry
-slice owned by open `api_plans/[routing]_road_geometry.md`):** every endpoint
+**Road-edge snapped endpoints with stored road geometry (landed capability, `api_plans/STATUS.md`
+`[routing]`):** every endpoint
 (pickup, dropoff, ordered stops, and driver current-location origin) is projected onto the nearest
 routable road **edge** along its stored OSM geometry polyline (`road_edges.geom`, canonical identity
 `(region_id,id,source,target)` with the importer preserving `road_edges.id = ways.gid`; local

@@ -1,15 +1,16 @@
 ---
 tag: routing
 depends_on:
-  - "api_plans/[routing]_road_geometry.md"
+  - "landed geometry-accurate road routing/polylines (api_plans/STATUS.md [routing])"
   - "rider_app_plans/01_[routing]_route_geometry_rendering.md"
 status: open
 ---
 
 # Driver: road-geometry polyline rendering (stage 02)
 
-> **Stage 02 of the cross-domain `routing` road-geometry chain.** The API head
-> (`api_plans/[routing]_road_geometry.md`) returns road-following polylines; rider stage 01 owns
+> **Stage 02 of the cross-domain `routing` road-geometry chain.** The landed API head
+> (`api_plans/STATUS.md` `[routing]`: geometry-accurate road routing/polylines) returns
+> road-following polylines; rider stage 01 owns
 > the shared `@poc/mapkit` geometry validation/paint contract (round joins; solid round caps,
 > dashed estimate butt caps). This stage adopts that shared contract in the driver app and
 > verifies the driver trip/offer route experience end-to-end.

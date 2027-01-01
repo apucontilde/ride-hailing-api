@@ -12,7 +12,7 @@ import (
 )
 
 // Live-Postgres regression for the geometry-accurate graph loader
-// (api_plans/[routing]_road_geometry.md). TEMP tables on a single connection
+// (api_plans/STATUS.md [routing], geometry-accurate road routing). TEMP tables on a single connection
 // shadow the real network so the shared dev import is never touched.
 
 func seedCurvedGeometryRegion(t *testing.T) *sqlx.DB {

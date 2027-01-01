@@ -1,15 +1,16 @@
 ---
 tag: routing
 depends_on:
-  - "api_plans/[routing]_road_geometry.md"
+  - "landed geometry-accurate road routing/polylines (api_plans/STATUS.md [routing])"
   - "landed shared mapkit route/snap/framing contracts (rider_app_plans/STATUS.md)"
 status: open
 ---
 
 # Rider + shared mapkit: road-geometry polyline rendering (stage 01)
 
-> **Stage 01 of the cross-domain `routing` road-geometry chain.** The API head
-> (`api_plans/[routing]_road_geometry.md`) makes ready route polylines follow stored OSM
+> **Stage 01 of the cross-domain `routing` road-geometry chain.** The landed API head
+> (`api_plans/STATUS.md` `[routing]`: geometry-accurate road routing/polylines) makes ready route
+> polylines follow stored OSM
 > `road_edges.geom`; this stage owns the shared `@poc/mapkit` rendering contract and the rider
 > consumption/E2E verification. No client geometry math: the app renders API coordinates verbatim.
 
