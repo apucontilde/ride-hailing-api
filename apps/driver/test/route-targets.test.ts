@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { routeStateFromResponse } from '@poc/mapkit';
-import { nativePolylineProps } from '@poc/mapkit/react-native';
+import {
+  nativeLineFeature,
+  nativePolylineLayout,
+  nativePolylinePaint,
+  nativePolylineProps,
+  nativeRouteLine,
+} from '@poc/mapkit/react-native';
 import { webRouteLine } from '@poc/mapkit/web';
-import { routeLineFeature, routeLineLayout, routeLinePaint } from '../src/features/trip/routeGeoJson';
 import { displayRouteMarkers } from '../src/features/trip/displayMarkers';
 import { resolveMapDisplayPoints, resolveMapFramingPoints } from '../src/features/trip/mapTypes';
 import { routeTargetsForStage } from '../src/features/trip/routeTargets';
@@ -359,12 +364,12 @@ describe('driver route rendering during an in-progress trip', () => {
     expect(nativeLine?.coordinates).toEqual([DRIVER, DROPOFF]);
     expect(nativeLine).not.toBeNull();
     if (!nativeLine) return;
-    expect(routeLineFeature(nativeLine).geometry.coordinates).toEqual([
+    expect(nativeLineFeature(nativeLine).geometry.coordinates).toEqual([
       [DRIVER.lng, DRIVER.lat],
       [DROPOFF.lng, DROPOFF.lat],
     ]);
-    expect(routeLinePaint(nativeLine)['line-color']).toBe(tokens.color.route);
-    expect(routeLinePaint(nativeLine)['line-width']).toBe(3.5);
+    expect(nativePolylinePaint(nativeLine)['line-color']).toBe(tokens.color.route);
+    expect(nativePolylinePaint(nativeLine)['line-width']).toBe(3.5);
   });
 
   it('keeps no line at all when the route response failed or was empty', () => {
@@ -424,12 +429,12 @@ describe('driver route geometry rendering (curved/dense road polylines)', () => 
     expect(nativeLine?.dashed).toBe(false);
     if (!nativeLine) return;
     expect(nativeLine.coordinates).toHaveLength(DENSE_CURVED.length);
-    expect(routeLineFeature(nativeLine).geometry.coordinates).toEqual(EXPECTED_LNG_LAT);
-    expect(routeLinePaint(nativeLine)).toMatchObject({
+    expect(nativeLineFeature(nativeLine).geometry.coordinates).toEqual(EXPECTED_LNG_LAT);
+    expect(nativePolylinePaint(nativeLine)).toMatchObject({
       'line-color': tokens.color.route,
       'line-width': 3.5,
     });
-    expect(routeLinePaint(nativeLine)['line-dasharray']).toBeUndefined();
+    expect(nativePolylinePaint(nativeLine)['line-dasharray']).toBeUndefined();
   });
 
   it('keeps estimate geometry verbatim and dashed on web and native', () => {
@@ -450,8 +455,8 @@ describe('driver route geometry rendering (curved/dense road polylines)', () => 
     expect(nativeLine?.dashed).toBe(true);
     expect(nativeLine?.coordinates).toEqual(DENSE_CURVED);
     if (!nativeLine) return;
-    expect(routeLineFeature(nativeLine).geometry.coordinates).toEqual(EXPECTED_LNG_LAT);
-    expect(routeLinePaint(nativeLine)['line-dasharray']).toEqual([...nativeLine.dashArray ?? []]);
+    expect(nativeLineFeature(nativeLine).geometry.coordinates).toEqual(EXPECTED_LNG_LAT);
+    expect(nativePolylinePaint(nativeLine)['line-dasharray']).toEqual([...nativeLine.dashArray ?? []]);
     expect(nativeLine.dashArray?.length).toBe(2);
   });
 
@@ -483,52 +488,47 @@ describe('driver route geometry rendering (curved/dense road polylines)', () => 
       'line-join': 'round',
       'line-cap': 'butt',
     });
-    expect(routeLineLayout(readyNative)).toEqual({
+    expect(nativePolylineLayout(readyNative)).toEqual({
       'line-join': 'round',
       'line-cap': 'round',
     });
-    expect(routeLineLayout(estimateNative)).toEqual({
+    expect(nativePolylineLayout(estimateNative)).toEqual({
       'line-join': 'round',
       'line-cap': 'butt',
     });
-    expect(routeLinePaint(readyNative)).toEqual({
+    expect(nativePolylinePaint(readyNative)).toEqual({
       'line-color': tokens.color.route,
       'line-width': 3.5,
     });
-    expect(routeLinePaint(estimateNative)['line-dasharray']).toEqual([...estimateNative.dashArray ?? []]);
+    expect(nativePolylinePaint(estimateNative)['line-dasharray']).toEqual([...estimateNative.dashArray ?? []]);
   });
 
-  it('forwards shared join/cap as layout, never paint, without local rules', () => {
-    const state = routeStateFromResponse({
+  it('consumes the shared nativeRouteLine join/cap layout and paint with no local rules', () => {
+    const readyState = routeStateFromResponse({
       polyline: DENSE_CURVED,
       is_estimate: false,
     });
-    const base = nativePolylineProps(state, tokens);
-    expect(base).not.toBeNull();
-    if (!base) return;
-    const sharedReady = { ...base, lineJoin: 'round', lineCap: 'round' } as typeof base;
-    expect(routeLinePaint(sharedReady)).toEqual({
+    const estimateState = routeStateFromResponse({
+      polyline: DENSE_CURVED,
+      is_estimate: true,
+    });
+    const ready = nativeRouteLine(readyState, tokens);
+    const estimate = nativeRouteLine(estimateState, tokens);
+    expect(ready).not.toBeNull();
+    expect(estimate).not.toBeNull();
+    if (!ready || !estimate) return;
+
+    expect(ready.layout).toEqual({ 'line-join': 'round', 'line-cap': 'round' });
+    expect(ready.paint).toEqual({
       'line-color': tokens.color.route,
       'line-width': 3.5,
     });
-    expect(routeLineLayout(sharedReady)).toEqual({
-      'line-join': 'round',
-      'line-cap': 'round',
-    });
-    const estimate = nativePolylineProps(
-      routeStateFromResponse({ polyline: DENSE_CURVED, is_estimate: true }),
-      tokens,
-    );
-    expect(estimate).not.toBeNull();
-    if (!estimate) return;
-    const sharedEstimate = { ...estimate, lineJoin: 'round', lineCap: 'butt' } as typeof estimate;
-    const estimatePaint = routeLinePaint(sharedEstimate);
-    expect(routeLinePaint(sharedEstimate)).not.toHaveProperty('line-join');
-    expect(routeLineLayout(sharedEstimate)).toEqual({
-      'line-join': 'round',
-      'line-cap': 'butt',
-    });
-    expect(estimatePaint['line-dasharray']).toEqual([...estimate.dashArray ?? []]);
+    expect(ready.paint).not.toHaveProperty('line-join');
+    expect(ready.feature.geometry.coordinates).toEqual(EXPECTED_LNG_LAT);
+    expect(estimate.layout).toEqual({ 'line-join': 'round', 'line-cap': 'butt' });
+    expect(estimate.paint['line-dasharray']).toEqual([...estimate.props.dashArray ?? []]);
+    expect(estimate.paint).not.toHaveProperty('line-join');
+    expect(nativeRouteLine({ status: 'error' }, tokens)).toBeNull();
   });
 
   it('passes through ordered pending stops, drops passed stops, and never duplicates the destination', () => {

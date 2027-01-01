@@ -17,10 +17,9 @@ import {
   type MarkerKind,
   type MarkerSpecOptions,
 } from '@poc/mapkit';
-import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
+import { nativeMapOptions, nativeRouteLine } from '@poc/mapkit/react-native';
 import { Icon, LocatorControl, useTheme } from '@poc/ui';
 import { mapKitTokens } from './tokens';
-import { routeLineFeature, routeLineLayout, routeLinePaint } from './routeGeoJson';
 import {
   resolveMapDisplayPoints,
   resolveMapFramingPoints,
@@ -49,7 +48,7 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
     () => resolveMapFramingPoints(route, display),
     [route, display],
   );
-  const line = nativePolylineProps(route, tokens);
+  const line = nativeRouteLine(route, tokens);
   const [cameraVersion, setCameraVersion] = useState(0);
   const cameraRef = useRef<CameraRef | null>(null);
   const [locatorFocus, setLocatorFocusState] = useState<LocatorFocus>('idle');
@@ -197,13 +196,13 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
       >
         <Camera key={`camera-${cameraVersion}`} ref={cameraRef} center={center} zoom={DEFAULT_ZOOM} />
         {line ? (
-          <GeoJSONSource id="driver-route-source" data={routeLineFeature(line)}>
+          <GeoJSONSource id="driver-route-source" data={line.feature as unknown as GeoJSON.GeoJSON}>
             <Layer
               id="driver-route-line"
               source="driver-route-source"
               type="line"
-              layout={routeLineLayout(line)}
-              paint={routeLinePaint(line)}
+              layout={line.layout}
+              paint={line.paint}
             />
           </GeoJSONSource>
         ) : null}
