@@ -1372,6 +1372,66 @@ test.describe('driver core loop — Expo web', () => {
     }
   });
 
+  test('rider cancellation shows a reason notice on Online, recovers on reload and Continue dismisses it', async ({ browser, request }) => {
+    test.slow();
+    const rider = await createAccount(request, uniqueCredentials('rider'));
+    const driver = await createAccount(request, uniqueCredentials('driver'));
+    const context = await newDriverContext(browser);
+    try {
+      const page = await context.newPage();
+      await goOnlineThroughUi(page, context, driver, request);
+      await requestRideViaApi(request, rider, { paymentMethod: 'cash' });
+
+      await expect(tid(page, 'driver-offer')).toBeVisible({ timeout: 45_000 });
+      await tid(page, 'driver-offer-accept').click();
+      await expect(tid(page, 'driver-trip')).toBeVisible({ timeout: 45_000 });
+      const accepted = await waitForRideStatus(
+        request,
+        driver,
+        ['accepted', 'driver_arrived'],
+        45_000,
+      );
+
+      const { token } = await apiLogin(request, rider);
+      const cancelled = await request.post(`${API_BASE_URL}/api/v1/rides/${accepted.id}/cancel`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Idempotency-Key': `e2e-rider-cancel-notice-${Date.now()}`,
+        },
+        data: { reason_code: 'rider_changed_plan' },
+      });
+      if (!cancelled.ok()) {
+        throw new Error(`rider cancel failed: ${cancelled.status()} ${await cancelled.text()}`);
+      }
+      await waitForRideStatus(request, rider, ['cancelled'], 20_000, accepted.id);
+
+      const notice = tid(page, 'driver-rider-cancelled-notice');
+      await expect(notice).toBeVisible({ timeout: 30_000 });
+      await expect(notice).toContainText('Rider cancelled the ride');
+      await expect(tid(page, 'driver-rider-cancelled-reason')).toContainText('Rider changed plans');
+      await expect(notice).not.toContainText(/payment|tip|fee/i);
+      await expect(tid(page, 'driver-trip')).toHaveCount(0);
+      await expect(tid(page, 'driver-online-toggle')).toContainText('Go offline');
+
+      // Reload recovers the undismissed notice from the authoritative cancelled ride.
+      await page.reload();
+      await expect(tid(page, 'driver-online')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-rider-cancelled-notice')).toBeVisible({ timeout: 30_000 });
+      await expect(tid(page, 'driver-rider-cancelled-reason')).toContainText('Rider changed plans');
+
+      await tid(page, 'driver-rider-cancelled-continue').click();
+      await expect(tid(page, 'driver-rider-cancelled-notice')).toHaveCount(0);
+      await expect(tid(page, 'driver-online-toggle')).toContainText('Go offline');
+
+      // Dismissal marker survives reload for this account.
+      await page.reload();
+      await expect(tid(page, 'driver-online')).toBeVisible({ timeout: 45_000 });
+      await expect(tid(page, 'driver-rider-cancelled-notice')).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
   test('offer card renders the contract WS snapshot without leaking exact location', async ({ browser, request }) => {
     const rider = await createAccount(request, uniqueCredentials('rider'));
     const driver = await createAccount(request, uniqueCredentials('driver'));

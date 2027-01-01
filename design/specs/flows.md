@@ -229,7 +229,16 @@ Feedback.
    REST fallback for pending offers; absent fields hide their rows. `ride.accept` / `ride.decline`
    (HTTP alternative `POST /api/v1/driver/rides/:id/accept`).
    `GET /api/v1/driver/rides/current` restores state on reconnect; exact addresses/route come from
-   the accepted ride read after accept.
+   the accepted ride read after accept. When the rider cancels the active ride (`ride.updated`
+   `status=cancelled`, `cancelled_by=rider`) the driver returns to Online & offers with a
+   non-blocking inline `driver-rider-cancelled-notice` card (polite live region) showing
+   `Rider cancelled the ride` plus the server catalog reason label fetched from
+   `GET /api/v1/driver/rides/:id` (generic line when the reason is missing or the fetch fails;
+   never rider notes, payment, fee or charge details). `driver-rider-cancelled-continue` dismisses
+   it and persists a per-account+ride dismissal marker; the notice also clears on a new offer/ride
+   or sign-out, recovers on reopen/reconnect while recent and undismissed, and never blocks offers
+   or the online toggle (driver stays online/dispatch-eligible). Driver-initiated cancellations
+   keep `driver-cancel-success`; `no_driver_available` remains a separate silent reset.
 3. **Enroute** — `driver-03-trip-enroute`. WS `ride.updated {accepted}`; continued location fixes
    (the raw current fix is the route origin); `near_pickup` on `driver.location` is advisory only and
    uses the snapped pickup geofence when valid else raw, never changing status. Ready route geometry
@@ -312,7 +321,7 @@ Feedback.
 | `rider-06-completion-receipt.excalidraw` | Completion + receipt | `GET /rides/:id/receipt`, `GET /rides/:id` (payment refresh), `POST /rides/:id/rate` | `ride.updated {completed}` (fare + actuals/payment fields) |
 | — | Rider history + payment refresh | `GET /rides/history`, `GET /rides/:id`, `GET /rides/:id/receipt` | ride/receipt/history responses only (conditional 304 revalidation; no stale pending regression) |
 | `driver-01-login.excalidraw` | Driver login | `POST /auth/login`, `GET /driver/me` | `GET /ws` after token |
-| `driver-02-online-offer.excalidraw` | Online home + offer sheet | `PUT /driver/me/status`, `PUT /geo/driver/location`, `GET /driver/rides/current`, `POST /driver/rides/:id/accept` | `ride.offer` (privacy-safe snapshot: expiry, areas, distances, ETAs, stops, payout), send `ride.accept`/`ride.decline` |
+| `driver-02-online-offer.excalidraw` | Online home + offer sheet | `PUT /driver/me/status`, `PUT /geo/driver/location`, `GET /driver/rides/current`, `GET /driver/rides/:id`, `POST /driver/rides/:id/accept` | `ride.offer` (privacy-safe snapshot: expiry, areas, distances, ETAs, stops, payout), send `ride.accept`/`ride.decline`; `ride.updated {cancelled, cancelled_by=rider}` plus authoritative ride detail reason label drives the inline `driver-rider-cancelled-notice` |
 | `driver-03-trip-enroute.excalidraw` | Enroute to pickup | `PUT /geo/driver/location`, `POST /navigation/route` (raw origin/waypoints, snapped response endpoints) | `ride.updated {accepted}`, `driver.location.near_pickup` (snapped pickup geofence when valid else raw) |
 | `driver-04-trip-arrived.excalidraw` | Flag-aware `driver_arrived` | `PUT /driver/rides/:id/status {driver_arrived}` only when the global geofence flag is off | `ride.updated {driver_arrived}` (server geofence when enabled, snapped pickup when valid else raw) |
 | `driver-05-trip-progress-complete.excalidraw` | In progress → complete + fare breakdown + Cash receipt confirmation | `PUT /driver/rides/:id/status {in_progress,completed}`, `POST /navigation/route` (ordered raw waypoints, snapped response endpoints), `POST /driver/rides/:id/stops/:sequence/pass`, `GET /rides/:id/receipt`, `GET /driver/me/earnings`, `POST /driver/rides/:id/payment/received` | `ride.updated {in_progress,completed}` (including raw+snapped `PlaceInfo` destination changes), `ride.stop_progress` |

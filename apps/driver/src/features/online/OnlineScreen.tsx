@@ -5,6 +5,8 @@ import { displayPointForRoute, type RouteRenderState } from '@poc/mapkit';
 import type { BackgroundNotice } from '../../core/backgroundTracking';
 import { onlineWaitingMessage } from '../../core/backgroundTracking';
 import type { LatLng, SnappedPoint } from '../../core/model';
+import type { RiderCancelledNotice } from '../../core/riderCancelledNotice';
+import { DriverRiderCancelledNotice } from '../cancel/CancellationSummary';
 import MapView from '../trip/MapView';
 import { RouteHonesty } from '../trip/RouteHonesty';
 
@@ -26,6 +28,8 @@ interface OnlineScreenProps {
   readonly backgroundActive?: boolean;
   readonly backgroundNotice?: BackgroundNotice;
   readonly onBackgroundNoticeAction?: () => void;
+  readonly riderCancelledNotice?: RiderCancelledNotice;
+  readonly onContinueAfterRiderCancelled?: () => void;
   readonly onToggle: () => void;
   readonly onRetryRoute: () => void;
 }
@@ -47,6 +51,8 @@ export function OnlineScreen({
   backgroundActive = false,
   backgroundNotice,
   onBackgroundNoticeAction,
+  riderCancelledNotice,
+  onContinueAfterRiderCancelled,
   onToggle,
   onRetryRoute,
 }: OnlineScreenProps) {
@@ -94,6 +100,12 @@ export function OnlineScreen({
               density="comfortable"
             />
           </View>
+          {riderCancelledNotice && onContinueAfterRiderCancelled ? (
+            <DriverRiderCancelledNotice
+              notice={riderCancelledNotice}
+              onContinue={onContinueAfterRiderCancelled}
+            />
+          ) : null}
           {online && backgroundNotice ? (
             <View
               accessible

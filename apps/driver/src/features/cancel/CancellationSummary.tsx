@@ -1,9 +1,13 @@
 import { PixelRatio, Text, View } from 'react-native';
-import { Sheet, TierRow, bodyText, useTheme } from '@poc/ui';
+import { Button, Sheet, TierRow, bodyText, useTheme } from '@poc/ui';
 import {
   type DriverCancellationSnapshot,
   type DriverCancellationSuccess,
 } from '../../core/cancellation';
+import {
+  RIDER_CANCELLED_NOTICE_TEXT,
+  type RiderCancelledNotice,
+} from '../../core/riderCancelledNotice';
 import { driverCancellationSnapshotCopy } from './cancellationShared';
 
 interface CancellationSummaryProps {
@@ -89,6 +93,52 @@ export function CancellationSummary({
         ) : null}
       </View>
     </Sheet>
+  );
+}
+
+interface DriverRiderCancelledNoticeProps {
+  readonly notice: Pick<RiderCancelledNotice, 'reasonLabel'>;
+  readonly onContinue: () => void;
+}
+
+/**
+ * Post-cancellation notice shown when the rider cancels the driver's active
+ * ride. Displays actor and server catalog reason label only; never rider notes,
+ * payment details or fee/charge data.
+ */
+export function DriverRiderCancelledNotice({
+  notice,
+  onContinue,
+}: DriverRiderCancelledNoticeProps) {
+  const theme = useTheme();
+  const textScale = Math.max(1, PixelRatio.getFontScale());
+  return (
+    <View
+      testID="driver-rider-cancelled-notice"
+      accessibilityLiveRegion="polite"
+      style={{ gap: theme.space[1] }}
+    >
+      <Sheet title={RIDER_CANCELLED_NOTICE_TEXT} density="comfortable" variant="flat">
+        <View style={{ gap: theme.space[2] }}>
+          {notice.reasonLabel ? (
+            <Text
+              testID="driver-rider-cancelled-reason"
+              style={{ color: theme.color.fg, ...bodyText(theme), fontSize: theme.font.body * textScale }}
+            >
+              {notice.reasonLabel}
+            </Text>
+          ) : null}
+          <Button
+            testID="driver-rider-cancelled-continue"
+            label="Continue"
+            onPress={onContinue}
+            variant="secondary"
+            density="comfortable"
+            textScale={textScale}
+          />
+        </View>
+      </Sheet>
+    </View>
   );
 }
 

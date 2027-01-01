@@ -7,8 +7,10 @@ import type { RideSnapshot } from '../src/core/model';
 import {
   CancellationSummary,
   DriverCancellationSuccessNotice,
+  DriverRiderCancelledNotice,
 } from '../src/features/cancel/CancellationSummary';
 import { DriverCancelSheet } from '../src/features/cancel/DriverCancelSheet';
+import { OnlineScreen } from '../src/features/online/OnlineScreen';
 import { ReceiptScreen } from '../src/features/payment/ReceiptScreen';
 import { TripScreen } from '../src/features/trip/TripScreen';
 
@@ -362,6 +364,55 @@ describe('driver receipt and history cancellation rendering', () => {
     expect(html).not.toContain('cancel-payment-secret');
     expect(html).not.toContain('pm-secret');
     expect(html).not.toContain('777');
+  });
+
+  it('renders the rider-cancelled notice on Online & offers with actor, reason and Continue only', () => {
+    const html = renderToStaticMarkup(
+      <OnlineScreen
+        online
+        busy={false}
+        connection="open"
+        route={{ status: 'ready', polyline: [] } as never}
+        nearPickup={false}
+        riderCancelledNotice={{
+          rideId: 'ride-1',
+          reasonLabel: 'Rider changed plans',
+          createdAtMs: 1_000,
+        }}
+        onContinueAfterRiderCancelled={() => undefined}
+        onToggle={() => undefined}
+        onRetryRoute={() => undefined}
+      />,
+    );
+    expect(html).toContain('data-testid="driver-rider-cancelled-notice"');
+    expect(html).toContain('aria-live="polite"');
+    expect(html).toContain('Rider cancelled the ride');
+    expect(html).toContain('data-testid="driver-rider-cancelled-reason"');
+    expect(html).toContain('Rider changed plans');
+    expect(html).toContain('data-testid="driver-rider-cancelled-continue"');
+    expect(html).toContain('Continue');
+    // The notice is non-blocking: the online toggle and offers surface stay rendered.
+    expect(html).toContain('data-testid="driver-online-toggle"');
+    expect(html).not.toMatch(/payment|tip|fee|personal note/i);
+
+    const generic = renderToStaticMarkup(
+      <DriverRiderCancelledNotice
+        notice={{}}
+        onContinue={() => undefined}
+      />,
+    );
+    expect(generic).toContain('Rider cancelled the ride');
+    expect(generic).not.toContain('data-testid="driver-rider-cancelled-reason"');
+    expect(generic).toContain('data-testid="driver-rider-cancelled-continue"');
+
+    // Driver-initiated success keeps its own unchanged notice.
+    const success = renderToStaticMarkup(
+      <DriverCancellationSuccessNotice
+        success={{ rideId: 'ride-1', reasonLabel: 'Driver unavailable' }}
+      />,
+    );
+    expect(success).toContain('data-testid="driver-cancel-success"');
+    expect(success).not.toContain('driver-rider-cancelled-notice');
   });
 
   it('renders the history cancellation section with driver-history-cancel-fee', () => {
