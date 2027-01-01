@@ -20,7 +20,7 @@ import {
 import { nativeMapOptions, nativePolylineProps } from '@poc/mapkit/react-native';
 import { Icon, LocatorControl, useTheme } from '@poc/ui';
 import { mapKitTokens } from './tokens';
-import { routeLineFeature, routeLinePaint } from './routeGeoJson';
+import { routeLineFeature, routeLineLayout, routeLinePaint } from './routeGeoJson';
 import {
   resolveMapDisplayPoints,
   resolveMapFramingPoints,
@@ -198,7 +198,13 @@ export default function MapViewNative({ route, pickup, dropoff, stops, driver, l
         <Camera key={`camera-${cameraVersion}`} ref={cameraRef} center={center} zoom={DEFAULT_ZOOM} />
         {line ? (
           <GeoJSONSource id="driver-route-source" data={routeLineFeature(line)}>
-            <Layer id="driver-route-line" source="driver-route-source" type="line" paint={routeLinePaint(line)} />
+            <Layer
+              id="driver-route-line"
+              source="driver-route-source"
+              type="line"
+              layout={routeLineLayout(line)}
+              paint={routeLinePaint(line)}
+            />
           </GeoJSONSource>
         ) : null}
         {displayPickup ? (

@@ -315,6 +315,7 @@ export default function MapView({
               id="rider-route-line"
               source="rider-route-source"
               type="line"
+              layout={routeLine.layout}
               paint={routeLine.paint}
             />
           </GeoJSONSource>

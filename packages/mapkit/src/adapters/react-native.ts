@@ -1,12 +1,14 @@
 import { mapStyleContract, type LatLng, type MapKitTokenSource } from '../contract.js';
 import {
   polylineProps,
+  routeLineLayout,
   routeLinePaint,
   toGeoJsonLine,
   type GeoJsonLineFeature,
   type PolylineProps,
   type RouteLineCap,
   type RouteLineJoin,
+  type RouteLineLayout,
   type RouteLinePaint,
   type RouteRenderState,
 } from '../route.js';
@@ -77,9 +79,12 @@ export function nativePolylinePaint(props: NativePolylineProps): RouteLinePaint 
     width: props.lineWidth,
     dashed: props.dashed,
     dashArray: props.dashArray,
-    lineJoin: props.lineJoin,
-    lineCap: props.lineCap,
   });
+}
+
+/** Shared MapLibre layout contract (line-join/line-cap) for `<Layer type="line">`. */
+export function nativePolylineLayout(props: NativePolylineProps): RouteLineLayout {
+  return routeLineLayout({ lineJoin: props.lineJoin, lineCap: props.lineCap });
 }
 
 /** Null means no <Polyline> at all — never a client-synthesized straight line. */
@@ -95,6 +100,7 @@ export interface NativeRouteLine {
   readonly props: NativePolylineProps;
   readonly feature: GeoJsonLineFeature;
   readonly paint: RouteLinePaint;
+  readonly layout: RouteLineLayout;
 }
 
 /** Single entry point for native screens: null means "draw nothing, show Retry". */
@@ -108,5 +114,6 @@ export function nativeRouteLine(
     props,
     feature: nativeLineFeature(props),
     paint: nativePolylinePaint(props),
+    layout: nativePolylineLayout(props),
   };
 }

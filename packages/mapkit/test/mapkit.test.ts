@@ -13,13 +13,19 @@ import {
   ROUTE_LINE_CAP_SOLID,
   ROUTE_LINE_JOIN,
   polylineProps,
+  routeLineLayout,
   routeLinePaint,
   routeStateFromResponse,
   toGeoJsonLine,
   type RouteResponseLike,
 } from '../src/route.js';
 import { webPolylineLayer, webRouteLine } from '../src/adapters/web.js';
-import { nativePolylinePaint, nativePolylineProps, nativeRouteLine } from '../src/adapters/react-native.js';
+import {
+  nativePolylineLayout,
+  nativePolylinePaint,
+  nativePolylineProps,
+  nativeRouteLine,
+} from '../src/adapters/react-native.js';
 
 const geometry = [{ lat: 9.9333, lng: -84.0833 }, { lat: 9.94, lng: -84.1 }];
 
@@ -100,21 +106,30 @@ describe('shared map contract', () => {
 
     const width = Number.parseFloat(riderTokens.size.routeWidth);
     const readyLayer = webPolylineLayer(ready);
+    // line-join/line-cap are MapLibre LAYOUT properties, never paint: putting
+    // them in paint makes MapLibre reject the layer ("unknown property").
     expect(readyLayer.paint).toEqual({
       'line-color': riderTokens.color.route,
       'line-width': width,
+    });
+    expect(readyLayer.paint).not.toHaveProperty('line-join');
+    expect(readyLayer.paint).not.toHaveProperty('line-cap');
+    expect(readyLayer.layout).toEqual({
       'line-join': 'round',
       'line-cap': 'round',
     });
     expect(routeLinePaint(ready)).toEqual(readyLayer.paint);
+    expect(routeLineLayout(ready)).toEqual(readyLayer.layout);
 
     const estimateLayer = webPolylineLayer(estimate);
     expect(estimateLayer.paint).toEqual({
       'line-color': riderTokens.color.route,
       'line-width': width,
+      'line-dasharray': [width * 2, width],
+    });
+    expect(estimateLayer.layout).toEqual({
       'line-join': 'round',
       'line-cap': 'butt',
-      'line-dasharray': [width * 2, width],
     });
     expect(routeLinePaint(estimate)).toEqual(estimateLayer.paint);
 
@@ -128,14 +143,17 @@ describe('shared map contract', () => {
     });
     if (!nativeReady) throw new Error('expected native props');
     expect(nativePolylinePaint(nativeReady)).toEqual(readyLayer.paint);
+    expect(nativePolylineLayout(nativeReady)).toEqual(readyLayer.layout);
 
     const nativeEstimate = nativePolylineProps(estimateState, riderTokens);
     expect(nativeEstimate).toMatchObject({ lineJoin: 'round', lineCap: 'butt', dashed: true });
     if (!nativeEstimate) throw new Error('expected native estimate props');
     expect(nativePolylinePaint(nativeEstimate)).toEqual(estimateLayer.paint);
+    expect(nativePolylineLayout(nativeEstimate)).toEqual(estimateLayer.layout);
 
     const nativeLine = nativeRouteLine(readyState, riderTokens);
     expect(nativeLine?.paint).toEqual(readyLayer.paint);
+    expect(nativeLine?.layout).toEqual(readyLayer.layout);
     expect(nativeLine?.feature.properties).toMatchObject({
       color: riderTokens.color.route,
       width,
@@ -143,7 +161,7 @@ describe('shared map contract', () => {
       lineJoin: 'round',
       lineCap: 'round',
     });
-    expect(nativeRouteLine(estimateState, riderTokens)?.paint['line-cap']).toBe('butt');
+    expect(nativeRouteLine(estimateState, riderTokens)?.layout['line-cap']).toBe('butt');
     expect(nativeRouteLine({ status: 'error' }, riderTokens)).toBeNull();
   });
 

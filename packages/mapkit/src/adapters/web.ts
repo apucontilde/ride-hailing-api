@@ -8,10 +8,12 @@ import {
 } from '../markers.js';
 import {
   polylineProps,
+  routeLineLayout,
   routeLinePaint,
   toGeoJsonLine,
   type GeoJsonLineFeature,
   type PolylineProps,
+  type RouteLineLayout,
   type RouteLinePaint,
   type RouteRenderState,
 } from '../route.js';
@@ -41,6 +43,7 @@ export interface WebLineLayer {
   readonly type: 'line';
   /** MapLibre rejects addLayer without a source that was added first. */
   readonly source: string;
+  readonly layout: RouteLineLayout;
   readonly paint: RouteLinePaint;
 }
 
@@ -52,6 +55,7 @@ export function webPolylineLayer(props: PolylineProps): WebLineLayer {
     id: ROUTE_LAYER_ID,
     type: 'line',
     source: ROUTE_SOURCE_ID,
+    layout: routeLineLayout(props),
     paint: routeLinePaint(props),
   };
 }

@@ -46,10 +46,10 @@ describe('route honesty', () => {
     expect(props?.lineCap).toBe('butt');
     expect(props?.coordinates).toEqual(rawGeometry);
     if (!props) return;
-    const paint = webPolylineLayer(props).paint;
-    expect(paint['line-join']).toBe('round');
-    expect(paint['line-cap']).toBe('butt');
-    expect(paint['line-dasharray']).toEqual([
+    const layer = webPolylineLayer(props);
+    expect(layer.layout['line-join']).toBe('round');
+    expect(layer.layout['line-cap']).toBe('butt');
+    expect(layer.paint['line-dasharray']).toEqual([
       Number.parseFloat(roleTokens.size.routeWidth) * 2,
       Number.parseFloat(roleTokens.size.routeWidth),
     ]);
@@ -168,8 +168,8 @@ describe('route honesty', () => {
     const web = webRouteLine(state, tokens);
     expect(web?.props.coordinates).toEqual(polyline);
     expect(web?.feature.geometry.coordinates).toEqual(feature.geometry.coordinates);
-    expect(web?.layer.paint['line-join']).toBe('round');
-    expect(web?.layer.paint['line-cap']).toBe('round');
+    expect(web?.layer.layout['line-join']).toBe('round');
+    expect(web?.layer.layout['line-cap']).toBe('round');
     expect(web?.layer.paint['line-dasharray']).toBeUndefined();
   });
 
@@ -218,8 +218,10 @@ describe('route honesty', () => {
     const paint = routeLinePaint(line);
     expect(paint['line-color']).toBe(roleTokens.color.route);
     expect(paint['line-width']).toBe(Number.parseFloat(roleTokens.size.routeWidth));
-    expect(paint['line-join']).toBe('round');
-    expect(paint['line-cap']).toBe('round');
     expect(webPolylineLayer(line).paint).toEqual(paint);
+    expect(webPolylineLayer(line).layout).toEqual({
+      'line-join': 'round',
+      'line-cap': 'round',
+    });
   });
 });

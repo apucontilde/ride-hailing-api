@@ -187,6 +187,9 @@ export default function MapViewWeb({ route, pickup, dropoff, stops, driver, loca
       source.setData(line.feature as unknown as GeoJSON.Feature);
       if (map.getLayer(ROUTE_LAYER_ID)) {
         applyPaint();
+        for (const [property, value] of Object.entries(line.layer.layout)) {
+          map.setLayoutProperty(ROUTE_LAYER_ID, property, value);
+        }
       } else {
         map.addLayer(line.layer as maplibregl.LayerSpecification);
         appliedPaintKeysRef.current = paintKeys;

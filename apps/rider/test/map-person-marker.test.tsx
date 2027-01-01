@@ -141,6 +141,7 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
     type?: string;
     data?: unknown;
     paint?: Record<string, unknown>;
+    layout?: Record<string, unknown>;
   }
   const Container = ({ children }: MockProps) =>
     React.createElement('div', { 'data-maplibre': 'true' }, children);
@@ -180,11 +181,12 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
         },
         children,
       ),
-    Layer: ({ id, paint }: MockProps) =>
+    Layer: ({ id, paint, layout }: MockProps) =>
       React.createElement('div', {
         'data-testid': 'mock-layer',
         ...(id === undefined ? {} : { 'data-layer-id': id }),
         ...(paint === undefined ? {} : { 'data-paint': JSON.stringify(paint) }),
+        ...(layout === undefined ? {} : { 'data-layout': JSON.stringify(layout) }),
       }),
     LocationManager: {
       requestPermissions: async () => false,
@@ -757,8 +759,11 @@ describe('native MapView rider marker camera and rendering', () => {
     );
     expect(sourceData.geometry.coordinates).toHaveLength(coordinates.length);
     const readyPaint = jsonAttribute(readyHtml, 'data-paint') as Record<string, unknown>;
-    expect(readyPaint['line-join']).toBe('round');
-    expect(readyPaint['line-cap']).toBe('round');
+    const readyLayout = jsonAttribute(readyHtml, 'data-layout') as Record<string, unknown>;
+    expect(readyPaint).not.toHaveProperty('line-join');
+    expect(readyPaint).not.toHaveProperty('line-cap');
+    expect(readyLayout['line-join']).toBe('round');
+    expect(readyLayout['line-cap']).toBe('round');
     expect(readyPaint['line-dasharray']).toBeUndefined();
 
     const estimateHtml = render(
@@ -767,8 +772,9 @@ describe('native MapView rider marker camera and rendering', () => {
       }),
     );
     const estimatePaint = jsonAttribute(estimateHtml, 'data-paint') as Record<string, unknown>;
-    expect(estimatePaint['line-join']).toBe('round');
-    expect(estimatePaint['line-cap']).toBe('butt');
+    const estimateLayout = jsonAttribute(estimateHtml, 'data-layout') as Record<string, unknown>;
+    expect(estimateLayout['line-join']).toBe('round');
+    expect(estimateLayout['line-cap']).toBe('butt');
     expect(Array.isArray(estimatePaint['line-dasharray'])).toBe(true);
     const estimateData = jsonAttribute(estimateHtml, 'data-data') as {
       geometry: { coordinates: number[][] };

@@ -99,6 +99,7 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
     type?: string;
     source?: string;
     paint?: unknown;
+    layout?: unknown;
   }
   const Container = ({ children }: MockProps) =>
     React.createElement('div', { 'data-maplibre': 'true' }, children);
@@ -127,11 +128,12 @@ vi.mock('@maplibre/maplibre-react-native', async () => {
       { 'data-testid': 'mock-geojson-source', 'data-geo-data': JSON.stringify(data) },
       children,
     );
-  const Layer = ({ paint, id }: MockProps) =>
+  const Layer = ({ paint, layout, id }: MockProps) =>
     React.createElement('div', {
       'data-testid': 'mock-line-layer',
       'data-layer-id': id,
       'data-paint': JSON.stringify(paint),
+      'data-layout': JSON.stringify(layout),
     });
   return {
     Map: Container,
@@ -466,8 +468,13 @@ describe('driver native MapView snapped markers and camera', () => {
     expect(readyFeature.geometry.coordinates).toHaveLength(denseCurved.length);
     expect(readyFeature.properties.dashed).toBe(false);
     const readyPaint = extractJson('data-paint', readyHtml) as Record<string, unknown>;
+    const readyLayout = extractJson('data-layout', readyHtml) as Record<string, unknown>;
     expect(readyPaint['line-color']).toBeTruthy();
     expect(typeof readyPaint['line-width']).toBe('number');
+    expect(readyPaint).not.toHaveProperty('line-join');
+    expect(readyPaint).not.toHaveProperty('line-cap');
+    expect(readyLayout['line-join']).toBe('round');
+    expect(readyLayout['line-cap']).toBe('round');
     expect(readyPaint['line-dasharray']).toBeUndefined();
 
     const estimateHtml = render(

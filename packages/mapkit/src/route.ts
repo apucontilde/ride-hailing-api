@@ -38,9 +38,13 @@ export interface GeoJsonLineFeature {
 export interface RouteLinePaint {
   readonly 'line-color': string;
   readonly 'line-width': number;
+  readonly 'line-dasharray'?: number[];
+}
+
+/** MapLibre line layout contract shared by the web layer and native <Layer>. */
+export interface RouteLineLayout {
   readonly 'line-join': RouteLineJoin;
   readonly 'line-cap': RouteLineCap;
-  readonly 'line-dasharray'?: number[];
 }
 
 function parsePx(value: string): number {
@@ -154,22 +158,32 @@ export function toGeoJsonLine(props: PolylineProps): GeoJsonLineFeature {
   };
 }
 
-/** Shared MapLibre line paint: token color/width/dash plus explicit join/cap semantics. */
+/**
+ * Shared MapLibre line paint: token color/width/dash. Line join/cap are
+ * MapLibre LAYOUT properties and live in routeLineLayout (putting them in paint
+ * makes MapLibre reject the layer with `unknown property "line-join"`).
+ */
 export function routeLinePaint(
-  props: Pick<PolylineProps, 'color' | 'width' | 'dashed' | 'dashArray' | 'lineJoin' | 'lineCap'>,
+  props: Pick<PolylineProps, 'color' | 'width' | 'dashed' | 'dashArray'>,
 ): RouteLinePaint {
   const paint: {
     'line-color': string;
     'line-width': number;
-    'line-join': RouteLineJoin;
-    'line-cap': RouteLineCap;
     'line-dasharray'?: number[];
   } = {
     'line-color': props.color,
     'line-width': props.width,
-    'line-join': props.lineJoin,
-    'line-cap': props.lineCap,
   };
   if (props.dashed && props.dashArray) paint['line-dasharray'] = [...props.dashArray];
   return paint;
+}
+
+/** Shared MapLibre line layout: round joins everywhere, solid-round/estimate-butt caps. */
+export function routeLineLayout(
+  props: Pick<PolylineProps, 'lineJoin' | 'lineCap'>,
+): RouteLineLayout {
+  return {
+    'line-join': props.lineJoin,
+    'line-cap': props.lineCap,
+  };
 }

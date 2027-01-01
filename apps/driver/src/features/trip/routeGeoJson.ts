@@ -26,9 +26,12 @@ export function routeLineFeature(props: NativePolylineProps): Feature<LineString
 export interface NativeLinePaint {
   'line-color': string;
   'line-width': number;
-  'line-join'?: string;
-  'line-cap'?: string;
   'line-dasharray'?: number[];
+}
+
+export interface NativeLineLayout {
+  'line-join': NativePolylineProps['lineJoin'];
+  'line-cap': NativePolylineProps['lineCap'];
 }
 
 export function routeLinePaint(props: NativePolylineProps): NativeLinePaint {
@@ -36,15 +39,13 @@ export function routeLinePaint(props: NativePolylineProps): NativeLinePaint {
     'line-color': props.lineColor,
     'line-width': props.lineWidth,
   };
-  // Rider stage 01 extends the shared native props with lineJoin/lineCap.
-  // Forward them verbatim when the installed shared contract supplies them:
-  // no local join/cap constant or app-side paint rule.
-  if ('lineJoin' in props && typeof props.lineJoin === 'string') {
-    paint['line-join'] = props.lineJoin;
-  }
-  if ('lineCap' in props && typeof props.lineCap === 'string') {
-    paint['line-cap'] = props.lineCap;
-  }
   if (props.dashed && props.dashArray) paint['line-dasharray'] = [...props.dashArray];
   return paint;
+}
+
+export function routeLineLayout(props: NativePolylineProps): NativeLineLayout {
+  return {
+    'line-join': props.lineJoin,
+    'line-cap': props.lineCap,
+  };
 }

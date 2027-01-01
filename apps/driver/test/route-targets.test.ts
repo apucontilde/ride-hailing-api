@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { routeStateFromResponse } from '@poc/mapkit';
 import { nativePolylineProps } from '@poc/mapkit/react-native';
 import { webRouteLine } from '@poc/mapkit/web';
-import { routeLineFeature, routeLinePaint } from '../src/features/trip/routeGeoJson';
+import { routeLineFeature, routeLineLayout, routeLinePaint } from '../src/features/trip/routeGeoJson';
 import { displayRouteMarkers } from '../src/features/trip/displayMarkers';
 import { resolveMapDisplayPoints, resolveMapFramingPoints } from '../src/features/trip/mapTypes';
 import { routeTargetsForStage } from '../src/features/trip/routeTargets';
@@ -474,46 +474,31 @@ describe('driver route geometry rendering (curved/dense road polylines)', () => 
     expect(estimateNative).not.toBeNull();
     if (!readyWeb || !estimateWeb || !readyNative || !estimateNative) return;
 
-    // Until the shared mapkit paint contract lands, the installed shared
-    // builders do not expose join/cap fields. When they do, the driver adapters
-    // must carry ready=round/round and estimate=round/butt without any edit.
-    const sharedReady = readyNative as typeof readyNative & {
-      readonly lineJoin?: string;
-      readonly lineCap?: string;
-    };
-    const sharedEstimate = estimateNative as typeof estimateNative & {
-      readonly lineJoin?: string;
-      readonly lineCap?: string;
-    };
-    if (sharedReady.lineJoin !== undefined || sharedReady.lineCap !== undefined) {
-      expect(sharedReady.lineJoin).toBe('round');
-      expect(sharedReady.lineCap).toBe('round');
-      expect(routeLinePaint(readyNative)).toMatchObject({
-        'line-join': 'round',
-        'line-cap': 'round',
-      });
-    }
-    if (sharedEstimate.lineJoin !== undefined || sharedEstimate.lineCap !== undefined) {
-      expect(sharedEstimate.lineJoin).toBe('round');
-      expect(sharedEstimate.lineCap).toBe('butt');
-      expect(routeLinePaint(estimateNative)).toMatchObject({
-        'line-join': 'round',
-        'line-cap': 'butt',
-      });
-    }
-    const webReadyPaint = readyWeb.layer.paint as unknown as Readonly<Record<string, unknown>>;
-    if ('line-join' in webReadyPaint || 'line-cap' in webReadyPaint) {
-      expect(webReadyPaint['line-join']).toBe('round');
-      expect(webReadyPaint['line-cap']).toBe('round');
-    }
-    const webEstimatePaint = estimateWeb.layer.paint as unknown as Readonly<Record<string, unknown>>;
-    if ('line-join' in webEstimatePaint || 'line-cap' in webEstimatePaint) {
-      expect(webEstimatePaint['line-join']).toBe('round');
-      expect(webEstimatePaint['line-cap']).toBe('butt');
-    }
+    expect(readyWeb.layer.layout).toEqual({
+      'line-join': 'round',
+      'line-cap': 'round',
+    });
+    expect(readyWeb.layer.paint).not.toHaveProperty('line-join');
+    expect(estimateWeb.layer.layout).toEqual({
+      'line-join': 'round',
+      'line-cap': 'butt',
+    });
+    expect(routeLineLayout(readyNative)).toEqual({
+      'line-join': 'round',
+      'line-cap': 'round',
+    });
+    expect(routeLineLayout(estimateNative)).toEqual({
+      'line-join': 'round',
+      'line-cap': 'butt',
+    });
+    expect(routeLinePaint(readyNative)).toEqual({
+      'line-color': tokens.color.route,
+      'line-width': 3.5,
+    });
+    expect(routeLinePaint(estimateNative)['line-dasharray']).toEqual([...estimateNative.dashArray ?? []]);
   });
 
-  it('forwards the shared join/cap paint fields to native MapLibre paint without local rules', () => {
+  it('forwards shared join/cap as layout, never paint, without local rules', () => {
     const state = routeStateFromResponse({
       polyline: DENSE_CURVED,
       is_estimate: false,
@@ -521,12 +506,12 @@ describe('driver route geometry rendering (curved/dense road polylines)', () => 
     const base = nativePolylineProps(state, tokens);
     expect(base).not.toBeNull();
     if (!base) return;
-    // Rider stage 01 extends NativePolylineProps with shared lineJoin/lineCap.
-    // The driver bridge must carry those shared values through verbatim.
     const sharedReady = { ...base, lineJoin: 'round', lineCap: 'round' } as typeof base;
-    expect(routeLinePaint(sharedReady)).toMatchObject({
+    expect(routeLinePaint(sharedReady)).toEqual({
       'line-color': tokens.color.route,
       'line-width': 3.5,
+    });
+    expect(routeLineLayout(sharedReady)).toEqual({
       'line-join': 'round',
       'line-cap': 'round',
     });
@@ -538,8 +523,11 @@ describe('driver route geometry rendering (curved/dense road polylines)', () => 
     if (!estimate) return;
     const sharedEstimate = { ...estimate, lineJoin: 'round', lineCap: 'butt' } as typeof estimate;
     const estimatePaint = routeLinePaint(sharedEstimate);
-    expect(estimatePaint['line-join']).toBe('round');
-    expect(estimatePaint['line-cap']).toBe('butt');
+    expect(routeLinePaint(sharedEstimate)).not.toHaveProperty('line-join');
+    expect(routeLineLayout(sharedEstimate)).toEqual({
+      'line-join': 'round',
+      'line-cap': 'butt',
+    });
     expect(estimatePaint['line-dasharray']).toEqual([...estimate.dashArray ?? []]);
   });
 
