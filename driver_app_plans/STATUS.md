@@ -387,6 +387,22 @@
   `packages/mapkit/test/{snapped.test.ts,routeStops.test.ts,locator.test.ts}`,
   `design/specs/{e2e-contract.md:16-17,79-85,flows.md:37-92,235-284}`,
   `e2e/specs/driver-core.spec.ts:103-172,809-1108,1491-1727`; landed 2026-12-30.
+- **Driver On the way pickup-only route + stage-switch guards (routing stage 03, landed
+  2027-01-01):** on the way (`enroute`/`driver_arrived`) maps show the raw driver vehicle marker
+  plus the API-snapped driver→pickup route only (no stop rows/markers or destination preview), and
+  switch to the full driver → pending stops → destination route only on the confirmed
+  `in_progress` target; the pure `createDriverRouteCoordinator` behind `useDriverRoute` issues one
+  waypoint request at a time, bumps generation and clears the displayed route immediately on a
+  stage/itinerary key change so a superseded enroute response never leaks across Start trip (or a
+  full-route response pre-start), ignores <10 m origin jitter, refreshes on meaningful GPS
+  movement/retry, and clears on terminal/no-target states while keeping estimate/error/ETA honesty;
+  wire contract unchanged. Evidence: `apps/driver/src/features/trip/useDriverRoute.ts:89-198,205-260`,
+  `apps/driver/src/features/trip/routeTargets.ts:42-54`,
+  `apps/driver/test/{driver-enroute-route.test.ts:62-185,driver-enroute-pickup-route.test.tsx:158-211}`,
+  `e2e/specs/driver-core.spec.ts:1012-1114`, `e2e/maestro/driver-core.yaml`; `npm run test:unit`
+  (133 files / 1182 tests), `npm run lint`, `npm run design:parity`, `npm run build:apps`, and
+  driver/mapkit `tsc --noEmit` green 2027-01-01; Android Maestro 2/2 current 2026-12-30 and
+  on-device visual confirmation of the route/markers remains the Windows-host rollout gate.
 - **Driver curved road-geometry rendering via shared mapkit (cross-domain routing stage 02, landed
   2027-01-01):** driver web/native maps consume the shared `@poc/mapkit` route builders
   (`webRouteLine`/`nativeRouteLine`; line join/cap live in the shared MapLibre `layout` contract and
@@ -537,14 +553,13 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `03_[routing]_driver_enroute_pickup_route.md` | routing | landed driver road-geometry rendering via shared mapkit + post-accept stop route (`STATUS.md` `[routing]`) | **Open — On the way screen**: driver position marker + pickup-only road route while `enroute`/`driver_arrived`; full trip route (driver → pending stops → destination) requested/shown only after confirmed `in_progress`; stage-switch stale-route guards, web/native component tests, driver-core Playwright + Android Maestro verification; wire contract unchanged. |
 | `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; affected driver baselines (`components-icon/all-icons`, `compositions-drivertripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app, driver composition phase): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |
 
-**Numbering note:** `03_[routing]_driver_enroute_pickup_route.md` is the remaining open stage of
-the driver `routing` road-geometry chain; its prerequisites (API road-geometry routing, shared
-mapkit curved/road-geometry rendering, driver stage 02 and the post-accept stop route) have landed
-(`[routing]` above).
+**Numbering note:** the driver `routing` road-geometry chain is fully landed (API road-geometry
+routing, shared mapkit curved/road-geometry rendering, driver stage 02, the post-accept stop route
+and stage 03 pickup-only enroute route — `[routing]` above); no numbered `routing` stages remain
+open.
 
 ## Decisions & invariants
 

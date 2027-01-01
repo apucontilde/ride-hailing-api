@@ -721,7 +721,7 @@
 
 | # | Issue | Evidence | Severity | Owner |
 | --- | --- | --- | --- | --- |
-| — | No open known bugs | — | — | — |
+| 4 | Rider `tsc --noEmit` fails: app-local `@poc/ui` declaration for `StatusChipProps` omits `accessibilityLabel` used by the active payment summary (`[design]` declutter) | `apps/rider/types/poc-ui.d.ts:272-279`, `apps/rider/src/features/payments/RidePaymentSection.tsx:134` | low | [design] |
 
 > Known bug #1 (client route stitching / multi-leg partial line / estimate divergence) closed by
 > landed stage 02 (`[routing]` above); stage 03 (pending stop markers / pending-only route / WS stop
