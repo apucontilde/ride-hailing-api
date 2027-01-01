@@ -108,10 +108,19 @@ func (f *turnRestrictionDBFixture) handler(query string, _ []driver.NamedValue) 
 			{int64(5), 10.001, 10.0, nil},
 		}, nil
 	case strings.Contains(query, "FROM road_network_edges_pgr"):
-		return []string{"id", "source", "target", "cost"}, [][]driver.Value{
-			{int64(10), int64(1), int64(2), 200.0},
-			{int64(12), int64(2), int64(3), 200.0},
-			{int64(13), int64(2), int64(5), 200.0},
+		return roadGeometryColumns, [][]driver.Value{
+			roadGeometryRow(10, 1, 2, 200, int64(10),
+				`{"type":"LineString","coordinates":[[9.999,10.0],[10.0,10.0]]}`,
+				"LINESTRING", int64(4326), int64(2),
+				10.0, 9.999, 10.0, 10.0),
+			roadGeometryRow(12, 2, 3, 200, int64(12),
+				`{"type":"LineString","coordinates":[[10.0,10.0],[10.001,10.0]]}`,
+				"LINESTRING", int64(4326), int64(2),
+				10.0, 10.0, 10.0, 10.001),
+			roadGeometryRow(13, 2, 5, 200, int64(13),
+				`{"type":"LineString","coordinates":[[10.0,10.0],[10.0,10.001]]}`,
+				"LINESTRING", int64(4326), int64(2),
+				10.0, 10.0, 10.001, 10.0),
 		}, nil
 	default:
 		return nil, nil, errors.New("unexpected query: " + query)

@@ -200,7 +200,7 @@ func (g *Graph) routeBetweenRestricted(start, goal Node, w CostWeights) (*Path, 
 			}
 			to := g.nodes[e.to]
 			dz := to.EleM - from.EleM
-			c := weightedEdgeCost(e.cost, dz, w)
+			c := weightedEdgeCostForClass(e.cost, dz, e.class, w)
 			tent := gScore[cur.state] + c
 			if prev, ok := gScore[next]; !ok || tent < prev {
 				cameFrom[next] = cur.state
@@ -269,12 +269,21 @@ func (g *Graph) routeBetweenSnapsRestricted(fromEdge, toEdge edgeGeom, from, to 
 	roots := []struct {
 		node  int64
 		bound float64
-	}{
-		{node: fromEdge.source, bound: 0},
-		{node: fromEdge.target, bound: 1},
+	}{}
+	if edgeAllowsTravel(fromEdge, from.S, 0) {
+		roots = append(roots, struct {
+			node  int64
+			bound float64
+		}{node: fromEdge.source, bound: 0})
+	}
+	if edgeAllowsTravel(fromEdge, from.S, 1) {
+		roots = append(roots, struct {
+			node  int64
+			bound float64
+		}{node: fromEdge.target, bound: 1})
 	}
 	for _, root := range roots {
-		m := g.edgeSegmentMetrics(fromEdge, from.T, root.bound, w)
+		m := g.edgeSegmentMetrics(fromEdge, from.S, root.bound, w)
 		inEdge := fromEdge.id
 		if m.meters == 0 {
 			inEdge = noIncomingTurnEdge
@@ -293,10 +302,16 @@ func (g *Graph) routeBetweenSnapsRestricted(fromEdge, toEdge edgeGeom, from, to 
 		var ok bool
 		switch st.node {
 		case toEdge.source:
-			m = g.edgeSegmentMetrics(toEdge, 0, to.T, w)
+			if !edgeAllowsTravel(toEdge, 0, to.S) {
+				return segMetrics{}, false
+			}
+			m = g.edgeSegmentMetrics(toEdge, 0, to.S, w)
 			ok = true
 		case toEdge.target:
-			m = g.edgeSegmentMetrics(toEdge, 1, to.T, w)
+			if !edgeAllowsTravel(toEdge, 1, to.S) {
+				return segMetrics{}, false
+			}
+			m = g.edgeSegmentMetrics(toEdge, 1, to.S, w)
 			ok = true
 		}
 		if !ok {
@@ -346,7 +361,7 @@ func (g *Graph) routeBetweenSnapsRestricted(fromEdge, toEdge edgeGeom, from, to 
 			}
 			toNode := g.nodes[e.to]
 			dz := toNode.EleM - fromNode.EleM
-			c := weightedEdgeCost(e.cost, dz, w)
+			c := weightedEdgeCostForClass(e.cost, dz, e.class, w)
 			tent := gScore[cur.state] + c
 			if prev, ok := gScore[next]; !ok || tent < prev {
 				gScore[next] = tent
@@ -387,7 +402,7 @@ func (g *Graph) routeBetweenSnapsRestricted(fromEdge, toEdge edgeGeom, from, to 
 	if startRoot == fromEdge.target {
 		startBound = 1
 	}
-	addSeg(&total, g.edgeSegmentMetrics(fromEdge, from.T, startBound, w))
+	addSeg(&total, g.edgeSegmentMetrics(fromEdge, from.S, startBound, w))
 	for i := 1; i < len(states); i++ {
 		link, ok := cameEdge[states[i]]
 		if !ok || cameFrom[states[i]] != states[i-1] || link.to != chain[i] {
@@ -404,14 +419,40 @@ func (g *Graph) routeBetweenSnapsRestricted(fromEdge, toEdge edgeGeom, from, to 
 	if bestGoal.node == toEdge.target {
 		goalBound = 1
 	}
-	addSeg(&total, g.edgeSegmentMetrics(toEdge, goalBound, to.T, w))
+	addSeg(&total, g.edgeSegmentMetrics(toEdge, goalBound, to.S, w))
 
+	// Stitch the exact stored geometry, matching routeBetweenSnaps: snapped
+	// start -> partial fromEdge slice to the chosen root -> every traversed full
+	// edge geometry in its adjacency orientation -> partial toEdge slice ->
+	// snapped end.
 	poly := appendPolyPoint(nil, Point{Lat: from.Lat, Lng: from.Lng})
-	for _, id := range chain {
-		n := g.nodes[id]
-		poly = appendPolyPoint(poly, Point{Lat: n.Lat, Lng: n.Lng})
+	startSlice := fromEdge.slice(from.S, startBound)
+	if len(startSlice) > 0 {
+		startSlice[0] = Point{Lat: from.Lat, Lng: from.Lng}
 	}
-	poly = appendPolyPoint(poly, Point{Lat: to.Lat, Lng: to.Lng})
+	for _, p := range startSlice {
+		poly = appendPolyPoint(poly, p)
+	}
+	for i := 1; i < len(states); i++ {
+		link := cameEdge[states[i]]
+		e := g.edges[link.edgeIndex]
+		var seg []Point
+		if link.forward {
+			seg = e.slice(0, 1)
+		} else {
+			seg = e.slice(1, 0)
+		}
+		for _, p := range seg {
+			poly = appendPolyPoint(poly, p)
+		}
+	}
+	goalSlice := toEdge.slice(goalBound, to.S)
+	if len(goalSlice) > 0 {
+		goalSlice[len(goalSlice)-1] = Point{Lat: to.Lat, Lng: to.Lng}
+	}
+	for _, p := range goalSlice {
+		poly = appendPolyPoint(poly, p)
+	}
 
 	return &Path{
 		Nodes:     chain,

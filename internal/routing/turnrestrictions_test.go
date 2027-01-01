@@ -237,7 +237,7 @@ func TestTurnRestrictionPartialEdges(t *testing.T) {
 	if err != nil {
 		t.Fatalf("same-edge direct with restrictions: %v", err)
 	}
-	wantDirect := math.Abs(sameTo.T-sameFrom.T) * restrictionEdgeCost
+	wantDirect := math.Abs(sameTo.S-sameFrom.S) * restrictionEdgeCost
 	if math.Abs(direct.Meters-wantDirect) > 1e-6 || len(direct.Polyline) != 2 {
 		t.Fatalf("same-edge direct meters/polyline = %v/%d, want %v/2", direct.Meters, len(direct.Polyline), wantDirect)
 	}
