@@ -478,6 +478,22 @@
   `apps/driver/test/{cancellation.test.ts,cancellation-ui.test.tsx,history.test.ts,receipt-rating.test.tsx}`,
   composed states `packages/ui/src/components/DriverCancellationStates.stories.tsx`,
   `design/specs/e2e-contract.md:75`, `e2e/specs/driver-core.spec.ts:316`; landed 2026-12-29.
+- **Rider-cancelled ride notice (landed 2027-01-01):** a WS/REST terminal `cancelled` frame with
+  `cancelled_by=rider` returns the driver to Online & offers with an inline
+  `DriverRiderCancelledNotice` card (`driver-rider-cancelled-notice`/`-reason`/`-continue`, polite
+  live region) showing `Rider cancelled the ride` + server catalog reason label (generic fallback,
+  never rider payment/fee/note); the reason is refreshed from the authoritative driver ride read
+  with stale/ride-id guards, the pending notice persists per account and recovers on
+  boot/reconnect/reopen until dismissed (dismissed markers per account + ride id, sign-out clears),
+  and Continue/new offer/active ride clear it while the driver stays online/dispatch-eligible and
+  driver-own cancellation success/`no_driver_available` stay distinct —
+  `apps/driver/src/core/riderCancelledNotice.ts:10-14,36-280`,
+  `apps/driver/src/features/cancel/CancellationSummary.tsx:99-139`,
+  `apps/driver/src/features/online/OnlineScreen.tsx:103-106`,
+  `apps/driver/App.tsx:207,335-374,980-1010,1357-1363,1434,2198-2199`,
+  `design/specs/{e2e-contract.md,flows.md}`; tests
+  `apps/driver/test/{rider-cancelled-notice.test.ts,cancellation-ui.test.tsx}`,
+  `e2e/specs/driver-core.spec.ts:1408-1429`; landed `9c90b97`.
 
 ### [menu]
 
@@ -521,7 +537,6 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
-| `[cancel]_rider_cancelled_notice.md` | cancel | landed server cancellation broadcast + driver cancellation/receipt contract (`STATUS.md`) | **Open — rider-cancelled driver notice**: Online & offers notice card + Continue when `cancelled_by=rider` (actor + server reason label only, no rider payment/fee/note), fetched from driver ride detail on the cancelled WS frame with generic fallback; recover on reopen/reconnect until dismissed; cleared by Continue/new offer/new ride while staying online/dispatch-eligible; driver state/UI/recovery tests + E2E/Maestro. |
 | `03_[routing]_driver_enroute_pickup_route.md` | routing | landed driver road-geometry rendering via shared mapkit + post-accept stop route (`STATUS.md` `[routing]`) | **Open — On the way screen**: driver position marker + pickup-only road route while `enroute`/`driver_arrived`; full trip route (driver → pending stops → destination) requested/shown only after confirmed `in_progress`; stage-switch stale-route guards, web/native component tests, driver-core Playwright + Android Maestro verification; wire contract unchanged. |
 | `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; affected driver baselines (`components-icon/all-icons`, `compositions-drivertripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app, driver composition phase): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |

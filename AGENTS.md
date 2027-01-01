@@ -170,11 +170,12 @@ required per-region deploy step. Money is cents internally, major units on the r
    canonical `promotions` shape, 025 uses `ride_tips.amount_cents`, 033 creates canonical
    `rider_favorites`). Add new schema changes as new numbered `.up.sql` files; keep the fresh-schema
    path working. Do not add legacy data backfill/audit migrations unless a deployed database exists
-   and the owner explicitly approves an upgrade path. Current migration head: `054` turn
-   restrictions (`road_turn_restrictions`: region-scoped composite FKs to
+   and the owner explicitly approves an upgrade path. Current migration head: `055`
+   rider-reported Cash payment `rides.cash_payment_reported_at` (additive nullable, no backfill;
+   advisory only, never settlement evidence), after `054` turn restrictions
+   (`road_turn_restrictions`: region-scoped composite FKs to
    `road_network_edges_pgr`/`road_network_vertices_pgr`, `kind IN ('no','only')`, via-node
-   indexes), after `055` rider-reported Cash payment `rides.cash_payment_reported_at` (additive
-   nullable, no backfill; advisory only, never settlement evidence), after `053` right-of-way edge attributes on `road_network_edges_pgr`
+   indexes), after `053` right-of-way edge attributes on `road_network_edges_pgr`
    (`oneway SMALLINT NOT NULL DEFAULT 0 CHECK (-1,0,1)`, `highway_type TEXT`,
    `road_class SMALLINT NOT NULL DEFAULT 0 CHECK 0..7`, `osm_way_id BIGINT`,
    `max_speed_kmh INTEGER`; `cost` stays pure metres), after `052` ride/stop

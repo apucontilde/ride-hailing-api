@@ -473,6 +473,23 @@
   `apps/rider/App.tsx`, `apps/rider/test/{cancel-sheet.test.tsx,cancellation-fees.test.ts,cancel.test.ts,history.test.ts,receipt-screen.test.tsx}`,
   composed states `packages/ui/src/components/RiderCancellationStates.stories.tsx`,
   `design/specs/e2e-contract.md:40`, `e2e/specs/rider-core.spec.ts:269`; landed 2026-12-29.
+- **Driver-cancelled ride notice (landed 2027-01-01):** a WS/REST terminal `cancelled` frame with
+  `cancelled_by=driver` reaches Home and renders an inline `DriverCancelledNotice` card
+  (`rider-driver-cancelled-notice`/`-actor`/`-reason`/`-continue`, polite live region) showing
+  `Cancelled by driver` + server catalog reason label (generic `Driver cancelled the ride`
+  fallback, never driver note or fee); the reason is refreshed from authoritative
+  `GET /rides/:id`, notice state is recovered on boot/reconnect/reopen for recent driver-cancelled
+  rides until dismissed, dismissed markers persist per account + ride id and clear on sign-out,
+  and Continue/new quote/new active ride/rider self-cancel/`no_driver_available` keep their
+  existing behavior without a duplicate notice —
+  `apps/rider/src/features/ride/state.ts:64-132,649,1303-1348`,
+  `apps/rider/src/features/ride/driverCancelledNoticeStore.ts:3-4,64-178`,
+  `apps/rider/src/features/ride/DriverCancelledNotice.tsx:20-67`,
+  `apps/rider/src/features/home/HomeScreen.tsx:31,103-106,320`,
+  `apps/rider/App.tsx:344-356,722-832,985-1010,1347-1363,1838-1855,2637-2642`,
+  `design/specs/{e2e-contract.md,flows.md}`; tests
+  `apps/rider/test/{driver-cancelled-notice.test.ts,driver-cancelled-notice.test.tsx}`,
+  `e2e/specs/rider-core.spec.ts:1018-1040`; landed `7e3bc77`.
 
 ### [places]
 
@@ -714,7 +731,6 @@ E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app
 | --- | --- | --- | --- |
 | `01_[payments]_cash_payment_confirmation_window.md` | payments | open `api_plans/[payments]_rider_cash_payment_report.md`; landed rider Cash ride/receipt state + payment refresh and driver Cash payment-received window (`STATUS.md`) | **Open — rider Cash payment confirmation (owner signed off 2027-01-01)**: `Did you already pay?` modal overlay on the completed receipt for completed + Cash + pending rides with total from the receipt, `Yes, I paid` calls the new rider cash-report endpoint (idempotent, server-visible + notifies driver, never marks paid) and `Not now`; auto-prompt once per session, manual reopen from receipt while pending, closes/blocks on paid/reported state; state/UI/recovery tests + E2E/Maestro; depends on API plan `[payments]_rider_cash_payment_report.md`. |
 | `[design]_rider_active_trip_declutter.md` | design | landed rider trip-state copy hierarchy + active/receipt payment sections (`STATUS.md`) | **Open — active waiting/on-the-way declutter (owner signed off 2027-01-01)**: remove redundant eyebrow status lines on matching/trip, drop `Waiting at pickup`, keep known ETA + `Destination · <address>` on in-progress, compact the active payment block to one method/status row (hide long Cash sentence while active, keep receipt copy); preserve selectors, honesty banners, accessibility, actions; update copy/a11y tests + visual baselines; no API change. |
-| `[cancel]_driver_cancelled_notice.md` | cancel | landed rider cancel flow/stale-state convergence + driver cancellation reason contract (`STATUS.md`) | **Open — driver-cancelled rider notice**: Home notice card + Continue when `cancelled_by=driver` (actor + server reason label only), fetched from `GET /rides/:id` on the cancelled WS frame with generic fallback; recover on reopen/reconnect until dismissed; cleared by Continue/new quote/new ride; rider state/UI/recovery tests + E2E/Maestro. |
 | `[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`STATUS.md`) | **Partial** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed (`STATUS.md`); affected baselines (`components-icon/all-icons`, `compositions-drivertripstates`, `compositions-rideractivetripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `[map]_rider_person_marker_visibility.md` | map | landed rider login map + shared marker contract (`STATUS.md`) | **Partial** — shared rider center/framing helpers, web/native `MapView` rider prop/camera/dependency/marker anchor, login + Home scope, stories/fixtures/contract/tests/Playwright marker-centering landed and condensed in `[map]` (`STATUS.md`); remaining: native Android manual login-map check on the Windows emulator host (`npm run test:android` / default-city and location-fix visibility). |
 | `[auth]_login_map_immersion_big_picture.md` | auth | landed login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in/register controls; rider + driver phases, open design decisions and design/test gates. |
