@@ -387,6 +387,23 @@
   `packages/mapkit/test/{snapped.test.ts,routeStops.test.ts,locator.test.ts}`,
   `design/specs/{e2e-contract.md:16-17,79-85,flows.md:37-92,235-284}`,
   `e2e/specs/driver-core.spec.ts:103-172,809-1108,1491-1727`; landed 2026-12-30.
+- **Driver curved road-geometry rendering via shared mapkit (cross-domain routing stage 02, landed
+  2027-01-01):** driver web/native maps consume the shared `@poc/mapkit` route builders
+  (`webRouteLine`/`nativeRouteLine`; line join/cap live in the shared MapLibre `layout` contract and
+  API coordinates render verbatim) with driver-local duplicate paint and `routeGeoJson.ts` removed;
+  ready routes use round joins/caps, estimates keep dashed API geometry with round join/butt cap
+  behind the banner, outage keeps Retry + no line; framing includes every curved route bend plus
+  pending stops/destination without duplicating the destination or resurrecting passed stops;
+  driver Playwright route fixtures use realistic multi-bend road geometry —
+  `packages/mapkit/src/route.ts:3-9,99-189`,
+  `packages/mapkit/src/adapters/{web.ts:53-71,react-native.ts:46-119}`,
+  `apps/driver/src/features/trip/MapView.web.tsx:20-26,43,156-216`,
+  `apps/driver/src/features/trip/MapView.native.tsx:20,51,198-208`,
+  `apps/driver/test/{route-targets.test.ts:384-632,driver-map-snapped.test.tsx:439-497,honesty.test.ts:349-357}`,
+  `e2e/helpers.ts:1082-1143`, `e2e/specs/driver-core.spec.ts:162,997`; `npm run test:unit`
+  (130 files / 1166 tests), `npm run lint`, `npm run design:parity`, `npm run build:apps`, and
+  driver/mapkit `tsc --noEmit` green 2027-01-01; Android Maestro/native on-device visual check of
+  curved routes/joins remains a Windows-host rollout gate (not run in this review).
 
 ### [trip]
 
@@ -505,14 +522,14 @@ flow refreshes online status/location before dispatch (`e2e/maestro/api.js`,
 | File | Tag | Depends on | What remains |
 | --- | --- | --- | --- |
 | `[cancel]_rider_cancelled_notice.md` | cancel | landed server cancellation broadcast + driver cancellation/receipt contract (`STATUS.md`) | **Open — rider-cancelled driver notice**: Online & offers notice card + Continue when `cancelled_by=rider` (actor + server reason label only, no rider payment/fee/note), fetched from driver ride detail on the cancelled WS frame with generic fallback; recover on reopen/reconnect until dismissed; cleared by Continue/new offer/new ride while staying online/dispatch-eligible; driver state/UI/recovery tests + E2E/Maestro. |
-| `02_[routing]_route_geometry_rendering.md` | routing | landed API geometry-accurate road routing/polylines (`api_plans/STATUS.md` `[routing]`); open `../rider_app_plans/01_[routing]_route_geometry_rendering.md` | **Open — driver road-geometry rendering**: adopt shared mapkit paint/geometry contract in driver web+native (remove duplicate paint drift, round joins/caps, API geometry verbatim), verify curved/dense geometry through pending stops/framing and estimate/error honesty, driver Playwright/Maestro + native Android visual verification; cross-domain `routing` stage 02. |
-| `03_[routing]_driver_enroute_pickup_route.md` | routing | open `02_[routing]_route_geometry_rendering.md`; landed driver post-accept stop route + shared mapkit contracts | **Open — On the way screen**: driver position marker + pickup-only road route while `enroute`/`driver_arrived`; full trip route (driver → pending stops → destination) requested/shown only after confirmed `in_progress`; stage-switch stale-route guards, web/native component tests, driver-core Playwright + Android Maestro verification; wire contract unchanged. |
+| `03_[routing]_driver_enroute_pickup_route.md` | routing | landed driver road-geometry rendering via shared mapkit + post-accept stop route (`STATUS.md` `[routing]`) | **Open — On the way screen**: driver position marker + pickup-only road route while `enroute`/`driver_arrived`; full trip route (driver → pending stops → destination) requested/shown only after confirmed `in_progress`; stage-switch stale-route guards, web/native component tests, driver-core Playwright + Android Maestro verification; wire contract unchanged. |
 | `../rider_app_plans/[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`../rider_app_plans/STATUS.md`) | **Partial (shared, driver impact)** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed; driver `MapView` web/native parity landed; affected driver baselines (`components-icon/all-icons`, `compositions-drivertripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `../rider_app_plans/[auth]_login_map_immersion_big_picture.md` | auth | landed driver login/auth + shared `@poc/ui`/`@poc/mapkit` primitives (`STATUS.md`) | **Deferred (owner decision, 2026-12-29)** — big picture (cross-app, driver composition phase): login-screen-only map-first redesign: full-bleed map with decorative pickup/dropoff markers + popping/animating vehicle behind floating UI islands carrying brand/role identity and minimal sign-in controls; driver phase follows the shared plan's design/test gates. |
 
-**Numbering note:** `02_[routing]_route_geometry_rendering.md` is stage 02 of the separate
-cross-domain road-geometry chain (open API head → rider stage 01 → driver stage 02);
-`03_[routing]_driver_enroute_pickup_route.md` depends on it.
+**Numbering note:** `03_[routing]_driver_enroute_pickup_route.md` is the remaining open stage of
+the driver `routing` road-geometry chain; its prerequisites (API road-geometry routing, shared
+mapkit curved/road-geometry rendering, driver stage 02 and the post-accept stop route) have landed
+(`[routing]` above).
 
 ## Decisions & invariants
 

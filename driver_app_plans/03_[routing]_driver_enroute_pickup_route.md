@@ -1,15 +1,15 @@
 ---
 tag: routing
 depends_on:
-  - "02_[routing]_route_geometry_rendering.md"
+  - "landed shared mapkit curved road-geometry rendering contract + driver rendering (driver_app_plans/STATUS.md [routing])"
   - "landed driver post-accept stop route + shared mapkit route/snap/framing contracts (driver_app_plans/STATUS.md)"
 status: open
 ---
 
 # Driver: On the way screen — driver position + route to pickup (full trip route only after trip start)
 
-> **Stage 03 of the driver `routing` chain.** Builds on the open shared/driver road-geometry
-> rendering stage (`02_[routing]_route_geometry_rendering.md`) and the landed post-accept stop
+> **Stage 03 of the driver `routing` chain.** Builds on the landed shared/driver road-geometry
+> rendering contract (`driver_app_plans/STATUS.md` `[routing]`) and the landed post-accept stop
 > route/stop-selector contracts. The API waypoint route already supports the pickup-only and
 > full-itinerary shapes; this plan owns the driver enroute map/route product behavior, stage
 > scoping, and verification.

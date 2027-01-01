@@ -318,6 +318,25 @@
   `apps/rider/test/{display-route-markers.test.ts,rider-ws-place-info.test.ts,rider-route-snaps.test.ts,app-route-snaps.test.ts,map-marker-key.test.ts}`,
   `design/specs/{e2e-contract.md:16-17,32,44,50,65,flows.md:37-73}`,
   `e2e/specs/rider-core.spec.ts:105-324`; landed 2026-12-30.
+- **Shared mapkit curved road-geometry rendering + rider consumption (cross-domain routing stage 01,
+  landed 2027-01-01):** shared `@poc/mapkit` validates and preserves dense/curved API polylines
+  verbatim (≥2 finite in-range points, malformed point rejects the whole response, degenerate
+  `[p,p]` accepted), exposes shared route geometry/paint/layout builders
+  (`ROUTE_LINE_JOIN='round'`, solid cap `round`, estimate cap `butt`; join/cap live in the MapLibre
+  `layout` properties, not `paint`) with web/native adapters, and rider web/native maps consume
+  them with no app-local route GeoJSON/paint or client geometry math (error ⇒ null line, estimate
+  ⇒ dashed API geometry); curved/dense framing/locator include every route bend plus pending
+  stops; rider Playwright route fixtures use realistic multi-bend geometry —
+  `packages/mapkit/src/route.ts:3-9,99-189`,
+  `packages/mapkit/src/adapters/{web.ts:53-71,react-native.ts:46-119}`,
+  `apps/rider/src/features/map/MapView.web.tsx:23-29,62,230-247`,
+  `apps/rider/src/features/map/MapView.native.tsx:24,56,312-322`,
+  `packages/mapkit/test/{mapkit.test.ts:93-203,locator.test.ts:256-319}`,
+  `apps/rider/test/{route.test.ts:112-172,map-framing.test.ts:240-288,map-person-marker.test.tsx:733-778}`,
+  `e2e/specs/rider-core.spec.ts:158-236`; `npm run test:unit` (130 files / 1166 tests),
+  `npm run lint`, `npm run design:parity`, `npm run build:apps`, and rider/mapkit
+  `tsc --noEmit` green 2027-01-01; Android Maestro/native on-device visual check of joins/caps/
+  endpoints remains a Windows-host rollout gate (not run in this review).
 
 ### [history]
 
@@ -695,7 +714,6 @@ E2E requires `cmd/e2eserver` on port 8099 — a harness prerequisite, not an app
 | --- | --- | --- | --- |
 | `01_[payments]_cash_payment_confirmation_window.md` | payments | open `api_plans/[payments]_rider_cash_payment_report.md`; landed rider Cash ride/receipt state + payment refresh and driver Cash payment-received window (`STATUS.md`) | **Open — rider Cash payment confirmation (owner signed off 2027-01-01)**: `Did you already pay?` modal overlay on the completed receipt for completed + Cash + pending rides with total from the receipt, `Yes, I paid` calls the new rider cash-report endpoint (idempotent, server-visible + notifies driver, never marks paid) and `Not now`; auto-prompt once per session, manual reopen from receipt while pending, closes/blocks on paid/reported state; state/UI/recovery tests + E2E/Maestro; depends on API plan `[payments]_rider_cash_payment_report.md`. |
 | `[design]_rider_active_trip_declutter.md` | design | landed rider trip-state copy hierarchy + active/receipt payment sections (`STATUS.md`) | **Open — active waiting/on-the-way declutter (owner signed off 2027-01-01)**: remove redundant eyebrow status lines on matching/trip, drop `Waiting at pickup`, keep known ETA + `Destination · <address>` on in-progress, compact the active payment block to one method/status row (hide long Cash sentence while active, keep receipt copy); preserve selectors, honesty banners, accessibility, actions; update copy/a11y tests + visual baselines; no API change. |
-| `01_[routing]_route_geometry_rendering.md` | routing | landed API geometry-accurate road routing/polylines (`api_plans/STATUS.md` `[routing]`); landed shared mapkit route/snap/framing contracts (`STATUS.md`) | **Partial (in progress, not landed)** — shared `@poc/mapkit` dense/curved API geometry preservation + validation tests, explicit shared line join/cap paint contract + shared GeoJSON/native feature/paint builders, rider web/native consumption (duplicate rider `routeGeoJson.ts` removed), curved/dense framing/locator unit coverage, and rider Playwright route fixtures upgraded to realistic multi-bend geometry are implemented in the worktree. Remaining: driver web/native consumption/removal of duplicate driver route paint (driver `routing` stage 02), adversarial landing review, final-tree gates, and native Windows Android/Maestro + manual on-device visual check. |
 | `[cancel]_driver_cancelled_notice.md` | cancel | landed rider cancel flow/stale-state convergence + driver cancellation reason contract (`STATUS.md`) | **Open — driver-cancelled rider notice**: Home notice card + Continue when `cancelled_by=driver` (actor + server reason label only), fetched from `GET /rides/:id` on the cancelled WS frame with generic fallback; recover on reopen/reconnect until dismissed; cleared by Continue/new quote/new ride; rider state/UI/recovery tests + E2E/Maestro. |
 | `[map]_car_marker_size_and_window.md` | map | landed shared marker contract + little-car glyph (`STATUS.md`) | **Partial** — aspect-aware car layout + mask-free evenodd window path + Icon/web/native/fixture/test implementation landed (`STATUS.md`); affected baselines (`components-icon/all-icons`, `compositions-drivertripstates`, `compositions-rideractivetripstates`) captured in the worktree with matching manifest hashes (to commit); remaining: Android manual/native visual check and final-tree visual confirmation. |
 | `[map]_rider_person_marker_visibility.md` | map | landed rider login map + shared marker contract (`STATUS.md`) | **Partial** — shared rider center/framing helpers, web/native `MapView` rider prop/camera/dependency/marker anchor, login + Home scope, stories/fixtures/contract/tests/Playwright marker-centering landed and condensed in `[map]` (`STATUS.md`); remaining: native Android manual login-map check on the Windows emulator host (`npm run test:android` / default-city and location-fix visibility). |
